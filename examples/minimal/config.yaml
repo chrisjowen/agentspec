@@ -1,0 +1,4 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: helper
+prompt: You are a helpful assistant. Answer briefly and say when you are unsure.

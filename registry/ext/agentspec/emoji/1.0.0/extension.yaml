@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../../../../schema/extension.schema.json
+spec: extension/v1
+id: emoji
+version: 1.0.0
+description: How much, and which, emoji the agent uses in its replies.
+blocks:
+  emoji:
+    description: Emoji preferences.
+    schema:
+      type: object
+      properties:
+        style:
+          enum: [none, sparse, expressive]
+          default: sparse
+        palette:
+          type: array
+          uniqueItems: true
+          description: Emoji the agent prefers.
+          items: { type: string, minLength: 1, maxLength: 16 }
+        avoid:
+          type: array
+          uniqueItems: true
+          description: Emoji the agent never uses.
+          items: { type: string, minLength: 1, maxLength: 16 }
+        max_per_message:
+          type: integer
+          minimum: 0
+      additionalProperties: false

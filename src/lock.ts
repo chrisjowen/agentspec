@@ -1,0 +1,135 @@
+import type { Diagnostic } from './diagnostics.ts';
+import { isObject, referenceSites } from './locations.ts';
+import { parseReference, REGISTRY_KINDS, type Reference, type RegistryKind } from './reference.ts';
+import { resolveReference, ResolveError, type Resolved, type ResolveContext } from './resolver.ts';
+
+/** One resolved reference in a lock file. */
+export interface LockEntry {
+  kind: RegistryKind | 'file';
+  /** Exact version, for registry references. */
+  version?: string;
+  url: string;
+  integrity: string;
+}
+
+/** The contents of a lock file (config.lock for config.yaml), keyed by each reference exactly as written in the config. */
+export interface Lock {
+  lockVersion: 1;
+  spec: 'agent/v1';
+  references: Record<string, LockEntry>;
+}
+
+export interface PinOptions {
+  /** Also hold `file:` references to the lock's hash (validation does; re-locking does not). */
+  pinFiles?: boolean;
+}
+
+/**
+ * Resolve a reference honouring a lock: a registry reference resolves at the locked
+ * exact version and must hash to the locked integrity. A `#sha256-` pin is always checked.
+ */
+export async function resolvePinned(
+  ref: Reference,
+  context: ResolveContext,
+  lock: Lock | undefined,
+  options: PinOptions = {},
+): Promise<Resolved> {
+  const entry = lock && Object.hasOwn(lock.references, ref.raw) ? lock.references[ref.raw] : undefined;
+  let resolved: Resolved;
+  if (entry && ref.scheme === 'registry' && entry.version !== undefined) {
+    resolved = await resolveReference({ ...ref, version: entry.version }, context);
+  } else {
+    resolved = await resolveReference(ref, context);
+  }
+  if (entry && (ref.scheme === 'registry' || options.pinFiles) && entry.integrity !== resolved.integrity) {
+    throw new ResolveError(
+      'integrity-mismatch',
+      `${ref.raw} no longer matches the lock file (locked ${entry.integrity}, got ${resolved.integrity}); run agentspec lock`,
+    );
+  }
+  if (ref.scheme === 'registry' && ref.integrity !== undefined && ref.integrity !== resolved.integrity) {
+    throw new ResolveError('integrity-mismatch', `${ref.raw} is pinned to ${ref.integrity} but resolves to ${resolved.integrity}`);
+  }
+  return resolved;
+}
+
+export interface CreateLockOptions extends ResolveContext {
+  /** The existing lock. Its registry versions are kept unless `update` is set. */
+  previous?: Lock | undefined;
+  /** Re-resolve registry references to the newest matching versions. */
+  update?: boolean;
+}
+
+export interface LockResult {
+  lock: Lock;
+  diagnostics: Diagnostic[];
+}
+
+/** Resolve every reference in an agent document into a lock. */
+export async function createLock(doc: unknown, options: CreateLockOptions): Promise<LockResult> {
+  const references: Record<string, LockEntry> = {};
+  const diagnostics: Diagnostic[] = [];
+  const previous = options.update ? undefined : options.previous;
+  for (const site of referenceSites(doc)) {
+    if (typeof site.raw !== 'string' || Object.hasOwn(references, site.raw)) continue;
+    const parsed = parseReference(site.raw, site.options);
+    if (!parsed.ok) {
+      diagnostics.push({ code: parsed.code, pointer: site.pointer, message: parsed.message });
+      continue;
+    }
+    try {
+      const resolved = await resolvePinned(parsed.ref, options, previous);
+      references[site.raw] = {
+        kind: parsed.ref.scheme === 'file' ? 'file' : parsed.ref.kind,
+        ...(resolved.version !== undefined ? { version: resolved.version } : {}),
+        url: resolved.url,
+        integrity: resolved.integrity,
+      };
+    } catch (error) {
+      if (!(error instanceof ResolveError)) throw error;
+      const code = error.code === 'integrity-mismatch' || error.code === 'file-escape' ? error.code : 'reference-unresolved';
+      diagnostics.push({ code, pointer: site.pointer, message: error.message });
+    }
+  }
+  return { lock: { lockVersion: 1, spec: 'agent/v1', references }, diagnostics };
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (isObject(value)) {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical(value[key])]),
+    );
+  }
+  return value;
+}
+
+/** Deterministic lock file text: JSON with sorted keys, two-space indent and a final newline. */
+export function serializeLock(lock: Lock): string {
+  return `${JSON.stringify(canonical(lock), null, 2)}\n`;
+}
+
+/** Parse lock file text. Throws on anything that is not a lockVersion 1 lock. */
+export function parseLock(text: string): Lock {
+  const value: unknown = JSON.parse(text);
+  if (!isObject(value) || value.lockVersion !== 1 || value.spec !== 'agent/v1' || !isObject(value.references)) {
+    throw new Error('not an agent/v1 lockVersion 1 lock file');
+  }
+  const kinds: readonly string[] = [...REGISTRY_KINDS, 'file'];
+  for (const [ref, entry] of Object.entries(value.references)) {
+    if (
+      !isObject(entry) ||
+      typeof entry.kind !== 'string' ||
+      !kinds.includes(entry.kind) ||
+      typeof entry.url !== 'string' ||
+      typeof entry.integrity !== 'string' ||
+      !/^sha256-[0-9a-f]{64}$/.test(entry.integrity) ||
+      (entry.version !== undefined && typeof entry.version !== 'string')
+    ) {
+      throw new Error(`lock entry for ${ref} is malformed`);
+    }
+  }
+  return value as unknown as Lock;
+}

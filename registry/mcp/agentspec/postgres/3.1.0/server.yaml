@@ -1,0 +1,6 @@
+spec: mcp/v1
+server:
+  command: npx
+  args: [-y, "@acme/postgres-mcp@3"]
+  env:
+    DATABASE_URL: "${secret:DATABASE_URL}"

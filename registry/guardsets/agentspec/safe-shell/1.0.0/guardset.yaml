@@ -1,0 +1,7 @@
+spec: guardset/v1
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: ["shell.*", "exec.*"] }
+    - handler: deny-on
+      match: { tool: "shell.rm*" }

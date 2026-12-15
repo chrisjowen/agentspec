@@ -1,0 +1,24 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "ext://agentspec/emoji@1": {
+      "integrity": "sha256-273f6a549fc0a7c9faca2e8cca0e8365e03a46da922830c2943845d01bc159c2",
+      "kind": "ext",
+      "url": "ext://agentspec/emoji@1.0.0",
+      "version": "1.0.0"
+    },
+    "persona@1": {
+      "integrity": "sha256-687c8784112ac31dd66c9e93ea9063fd7cf90a818e4e179f21c662b3e910724b",
+      "kind": "ext",
+      "url": "ext://agentspec/persona@1.0.0",
+      "version": "1.0.0"
+    },
+    "prompts://agentspec/concierge@1": {
+      "integrity": "sha256-7241805589ce0d2b98782923ff9833e2130f742ade0634fa8ecc9c678df25011",
+      "kind": "prompts",
+      "url": "prompts://agentspec/concierge@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "agent/v1"
+}

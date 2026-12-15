@@ -1,0 +1,65 @@
+import { readFileSync } from 'node:fs';
+import { Ajv2020, type ErrorObject, type ValidateFunction } from 'ajv/dist/2020.js';
+
+function loadSchema(file: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(new URL(`../schema/${file}`, import.meta.url), 'utf8')) as Record<string, unknown>;
+}
+
+/** The agent/v1 JSON Schema (schema/agent.schema.json). */
+export const agentSchema = loadSchema('agent.schema.json');
+/** The extension/v1 manifest JSON Schema (schema/extension.schema.json). */
+export const extensionSchema = loadSchema('extension.schema.json');
+/** The handlers/v1 catalogue JSON Schema (schema/handlers.schema.json). */
+export const handlersSchema = loadSchema('handlers.schema.json');
+
+/** A fresh Ajv instance configured the way the reference validator uses JSON Schema. */
+export function createAjv(): Ajv2020 {
+  return new Ajv2020({ allErrors: true, strict: false, validateFormats: false });
+}
+
+const ajv = createAjv();
+export const validateAgentSchema: ValidateFunction = ajv.compile(agentSchema);
+export const validateExtensionSchema: ValidateFunction = ajv.compile(extensionSchema);
+export const validateHandlersSchema: ValidateFunction = ajv.compile(handlersSchema);
+
+/** Compile a third-party schema (extension block or handler `with:`) in its own Ajv instance. */
+export function compileForeignSchema(schema: unknown): ValidateFunction {
+  return createAjv().compile(schema as Record<string, unknown>);
+}
+
+export interface SchemaIssue {
+  pointer: string;
+  message: string;
+  keyword: string;
+  schemaPath: string;
+}
+
+/**
+ * Turn Ajv errors into readable issues: unknown keys point at the key itself, and
+ * the summary errors Ajv adds for `if`/`then` branches are dropped.
+ */
+export function schemaIssues(errors: readonly ErrorObject[] | null | undefined): SchemaIssue[] {
+  const issues: SchemaIssue[] = [];
+  for (const error of errors ?? []) {
+    if (error.keyword === 'if') continue;
+    let ptr = error.instancePath;
+    let message = error.message ?? 'is invalid';
+    if (error.keyword === 'additionalProperties') {
+      const key = String((error.params as { additionalProperty: string }).additionalProperty);
+      ptr = `${ptr}/${key.replaceAll('~', '~0').replaceAll('/', '~1')}`;
+      message = `unknown key "${key}"`;
+    } else if (error.keyword === 'enum') {
+      message = `must be one of ${(error.params as { allowedValues: unknown[] }).allowedValues.map((v) => JSON.stringify(v)).join(', ')}`;
+    } else if (error.keyword === 'const') {
+      message = `must be ${JSON.stringify((error.params as { allowedValue: unknown }).allowedValue)}`;
+    }
+    issues.push({ pointer: ptr, message, keyword: error.keyword, schemaPath: error.schemaPath });
+  }
+  const seen = new Set<string>();
+  return issues.filter((issue) => {
+    const key = `${issue.pointer}\0${issue.message}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}

@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { ROOT, tempDir } from './helpers.ts';
+
+function cli(...args: string[]) {
+  const result = spawnSync(process.execPath, [join(ROOT, 'src/cli.ts'), ...args], { cwd: ROOT, encoding: 'utf8' });
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+const REGISTRY = ['--registry', 'registry', '--default-registry', 'agentspec'];
+
+describe('cli', () => {
+  it('validates the examples', () => {
+    const { status, stdout } = cli('validate', 'examples/minimal/config.yaml', 'examples/persona/config.yaml', ...REGISTRY, '--handlers', 'examples/handlers.yaml');
+    assert.equal(status, 0, stdout);
+    assert.match(stdout, /^ok examples\/minimal\/config.yaml$/m);
+    assert.doesNotMatch(stdout, /note:/);
+  });
+
+  it('exits 1 with file:line diagnostics for an invalid file', () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: a\nprompt: hi\npersona: { name: x }\n' });
+    const { status, stdout } = cli('validate', join(dir, 'config.yaml'));
+    assert.equal(status, 1);
+    assert.match(stdout, /config\.yaml:4:10: error \[unknown-key\] \/persona:/);
+    assert.match(stdout, /note: handler names were not checked/);
+  });
+
+  it('prints JSON with --json', () => {
+    const { status, stdout } = cli('validate', 'examples/minimal/config.yaml', '--json');
+    assert.equal(status, 0);
+    const [result] = JSON.parse(stdout) as { file: string; valid: boolean }[];
+    assert.equal(result?.valid, true);
+  });
+
+  it('exits 2 on usage errors', () => {
+    assert.equal(cli().status, 2);
+    assert.equal(cli('frobnicate').status, 2);
+    assert.equal(cli('validate').status, 2);
+    assert.equal(cli('validate', 'does/not/exist.yaml').status, 2);
+    assert.equal(cli('validate', 'examples/minimal/config.yaml', '--registry', 'nope').status, 2);
+    assert.equal(cli('validate', 'examples/minimal/config.yaml', '--bogus').status, 2);
+    assert.equal(cli('--help').status, 0);
+  });
+
+  it('writes a lock and checks it', () => {
+    const dir = tempDir();
+    cpSync(join(ROOT, 'examples/reviewer'), dir, { recursive: true });
+    writeFileSync(join(dir, 'config.lock'), '{"lockVersion": 1, "spec": "agent/v1", "references": {}}\n');
+    const config = join(dir, 'config.yaml');
+
+    assert.equal(cli('lock', config, ...REGISTRY, '--check').status, 1);
+    const written = cli('lock', config, ...REGISTRY);
+    assert.equal(written.status, 0, written.stderr);
+    assert.equal(readFileSync(join(dir, 'config.lock'), 'utf8'), readFileSync(join(ROOT, 'examples/reviewer/config.lock'), 'utf8'));
+    assert.equal(cli('lock', config, ...REGISTRY, '--check').status, 0);
+
+    writeFileSync(join(dir, 'prompts/reviewer.md'), 'changed');
+    const stale = cli('lock', config, ...REGISTRY, '--check');
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /out of date/);
+  });
+
+  it('refuses to lock an invalid config', () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: a\nprompt: hi\nskills: [file:../x]\n' });
+    const { status, stderr } = cli('lock', join(dir, 'config.yaml'));
+    assert.equal(status, 1);
+    assert.match(stderr, /file-escape/);
+  });
+});

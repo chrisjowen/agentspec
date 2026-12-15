@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: test-runner
+description: Runs the test suite and summarises failures for the reviewer.
+prompt: Run the project's tests. Summarise each failure in one line with the test name and the assertion.
+model:
+  prefer: [claude-sonnet]
+  reasoning: low

@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../schema/handlers.schema.json
+# The handlers a sample runtime registers. Pass with --handlers so unknown handler names fail validation.
+spec: handlers/v1
+handlers:
+  audit-log:
+    description: Records the event to the audit trail.
+    kinds: [hook]
+    schema:
+      type: object
+      properties:
+        level: { enum: [debug, info, warn] }
+      additionalProperties: false
+  cost-budget:
+    description: Denies once the session's spend passes the budget.
+    kinds: [guard]
+    schema:
+      type: object
+      required: [max_usd]
+      properties:
+        max_usd: { type: number, exclusiveMinimum: 0 }
+      additionalProperties: false
+  ask-on:
+    description: Asks the user before matching calls run.
+    kinds: [guard]
+  deny-on:
+    description: Denies matching calls.
+    kinds: [guard]
+  redact-pii:
+    description: Removes personal data. As a guard it can deny a response it cannot clean.
+    kinds: [hook, guard]
