@@ -1,0 +1,602 @@
+# agent/v1: Agent Configuration Specification
+
+Status: draft · internal
+
+This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
+
+`agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. A *runtime* (the platform that reads these files) owns all of that.
+
+The JSON Schema [`schema/agent.schema.json`](schema/agent.schema.json) is the source of truth for the document's shape. This document adds the rules that JSON Schema cannot express. The reference validator in this repository implements both.
+
+## 1. Conventions
+
+The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are to be read as described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals.
+
+- **Agent file**: a YAML document conforming to this specification.
+- **Runtime**: software that loads agent files and runs agents.
+- **Validator**: software that checks agent files against this specification without running them.
+- **Part**: anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition or sub-agent file.
+- **Registry**: a service that serves parts by name and version. This specification defines how parts are named, not how a registry is implemented (see §9.6).
+- **Handler**: a named piece of runtime code that a hook or guard invokes.
+
+A conforming runtime MUST reject any agent file that a conforming validator rejects. Every rule in this specification that makes a file invalid is an error; `agent/v1` has no warnings. Nothing in an invalid file is loaded.
+
+## 2. Document
+
+An agent file MUST be a single YAML 1.2 document whose root is a mapping. JSON is valid YAML 1.2 and is therefore an acceptable encoding. The file MUST be UTF-8.
+
+- Duplicate keys in any mapping MUST be rejected.
+- Values use the YAML 1.2 core schema: strings, numbers, booleans, null, sequences and mappings. Implementations MUST NOT apply YAML 1.1 type coercions (for example `yes` → `true` or timestamps).
+- Anchors and aliases MAY be used within one file. They are a YAML convenience and have no meaning in `agent/v1`; the document is validated after aliases are expanded. The YAML 1.1 merge key `<<` is not supported and is an unknown key.
+
+An agent file MAY start with a `yaml-language-server` comment that points at `agent.schema.json`, so editors offer completion and inline errors:
+
+```yaml
+# yaml-language-server: $schema=../schema/agent.schema.json
+```
+
+## 3. Top level
+
+```yaml
+spec: agent/v1                 # REQUIRED
+name: reviewer                 # REQUIRED
+version: 1.2.0
+description: Reviews pull requests for correctness and tests.
+extensions: [persona@1]
+prompt: You are a careful reviewer.   # or prompt_ref
+model: { prefer: [claude-opus], reasoning: high }
+params: { repo: { type: string } }
+tools: {}
+mcp: {}
+skills: []
+hooks: {}
+guards: {}
+persona: { name: Aunty Chan }  # owned by the persona extension
+```
+
+| Key | Type | Required | Section |
+| --- | --- | --- | --- |
+| `spec` | the string `agent/v1` | yes | §11 |
+| `name` | string, `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` | yes | |
+| `version` | semantic version 2.0.0 string | no | |
+| `description` | string | no | |
+| `extensions` | sequence of extension references | no | §8 |
+| `prompt` | non-empty string | one of `prompt`, `prompt_ref` | §4 |
+| `prompt_ref` | prompt reference | one of `prompt`, `prompt_ref` | §4 |
+| `model` | mapping | no | §5 |
+| `params` | mapping | no | §5.1 |
+| `tools` | mapping | no | §6 |
+| `mcp` | mapping | no | §6.4 |
+| `skills` | sequence of skill references | no | §6.5 |
+| `hooks` | mapping | no | §7 |
+| `guards` | mapping | no | §7 |
+
+`name` is the agent's stable identifier. `version` versions the agent definition itself and is independent of `spec`.
+
+**Unknown keys are errors.** A top-level key that is not in the table above MUST be rejected unless a declared extension owns it (§8). A key that is not in a nested mapping's definition MUST be rejected wherever the schema closes that mapping, which is everywhere except `params` values, tool `parameters`, `with:` values and extension blocks, whose contents are defined by their own schemas.
+
+## 4. Prompt
+
+An agent file MUST contain exactly one of:
+
+- `prompt`: the system prompt, inline.
+- `prompt_ref`: a reference (§9) of kind `prompts` or a `file:` reference to the prompt text.
+
+A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtime reads `prompt.md` inside it. `agent/v1` defines no template syntax; a runtime MAY substitute `params` into the prompt, and if it does, it documents how.
+
+## 5. Model
+
+`model` states preferences only. It MUST NOT name a provider, endpoint, deployment or credential, and the schema rejects any key other than these:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `prefer` | non-empty sequence of unique strings | Model families in order of preference, e.g. `claude-opus`. The runtime maps each to a model it can serve and picks the first it can. |
+| `reasoning` | `low` \| `medium` \| `high` \| `xhigh` | Requested reasoning effort. A runtime whose model lacks the level uses the nearest one it has. |
+| `min_context` | integer ≥ 1, or string `^[1-9][0-9]*[kKmM]?$` | Smallest acceptable context window in tokens; `k` = ×1,000 and `m` = ×1,000,000. |
+
+A runtime that can satisfy none of the preferences SHOULD refuse to start the agent rather than silently substituting an unrelated model, and MUST make any substitution visible to the operator.
+
+### 5.1 Params
+
+`params` declares typed inputs supplied when the agent is instantiated. Each key is a parameter name (`^[A-Za-z_][A-Za-z0-9_-]*$`) and each value MUST be a valid JSON Schema (draft 2020-12).
+
+```yaml
+params:
+  repo: { type: string, description: owner/name, pattern: "^[^/]+/[^/]+$" }
+  strict: { type: boolean, default: false }
+```
+
+The runtime validates supplied values against these schemas before the agent starts. How parameter values reach the prompt, tools or handlers is runtime-defined.
+
+## 6. Tools, MCP servers and skills
+
+### 6.1 Tools
+
+`tools` is a mapping from tool name (`^[A-Za-z_][A-Za-z0-9_-]*$`) to a tool entry. Each entry is exactly one of the forms below.
+
+**Function tool**: implemented by the runtime or its client.
+
+```yaml
+search_docs:
+  type: function
+  description: Search internal docs.        # REQUIRED
+  parameters:                               # JSON Schema of the arguments
+    type: object
+    properties: { q: { type: string } }
+    required: [q]
+```
+
+`description` is REQUIRED and non-empty, because it is what the model sees. `parameters`, if present, MUST be a valid JSON Schema. The agent file says nothing about how the function is implemented: no import paths, endpoints or code. The runtime binds the name to an implementation and MUST fail to load the agent if it cannot.
+
+**Agent tool**: a sub-agent the model can call as a tool.
+
+```yaml
+run_tests:
+  type: agent
+  description: Runs the test suite and summarises failures.
+  ref: file:./agents/test-runner.yaml       # REQUIRED; a file: reference in v1
+```
+
+`ref` names another agent file. The sub-agent is a complete, independent agent: nothing is inherited from the parent and nothing flows back except through the tool call. In `agent/v1` `ref` MUST be a `file:` reference; a registry kind for agents is reserved for a later minor version.
+
+**Tool set**: pulls in a shared set of tools whole.
+
+```yaml
+git:
+  use: toolsets://acme/git-readonly@1
+```
+
+A `use` entry MUST NOT have other keys. Its name (`git` above) only identifies the entry; the tools it adds keep the names the set gives them. A tool name that appears both in the agent and in a set, or in two sets, MUST be rejected by the runtime when it expands the sets.
+
+### 6.2 Tool set parts
+
+A tool set part is a YAML document (`toolset.yaml` in a directory part):
+
+```yaml
+spec: toolset/v1
+tools:            # same shape as an agent's `tools`
+  git_log: { type: function, description: Show history. }
+```
+
+A tool set MUST NOT contain `use` entries (sets do not nest) or `agent` tools whose `ref` leaves the set.
+
+### 6.3 Guard set parts
+
+A guard set part is a YAML document (`guardset.yaml` in a directory part):
+
+```yaml
+spec: guardset/v1
+guards:           # same shape as an agent's `guards`, without `use` entries
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: "shell.*" }
+```
+
+### 6.4 MCP
+
+`mcp` is a mapping from server name (`^[A-Za-z_][A-Za-z0-9_-]*$`) to one of three server forms. MCP servers are connections, not tools, so they live in their own block; the tools a server publishes become available to the agent.
+
+```yaml
+mcp:
+  github:                                    # remote (Streamable HTTP)
+    url: https://mcp.example.com/github
+    headers: { Authorization: "Bearer ${secret:GITHUB_TOKEN}" }
+    tools: [search_issues, get_pull_request]
+  local_fs:                                  # local (stdio)
+    command: npx
+    args: [-y, "@acme/fs-mcp"]
+    env: { LOG_LEVEL: warn }
+  analytics:                                 # registered definition
+    ref: mcp://acme/postgres@3
+    tools: [query]
+```
+
+| Form | Keys |
+| --- | --- |
+| remote | `url` (REQUIRED, `http://` or `https://`), `headers` (string map), `tools` |
+| local | `command` (REQUIRED), `args` (string sequence), `env` (string map), `tools` |
+| registered | `ref` (REQUIRED, kind `mcp` or `file:`), `tools` |
+
+A server entry MUST match exactly one form; mixing keys of two forms is an error. `tools`, when present, is an allow-list: the runtime MUST expose only the listed tools of that server, and MUST fail to load the agent if a listed tool does not exist on the server.
+
+Credentials in `headers` and `env` MUST be written as secret placeholders (§10).
+
+An MCP server part is a YAML document (`server.yaml` in a directory part):
+
+```yaml
+spec: mcp/v1
+server:           # a remote or local server entry, without `ref` or `tools`
+  command: npx
+  args: [-y, "@acme/postgres-mcp@3"]
+  env: { DATABASE_URL: "${secret:DATABASE_URL}" }
+```
+
+### 6.5 Skills
+
+`skills` is a sequence of references of kind `skills` or `file:` references, each naming one skill.
+
+```yaml
+skills:
+  - skills://skillhub/code-review@1.4
+  - skills://skillhub/brainstorming
+  - file:./skills/house-style
+```
+
+A skill part is a directory. Its contents are defined by the skill registry (for example a `SKILL.md` with front matter); `agent/v1` only references skills and does not define their format.
+
+## 7. Hooks and guards
+
+Hooks and guards attach handlers to the same set of events but do different jobs:
+
+- A **hook** observes or enriches an event. It cannot block anything. If a hook fails, the runtime records the failure and carries on.
+- A **guard** returns a verdict: `allow`, `deny` or `ask`. Guards are how an agent file constrains what the agent may do.
+
+### 7.1 Events
+
+| Event | When | Effect of a guard's `deny` |
+| --- | --- | --- |
+| `on_session_start` | A session is about to start. | The session does not start. |
+| `before_turn` | A user turn is about to be processed. | The turn is not processed. |
+| `after_turn` | A turn has finished. | No further turns run; the session ends. |
+| `before_tool_call` | The model has asked for a tool call (function, agent, tool set or MCP tool). | The call does not run; the model is told it was denied. |
+| `after_tool_call` | A tool call has returned. | The result is withheld from the model; it is told the result was denied. |
+| `before_response` | A response is about to be delivered to the user. | The response is not delivered. |
+| `on_session_end` | The session has ended. | The session is recorded as ended by a denial. |
+
+`ask` means the runtime MUST obtain a decision from the user (or an operator acting for them) before the action proceeds. A declined `ask` is a `deny`. How the runtime asks is runtime-defined.
+
+Extensions MAY add events (§8). An event name that is neither in this table nor added by a declared extension MUST be rejected.
+
+### 7.2 Entries
+
+`hooks` and `guards` are mappings from event name to a sequence of entries.
+
+```yaml
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      with: { level: info }
+guards:
+  before_tool_call:
+    - handler: cost-budget
+      with: { max_usd: 5 }
+    - handler: ask-on
+      match: { tool: "shell.*" }
+    - use: guardsets://acme/safe-shell@1
+```
+
+A handler entry has:
+
+- `handler` (REQUIRED): the name of a handler the runtime registers, `^[a-z0-9][a-z0-9._-]*$`. The name is opaque: it is not a code path, module or URL, and the spec defines no handlers.
+- `with`: a mapping passed to the handler. A handler MAY publish a JSON Schema for its `with:`; when it does, `with` (or `{}` when absent) MUST validate against it.
+- `match`: narrows when the entry runs (§7.3).
+
+A guard entry MAY instead be `use: <guard set reference>` with no other keys. It is replaced, in place, by the guard set's entries for the same event. A guard set that has no entries for that event MUST be rejected when the set is expanded. Hook entries cannot `use` a set in `agent/v1`.
+
+**Unknown handlers are errors.** A runtime MUST refuse to load an agent file that names a handler it has not registered, including handlers inside expanded guard sets. A runtime MAY register a handler for hooks only or for guards only; naming it in the other section MUST be rejected. Validators check handler names against a handler catalogue supplied by the runtime (§12.2).
+
+### 7.3 Match
+
+`match` is a mapping with one or more of these keys:
+
+| Key | Matched against |
+| --- | --- |
+| `tool` | The tool's name: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes. |
+| `mcp` | The MCP server's key under `mcp`, for MCP tools. |
+| `skill` | The skill's name, for events caused by a skill. |
+
+Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
+
+### 7.4 Evaluation
+
+For each event the runtime:
+
+1. Evaluates the agent's guards in the order written, with guard sets expanded in place. The first `deny` ends evaluation and the action is denied. If no guard denies and at least one returned `ask`, the runtime asks once. Otherwise the action is allowed.
+2. Runs the event's hooks in the order written. Hooks see the final verdict.
+
+A runtime MAY evaluate further guard layers it owns (for example organisation-wide and user-level guards) before the agent's guards. A `deny` in any layer is final; an agent file cannot weaken a layer outside it. This specification defines only the agent layer.
+
+A guard that fails (throws, times out) MUST be treated as `deny`. Checks fail closed.
+
+## 8. Extensions
+
+Extensions let an agent file carry concerns the core does not define, such as a persona or emoji preferences, without changing `agent/v1`. Extensions **describe**; the runtime decides what, if anything, to do with an extension block.
+
+### 8.1 Declaring
+
+```yaml
+extensions:
+  - persona@1                    # bare: the runtime's default registry
+  - ext://acme/emoji@2
+  - file:./extensions/house      # a local extension
+persona:
+  name: Aunty Chan
+emoji:
+  style: sparse
+```
+
+Each entry of `extensions` is a reference of kind `ext`, a bare reference (§9.2) or a `file:` reference. Declaring an extension:
+
+- lets the agent file use the top-level keys the extension owns, each validated against the extension's schema for it;
+- adds the extension's events to the events hooks and guards may use.
+
+A declared extension that cannot be resolved MUST make the file invalid; validation MUST NOT skip it. Declaring an extension without using its blocks is allowed.
+
+### 8.2 Manifest
+
+An extension part is a manifest document (`extension.yaml`, `extension.yml` or `extension.json` in a directory part, or the file itself for a single-file part) conforming to [`schema/extension.schema.json`](schema/extension.schema.json):
+
+```yaml
+spec: extension/v1
+id: persona                      # MUST equal the reference's name
+version: 1.0.0                   # exact semantic version; MUST equal the resolved version
+description: A named character the agent speaks as.
+blocks:
+  persona:                       # a top-level key this extension owns
+    description: The character the agent plays.
+    schema:                      # JSON Schema (draft 2020-12) of the block's value
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+      additionalProperties: false
+events:                          # optional new hook/guard events
+  - name: on_persona_change
+    description: The active persona changed.
+```
+
+Rules:
+
+- A block key MUST match `^[a-z][a-z0-9_]*$` and MUST NOT be a core top-level key (§3).
+- Two declared extensions MUST NOT own the same key, and the same extension `id` MUST NOT be declared twice.
+- Each block's `schema` MUST be a valid JSON Schema. An extension SHOULD close its objects (`additionalProperties: false`) so typos in its block are caught.
+- Event names MUST match `^[a-z][a-z0-9_]*$`. An extension that adds an event documents when it fires and what a `deny` means.
+
+This repository ships two sample extensions, [`persona@1`](registry/ext/agentspec/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/agentspec/emoji/1.0.0/extension.yaml).
+
+## 9. References
+
+Everything outside the agent file is pulled in by reference. There is no inheritance and no `extends`: sharing happens only by referencing a part.
+
+### 9.1 Syntax
+
+```abnf
+reference     = registry-ref / bare-ref / file-ref
+registry-ref  = kind "://" registry "/" name [ "@" version ] [ "#" integrity ]
+bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
+file-ref      = "file:" relative-path
+
+kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp"
+registry      = lower-digit *( lower-digit / "." / "-" )
+name          = lower-digit *( lower-digit / "." / "_" / "-" )
+version       = 1*DIGIT [ "." 1*DIGIT [ "." 1*DIGIT [ "-" prerelease ] ] ]
+prerelease    = 1*( ALPHA / DIGIT / "." / "-" )
+integrity     = "sha256-" 64HEXLOWER
+lower-digit   = %x61-7A / DIGIT
+```
+
+Examples: `skills://skillhub/xyz`, `skills://skillhub/code-review@1.4`, `prompts://acme/reviewer@2.0.1#sha256-<64 hex>`, `persona@1`, `file:./prompts/reviewer.md`.
+
+### 9.2 Kinds and where they may appear
+
+| Field | Accepted references |
+| --- | --- |
+| `extensions[]` | `ext://`, bare, `file:` |
+| `prompt_ref` | `prompts://`, `file:` |
+| `skills[]` | `skills://`, `file:` |
+| `tools.<name>.use` | `toolsets://`, `file:` |
+| `tools.<name>.ref` (agent tool) | `file:` |
+| `mcp.<name>.ref` | `mcp://`, `file:` |
+| `guards.<event>[].use` | `guardsets://`, `file:` |
+
+A registry reference of the wrong kind for its field MUST be rejected. An unknown kind MUST be rejected. A bare reference (`persona@1`) is accepted only in `extensions`; it resolves against a default registry that the runtime configures. A runtime with no default registry MUST reject bare references.
+
+### 9.3 Versions
+
+The version in a reference is a constraint, matched against the exact semantic versions the registry offers:
+
+| Written | Matches |
+| --- | --- |
+| (none) | the highest release |
+| `1` | the highest `1.x.y` release |
+| `1.4` | the highest `1.4.y` release |
+| `1.4.2` or `1.4.2-rc.1` | exactly that version |
+
+Pre-release versions match only an exact constraint. Versions compare by semantic versioning 2.0.0 precedence. No match is an error.
+
+### 9.4 Integrity
+
+A reference MAY end with `#sha256-<hex>`, the lowercase hex SHA-256 content hash (§9.7) of the part it must resolve to. A part whose hash differs MUST be rejected. Use it to pin a part from a registry you do not control.
+
+### 9.5 `file:` references
+
+`file:<path>` names a file or directory relative to the directory that contains the agent file. The path:
+
+- MUST use `/` separators and MUST NOT be absolute, start with `~`, start with a drive letter, or contain whitespace, `#` or `?`;
+- is normalised (`.` and `..` segments resolved) and MUST NOT then name the agent file's directory itself or anything outside it;
+- MUST, after following symbolic links, still lie inside that directory; this applies to every file in a referenced directory too.
+
+A `file:` reference to something that does not exist MUST be rejected.
+
+### 9.6 Registries
+
+How a registry is reached and queried is outside this specification. A registry MUST, given a kind, registry name, part name and version constraint, either return the exact version and content of one part or fail. The URI shape above is the whole contract between agent files and registries; this repository's `DirectoryRegistry` and `MemoryRegistry` are stub implementations of it for testing and examples.
+
+### 9.7 Content hash
+
+A part's content hash is computed over its bytes:
+
+- A single file: SHA-256 of the file's bytes.
+- A directory: SHA-256 of the listing formed by one line per regular file in the tree, `<lowercase hex SHA-256 of the file>␠␠<path>\n`, where `<path>` is the file's `/`-separated path relative to the directory, sorted by the bytes of its UTF-8 encoding. This is the output of `sha256sum` over the files in `LC_ALL=C` sort order.
+
+Hashes are written `sha256-<64 lowercase hex digits>`.
+
+## 10. Secrets
+
+Agent files MUST NOT contain secrets. Credentials are written as placeholders that the runtime fills from its own secret store:
+
+```text
+${secret:NAME}          NAME = [A-Z][A-Z0-9_]*
+```
+
+```yaml
+headers:
+  Authorization: "Bearer ${secret:GITHUB_TOKEN}"
+env:
+  DATABASE_URL: "${secret:DATABASE_URL}"
+```
+
+- A placeholder whose NAME does not match is an error anywhere in the file.
+- In MCP `headers` and `env` values, any `${...}` other than `${secret:NAME}` is an error, and a value whose key names a credential (for example `Authorization`, `*_TOKEN`, `*_KEY`, `*PASSWORD*`, `Cookie`) MUST consist only of placeholders, optionally with an authentication scheme word (`Bearer`, `Basic`, `Token`, `Digest`).
+- A string anywhere in the file that has the shape of a well-known credential (API keys, access tokens, private keys, JSON Web Tokens, `user:password@` in a URL) is an error.
+
+A runtime MUST NOT log placeholder values after substitution. An agent file names secrets; it never carries them.
+
+## 11. Versioning
+
+`spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+
+## 12. Validation and locking
+
+### 12.1 What a validator checks
+
+A conforming validator MUST check, for one agent file:
+
+1. YAML well-formedness and duplicate keys (§2).
+2. The core JSON Schema (`agent.schema.json`).
+3. Exactly one of `prompt` and `prompt_ref` (§4).
+4. Reference syntax, kind-per-field and `file:` containment and existence (§9).
+5. Every declared extension resolves to a valid manifest; ownership conflicts; each owned block against its schema; unknown top-level keys (§3, §8).
+6. Event names against the core events plus declared extensions' events (§7.1).
+7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2).
+8. Secrets (§10).
+
+Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
+
+The reference validator reports each problem with a stable code, a JSON Pointer into the document and, for files, a line and column:
+
+| Code | Meaning |
+| --- | --- |
+| `yaml` | Not well-formed YAML, or a duplicate key. |
+| `schema` | Fails the core JSON Schema. |
+| `unknown-key` | A top-level key no declared extension owns. |
+| `prompt` | Neither or both of `prompt` and `prompt_ref`. |
+| `invalid-reference` | Malformed reference or unknown kind. |
+| `reference-kind` | Reference of the wrong kind for its field. |
+| `file-escape` | `file:` path leaves the agent file's directory. |
+| `file-not-found` | `file:` target does not exist. |
+| `reference-unresolved` | A registry reference did not resolve (locking). |
+| `integrity-mismatch` | Content differs from a `#sha256-` pin or the lock file. |
+| `extension-unresolved` | A declared extension did not resolve. |
+| `extension-invalid` | Bad manifest, id or version mismatch, or block schema that does not compile. |
+| `extension-conflict` | Extension claims a core key or another extension's key, or is declared twice. |
+| `extension-block` | Block fails its extension's schema. |
+| `unknown-event` | Hook or guard event that is not defined. |
+| `unknown-handler` | Handler not in the runtime's catalogue. |
+| `handler-kind` | Hook-only handler used as a guard, or the reverse. |
+| `handler-with` | `with:` fails the handler's schema. |
+| `literal-secret` | A credential written literally. |
+| `invalid-secret-placeholder` | Malformed or non-secret placeholder. |
+
+### 12.2 Handler catalogue
+
+A runtime publishes the handlers it registers as a `handlers/v1` document ([`schema/handlers.schema.json`](schema/handlers.schema.json)) so validators can check handler names without the runtime:
+
+```yaml
+spec: handlers/v1
+handlers:
+  cost-budget:
+    kinds: [guard]               # hook, guard or both (default both)
+    schema:                      # JSON Schema for `with:`
+      type: object
+      required: [max_usd]
+      properties: { max_usd: { type: number, exclusiveMinimum: 0 } }
+```
+
+A validator run without a catalogue cannot check handler names and MUST say so in its output rather than report the file as fully checked.
+
+### 12.3 Lock file
+
+Resolving an agent file's references writes a lock file next to it with the same base name and the extension `.lock` (`config.yaml` → `config.lock`). Same agent file plus same lock file ⇒ same parts.
+
+The lock file is JSON:
+
+```json
+{
+  "lockVersion": 1,
+  "references": {
+    "skills://skillhub/code-review@1.4": {
+      "integrity": "sha256-b5ea7e3c…",
+      "kind": "skills",
+      "url": "skills://skillhub/code-review@1.4.2",
+      "version": "1.4.2"
+    },
+    "file:./prompts/reviewer.md": {
+      "integrity": "sha256-b5347825…",
+      "kind": "file",
+      "url": "file:prompts/reviewer.md"
+    }
+  },
+  "spec": "agent/v1"
+}
+```
+
+- `references` has one entry per distinct reference string, keyed by the string exactly as written in the agent file.
+- `kind` is the reference kind or `file`; `version` is the exact resolved version (registry references only); `url` is where the part was resolved from; `integrity` is its content hash (§9.7).
+- The serialisation is canonical: object keys sorted, two-space indentation, a final newline. Resolving the same agent file against the same registry content MUST produce a byte-identical lock file, regardless of reference order or the agent file's location on disk.
+
+When a lock file exists:
+
+- A registry reference with an entry MUST resolve at the locked `version`, and its content MUST hash to the locked `integrity`; otherwise it is an `integrity-mismatch`. Re-locking keeps locked versions unless the operator asks for an update.
+- `file:` references are held to their locked `integrity` as well when the agent is loaded or validated; a changed local file is an `integrity-mismatch` until the lock is regenerated. Re-locking re-hashes `file:` references.
+- A runtime MUST hold every reference to the lock. A validator given the lock MUST hold the references it resolves (extensions and `file:` references) to it; checking that a lock is current (`agentspec lock --check`) resolves the rest.
+- A reference with no entry (because it was added or edited) resolves normally; the lock file is then out of date and SHOULD be regenerated.
+
+A sub-agent file is locked by its content hash in the parent's lock file; its own references are locked by its own lock file.
+
+## 13. Security considerations
+
+- **No code in configuration.** Handlers, function tools and MCP servers are named, not implemented, in the agent file, so loading an agent file never imports or evaluates code from it. Local MCP `command`s are executed by the runtime, which decides whether and how to sandbox them.
+- **Fail closed.** Unknown keys, events, handlers and extensions are errors; guard failures deny; unresolved extensions invalidate the file.
+- **Containment.** `file:` references cannot read outside the agent file's directory, including through symbolic links.
+- **Supply chain.** Registry parts are pinned by version and hash in the lock file and can be pinned inline with `#sha256-`.
+- **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee.
+
+## Appendix A. What we borrowed from Omnigent, and what we did not
+
+[Omnigent](https://github.com/omnigent-ai/omnigent) is an open-source meta-harness: it runs Claude Code, Codex, Pi and custom agents behind one gateway, with policies, sandboxing and live shared sessions, and describes each agent in a declarative YAML file ([Agent YAML spec](https://github.com/omnigent-ai/omnigent/blob/main/docs/AGENT_YAML_SPEC.md); [design rationale](https://omnigent.ai/blog/declarative-agent-configuration)). We are not building a gateway or a multi-harness executor; we have our own session model, conversations and tools. We read Omnigent for its configuration ideas only (December 2026).
+
+### Borrowed
+
+| Omnigent | `agent/v1` | Why |
+| --- | --- | --- |
+| `tools` as a named map with a `type` discriminator, JSON Schema `parameters` | `tools` with `type: function` / `type: agent` and `parameters` | Familiar, maps one-to-one onto how models see tools, and validates with plain JSON Schema. |
+| Sub-agents as tools (`type: agent`) | `type: agent` with `ref` | Composing agents through a tool call keeps each agent independent. We keep the idea and drop the inline form (see below). |
+| MCP servers with `command`/`args` (stdio) or `url` + `headers` (remote), and a `tools` allow-list | The same three ideas in a dedicated `mcp:` block, plus `ref` to a registered definition | It is how MCP clients already configure servers. We moved servers out of `tools` because a server is a connection, not a tool; it keeps tool names flat and lets guards match on `mcp`. |
+| Typed `params` | `params` as JSON Schemas | Agents need instantiation inputs; JSON Schema needs no new vocabulary. |
+| `reasoning_effort: low \| medium \| high \| xhigh` | `model.reasoning` | A harness-neutral preference every major provider can map. |
+| `prompt` inline or `instructions` from a file | `prompt` or `prompt_ref` (file or registry) | Long prompts belong in their own file; shared prompts belong in a registry. |
+| Policies that run on request, response, tool call and tool result, configured through parameters (`factory_params`) | `guards` on named events with `with:` | Same insertion points, made explicit as an event list that hooks share. |
+| Uploads with unregistered policy handlers are rejected | Unknown handler ⇒ load error | A check that silently does nothing is worse than none. |
+| Policies enforced outside the model, so they cannot be prompted away | Guards are runtime handlers; the agent file only names them | The guarantee belongs to the runtime; the spec makes the request explicit and checkable. |
+| Agent bundles with `skills/` and `tools/` directories next to `config.yaml` | `file:` references, contained to the agent's directory | Local parts stay simple; containment makes them safe to load. |
+
+### Not borrowed
+
+| Omnigent | Why not |
+| --- | --- |
+| `executor` (`harness`, `model`, `auth`) and harness-specific `config` | Choosing providers, harnesses and credentials is the runtime's job. `agent/v1` keeps model *preferences* only. |
+| Python import paths for function tools (`callable:`) and policies (`handler: my_package.policies.pii_guard`) | Ties the spec to one language and one runtime. Handlers and functions are opaque names the runtime registers. |
+| CEL policy expressions in the config | A policy language inside the config is a second language for every author and every runtime. A runtime can still register a `cel` guard handler that takes `with: { expr: … }`. |
+| `os_env`, sandboxes, terminals, TCP egress, credential proxy | Operating-system access and isolation are runtime concerns. |
+| `tool_groups`, `async`, `cancellable`, `timers` | Toggles for Omnigent's own built-in tools; meaningless outside Omnigent. |
+| `inherit` and `spec: self` for sub-agents | No inheritance in `agent/v1`; share only by reference so every file reads on its own. |
+| Policies as one combined mechanism | Split into hooks (observe, cannot block) and guards (verdict), so a reader knows which entries can stop an action. |
+| Gateway routing, multi-harness orchestration, live sessions | Out of scope: this is a configuration DSL. |
+
+### Added beyond Omnigent
+
+- **Declared, schema-validated extensions** (§8) instead of free-form keys, so agents can carry personas, emoji preferences and similar without changing the core and without losing typo detection.
+- **One reference scheme** (§9) for skills, prompts, extensions, tool sets, guard sets and MCP definitions, including `skills://skillhub/xyz`, with version constraints, inline hash pins and a deterministic **lock file** (§12.3).
+- **Secret placeholders** (§10) and literal-secret detection.
+- **A handler catalogue** (§12.2) so unknown handlers fail in CI, not at runtime.

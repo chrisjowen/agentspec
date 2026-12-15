@@ -1,0 +1,36 @@
+export { validateAgent, validateFile, type ExtensionInfo, type ValidateOptions, type ValidationResult } from './validate.ts';
+export { createLock, parseLock, resolvePinned, serializeLock, type CreateLockOptions, type Lock, type LockEntry, type LockResult } from './lock.ts';
+export {
+  DirectoryRegistry,
+  FileResolver,
+  MemoryRegistry,
+  ResolveError,
+  resolveReference,
+  type MemoryPart,
+  type RegistryOptions,
+  type RegistryResolver,
+  type ResolveContext,
+  type ResolveErrorCode,
+  type Resolved,
+} from './resolver.ts';
+export {
+  canonicalReference,
+  compareVersions,
+  parseReference,
+  REGISTRY_KINDS,
+  satisfies,
+  selectVersion,
+  type FileReference,
+  type ParseReferenceOptions,
+  type ParseReferenceResult,
+  type Reference,
+  type RegistryKind,
+  type RegistryReference,
+} from './reference.ts';
+export { integrityOf, type Content } from './content.ts';
+export { parseHandlerCatalog, type HandlerCatalog, type HandlerInfo, type HandlerKind } from './handlers.ts';
+export { findSecrets, type SecretFinding } from './secrets.ts';
+export { CORE_EVENTS, CORE_KEYS, referenceSites } from './locations.ts';
+export { parseYaml, type ParsedYaml } from './yaml.ts';
+export { agentSchema, extensionSchema, handlersSchema } from './schemas.ts';
+export type { Diagnostic, DiagnosticCode } from './diagnostics.ts';

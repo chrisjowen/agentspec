@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: reviewer
+version: 1.2.0
+description: Reviews pull requests for correctness and tests.
+
+prompt_ref: file:./prompts/reviewer.md
+
+model:
+  prefer: [claude-opus, gpt-5]
+  reasoning: high
+  min_context: 200k
+
+params:
+  repo:
+    type: string
+    description: owner/name of the repository under review
+    pattern: "^[^/]+/[^/]+$"
+  strict:
+    type: boolean
+    default: false
+
+tools:
+  search_docs:
+    type: function
+    description: Search the team's internal engineering docs.
+    parameters:
+      type: object
+      properties:
+        q: { type: string }
+      required: [q]
+  run_tests:
+    type: agent
+    description: Runs the test suite and summarises failures.
+    ref: file:./agents/test-runner.yaml
+  git:
+    use: toolsets://agentspec/git-readonly@1
+
+skills:
+  - skills://skillhub/code-review@1.4
+  - skills://skillhub/brainstorming
+  - file:./skills/house-style
+
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      with: { level: info }
+
+guards:
+  before_tool_call:
+    - handler: cost-budget
+      with: { max_usd: 5 }
+    - handler: ask-on
+      match: { tool: "shell.*" }
+    - use: guardsets://agentspec/safe-shell@1
+  before_response:
+    - handler: redact-pii

@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: data-desk
+version: 2.0.0
+description: Answers questions about issues, files and the analytics database through MCP servers.
+
+prompt: |
+  You answer questions about our engineering data. Prefer the analytics
+  database for numbers, GitHub for issue history and the local files for docs.
+  Never write to any system.
+
+model:
+  prefer: [claude-opus]
+  reasoning: medium
+  min_context: 1m
+
+mcp:
+  github:                                   # remote server
+    url: https://mcp.example.com/github
+    headers:
+      Authorization: "Bearer ${secret:GITHUB_TOKEN}"
+    tools: [search_issues, get_issue, get_pull_request]
+  local_fs:                                 # local stdio server
+    command: npx
+    args: [-y, "@acme/fs-mcp", "--read-only", "./docs"]
+    env:
+      FS_MCP_LOG: warn
+  analytics:                                # registered definition
+    ref: mcp://agentspec/postgres@3
+    tools: [query]
+  tickets:
+    url: https://tickets.example.com/mcp
+    headers:
+      X-Api-Key: "${secret:TICKETS_API_KEY}"
+
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { mcp: analytics, tool: "query" }
+    - handler: deny-on
+      match: { tool: ["*.create*", "*.update*", "*.delete*"] }
+  after_tool_call:
+    - handler: redact-pii
+      match: { mcp: [github, tickets] }
+
+hooks:
+  on_session_start:
+    - handler: audit-log
+  after_tool_call:
+    - handler: audit-log
+      with: { level: debug }

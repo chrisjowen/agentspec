@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../../../../../schema/extension.schema.json
+spec: extension/v1
+id: persona
+version: 1.0.0
+description: >-
+  A named character the agent speaks as. Describes who the agent is;
+  the runtime decides how to apply it (for example by adding it to the prompt).
+blocks:
+  persona:
+    description: The character the agent plays.
+    schema:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Display name of the character.
+        tone:
+          type: string
+          description: How the character sounds, in a few words.
+        traits:
+          type: array
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+        greeting:
+          type: string
+          description: First message in a new conversation.
+        locale:
+          type: string
+          pattern: "^[a-z]{2,3}(-[A-Z]{2})?$"
+          description: BCP 47 language tag the character speaks, e.g. en-GB.
+      additionalProperties: false

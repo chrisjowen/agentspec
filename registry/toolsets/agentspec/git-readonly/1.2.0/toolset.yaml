@@ -1,0 +1,19 @@
+spec: toolset/v1
+tools:
+  git_log:
+    type: function
+    description: Show commit history for a path.
+    parameters:
+      type: object
+      properties:
+        path: { type: string }
+        limit: { type: integer, minimum: 1, maximum: 200 }
+  git_diff:
+    type: function
+    description: Show the diff between two revisions.
+    parameters:
+      type: object
+      properties:
+        from: { type: string }
+        to: { type: string }
+      required: [from]

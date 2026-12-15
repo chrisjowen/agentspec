@@ -1,0 +1,149 @@
+import type { ParseReferenceOptions } from './reference.ts';
+
+/** The fixed top-level keys of agent/v1. */
+export const CORE_KEYS = [
+  'spec',
+  'name',
+  'version',
+  'description',
+  'extensions',
+  'prompt',
+  'prompt_ref',
+  'model',
+  'params',
+  'tools',
+  'mcp',
+  'skills',
+  'hooks',
+  'guards',
+] as const;
+
+/** Hook and guard events defined by agent/v1. Extensions may add more. */
+export const CORE_EVENTS = [
+  'on_session_start',
+  'before_turn',
+  'after_turn',
+  'before_tool_call',
+  'after_tool_call',
+  'before_response',
+  'on_session_end',
+] as const;
+
+export type JsonObject = Record<string, unknown>;
+
+export function isObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** JSON Pointer (RFC 6901) for a path of keys and indexes. */
+export function pointer(path: readonly (string | number)[]): string {
+  return path.map((p) => `/${String(p).replaceAll('~', '~0').replaceAll('/', '~1')}`).join('');
+}
+
+/** Path segments of a JSON Pointer. */
+export function pointerPath(ptr: string): string[] {
+  if (ptr === '') return [];
+  return ptr
+    .slice(1)
+    .split('/')
+    .map((p) => p.replaceAll('~1', '/').replaceAll('~0', '~'));
+}
+
+/** A string in an agent document that the spec defines as a reference. */
+export interface ReferenceSite {
+  pointer: string;
+  raw: unknown;
+  options: ParseReferenceOptions;
+}
+
+/** Every reference site in an agent document, in document order. Non-string values are included so callers can report them. */
+export function referenceSites(doc: unknown): ReferenceSite[] {
+  const sites: ReferenceSite[] = [];
+  if (!isObject(doc)) return sites;
+  const add = (path: (string | number)[], raw: unknown, options: ParseReferenceOptions) => {
+    sites.push({ pointer: pointer(path), raw, options });
+  };
+
+  if (Array.isArray(doc.extensions)) {
+    doc.extensions.forEach((raw, i) => add(['extensions', i], raw, { kind: 'ext', allowBare: true }));
+  }
+  if ('prompt_ref' in doc) add(['prompt_ref'], doc.prompt_ref, { kind: 'prompts' });
+  if (Array.isArray(doc.skills)) {
+    doc.skills.forEach((raw, i) => add(['skills', i], raw, { kind: 'skills' }));
+  }
+  if (isObject(doc.tools)) {
+    for (const [name, tool] of Object.entries(doc.tools)) {
+      if (!isObject(tool)) continue;
+      if ('use' in tool) add(['tools', name, 'use'], tool.use, { kind: 'toolsets' });
+      else if (tool.type === 'agent' && 'ref' in tool) add(['tools', name, 'ref'], tool.ref, { fileOnly: true });
+    }
+  }
+  if (isObject(doc.mcp)) {
+    for (const [name, server] of Object.entries(doc.mcp)) {
+      if (isObject(server) && 'ref' in server) add(['mcp', name, 'ref'], server.ref, { kind: 'mcp' });
+    }
+  }
+  if (isObject(doc.guards)) {
+    for (const [event, entries] of Object.entries(doc.guards)) {
+      if (!Array.isArray(entries)) continue;
+      entries.forEach((entry, i) => {
+        if (isObject(entry) && 'use' in entry) add(['guards', event, i, 'use'], entry.use, { kind: 'guardsets' });
+      });
+    }
+  }
+  return sites;
+}
+
+/** A hook or guard entry that names a handler. */
+export interface HandlerSite {
+  pointer: string;
+  section: 'hooks' | 'guards';
+  event: string;
+  handler: string;
+  with: unknown;
+}
+
+export function handlerSites(doc: unknown): HandlerSite[] {
+  const sites: HandlerSite[] = [];
+  if (!isObject(doc)) return sites;
+  for (const section of ['hooks', 'guards'] as const) {
+    const events = doc[section];
+    if (!isObject(events)) continue;
+    for (const [event, entries] of Object.entries(events)) {
+      if (!Array.isArray(entries)) continue;
+      entries.forEach((entry, i) => {
+        if (isObject(entry) && typeof entry.handler === 'string') {
+          sites.push({ pointer: pointer([section, event, i]), section, event, handler: entry.handler, with: entry.with });
+        }
+      });
+    }
+  }
+  return sites;
+}
+
+/** Closest candidate within a small edit distance, for "did you mean" hints. */
+export function suggest(word: string, candidates: Iterable<string>): string | undefined {
+  let best: string | undefined;
+  let bestDistance = Math.max(2, Math.floor(word.length / 3)) + 1;
+  for (const candidate of candidates) {
+    const d = editDistance(word, candidate);
+    if (d < bestDistance) {
+      best = candidate;
+      bestDistance = d;
+    }
+  }
+  return best;
+}
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, previous[j - 1]! + cost);
+    }
+    previous = current;
+  }
+  return previous[b.length]!;
+}
