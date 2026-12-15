@@ -15,6 +15,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.errors import GraphBubbleUp
 
 from agentspec_adapter import (
     BindingError,
@@ -122,7 +123,12 @@ class _Guards(AgentMiddleware):
         before = await self._plan.gate.before(info)
         if not before.allowed:
             return ToolMessage(content=denied_message("before_tool_call", before.reason), tool_call_id=call["id"], name=call["name"], status="error")
-        result = await handler(request)
+        try:
+            result = await handler(request)
+        except GraphBubbleUp:
+            raise
+        except Exception as error:
+            result = ToolMessage(content=str(error), tool_call_id=call["id"], name=call["name"], status="error")
         if not isinstance(result, ToolMessage):
             return result
         after = await self._plan.gate.after(info, _content_text(result.content), result.status == "error")
@@ -222,20 +228,25 @@ class DeepAgentsAdapter:
 
         skills_dir: str | None = None
         extra: dict[str, Any] = {}
-        if plan.skills:
-            skills_dir = tempfile.mkdtemp(prefix="agentspec-skills-")
-            materialize_skills(plan.skills, skills_dir)
-            extra = {"backend": CompositeBackend(StateBackend(), {"/skills/": FilesystemBackend(root_dir=skills_dir, virtual_mode=True)}), "skills": ["/skills/"]}
+        try:
+            if plan.skills:
+                skills_dir = tempfile.mkdtemp(prefix="agentspec-skills-")
+                materialize_skills(plan.skills, skills_dir)
+                extra = {"backend": CompositeBackend(StateBackend(), {"/skills/": FilesystemBackend(root_dir=skills_dir, virtual_mode=True)}), "skills": ["/skills/"]}
 
-        agent = create_deep_agent(
-            model=model,
-            tools=tools,
-            system_prompt=plan.prompt,
-            middleware=[_Guards(plan, names)],
-            checkpointer=InMemorySaver(),
-            name=plan.agent.name,
-            **extra,
-        )
+            agent = create_deep_agent(
+                model=model,
+                tools=tools,
+                system_prompt=plan.prompt,
+                middleware=[_Guards(plan, names)],
+                checkpointer=InMemorySaver(),
+                name=plan.agent.name,
+                **extra,
+            )
+        except Exception:
+            if skills_dir is not None:
+                shutil.rmtree(skills_dir, ignore_errors=True)
+            raise
 
         def cleanup() -> None:
             if skills_dir is not None:

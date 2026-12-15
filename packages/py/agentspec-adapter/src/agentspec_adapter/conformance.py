@@ -105,7 +105,8 @@ def scenario_files(directory: Path | None = None) -> list[Path]:
 
 def _record_of(event: PolicyEvent) -> str:
     subject = f":{f'{event.mcp}/' if event.mcp is not None else ''}{event.tool}" if event.tool is not None else ""
-    return f"{event.name}{subject}={event.verdict}"
+    error = ":is_error" if event.data.get("is_error") is True else ""
+    return f"{event.name}{subject}={event.verdict}{error}"
 
 
 class ConformanceFailure(AssertionError):
@@ -168,6 +169,10 @@ async def run_scenario(file: Path, factory: AdapterFactory) -> None:
         runs.append({"tool": "show_params", "args": args})
         return ctx.params
 
+    def fail(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "fail", "args": args})
+        raise RuntimeError("boom")
+
     approve_answer = scenario.get("approve")
 
     def approve(_request: Any) -> bool:
@@ -205,7 +210,7 @@ async def run_scenario(file: Path, factory: AdapterFactory) -> None:
             config,
             adapter,
             handlers=handlers,
-            tools={"echo": echo, "add": add, "show_params": show_params},
+            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail},
             approve=approve if approve_answer is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],

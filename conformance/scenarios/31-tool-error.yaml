@@ -1,0 +1,22 @@
+description: A tool call that throws reaches after_tool_call as a real failure, not a success, and the model sees the error.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    fail:
+      type: function
+      description: Always throws.
+      parameters: { type: object, properties: {} }
+  hooks:
+    after_tool_call: [{ handler: record }]
+turns:
+  - input: break it
+    model:
+      - tool_calls: [{ name: fail, args: {} }]
+      - text: Noted.
+    expect: { status: ok, text: Noted. }
+expect:
+  tool_runs: [{ tool: fail, args: {} }]
+  records: [after_tool_call:fail=allow:is_error]
+  model_saw: [boom]

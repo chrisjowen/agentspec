@@ -153,7 +153,8 @@ export function runConformance(target: ConformanceTarget): void {
 
 function recordOf(event: PolicyEvent & { verdict: string }): string {
   const subject = event.tool !== undefined ? `:${event.mcp !== undefined ? `${event.mcp}/` : ''}${event.tool}` : '';
-  return `${event.name}${subject}=${event.verdict}`;
+  const error = event.data.isError === true ? ':is_error' : '';
+  return `${event.name}${subject}=${event.verdict}${error}`;
 }
 
 /** Run one scenario file against a target, throwing an assertion error on any mismatch. */
@@ -211,6 +212,10 @@ export async function runScenario(file: string, target: ConformanceTarget): Prom
         show_params: (args, context) => {
           runs.push({ tool: 'show_params', args });
           return context.params;
+        },
+        fail: (args) => {
+          runs.push({ tool: 'fail', args });
+          throw new Error('boom');
         },
       },
       approve:

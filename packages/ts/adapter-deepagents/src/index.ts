@@ -20,7 +20,7 @@ import {
 import type { BaseLanguageModel } from '@langchain/core/language_models/base';
 import { AIMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { tool, type StructuredToolInterface } from '@langchain/core/tools';
-import { MemorySaver } from '@langchain/langgraph';
+import { isGraphBubbleUp, MemorySaver } from '@langchain/langgraph';
 import { MCPAdapter } from '@langchain/mcp-adapters';
 import { CompositeBackend, createDeepAgent, FilesystemBackend, StateBackend } from 'deepagents';
 import { createMiddleware } from 'langchain';
@@ -186,7 +186,13 @@ export class DeepAgentsAdapter implements HarnessAdapter {
           if (!before.allowed) {
             return new ToolMessage({ content: deniedMessage('before_tool_call', before.reason), tool_call_id: call.id ?? '', name: call.name, status: 'error' });
           }
-          const result = await handler(request);
+          let result: Awaited<ReturnType<typeof handler>> | ToolMessage;
+          try {
+            result = await handler(request);
+          } catch (error) {
+            if (isGraphBubbleUp(error)) throw error;
+            result = new ToolMessage({ content: (error as Error).message, tool_call_id: call.id ?? '', name: call.name, status: 'error' });
+          }
           if (!(result instanceof ToolMessage)) return result;
           const after = await plan.gate.after(info, contentText(result.content), result.status === 'error');
           if (after.allowed) return result;

@@ -28,7 +28,7 @@ turns:
 expect:
   error: { at: create, type: BindingError }   # or at: session; with message_contains
   tool_runs: [{ tool: echo, args: { text: hi } }]
-  records: [before_tool_call:echo=deny]        # what the `record` hook saw: event[:mcp/tool]=verdict
+  records: [before_tool_call:echo=deny]        # what the `record` hook saw: event[:mcp/tool]=verdict[:is_error]
   approvals: 1
   model_saw: [echo is off limits]              # substrings of the tool results the model received
   model_did_not_see: [...]
@@ -40,8 +40,9 @@ expect:
 
 Every runner provides the same host:
 
-- **Tools:** `echo` returns `echo: <text>`, `add` returns `a + b`, and
-  `show_params` returns the session params.
+- **Tools:** `echo` returns `echo: <text>`, `add` returns `a + b`,
+  `show_params` returns the session params, and `fail` always throws (so
+  `after_tool_call` sees a real failure: `:is_error` on its `record`).
 - **Handlers:** `record` (hook), `boom-hook` (hook that throws), `allow`, `ask-on`,
   `deny-on` (takes `with.reason`) and `boom` (a guard that throws).
 - **Secrets:** `TEST_TOKEN` is `conformance-secret`.
