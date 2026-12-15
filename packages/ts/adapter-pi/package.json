@@ -1,0 +1,37 @@
+{
+  "name": "@agentspec/adapter-pi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "agent/v1 harness adapter for the Pi coding agent SDK (TypeScript)",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "exports": {
+    ".": {
+      "agentspec-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "agentspec-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@agentspec/adapter": "0.1.0",
+    "@earendil-works/pi-ai": "^1.10.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@earendil-works/pi-mcp": "^1.10.0"
+  }
+}

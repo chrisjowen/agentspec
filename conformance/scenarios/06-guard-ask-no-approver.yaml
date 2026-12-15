@@ -1,0 +1,21 @@
+description: With no approver configured, ask fails closed.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  guards:
+    before_tool_call: [{ handler: ask-on }]
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Denied.
+    expect: { status: ok, text: Denied. }
+expect:
+  tool_runs: []
+  model_saw: [no approver]

@@ -1,0 +1,24 @@
+description: An after_tool_call deny withholds the result; the tool still ran.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  guards:
+    after_tool_call:
+      - handler: deny-on
+        with: { reason: result is classified }
+turns:
+  - input: echo secret
+    model:
+      - tool_calls: [{ name: echo, args: { text: classified-payload } }]
+      - text: Withheld.
+    expect: { status: ok, text: Withheld. }
+expect:
+  tool_runs: [{ tool: echo, args: { text: classified-payload } }]
+  model_saw: [result is classified]
+  model_did_not_see: [classified-payload]

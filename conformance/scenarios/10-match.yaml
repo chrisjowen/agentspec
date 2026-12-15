@@ -1,0 +1,30 @@
+description: match globs select entries; a match key the event does not involve never matches.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+    add:
+      type: function
+      description: Add two numbers.
+      parameters: { type: object, properties: { a: { type: number }, b: { type: number } }, required: [a, b] }
+  guards:
+    before_tool_call:
+      - handler: deny-on
+        match: { tool: "e?h*" }
+      - handler: deny-on
+        match: { mcp: "*" }
+turns:
+  - input: try both
+    model:
+      - tool_calls: [{ name: add, args: { a: 2, b: 3 } }]
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: add, args: { a: 2, b: 3 } }]
+  model_saw: ['5']

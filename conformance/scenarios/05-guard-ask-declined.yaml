@@ -1,0 +1,23 @@
+description: A declined ask is a deny.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  guards:
+    before_tool_call: [{ handler: ask-on }]
+approve: false
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Declined.
+    expect: { status: ok, text: Declined. }
+expect:
+  tool_runs: []
+  approvals: 1
+  model_saw: [declined]

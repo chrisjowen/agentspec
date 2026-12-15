@@ -1,0 +1,20 @@
+description: Skills are passed to the harness by reference and are visible to the model.
+files:
+  skills/house-style/SKILL.md: |
+    ---
+    name: house-style
+    description: How we write prose in this team.
+    ---
+    Use short sentences.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  skills: [file:./skills/house-style]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+expect:
+  skills_visible: [house-style]

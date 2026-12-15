@@ -1,0 +1,12 @@
+description: The prompt reaches the model and the model's text is the turn's response.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You are the conformance agent.
+turns:
+  - input: hello
+    model:
+      - text: Hi there.
+    expect: { status: ok, text: Hi there. }
+expect:
+  system_prompt_contains: [You are the conformance agent.]

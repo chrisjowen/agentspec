@@ -1,0 +1,23 @@
+description: A function tool call runs the host implementation and its result reaches the model.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  hooks:
+    before_tool_call: [{ handler: record }]
+    after_tool_call: [{ handler: record }]
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: echo, args: { text: hi } }]
+  records: [before_tool_call:echo=allow, after_tool_call:echo=allow]
+  model_saw: ['echo: hi']

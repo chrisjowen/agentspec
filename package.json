@@ -1,41 +1,20 @@
 {
-  "name": "agentspec",
-  "version": "0.1.0",
+  "name": "agentspec-monorepo",
   "private": true,
-  "description": "agent/v1: a generic, extensible config.yaml spec for defining agents, with a reference validator and lock-file resolver",
+  "description": "agent/v1 spec, validator and harness adapters (TypeScript and Python), built with moon",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.19"
   },
-  "bin": {
-    "agentspec": "dist/cli.js"
-  },
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./schema/agent.schema.json": "./schema/agent.schema.json",
-    "./schema/extension.schema.json": "./schema/extension.schema.json"
-  },
-  "files": [
-    "dist",
-    "schema"
+  "workspaces": [
+    "packages/ts/*"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/**/*.test.ts\"",
-    "validate:examples": "node src/cli.ts validate examples/*/config.yaml examples/reviewer/agents/test-runner.yaml --registry registry --default-registry agentspec --handlers examples/handlers.yaml",
-    "lock:check": "for c in examples/reviewer examples/persona examples/mcp-heavy; do node src/cli.ts lock $c/config.yaml --registry registry --default-registry agentspec --handlers examples/handlers.yaml --check || exit 1; done",
-    "check": "npm run typecheck && npm test && npm run validate:examples && npm run lock:check"
-  },
-  "dependencies": {
-    "ajv": "^8.20.0",
-    "yaml": "^2.9.1"
+    "check": "moon run :check"
   },
   "devDependencies": {
+    "@moonrepo/cli": "2.6.10",
     "@types/node": "^24.19.5",
     "typescript": "^5.9.3"
   }

@@ -1,0 +1,70 @@
+# @agentspec/adapter-claude-agent-sdk
+
+Runs `agent/v1` agents on the [Claude Agent SDK](https://docs.claude.com/en/api/agent-sdk/overview)
+for TypeScript (`@anthropic-ai/claude-agent-sdk`, which drives the Claude Code CLI). See
+[`@agentspec/adapter`](../adapter) for how loading, binding, guards and sessions work; this
+package only maps a session onto `query()` in streaming-input mode, so one CLI process serves
+the whole session.
+
+```ts
+import { createAgent } from '@agentspec/adapter';
+import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
+
+const agent = await createAgent('config.yaml', { adapter: new ClaudeAgentSdkAdapter(), tools: { ... } });
+```
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS` (`claude-opus` → `opus`, `claude-sonnet` → `sonnet`, `claude-haiku` → `haiku`). Other families are refused. |
+| `model` | Force one Claude Code model name. Recorded as a substitution. |
+| `builtinTools` | Claude Code built-in tools to enable (`Read`, `Bash`, ...). Default: none, so the agent has only the tools its file declares. |
+| `cwd`, `maxTurns` | Passed to the SDK. |
+| `sdkOptions` | Any other SDK `Options` (for example `env`), applied last. |
+| `pathToClaudeCodeExecutable`, `spawnClaudeCodeProcess` | Passed to the SDK; the offline tests use them to run a fake CLI. |
+| `mcpConnectTimeoutMs` | How long to wait for MCP servers before checking their allow-lists (default 30s). |
+
+The agent's function tools (and its sub-agents) are served by an in-process MCP server named
+`agent_tools`. It lists each tool's exact JSON Schema; the SDK's `tool()` helper needs zod.
+Claude Code names those tools `mcp__agent_tools__<name>`; guards match the agent's own name.
+`settingSources: []` keeps user and project settings out. Skills are written into a
+temporary local plugin. Anything a PreToolUse hook did not allow is denied by `canUseTool`.
+
+## Capability matrix
+
+<!-- capabilities:start -->
+| Part | Support | How |
+| --- | --- | --- |
+| `prompt` / `prompt_ref` | native | Passed as `systemPrompt` (replaces Claude Code's default prompt). |
+| `model.prefer` | native | First Claude family becomes the `model` alias (`opus`, `sonnet`, `haiku`); other families are refused. |
+| `model.reasoning` | native | Passed as `effort`. |
+| `model.min_context` | native | Families whose table entry has a smaller context window are skipped. |
+| `params` | emulated | Validated by the core; reach tools and handlers through their context. |
+| function tools | native | Served by an in-process SDK MCP server (`agent_tools`) with the exact JSON Schema. |
+| tool sets (`use:`) | native | Expanded by the core into function tools. |
+| agent tools (sub-agents) | emulated | A tool that runs the sub-agent in its own SDK session (not an `agents` definition, so guards match the tool name). |
+| MCP, local (stdio) | native | Passed in `mcpServers` (stdio). |
+| MCP, remote (HTTP) | native | Passed in `mcpServers` (http). |
+| MCP, registered (`mcp://`) | native | Resolved by the core to a local or remote server. |
+| MCP `tools` allow-list | emulated | Unlisted tools are denied in PreToolUse (Claude Code has no per-server tool filter); listed tools are checked with `mcpServerStatus()` at session start. |
+| `skills` | native | Packaged as a local plugin (`plugins`) with `settingSources: []`, so only the agent's skills load. |
+| `on_session_start`, `on_session_end` | emulated | Run by the core around the SDK session. |
+| `before_turn`, `after_turn` | emulated | Run by the core around each streamed user message. |
+| `before_tool_call`, `after_tool_call` | native | PreToolUse (permissionDecision allow/deny) and PostToolUse (updated tool output) hook callbacks. |
+| `before_response` | emulated | Run by the core on the `result` text before it is returned. |
+| extension-defined events | emulated | Fired by the host with `session.dispatch`. |
+| guard verdict `ask` | emulated | Resolved by the host approver inside the PreToolUse callback. |
+| extension blocks | emulated | Applied by the core (prompt appliers). |
+<!-- capabilities:end -->
+
+## Tests and example
+
+- `test/conformance.test.ts` runs the shared conformance suite against the real SDK, with
+  `spawnClaudeCodeProcess` returning a fake Claude Code CLI (`@agentspec/adapter-claude-agent-sdk/testing`).
+  The fake speaks the SDK's stream-json control protocol: initialize, `mcp_status`,
+  hook callbacks and `mcp_message` tool calls. It plays the scenario's script as the model.
+- `test/live.test.ts` runs the real CLI against OpenRouter's Anthropic-compatible API, and is
+  skipped unless `OPENROUTER_API_KEY` is set.
+- [`examples/support-desk.ts`](examples/support-desk.ts) runs the repository's
+  [support-desk agent](../../../examples/support-desk/config.yaml) offline (`--live` for the real CLI).

@@ -1,0 +1,72 @@
+import type { Diagnostic } from 'agentspec';
+
+/** The agent file is invalid, or a reference could not be resolved: nothing is loaded. */
+export class AgentLoadError extends Error {
+  readonly file: string | undefined;
+  readonly diagnostics: Diagnostic[];
+  constructor(file: string | undefined, diagnostics: Diagnostic[]) {
+    const where = file ?? 'agent';
+    const lines = diagnostics.map((d) => {
+      const at = d.line !== undefined ? `${where}:${d.line}:${d.column ?? 1}` : where;
+      return `${at}: [${d.code}] ${d.pointer || '/'}: ${d.message}`;
+    });
+    super(`cannot load ${where}:\n${lines.join('\n')}`);
+    this.name = 'AgentLoadError';
+    this.file = file;
+    this.diagnostics = diagnostics;
+  }
+}
+
+/** One part of an agent that a harness cannot carry. */
+export interface UnsupportedIssue {
+  /** Capability key, e.g. `mcp.remote` or `guards.ask`. */
+  part: string;
+  /** JSON Pointer into the agent document. */
+  pointer: string;
+  message: string;
+}
+
+/**
+ * The agent uses parts this harness cannot map. Adapters raise this instead of
+ * dropping parts silently; it lists every problem at once.
+ */
+export class UnsupportedFeatureError extends Error {
+  readonly harness: string;
+  readonly issues: UnsupportedIssue[];
+  constructor(harness: string, issues: UnsupportedIssue[]) {
+    super(`${harness} cannot run this agent:\n${issues.map((i) => `- ${i.part} at ${i.pointer || '/'}: ${i.message}`).join('\n')}`);
+    this.name = 'UnsupportedFeatureError';
+    this.harness = harness;
+    this.issues = issues;
+  }
+}
+
+/** The host did not supply something the agent needs: a tool implementation, a handler, a secret or a model. */
+export class BindingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BindingError';
+  }
+}
+
+/** Supplied params do not satisfy the agent's `params` schemas. */
+export class ParamsError extends Error {
+  readonly problems: string[];
+  constructor(problems: string[]) {
+    super(`invalid params:\n${problems.map((p) => `- ${p}`).join('\n')}`);
+    this.name = 'ParamsError';
+    this.problems = problems;
+  }
+}
+
+/** A guard denied an event that stops the session from starting or continuing. */
+export class SessionDeniedError extends Error {
+  readonly event: string;
+  readonly reason: string | undefined;
+  constructor(event: string, reason: string | undefined) {
+    super(`${event} was denied${reason ? `: ${reason}` : ''}`);
+    this.name = 'SessionDeniedError';
+    this.event = event;
+    this.reason = reason;
+  }
+}

@@ -1,0 +1,140 @@
+"""Guard evaluation and hook dispatch for one session, following agent/v1 §7.3 and §7.4."""
+
+from __future__ import annotations
+
+import inspect
+import re
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal, TypeAlias
+
+from .handlers import GuardDecision, HandlerRegistry, PolicyEvent, SessionInfo
+from .types import HandlerEntry, Match, ResolvedAgent
+
+
+def glob_match(glob: str, name: str) -> bool:
+    """Whether `name` matches a glob: `*` is any run of characters, `?` exactly one, everything else itself."""
+    pattern = "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in glob)
+    return re.fullmatch(pattern, name, flags=re.DOTALL) is not None
+
+
+def matches(match: Match | None, event: PolicyEvent) -> bool:
+    """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches."""
+    if match is None:
+        return True
+    for key in ("tool", "mcp", "skill"):
+        globs = getattr(match, key)
+        if globs is None:
+            continue
+        value = getattr(event, key)
+        if value is None or not any(glob_match(g, value) for g in globs):
+            return False
+    return True
+
+
+@dataclass(slots=True)
+class ApprovalRequest:
+    event: PolicyEvent
+    #: The guards that asked.
+    handlers: list[str]
+    reasons: list[str]
+
+
+#: Obtains the user's decision when a guard says `ask`. Returning False (or having no approver) denies.
+Approver: TypeAlias = Callable[[ApprovalRequest], "bool | Awaitable[bool]"]
+
+
+@dataclass(slots=True)
+class Decision:
+    verdict: Literal["allow", "deny"]
+    #: Why the action was denied.
+    reason: str | None = None
+    #: True when an `ask` was resolved.
+    asked: bool = False
+
+
+@dataclass(slots=True)
+class HookFailure:
+    event: str
+    handler: str
+    error: BaseException
+
+
+async def _maybe_await(value: Any) -> Any:
+    return await value if inspect.isawaitable(value) else value
+
+
+@dataclass
+class Policy:
+    """Evaluates an agent's guards and runs its hooks for one session."""
+
+    agent: ResolvedAgent
+    session: SessionInfo
+    handlers: HandlerRegistry
+    approve: Approver | None = None
+    on_hook_error: Callable[[HookFailure], None] | None = None
+    hook_failures: list[HookFailure] = field(default_factory=list)
+
+    def watches(self, event: str) -> bool:
+        """Whether any guard or hook is attached to `event`."""
+        return bool(self.agent.guards.get(event)) or bool(self.agent.hooks.get(event))
+
+    async def evaluate(self, name: str, data: dict[str, Any] | None = None, *, tool: str | None = None, mcp: str | None = None, skill: str | None = None) -> Decision:
+        """Evaluate guards and run hooks for one event."""
+        event = PolicyEvent(name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill)
+        decision = await self._guards(event, self.agent.guards.get(name, []))
+        await self._hooks(event, self.agent.hooks.get(name, []), decision.verdict)
+        return decision
+
+    async def _guards(self, event: PolicyEvent, entries: list[HandlerEntry]) -> Decision:
+        asking: list[str] = []
+        reasons: list[str] = []
+        for entry in entries:
+            if not matches(entry.match, event):
+                continue
+            guard = self.handlers.get_guard(entry.handler)
+            try:
+                if guard is None:
+                    raise LookupError(f'guard handler "{entry.handler}" is not registered')
+                result = await _maybe_await(guard(event, entry.with_))
+                decision = result if isinstance(result, GuardDecision) else GuardDecision(result)
+            except Exception as error:
+                return Decision("deny", f'guard "{entry.handler}" failed: {error}')
+            if decision.verdict == "deny":
+                return Decision("deny", decision.reason or f'denied by guard "{entry.handler}"')
+            if decision.verdict == "ask":
+                asking.append(entry.handler)
+                if decision.reason:
+                    reasons.append(decision.reason)
+        if not asking:
+            return Decision("allow")
+        approved = False
+        if self.approve is not None:
+            try:
+                approved = bool(await _maybe_await(self.approve(ApprovalRequest(event, asking, reasons))))
+            except Exception:
+                approved = False
+        if approved:
+            return Decision("allow", asked=True)
+        reason = (
+            f"the user declined (asked by {', '.join(asking)})"
+            if self.approve is not None
+            else f"approval required by {', '.join(asking)} but no approver is configured"
+        )
+        return Decision("deny", reason, asked=True)
+
+    async def _hooks(self, event: PolicyEvent, entries: list[HandlerEntry], verdict: Literal["allow", "deny"]) -> None:
+        for entry in entries:
+            if not matches(entry.match, event):
+                continue
+            try:
+                hook = self.handlers.get_hook(entry.handler)
+                if hook is None:
+                    raise LookupError(f'hook handler "{entry.handler}" is not registered')
+                observed = PolicyEvent(event.name, event.data, event.session, event.tool, event.mcp, event.skill, verdict)
+                await _maybe_await(hook(observed, entry.with_))
+            except Exception as error:
+                failure = HookFailure(event.name, entry.handler, error)
+                self.hook_failures.append(failure)
+                if self.on_hook_error is not None:
+                    self.on_hook_error(failure)

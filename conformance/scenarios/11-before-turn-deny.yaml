@@ -1,0 +1,13 @@
+description: A before_turn deny means the turn is not processed; the model is never called.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  guards:
+    before_turn: [{ handler: deny-on, with: { reason: no input today } }]
+turns:
+  - input: hello
+    model: []
+    expect: { status: denied, reason_contains: no input today }
+expect:
+  model_calls: 0

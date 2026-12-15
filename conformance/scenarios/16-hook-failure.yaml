@@ -1,0 +1,15 @@
+description: A failing hook is recorded and the session carries on.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  hooks:
+    before_turn: [{ handler: boom-hook }, { handler: record }]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+expect:
+  records: [before_turn=allow]
+  hook_failures: [boom-hook]

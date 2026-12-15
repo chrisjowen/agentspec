@@ -1,0 +1,24 @@
+description: Guards match MCP tools by server key and published tool name.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use the fixture server.
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+  guards:
+    before_tool_call:
+      - handler: deny-on
+        with: { reason: no shouting }
+        match: { mcp: fixture, tool: shout }
+turns:
+  - input: use the server
+    model:
+      - tool_calls: [{ name: shout, mcp: fixture, args: { text: loud } }]
+      - tool_calls: [{ name: echo, mcp: fixture, args: { text: quiet } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  model_saw: [no shouting, 'echo: quiet']
+  model_did_not_see: ['SHOUT: LOUD']

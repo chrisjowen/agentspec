@@ -1,0 +1,264 @@
+"""agentspec - validate agent/v1 config files and resolve their references (`python -m agentspec`)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import TextIO
+
+from .diagnostics import Diagnostic
+from .handlers import HandlerCatalog, parse_handler_catalog
+from .lock import Lock, create_lock, parse_lock, serialize_lock
+from .resolver import DirectoryRegistry, RegistryResolver
+from .validate import ValidationResult, read_text, validate_agent, validate_file
+from .yaml_load import parse_yaml
+
+USAGE = """agentspec - validate agent/v1 config files and resolve their references
+
+Usage:
+  agentspec validate <config.yaml>... [options]
+  agentspec lock <config.yaml> [options] [--check | --update]
+
+Options:
+  --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
+  --default-registry <name> registry for bare references such as persona@1
+  --handlers <file>         handlers/v1 catalogue of the runtime's hook/guard handlers
+  --json                    print results as JSON (validate)
+  --check                   fail if the lock file is missing or out of date (lock)
+  --update                  re-resolve registry references to the newest matching versions (lock)
+  -h, --help                show this help
+
+Exit status: 0 valid, 1 invalid, 2 usage or input error.
+"""
+
+
+class UsageError(Exception):
+    pass
+
+
+class _ArgumentError(Exception):
+    pass
+
+
+@dataclass(slots=True)
+class Options:
+    registry: str | None = None
+    default_registry: str | None = None
+    handlers: str | None = None
+    json: bool = False
+    check: bool = False
+    update: bool = False
+    help: bool = False
+
+
+_STRING_OPTIONS = {"registry": "registry", "default-registry": "default_registry", "handlers": "handlers"}
+_BOOLEAN_OPTIONS = {"json": "json", "check": "check", "update": "update", "help": "help"}
+
+
+def _parse_args(argv: Sequence[str]) -> tuple[Options, list[str]]:
+    """Strict option parsing in the manner of node:util parseArgs (options may follow positionals)."""
+    options = Options()
+    positionals: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        i += 1
+        if arg == "--":
+            positionals.extend(argv[i:])
+            break
+        if arg.startswith("--"):
+            name, eq, inline = arg[2:].partition("=")
+            if name in _STRING_OPTIONS:
+                if eq:
+                    value = inline
+                elif i < len(argv) and not argv[i].startswith("-"):
+                    value = argv[i]
+                    i += 1
+                elif i < len(argv):
+                    raise _ArgumentError(
+                        f"Option '--{name}' argument is ambiguous.\n"
+                        f"Did you forget to specify the option argument for '--{name}'?\n"
+                        f"To specify an option argument starting with a dash use '--{name}=-XYZ'."
+                    )
+                else:
+                    raise _ArgumentError(f"Option '--{name} <value>' argument missing")
+                setattr(options, _STRING_OPTIONS[name], value)
+            elif name in _BOOLEAN_OPTIONS:
+                if eq:
+                    raise _ArgumentError(f"Option '--{name}' does not take an argument")
+                setattr(options, _BOOLEAN_OPTIONS[name], True)
+            else:
+                raise _ArgumentError(
+                    f"Unknown option '--{name}'. To specify a positional argument starting with a '-', "
+                    f"place it at the end of the command after '--', as in '-- \"--{name}\"'"
+                )
+        elif arg.startswith("-") and arg != "-":
+            for short in arg[1:]:
+                if short != "h":
+                    raise _ArgumentError(
+                        f"Unknown option '-{short}'. To specify a positional argument starting with a '-', "
+                        f"place it at the end of the command after '--', as in '-- \"-{short}\""
+                    )
+                options.help = True
+        else:
+            positionals.append(arg)
+    return options, positionals
+
+
+def _registry_from(options: Options) -> RegistryResolver | None:
+    if options.registry is None:
+        if options.default_registry is not None:
+            raise UsageError("--default-registry needs --registry")
+        return None
+    root = os.path.abspath(options.registry)
+    if not os.path.exists(root):
+        raise UsageError(f"registry directory {options.registry} does not exist")
+    return DirectoryRegistry(root, default_registry=options.default_registry)
+
+
+def _handlers_from(options: Options) -> HandlerCatalog | None:
+    if options.handlers is None:
+        return None
+    parsed = parse_yaml(_read_text(options.handlers))
+    if parsed.diagnostics:
+        raise UsageError(f"{options.handlers}: {parsed.diagnostics[0].message}")
+    catalog, issues = parse_handler_catalog(parsed.value)
+    if catalog is None:
+        detail = "; ".join(f"{i.pointer or '/'} {i.message}" for i in issues)
+        raise UsageError(f"{options.handlers}: {detail}")
+    return catalog
+
+
+def _read_text(path: str) -> str:
+    try:
+        return read_text(path)
+    except OSError as error:
+        raise UsageError(f"cannot read {path}: {error.strerror or error}") from None
+
+
+def lock_path_for(config_path: str) -> str:
+    """The lock file sits next to its config and shares its name: config.yaml locks into config.lock."""
+    absolute = os.path.abspath(config_path)
+    stem, _ = os.path.splitext(os.path.basename(absolute))
+    return os.path.join(os.path.dirname(absolute), f"{stem}.lock")
+
+
+def _read_lock(config_path: str) -> Lock | None:
+    path = lock_path_for(config_path)
+    if not os.path.exists(path):
+        return None
+    try:
+        return parse_lock(read_text(path))
+    except (OSError, ValueError) as error:
+        raise UsageError(f"{path}: {error}") from None
+
+
+def format_diagnostic(file: str, d: Diagnostic) -> str:
+    at = f"{file}:{d.line}:{d.column if d.column is not None else 1}" if d.line is not None else file
+    return f"{at}: error [{d.code}] {d.pointer or '/'}: {d.message}"
+
+
+def _run_validate(files: list[str], options: Options, out: TextIO) -> int:
+    if not files:
+        raise UsageError("validate needs at least one config file")
+    registry = _registry_from(options)
+    handlers = _handlers_from(options)
+    results: list[tuple[str, ValidationResult]] = []
+    for file in files:
+        _read_text(file)
+        results.append((file, validate_file(file, registry=registry, handlers=handlers, lock=_read_lock(file))))
+
+    if options.json:
+        payload = [{"file": file, **result.to_json()} for file, result in results]
+        out.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    else:
+        for file, result in results:
+            if result.valid:
+                out.write(f"ok {file}\n")
+            for d in result.diagnostics:
+                out.write(format_diagnostic(file, d) + "\n")
+        if handlers is None:
+            out.write("note: handler names were not checked; pass --handlers to check them\n")
+    return 0 if all(result.valid for _, result in results) else 1
+
+
+def _run_lock(files: list[str], options: Options, out: TextIO, err: TextIO) -> int:
+    if len(files) != 1:
+        raise UsageError("lock takes exactly one config file")
+    if options.check and options.update:
+        raise UsageError("--check and --update cannot be combined")
+    file = files[0]
+    registry = _registry_from(options)
+    previous = _read_lock(file)
+
+    parsed = parse_yaml(_read_text(file))
+    if parsed.diagnostics:
+        for d in parsed.diagnostics:
+            err.write(format_diagnostic(file, d) + "\n")
+        return 1
+    base_dir = os.path.dirname(os.path.abspath(file))
+    validation = validate_agent(parsed.value, base_dir=base_dir, registry=registry, handlers=_handlers_from(options))
+    locked = create_lock(parsed.value, base_dir=base_dir, registry=registry, previous=previous, update=options.update)
+    problems: list[Diagnostic] = []
+    for d in [*validation.diagnostics, *locked.diagnostics]:
+        pos = parsed.locate(d.pointer)
+        problems.append(replace(d, line=pos[0], column=pos[1]) if pos else d)
+    if problems:
+        for d in problems:
+            err.write(format_diagnostic(file, d) + "\n")
+        return 1
+
+    text = serialize_lock(locked.lock)
+    lock_path = lock_path_for(file)
+    if options.check:
+        current = read_text(lock_path) if os.path.exists(lock_path) else None
+        if current != text:
+            state = "missing" if current is None else "out of date"
+            err.write(f"{lock_path} is {state}; run agentspec lock {file}\n")
+            return 1
+        out.write(f"ok {lock_path}\n")
+        return 0
+    with open(lock_path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    out.write(f"wrote {lock_path} ({len(locked.lock.references)} references)\n")
+    return 0
+
+
+def run(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = None) -> int:
+    """Run the CLI with explicit arguments and streams; returns the exit status."""
+    out = out or sys.stdout
+    err = err or sys.stderr
+    try:
+        options, positionals = _parse_args(argv)
+    except _ArgumentError as error:
+        err.write(f"{error}\n\n{USAGE}")
+        return 2
+    if options.help or not positionals:
+        (out if options.help else err).write(USAGE)
+        return 0 if options.help else 2
+    command, *files = positionals
+    try:
+        if command == "validate":
+            return _run_validate(files, options, out)
+        if command == "lock":
+            return _run_lock(files, options, out, err)
+        raise UsageError(f'unknown command "{command}"')
+    except UsageError as error:
+        err.write(f"agentspec: {error}\n")
+        return 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Console entry point (`agentspec-py`, `python -m agentspec`)."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
+    return run(sys.argv[1:] if argv is None else argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

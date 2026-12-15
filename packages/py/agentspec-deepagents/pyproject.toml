@@ -1,0 +1,42 @@
+[project]
+name = "agentspec-deepagents"
+version = "0.1.0"
+description = "agent/v1 harness adapter for LangChain Deep Agents (Python)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "UNLICENSED" }
+dependencies = [
+  "agentspec-adapter",
+  "deepagents>=0.7.50",
+  "langchain>=1.6",
+  "langchain-core>=1.9",
+  "langgraph>=1.3",
+  "langchain-mcp-adapters>=0.2",
+]
+
+[project.optional-dependencies]
+anthropic = ["langchain-anthropic>=1.9"]
+openai = ["langchain-openai>=1.0"]
+
+[dependency-groups]
+dev = [
+    "langchain-openai>=1.8.10",
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentspec_deepagents"]
+
+[tool.uv.sources]
+agentspec-adapter = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

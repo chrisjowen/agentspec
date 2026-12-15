@@ -1,0 +1,26 @@
+description: An extension block with an applier shapes the prompt.
+files:
+  ext/persona/extension.yaml: |
+    spec: extension/v1
+    id: persona
+    version: 1.0.0
+    blocks:
+      persona:
+        schema:
+          type: object
+          required: [name]
+          properties: { name: { type: string }, tone: { type: string } }
+          additionalProperties: false
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  extensions: [file:./ext/persona]
+  persona: { name: Aunty Chan, tone: warm }
+turns:
+  - input: hello
+    model:
+      - text: "Eh, hello!"
+    expect: { status: ok, text: "Eh, hello!" }
+expect:
+  system_prompt_contains: [Be helpful., You speak as Aunty Chan.]

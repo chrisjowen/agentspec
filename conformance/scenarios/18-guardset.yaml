@@ -1,0 +1,30 @@
+description: A guard set expands in place, in written order.
+files:
+  guards/strict/guardset.yaml: |
+    spec: guardset/v1
+    guards:
+      before_tool_call:
+        - handler: deny-on
+          with: { reason: blocked by the guard set }
+          match: { tool: echo }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  guards:
+    before_tool_call:
+      - use: file:./guards/strict
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Blocked.
+    expect: { status: ok, text: Blocked. }
+expect:
+  tool_runs: []
+  model_saw: [blocked by the guard set]
