@@ -205,6 +205,7 @@ class DeepAgentsAdapter:
                     connections[server.name] = {"transport": "stdio", "command": server.command, "args": server.args, "env": {**os.environ, **server.env}}
                 else:
                     connections[server.name] = {"transport": "streamable_http", "url": server.url, "headers": server.headers}
+            # Stateless: it opens and closes its own session per tool call, so there is nothing to close here.
             client = MultiServerMCPClient(connections)
             for server in plan.mcp:
                 published = await client.get_tools(server_name=server.name)

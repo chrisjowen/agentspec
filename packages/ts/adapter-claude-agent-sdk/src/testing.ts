@@ -175,7 +175,7 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
             const result = await callTool(call.name, call.input);
             text = textOf(result.content);
             isError = result.isError;
-            const post = await runHooks('PostToolUse', call.name, { tool_input: call.input, tool_response: result.content }, call.id);
+            const post = await runHooks('PostToolUse', call.name, { tool_input: call.input, tool_response: { content: result.content, isError: result.isError } }, call.id);
             for (const output of post) {
               const replaced = output.hookSpecificOutput?.updatedMCPToolOutput ?? output.hookSpecificOutput?.updatedToolOutput;
               if (replaced !== undefined) text = textOf(replaced);

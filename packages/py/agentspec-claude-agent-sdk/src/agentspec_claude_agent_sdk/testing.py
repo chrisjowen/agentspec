@@ -232,7 +232,7 @@ class FakeClaudeCode(Transport):
                 else:
                     blocks, is_error = await self._call_tool(call["name"], call["input"])
                     text = _text_of(blocks)
-                    post = await self._run_hooks("PostToolUse", call["name"], {"tool_input": call["input"], "tool_response": blocks}, call["id"])
+                    post = await self._run_hooks("PostToolUse", call["name"], {"tool_input": call["input"], "tool_response": {"content": blocks, "isError": is_error}}, call["id"])
                     for output in post:
                         specific = output.get("hookSpecificOutput") or {}
                         replaced = specific.get("updatedMCPToolOutput", specific.get("updatedToolOutput"))

@@ -200,13 +200,27 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     const post: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PostToolUse') return {};
       const info = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
-      const decision = await plan.gate.after(info, textOf(input.tool_response), false);
+      const response = input.tool_response as { content?: unknown; isError?: boolean } | null | undefined;
+      const isError = response?.isError === true;
+      const decision = await plan.gate.after(info, textOf(response?.content ?? input.tool_response), isError);
       if (decision.allowed) return {};
       const replacement = deniedMessage('after_tool_call', decision.reason);
       return {
         hookSpecificOutput: {
           hookEventName: 'PostToolUse',
           ...(input.tool_name.startsWith('mcp__') ? { updatedMCPToolOutput: { content: [{ type: 'text', text: replacement }] } } : { updatedToolOutput: replacement }),
+        },
+      } as never;
+    };
+    const postFailure: HookCallback = async (input) => {
+      if (input.hook_event_name !== 'PostToolUseFailure') return {};
+      const info = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+      const decision = await plan.gate.after(info, input.error, true);
+      if (decision.allowed) return {};
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PostToolUseFailure',
+          additionalContext: deniedMessage('after_tool_call', decision.reason),
         },
       } as never;
     };
@@ -235,7 +249,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
       ...(plan.model?.reasoning ? { effort: plan.model.reasoning } : {}),
       tools: this.#options.builtinTools ?? [],
       mcpServers,
-      hooks: { PreToolUse: [{ hooks: [pre] }], PostToolUse: [{ hooks: [post] }] },
+      hooks: { PreToolUse: [{ hooks: [pre] }], PostToolUse: [{ hooks: [post] }], PostToolUseFailure: [{ hooks: [postFailure] }] },
       // Anything a hook did not allow fails closed.
       canUseTool: async (toolName) => ({ behavior: 'deny', message: `${toolName} was not allowed by the agent's guards` }),
       settingSources: [],

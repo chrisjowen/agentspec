@@ -202,7 +202,9 @@ class ClaudeAgentSdkAdapter:
 
         async def post(data: dict[str, Any], _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
             info = describe(data["tool_name"], data.get("tool_input") or {})
-            decision = await plan.gate.after(info, _text_of(data.get("tool_response")), False)
+            tool_response = data.get("tool_response")
+            is_error = isinstance(tool_response, dict) and tool_response.get("isError") is True
+            decision = await plan.gate.after(info, _text_of(tool_response), is_error)
             if decision.allowed:
                 return {}
             replacement = denied_message("after_tool_call", decision.reason)
@@ -211,6 +213,14 @@ class ClaudeAgentSdkAdapter:
                 output["updatedMCPToolOutput"] = {"content": [{"type": "text", "text": replacement}]}
             else:
                 output["updatedToolOutput"] = replacement
+            return {"hookSpecificOutput": output}
+
+        async def post_failure(data: dict[str, Any], _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
+            info = describe(data["tool_name"], data.get("tool_input") or {})
+            decision = await plan.gate.after(info, data.get("error") or "", True)
+            if decision.allowed:
+                return {}
+            output = {"hookEventName": "PostToolUseFailure", "additionalContext": denied_message("after_tool_call", decision.reason)}
             return {"hookSpecificOutput": output}
 
         async def deny_unasked(tool_name: str, _input: dict[str, Any], _context: Any) -> PermissionResultDeny:
@@ -239,7 +249,11 @@ class ClaudeAgentSdkAdapter:
             "model": choice.model,
             "tools": self._builtin_tools,
             "mcp_servers": mcp_servers,
-            "hooks": {"PreToolUse": [HookMatcher(hooks=[pre])], "PostToolUse": [HookMatcher(hooks=[post])]},
+            "hooks": {
+                "PreToolUse": [HookMatcher(hooks=[pre])],
+                "PostToolUse": [HookMatcher(hooks=[post])],
+                "PostToolUseFailure": [HookMatcher(hooks=[post_failure])],
+            },
             "can_use_tool": deny_unasked,
             "setting_sources": [],
             "plugins": [{"type": "local", "path": plugin_dir}] if plugin_dir else [],
