@@ -17,6 +17,9 @@ import { ClaudeAgentSdkAdapter, type ClaudeAgentSdkAdapterOptions } from './inde
 
 type Json = Record<string, any>;
 
+/** A tool name the fake CLI treats as a genuine execution crash (PostToolUseFailure), not a graceful tool error. */
+export const CRASH_TOOL = '__crash__';
+
 interface HookMatcherPayload {
   matcher?: string;
   hookCallbackIds: string[];
@@ -171,6 +174,15 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
           if (denied) {
             text = denied.permissionDecisionReason ?? 'denied';
             isError = true;
+          } else if (call.name === CRASH_TOOL) {
+            const message = typeof call.input.message === 'string' ? call.input.message : 'tool crashed';
+            const post = await runHooks('PostToolUseFailure', call.name, { tool_input: call.input, error: message }, call.id);
+            text = message;
+            isError = true;
+            for (const output of post) {
+              const context = output.hookSpecificOutput?.additionalContext;
+              if (typeof context === 'string') text = `${text}\n${context}`;
+            }
           } else {
             const result = await callTool(call.name, call.input);
             text = textOf(result.content);

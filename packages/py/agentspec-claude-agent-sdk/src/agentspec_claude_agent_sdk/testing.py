@@ -24,6 +24,9 @@ from . import ClaudeAgentSdkAdapter
 
 _INIT_PARAMS = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake-claude", "version": "0"}}
 
+#: A tool name the fake CLI treats as a genuine execution crash (PostToolUseFailure), not a graceful tool error.
+CRASH_TOOL = "__crash__"
+
 
 def _text_of(content: Any) -> str:
     if isinstance(content, list):
@@ -229,6 +232,14 @@ class FakeClaudeCode(Transport):
                 denied = next((o.get("hookSpecificOutput") for o in pre if (o.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"), None)
                 if denied:
                     text, is_error = denied.get("permissionDecisionReason", "denied"), True
+                elif call["name"] == CRASH_TOOL:
+                    message = call["input"].get("message") if isinstance(call["input"].get("message"), str) else "tool crashed"
+                    post = await self._run_hooks("PostToolUseFailure", call["name"], {"tool_input": call["input"], "error": message}, call["id"])
+                    text, is_error = message, True
+                    for output in post:
+                        context = (output.get("hookSpecificOutput") or {}).get("additionalContext")
+                        if isinstance(context, str):
+                            text = f"{text}\n{context}"
                 else:
                     blocks, is_error = await self._call_tool(call["name"], call["input"])
                     text = _text_of(blocks)

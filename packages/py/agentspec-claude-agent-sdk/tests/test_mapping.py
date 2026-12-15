@@ -1,12 +1,13 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions
 
-from agentspec_adapter import BindingError, create_agent
+from agentspec_adapter import BindingError, GuardDecision, HandlerRegistry, create_agent
 from agentspec_adapter.conformance import ScriptedModel
 from agentspec_claude_agent_sdk import ClaudeAgentSdkAdapter
-from agentspec_claude_agent_sdk.testing import FakeClaudeCode
+from agentspec_claude_agent_sdk.testing import CRASH_TOOL, FakeClaudeCode, scripted_claude_adapter
 
 
 def agent_file(tmp_path: Path, yaml: str) -> Path:
@@ -44,3 +45,28 @@ async def test_maps_model_reasoning_isolation_and_skills(tmp_path: Path) -> None
 async def test_refuses_non_claude_models(tmp_path: Path) -> None:
     with pytest.raises(BindingError):
         await create_agent(agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Hi.\nmodel: { prefer: [gpt-5] }\n"), ClaudeAgentSdkAdapter())
+
+
+async def test_threads_a_genuine_tool_crash_into_after_tool_call_as_is_error(tmp_path: Path) -> None:
+    script = ScriptedModel()
+    script.push([{"tool_calls": [{"name": CRASH_TOOL, "args": {"message": "boom"}}]}, {"text": "done"}])
+    seen_errors: list[Any] = []
+
+    def record_error(event: Any, _config: dict[str, Any]) -> None:
+        seen_errors.append(event.data["is_error"])
+
+    def deny_on(_event: Any, config: dict[str, Any]) -> GuardDecision:
+        return GuardDecision(verdict="deny", reason=str(config["reason"]))
+
+    handlers = HandlerRegistry().hook("record-error", record_error).guard("deny-on", deny_on)
+    adapter = scripted_claude_adapter(script)
+    yaml = (
+        "spec: agent/v1\nname: a\nprompt: Use tools.\n"
+        "guards:\n  after_tool_call: [{ handler: deny-on, with: { reason: crashed tools are denied } }]\n"
+        "hooks:\n  after_tool_call: [{ handler: record-error }]\n"
+    )
+    agent = await create_agent(agent_file(tmp_path, yaml), adapter, handlers=handlers)
+    result = await agent.run("go")
+    assert result.status == "ok"
+    assert seen_errors == [True]
+    assert any("crashed tools are denied" in text for text in script.seen)

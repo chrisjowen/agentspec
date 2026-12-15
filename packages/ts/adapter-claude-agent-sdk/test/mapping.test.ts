@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { BindingError, createAgent } from '@agentspec/adapter';
+import { BindingError, createAgent, HandlerRegistry } from '@agentspec/adapter';
 import { ScriptedModel } from '@agentspec/adapter/conformance';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ClaudeAgentSdkAdapter } from '../src/index.ts';
-import { fakeClaudeCode } from '../src/testing.ts';
+import { CRASH_TOOL, fakeClaudeCode, scriptedClaudeAdapter } from '../src/testing.ts';
 
 function agentFile(yaml: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'agentspec-claude-'));
@@ -46,5 +46,25 @@ describe('Claude Agent SDK options', () => {
   it('refuses agents whose preferred models are not Claude models', async () => {
     const path = agentFile('spec: agent/v1\nname: a\nprompt: Be brief.\nmodel: { prefer: [gpt-5] }\n');
     await assert.rejects(createAgent(path, { adapter: new ClaudeAgentSdkAdapter() }), BindingError);
+  });
+
+  it('threads a genuine tool crash into after_tool_call as isError, via PostToolUseFailure', async () => {
+    const script = new ScriptedModel();
+    script.push([{ tool_calls: [{ name: CRASH_TOOL, args: { message: 'boom' } }] }, { text: 'done' }]);
+    const seenErrors: unknown[] = [];
+    const handlers = new HandlerRegistry()
+      .hook('record-error', (event) => {
+        seenErrors.push(event.data.isError);
+      })
+      .guard('deny-on', (_event, config) => ({ verdict: 'deny', reason: String(config.reason) }));
+    const adapter = scriptedClaudeAdapter(script);
+    const path = agentFile(
+      'spec: agent/v1\nname: a\nprompt: Use tools.\nguards:\n  after_tool_call: [{ handler: deny-on, with: { reason: crashed tools are denied } }]\nhooks:\n  after_tool_call: [{ handler: record-error }]\n',
+    );
+    const agent = await createAgent(path, { adapter, handlers });
+    const result = await agent.run('go');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(seenErrors, [true]);
+    assert.ok(script.seen.some((text) => text.includes('crashed tools are denied')), script.seen.join('\n'));
   });
 });
