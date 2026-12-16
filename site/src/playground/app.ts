@@ -156,8 +156,8 @@ const PRESETS: Record<string, PresetMeta> = {
     color: 'var(--m2)',
     blurb: 'Ask a research question. The lead delegates to the researcher (whose search_web is a canned stand-in) and the writer.',
     suggestions: [
-      ['How did widget prices change in 2026?', 'lead → researcher → writer → lead'],
-      ['Is Rust or Go the better pick for a small CLI tool?', 'research tasks, then a brief'],
+      ['Is Rust or Go the better pick for a small CLI tool?', 'lead → researcher → writer → lead'],
+      ['What should a team weigh before adopting passkeys?', 'research tasks, then a cited brief'],
       ['Brief me on passkeys and email it to sam@example.com', 'redact-pii denies the message'],
     ],
   },
