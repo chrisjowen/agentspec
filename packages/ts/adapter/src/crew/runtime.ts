@@ -371,6 +371,7 @@ export class CrewContext {
 
   /** Send a message through the coordinator and wait for the member's reply. */
   async send(message: Outgoing): Promise<MemberReply> {
+    if (this.signal.aborted) return { status: 'denied', reason: "the crew's run has ended" };
     const limit = this.#limitReached();
     if (limit) return { status: 'denied', reason: limit };
     const envelope = this.#envelope(message);
@@ -446,6 +447,7 @@ export class CrewContext {
       plan,
       delegation: {
         before: async (task) => {
+          if (this.signal.aborted) return { allowed: false, reason: messageRefused(to, { status: 'denied', reason: "the crew's run has ended" }) };
           const limit = guard?.() ?? this.#limitReached();
           if (limit) return { allowed: false, reason: messageRefused(to, { status: 'denied', reason: limit }) };
           const envelope = this.#envelope({ from, to, content: task, visibility: 'private' });

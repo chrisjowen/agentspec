@@ -248,4 +248,40 @@ describe('crews', () => {
     await assert.rejects(crew.run('Go'), CrewLimitError);
     assert.deepEqual(records, ['lead:on_session_end', 'test-crew:on_crew_end']);
   });
+
+  it('does not start or deliver a delegate message after the timeout', async () => {
+    const model = new ScriptedModel();
+    model.push([{ tool_calls: [{ name: 'helper', args: { prompt: 'do it' } }] }]);
+    const slow = referenceAdapter(model);
+    const adapter = {
+      ...slow,
+      async createSession(plan: Parameters<typeof slow.createSession>[0]) {
+        const session = await slow.createSession(plan);
+        if (plan.agent.name !== 'lead') return session;
+        return {
+          ...session,
+          async send() {
+            await new Promise((r) => setTimeout(r, 200));
+            return session.send();
+          },
+        };
+      },
+    };
+    const path = crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead', mode: 'coordinated' },
+        limits: { timeout: '50ms' },
+      },
+      { 'lead.yaml': agentFile('lead'), 'helper.yaml': agentFile('helper') },
+    );
+    const crew = await createCrew(path, { adapter, registry });
+    await assert.rejects(crew.run('Go'), CrewLimitError);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(model.seen.some((s) => s.includes("[helper: message denied: the crew's run has ended]")), model.seen.join('\n'));
+    assert.equal(model.systemPrompts.includes('You are helper.'), false);
+  });
 });

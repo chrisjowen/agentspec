@@ -103,7 +103,7 @@ A remote agent is reached over one of three protocols. The same `remote:` block 
 All three also take `auth.bearer` (sent as `Authorization: Bearer <value>`), `headers` (a string map) and `timeout` (a duration such as `30s`, applied to each call).
 
 - Credentials MUST be secret placeholders (§13). `auth.bearer` MUST consist only of `${secret:NAME}` placeholders.
-- What the remote side supports is read from the remote side where the protocol says so: for A2A, the agent card's `capabilities.streaming` and `defaultOutputModes`. A remote member is never assumed to support more than it says.
+- What the remote side supports is read from the remote side where the protocol says so: for A2A, the agent card's `capabilities.streaming` and `defaultOutputModes`. A remote member is never assumed to support more than it says. None of the three protocols here has a way to advertise concurrent sessions over one connection, so a remote member's `parallel_sessions` (§12) is always `false`.
 - The runtime's guards apply only at the boundary: what the coordinator sends to the remote agent (`before_message`), what it accepts back (`after_message`), the limits and the timeout. Nothing in a crew file reaches inside a remote agent.
 - A remote endpoint is a service, not a part: it has no version or content hash, and it is not recorded in the lock file (§12).
 

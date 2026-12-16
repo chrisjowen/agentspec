@@ -28,7 +28,7 @@ Read from each adapter's README when the site builds:
 
 <CrewCapabilityCompare />
 
-A remote member's capabilities come from the remote side: an A2A agent's card says whether it streams.
+A remote member's capabilities come from the remote side: an A2A agent's card says whether it streams. `parallel_sessions` is always `false` for a remote member: none of the three protocols can advertise concurrent sessions over one connection.
 
 **Missing means refused, at load time.** If a crew needs a capability a member lacks (the pattern requires it, the block asks for it with `committee.parallel` or `orchestrator.mode: native`, or `limits.budget_usd` needs cost reporting), `createCrew` throws `UnsupportedFeatureError` naming each member and capability. A crew never quietly runs a parallel committee one voter at a time, or an unbudgeted run.
 

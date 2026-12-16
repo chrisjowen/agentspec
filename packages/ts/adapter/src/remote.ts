@@ -58,7 +58,7 @@ export interface RemoteConnection {
   close(): Promise<void>;
 }
 
-const NONE: CrewCapabilities = { native_subagents: false, parallel_sessions: true, structured_output: false, streaming: false, cost_reporting: false };
+const NONE: CrewCapabilities = { native_subagents: false, parallel_sessions: false, structured_output: false, streaming: false, cost_reporting: false };
 
 /** Headers for every request: the spec's headers plus the bearer token. Secrets must already be filled. */
 function headersOf(spec: RemoteSpec): Record<string, string> {

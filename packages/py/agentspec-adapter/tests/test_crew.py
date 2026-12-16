@@ -94,6 +94,40 @@ async def test_a_crew_past_its_timeout_fails(tmp_path: Path) -> None:
         await crew.run("go")
 
 
+class SlowDelegatingAdapter(ReferenceAdapter):
+    async def create_session(self, plan: SessionPlan) -> ReferenceSession:
+        session = await super().create_session(plan)
+        if plan.agent.name != "lead":
+            return session
+        inner = session.send
+
+        async def send(text: str) -> str:
+            await asyncio.sleep(5)
+            return await inner(text)
+
+        session.send = send  # type: ignore[method-assign]
+        return session
+
+
+async def test_a_crew_past_its_timeout_starts_no_further_delegate(tmp_path: Path) -> None:
+    path = write_crew(
+        tmp_path,
+        {
+            "pattern": "orchestrator@1",
+            "members": {"lead": {"agent": "file:./lead.yaml"}, "helper": {"agent": "file:./helper.yaml"}},
+            "orchestrator": {"lead": "lead", "mode": "coordinated"},
+            "limits": {"timeout": "50ms"},
+        },
+        {"lead": "Lead.", "helper": "Helper."},
+    )
+    model = ScriptedModel()
+    model.push([{"tool_calls": [{"name": "helper", "args": {"prompt": "do it"}}]}])
+    crew = await create_crew(path, SlowDelegatingAdapter(model), registry=REGISTRY)
+    with pytest.raises(CrewLimitError, match="timeout"):
+        await crew.run("go")
+    assert "Helper." not in model.system_prompts
+
+
 class CostlyAdapter(ReferenceAdapter):
     crew = {**CREW, "cost_reporting": True}
 
