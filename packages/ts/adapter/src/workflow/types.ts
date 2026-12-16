@@ -171,7 +171,8 @@ export type InstanceStatus = 'running' | 'waiting' | 'done' | 'failed';
 /** Where an instance is: about to run a stage, deciding a gate, or ending. */
 export type Cursor =
   | { phase: 'stage'; stage: number }
-  | { phase: 'gate'; gate: string; stage: number; visit: number }
+  /** `decided`: the gate's verdict is recorded (`gates[gate]`) and checkpointed; only `then` and routing remain. */
+  | { phase: 'gate'; gate: string; stage: number; visit: number; decided?: boolean }
   | { phase: 'end'; status: 'done' | 'failed'; error?: string };
 
 /** One workflow instance, as the state store keeps it: everything needed to resume it. */

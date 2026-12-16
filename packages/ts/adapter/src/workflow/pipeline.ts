@@ -98,18 +98,31 @@ export async function runPipeline(record: InstanceRecord, workflow: WorkflowSpec
         const gate = workflow.gates[cursor.gate]!;
         const raisedBy = workflow.stages[cursor.stage];
         const context: StepContext & { visit: number } = { record, workflow, gate: gate.name, signal, visit: cursor.visit, ...(raisedBy ? { stage: raisedBy.id } : {}) };
-        const decision = await host.decide(gate, instanceScope(record, params), context);
-        if (halted()) return record;
-        timedOut();
-        record.gates[gate.name] = decision;
-        await host.log(record, 'gate', { gate: gate.name, verdict: decision.verdict, by: decision.by, ...(decision.reason ? { reason: decision.reason } : {}) });
-        const checked = await host.evaluate('on_gate', { key: record.key, gate: gate.name, decision }, { workflow: workflow.name, gate: gate.name, ...(raisedBy ? { stage: raisedBy.id } : {}) });
-        if (checked.verdict === 'deny') throw new InstanceFailure(`the decision on gate "${gate.name}" was refused: ${checked.reason ?? 'denied'}`);
-        if (raisedBy?.kind === 'gate' && raisedBy.as) record.bindings[raisedBy.as] = decision;
-        await host.save(record);
+        let decision: RecordedDecision;
+        if (cursor.decided) {
+          decision = record.gates[gate.name]!;
+        } else {
+          decision = await host.decide(gate, instanceScope(record, params), context);
+          if (halted()) return record;
+          timedOut();
+          record.gates[gate.name] = decision;
+          await host.log(record, 'gate', { gate: gate.name, verdict: decision.verdict, by: decision.by, ...(decision.reason ? { reason: decision.reason } : {}) });
+          const checked = await host.evaluate('on_gate', { key: record.key, gate: gate.name, decision }, { workflow: workflow.name, gate: gate.name, ...(raisedBy ? { stage: raisedBy.id } : {}) });
+          if (checked.verdict === 'deny') throw new InstanceFailure(`the decision on gate "${gate.name}" was refused: ${checked.reason ?? 'denied'}`);
+          if (raisedBy?.kind === 'gate' && raisedBy.as) record.bindings[raisedBy.as] = decision;
+          record.cursor = { ...cursor, decided: true };
+          await host.save(record);
+        }
         if (decision.verdict !== 'deny' && gate.then) {
-          const value = await host.runStep(gate.then, instanceScope(record, params), { record, workflow, gate: gate.name, signal });
-          if (gate.then.as) record.bindings[gate.then.as] = value;
+          const thenKey = `gate:${gate.name}:${cursor.visit}`;
+          if (Object.hasOwn(record.done, thenKey)) {
+            if (gate.then.as) record.bindings[gate.then.as] = record.done[thenKey];
+          } else {
+            const value = await host.runStep(gate.then, instanceScope(record, params), { record, workflow, gate: gate.name, signal });
+            record.done[thenKey] = value;
+            if (gate.then.as) record.bindings[gate.then.as] = value;
+            await host.save(record);
+          }
         }
         const route = gate.on[decision.verdict];
         if (route) take(route, cursor.stage, `gate ${gate.name} on ${decision.verdict}`);
