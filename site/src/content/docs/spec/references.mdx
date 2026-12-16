@@ -1,0 +1,113 @@
+---
+title: References and the lock file
+description: How agent/v1 pulls in prompts, skills, extensions, tool sets, guard sets, MCP servers and sub-agents by reference, how versions and hashes are matched, how file references are contained, and what config.lock records.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+Everything outside the agent file comes in by reference. There is no inheritance and no `extends`: sharing happens only by referencing a part, and every reference is pinned in a lock file.
+
+## Syntax
+
+```text title="ABNF"
+reference     = registry-ref / bare-ref / file-ref
+registry-ref  = kind "://" registry "/" name [ "@" version ] [ "#" integrity ]
+bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
+file-ref      = "file:" relative-path
+
+kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp"
+registry      = lower-digit *( lower-digit / "." / "-" )
+name          = lower-digit *( lower-digit / "." / "_" / "-" )
+version       = 1*DIGIT [ "." 1*DIGIT [ "." 1*DIGIT [ "-" prerelease ] ] ]
+integrity     = "sha256-" 64HEXLOWER
+```
+
+Examples: `skills://skillhub/code-review@1.4`, `prompts://acme/reviewer@2.0.1#sha256-…`, `persona@1`, `file:./prompts/reviewer.md`.
+
+## Which kinds go where
+
+<SpecTable table="referenceKinds" />
+
+A registry reference of the wrong kind for its field is a `reference-kind` error, and an unknown kind is an `invalid-reference` error. A bare reference is accepted only in `extensions`, and a runtime with no default registry rejects it.
+
+```yaml expect=reference-kind
+skills:
+  - prompts://agentspec/concierge@1
+```
+
+## Versions
+
+The version in a reference is a constraint, matched against the exact semantic versions the registry offers:
+
+<SpecTable table="versions" />
+
+Pre-release versions match only an exact constraint. Versions compare by semantic versioning 2.0.0 precedence. No match is an error.
+
+## Integrity pins
+
+A reference may end with `#sha256-<hex>`, the content hash of the part it must resolve to. A part whose hash differs is rejected with `integrity-mismatch`. Use it to pin a part from a registry you do not control.
+
+A part's content hash is SHA-256 over its bytes. For a single file, that is the file's bytes. For a directory, it is the hash of a listing with one line per regular file, `<hex sha256 of the file>␠␠<relative/path>\n`, sorted by path bytes: exactly what `sha256sum` prints over the files in `LC_ALL=C` order.
+
+## `file:` references
+
+`file:<path>` names a file or directory relative to the directory that contains the agent file. The path:
+
+- uses `/` separators, and is not absolute, does not start with `~` or a drive letter, and contains no whitespace, `#` or `?`;
+- is normalised (`.` and `..` resolved) and must not then name the agent's own directory or anything outside it (`file-escape`);
+- must, after following symbolic links, still lie inside that directory. This applies to every file in a referenced directory too.
+
+A `file:` reference to something that does not exist is a `file-not-found` error.
+
+```yaml expect=file-escape
+prompt_ref: file:../shared/prompt.md
+```
+
+## Registries
+
+How a registry is reached and queried is outside the specification. Given a kind, a registry name, a part name and a version constraint, a registry returns the exact version and content of one part, or fails. That URI shape is the whole contract between agent files and registries.
+
+The repository's `DirectoryRegistry` lays parts out on disk as `<kind>/<registry>/<name>/<version>/`, for example `registry/skills/skillhub/code-review/1.4.2/SKILL.md`. `MemoryRegistry` holds them in memory. Both are stubs for tests and examples; implement the `RegistryResolver` interface to plug in a real registry.
+
+## The lock file
+
+Resolving an agent file's references writes a lock file next to it with the same base name and the extension `.lock`: `config.yaml` locks into `config.lock`. Same agent file plus same lock file means the same parts.
+
+```json title="config.lock"
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./prompts/reviewer.md": {
+      "integrity": "sha256-b5347825…",
+      "kind": "file",
+      "url": "file:prompts/reviewer.md"
+    },
+    "skills://skillhub/code-review@1.4": {
+      "integrity": "sha256-b5ea7e3c…",
+      "kind": "skills",
+      "url": "skills://skillhub/code-review@1.4.2",
+      "version": "1.4.2"
+    }
+  },
+  "spec": "agent/v1"
+}
+```
+
+- `references` has one entry per distinct reference string, keyed exactly as written in the agent file.
+- `kind` is the reference kind, or `file`. `version` is the exact resolved version (registry references only). `url` is where the part came from. `integrity` is its content hash.
+- The serialisation is canonical: keys sorted, two-space indentation, a final newline. Resolving the same file against the same registry content produces a byte-identical lock, whatever the reference order or where the file sits on disk. The TypeScript and Python resolvers write identical bytes.
+
+When a lock file exists:
+
+- A registry reference with an entry must resolve at the locked `version` and hash to the locked `integrity`; otherwise it is an `integrity-mismatch`. Re-locking keeps locked versions unless you pass `--update`.
+- `file:` references are held to their locked hash too. A changed local file is an `integrity-mismatch` until the lock is regenerated, and re-locking re-hashes them.
+- A runtime holds every reference to the lock. The validator, given the lock, holds the references it resolves (extensions and `file:` references); `agentspec lock --check` resolves the rest.
+- A reference with no entry, because it was just added or edited, resolves normally, and the lock is then out of date.
+
+A sub-agent file is locked by its content hash in the parent's lock; its own references are locked by its own lock file.
+
+```sh
+npx agentspec lock config.yaml --registry registry            # write or refresh config.lock
+npx agentspec lock config.yaml --registry registry --check    # fail if missing or stale
+npx agentspec lock config.yaml --registry registry --update   # move to the newest matching versions
+```

@@ -1,0 +1,120 @@
+---
+/** Landing-page summary: one row per adapter, with a strip of its capability matrix. */
+import { adapters, tally } from '../lib/data.ts';
+
+const pages: Record<string, string> = {
+  'LangChain Deep Agents': '/harnesses/deep-agents/',
+  'Claude Agent SDK': '/harnesses/claude-agent-sdk/',
+  'Pi coding agent': '/harnesses/pi/',
+};
+---
+
+<ul class="as-harnesses">
+  {
+    adapters.map((a) => {
+      const counts = tally(a.rows);
+      return (
+        <li>
+          <a href={pages[a.harness]} class="name">
+            {a.harness}
+          </a>
+          <span class="meta">
+            {a.language}, <code>{a.package}</code>
+          </span>
+          <span class="strip" role="img" aria-label={`${counts.native} native, ${counts.emulated} emulated, ${counts.unsupported} unsupported of ${a.rows.length} parts`}>
+            {a.rows.map((r) => (
+              <span data-support={r.support} title={`${r.part.replace(/`/g, '')}: ${r.support}`} />
+            ))}
+          </span>
+          <span class="counts">
+            {counts.native} native, {counts.emulated} emulated, {counts.unsupported} unsupported
+          </span>
+        </li>
+      );
+    })
+  }
+</ul>
+<p class="as-legend">
+  Each square is one part of agent/v1. <span class="as-support" data-support="native">native</span> means the harness does it itself; <span
+    class="as-support"
+    data-support="emulated">emulated</span
+  > means the adapter core does it around the harness; <span class="as-support" data-support="unsupported">unsupported</span> parts are refused before a session starts, never dropped.
+</p>
+
+<style>
+  .as-harnesses {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    border-top: 1px solid var(--as-rule);
+  }
+  .as-harnesses li {
+    display: grid;
+    grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) auto;
+    grid-template-areas: 'name strip counts' 'meta strip counts';
+    column-gap: 1.5rem;
+    align-items: center;
+    padding: 1rem 0;
+    border-bottom: 1px solid var(--as-rule);
+    margin: 0;
+  }
+  .name {
+    grid-area: name;
+    font-family: var(--as-font-display);
+    font-weight: 650;
+    font-size: 1.15rem;
+    color: var(--sl-color-white);
+    text-decoration: none;
+  }
+  .name:hover {
+    color: var(--sl-color-accent);
+    text-decoration: underline;
+  }
+  .meta {
+    grid-area: meta;
+    font-size: 0.85rem;
+    color: var(--sl-color-gray-3);
+  }
+  .meta code {
+    font-size: 0.8rem;
+  }
+  .strip {
+    grid-area: strip;
+    display: grid;
+    grid-template-columns: repeat(20, minmax(0, 1fr));
+    gap: 3px;
+    max-width: 26rem;
+  }
+  .strip span {
+    aspect-ratio: 1;
+    border-radius: 2px;
+  }
+  .strip [data-support='native'] {
+    background: var(--as-native);
+  }
+  .strip [data-support='emulated'] {
+    border: 2px solid var(--as-emulated);
+  }
+  .strip [data-support='unsupported'] {
+    background: var(--as-unsupported);
+    border-radius: 50%;
+  }
+  .counts {
+    grid-area: counts;
+    font-size: 0.85rem;
+    color: var(--sl-color-gray-2);
+    white-space: nowrap;
+  }
+  .as-legend {
+    font-size: 0.9rem;
+    color: var(--sl-color-gray-3);
+    margin-top: 1rem;
+  }
+  @media (max-width: 50rem) {
+    .as-harnesses li {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'name' 'meta' 'strip' 'counts';
+      row-gap: 0.4rem;
+    }
+  }
+</style>

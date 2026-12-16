@@ -1,0 +1,85 @@
+---
+title: Validation
+description: What a conforming validator checks, every diagnostic code the reference validator reports, and handler catalogues that let it check handler names without the runtime.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+`agent/v1` has no warnings. Every rule that makes a file invalid is an error, a conforming runtime rejects anything a conforming validator rejects, and nothing in an invalid file is loaded. The [`agentspec` CLI](/start/cli/) is the reference validator.
+
+## What is checked
+
+For one agent file, a validator checks:
+
+1. YAML well-formedness and duplicate keys.
+2. The core JSON Schema, `agent.schema.json` (see the [field reference](/reference/fields/)).
+3. Exactly one of `prompt` and `prompt_ref`.
+4. Reference syntax, the kind allowed in each field, and `file:` containment and existence.
+5. That every declared extension resolves to a valid manifest; ownership conflicts; each owned block against its schema; unknown top-level keys.
+6. Event names, against the core events plus the declared extensions' events.
+7. With a handler catalogue: handler names, hook or guard kind, and `with:` schemas.
+8. Secrets.
+
+Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
+
+## Diagnostic codes
+
+Each problem has a stable code, a JSON Pointer into the document and, for files, a line and column.
+
+<SpecTable table="diagnostics" />
+
+## Handler catalogues
+
+Handlers are runtime code, so a validator cannot know which exist unless the runtime tells it. A runtime publishes the handlers it registers as a `handlers/v1` document, and the validator checks names, kinds and `with:` values against it:
+
+```yaml title="handlers.yaml"
+spec: handlers/v1
+handlers:
+  audit-log:
+    description: Records the event to the audit trail.
+    kinds: [hook]
+    schema:
+      type: object
+      properties:
+        level: { enum: [debug, info, warn] }
+      additionalProperties: false
+  cost-budget:
+    description: Denies once the session's spend passes the budget.
+    kinds: [guard]
+    schema:
+      type: object
+      required: [max_usd]
+      properties:
+        max_usd: { type: number, exclusiveMinimum: 0 }
+      additionalProperties: false
+  ask-on:
+    description: Asks the user before matching calls run.
+    kinds: [guard]
+```
+
+`kinds` is `hook`, `guard` or both (the default). `schema` is a JSON Schema for the entry's `with:`. A validator run without a catalogue cannot check handler names and must say so rather than report the file as fully checked; the CLI prints `note: handler names were not checked`.
+
+The adapter core builds this catalogue from your `HandlerRegistry`, so the same checks run when an agent loads.
+
+## Examples of each failure
+
+```yaml expect=unknown-handler
+guards:
+  before_tool_call:
+    - handler: ask-onn
+```
+
+```yaml expect=extension-unresolved
+extensions: [ext://agentspec/missing@1]
+```
+
+```yaml expect=yaml
+spec: agent/v1
+name: helper
+name: helper-two
+prompt: You are a helpful assistant.
+```
+
+## How this site checks itself
+
+Every YAML example on this site, including the ones above that are meant to fail, is run through the reference validator in CI (`moon run site:check-examples`). An example that should be valid must have no diagnostics, and an example that should fail must fail with exactly the codes it claims.

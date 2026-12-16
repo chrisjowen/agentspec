@@ -1,0 +1,45 @@
+---
+/** One adapter's capability matrix, read from its README when the site builds. */
+import { adapter } from '../lib/data.ts';
+import { inline } from '../lib/inline.ts';
+
+interface Props {
+  adapter: string;
+}
+
+const info = adapter(Astro.props.adapter);
+const source = `https://github.com/chrisjowen/agentspec/blob/main/${info.dir}/README.md`;
+---
+
+<table class="as-matrix">
+  <thead>
+    <tr><th scope="col">Part</th><th scope="col">Support</th><th scope="col">How</th></tr>
+  </thead>
+  <tbody>
+    {
+      info.rows.map((row) => (
+        <tr>
+          <th scope="row" set:html={inline(row.part)} />
+          <td>
+            <span class="as-support" data-support={row.support}>{row.support}</span>
+          </td>
+          <td set:html={inline(row.how)} />
+        </tr>
+      ))
+    }
+  </tbody>
+</table>
+<p class="as-matrix-source">
+  From the capability matrix in <a href={source}><code>{info.dir}/README.md</code></a>, which the adapter's own tests keep in step with its code.
+</p>
+
+<style>
+  .as-matrix th[scope='row'] {
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .as-matrix-source {
+    font-size: 0.85rem;
+    color: var(--sl-color-gray-3);
+  }
+</style>

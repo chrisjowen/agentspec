@@ -1,0 +1,39 @@
+---
+title: Skills
+description: Load skills into an agent by reference, from a registry or from a directory next to the agent file.
+---
+
+`skills` is a list of references, each naming one skill: a `skills://` registry reference or a `file:` reference to a directory next to the agent file.
+
+```yaml base=examples/reviewer
+skills:
+  - skills://skillhub/code-review@1.4   # the highest 1.4.x release
+  - skills://skillhub/brainstorming     # the highest release
+  - file:./skills/house-style
+```
+
+A skill part is a directory. Its contents are defined by the skill registry, for example a `SKILL.md` with front matter; `agent/v1` only references skills and does not define their format. Here is the repository's `house-style` skill:
+
+```markdown title="examples/reviewer/skills/house-style/SKILL.md"
+---
+name: house-style
+description: The team's code style rules the reviewer enforces.
+---
+...
+```
+
+Skill references follow the usual [version rules](/spec/references/#versions) and are pinned in the [lock file](/spec/references/#the-lock-file) with a hash of the whole directory, so a skill that changes upstream is caught.
+
+## Matching skills in guards
+
+Events caused by a skill can be narrowed with `match: { skill: "code-review" }`. See [Match](/spec/hooks-and-guards/#match).
+
+## In the adapters
+
+Every adapter loads skills natively, and only the agent's own skills:
+
+| Harness | How skills load |
+| --- | --- |
+| Deep Agents | Written to a directory mounted at `/skills/` and loaded by the deepagents skills middleware. |
+| Claude Agent SDK | Packaged as a local plugin, with user and project settings turned off, so no other skills load. |
+| Pi | Written to a directory and loaded with `loadSkillsFromDir`; Pi lists them in the prompt and the model opens them with `read`. |

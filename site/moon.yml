@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../node_modules/@moonrepo/cli/schemas/project.json
+language: typescript
+layer: application
+tags: [site]
+dependsOn: ['agentspec']
+
+tasks:
+  # Generates the field reference, the specification page and the capability data from
+  # schema/, SPEC.md and the adapter READMEs (all gitignored).
+  sync:
+    script: node scripts/sync.ts
+    inputs: ['scripts/sync.ts', '/SPEC.md', '/schema/*', '/packages/*/*/README.md']
+    outputs: ['src/generated', 'src/content/docs/reference/fields.md', 'src/content/docs/reference/specification.md']
+  typecheck:
+    command: tsc --noEmit -p tsconfig.scripts.json
+    inputs: ['scripts/**/*', 'src/lib/**/*', 'tsconfig.scripts.json', '/tsconfig.base.json']
+  build:
+    command: astro build
+    deps: ['~:sync']
+    inputs: ['src/**/*', 'public/**/*', 'astro.config.mjs', 'tsconfig.json', '/examples/**/*']
+    outputs: ['dist']
+  # Every YAML example on the site must pass the reference validator.
+  check-examples:
+    script: node --conditions=agentspec-source scripts/check-examples.ts
+    inputs: ['scripts/check-examples.ts', 'src/content/**/*', 'src/examples/**/*', '/examples/handlers.yaml', '/registry/**/*', '/packages/ts/agentspec/src/**/*', '/schema/*']
+  dev:
+    command: astro dev --host 127.0.0.1
+    deps: ['~:sync']
+    preset: server
+  preview:
+    command: astro preview --host 127.0.0.1
+    deps: ['~:build']
+    preset: server
+  check:
+    command: noop
+    deps: ['~:typecheck', '~:build', '~:check-examples']

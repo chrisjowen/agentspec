@@ -1,0 +1,27 @@
+spec: agent/v1
+name: support-desk
+extensions: [persona@1]
+prompt: |
+  You help customers of an online shop.
+  Look an order up before you answer.
+model:
+  prefer: [claude-haiku, claude-sonnet]
+  reasoning: low
+params:
+  store: { type: string, default: Acme }
+tools:
+  lookup_order:
+    type: function
+    description: Look up an order by its id.
+mcp:
+  tickets:
+    url: https://tickets.example.com/mcp
+    headers: { X-Api-Key: "${secret:TICKETS_KEY}" }
+skills: [skills://acme/refund-policy@2]
+hooks:
+  after_tool_call: [{ handler: audit-log }]
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: refund_order }
+persona: { name: Sam, tone: warm and brief }

@@ -1,0 +1,39 @@
+---
+title: Model
+description: State which model families an agent prefers, how much reasoning it needs and the smallest context window it accepts, without naming providers, endpoints or credentials.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+`model` states preferences only. It never names a provider, endpoint, deployment or credential; the schema rejects any key other than the three below. Choosing and reaching a model is the runtime's job.
+
+```yaml
+model:
+  prefer: [claude-opus, gpt-5]
+  reasoning: high
+  min_context: 200k
+```
+
+<SpecTable table="model" />
+
+## How a runtime chooses
+
+The runtime walks `prefer` in order and picks the first family it can serve. With `min_context`, it skips families whose context window is smaller. If it can satisfy none of the preferences it should refuse to start the agent rather than quietly substitute an unrelated model, and it must make any substitution visible to the operator.
+
+The adapters follow this exactly. Each has a table of the families it serves (for example `claude-opus`, `claude-sonnet`, `claude-haiku` and `gpt-5` for Deep Agents) that the host can extend with its `models` option. If none of the preferred families is in the table, `createAgent` throws a `BindingError`. Forcing one model with the `model` option is recorded as a substitution and reported through `onNotice`.
+
+| Harness | How `reasoning` is applied |
+| --- | --- |
+| Deep Agents | Mapped to Anthropic thinking budgets or OpenAI reasoning effort. |
+| Claude Agent SDK | Passed as `effort`. The adapter serves Claude families only and refuses others. |
+| Pi | Passed as Pi's `thinkingLevel`; Pi clamps it to what the model supports. |
+
+## Not allowed
+
+Providers and endpoints are deliberately absent. This fails with a `schema` error:
+
+```yaml expect=schema
+model:
+  prefer: [claude-sonnet]
+  provider: anthropic
+```

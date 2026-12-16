@@ -1,0 +1,131 @@
+---
+title: The validator and CLI
+description: Validate agent files and resolve their references into a lock file with the agentspec CLI, in TypeScript or Python, from a terminal, CI or your own code.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+The `agentspec` package is the reference validator and lock-file resolver. It ships as a TypeScript library with the `agentspec` CLI, and as a Python port (`agentspec-py`) with the same checks, diagnostics, flags, exit codes and byte-identical lock files.
+
+## Install
+
+The packages are not published yet. From a checkout of the repository:
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```sh
+npm install                       # Node.js 22.18 or later
+npx moon run agentspec:build
+npx agentspec --help
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```sh
+uv sync --all-packages            # Python 3.11 or later
+uv run agentspec-py --help
+```
+
+  </TabItem>
+</Tabs>
+
+## Commands
+
+```text
+agentspec validate <config.yaml>... [options]
+agentspec lock <config.yaml> [options] [--check | --update]
+```
+
+`validate` checks one or more agent files. `lock` resolves one agent file's references and writes `config.lock` next to it (`config.yaml` locks into `config.lock`).
+
+| Option | Meaning |
+| --- | --- |
+| `--registry <dir>` | A stub registry directory laid out as `<kind>/<registry>/<name>/<version>/`. Needed to resolve extensions and to lock registry references. |
+| `--default-registry <name>` | The registry that bare references such as `persona@1` resolve against. Needs `--registry`. |
+| `--handlers <file>` | The runtime's `handlers/v1` catalogue. Without it, handler names are not checked, and the output says so. |
+| `--json` | Print results as JSON (`validate`). |
+| `--check` | Fail if the lock file is missing or out of date (`lock`). |
+| `--update` | Re-resolve registry references to the newest matching versions (`lock`). Without it, locked versions are kept. |
+
+Exit status is `0` when every file is valid, `1` when any file is invalid, and `2` for a usage or input error.
+
+## Reading the output
+
+Each problem is one line: the file, line and column, the diagnostic code, a JSON Pointer to the value, and a message. A valid file prints `ok <file>`.
+
+```yaml title="config.yaml" expect=unknown-key
+spec: agent/v1
+name: helper
+prompt: You are a helpful assistant.
+persona: { name: Sam }
+```
+
+```text
+config.yaml:4:10: error [unknown-key] /persona: unknown top-level key "persona"; only a declared extension can add top-level keys
+note: handler names were not checked; pass --handlers to check them
+```
+
+The codes are stable, so CI scripts and editors can match on them. [Validation](/spec/validation/#diagnostic-codes) lists every code.
+
+## In CI
+
+Validate every agent and fail the build when a lock file is stale:
+
+```sh
+npx agentspec validate agents/*/config.yaml \
+  --registry registry --default-registry agentspec \
+  --handlers handlers.yaml
+for c in agents/*/config.yaml; do
+  npx agentspec lock "$c" --registry registry --default-registry agentspec --check || exit 1
+done
+```
+
+This repository does exactly that for its own examples in the `agentspec:validate-examples` and `agentspec:lock-check` moon tasks.
+
+## In your editor
+
+Start an agent file with a `yaml-language-server` comment pointing at the schema. Editors that use the YAML language server (VS Code's YAML extension, for example) then offer completion and show schema errors inline:
+
+```yaml
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: helper
+prompt: You are a helpful assistant.
+```
+
+The schema checks shape only. Rules it cannot express, such as extension ownership, handler names, `file:` containment and literal secrets, need the validator.
+
+## As a library
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import { DirectoryRegistry, createLock, serializeLock, validateFile } from 'agentspec';
+
+const registry = new DirectoryRegistry('registry', { defaultRegistry: 'agentspec' });
+const result = await validateFile('examples/persona/config.yaml', { registry });
+if (!result.valid) console.error(result.diagnostics);
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+from agentspec import DirectoryRegistry, validate_file
+
+registry = DirectoryRegistry("registry", default_registry="agentspec")
+result = validate_file("examples/persona/config.yaml", registry=registry)
+if not result.valid:
+    for d in result.diagnostics:
+        print(d.code, d.pointer, d.message)
+```
+
+  </TabItem>
+</Tabs>
+
+Registry lookups go through the `RegistryResolver` interface: `resolve(ref)` returns `{ version, url, content, integrity }`. `DirectoryRegistry` and `MemoryRegistry` are stub implementations for tests and examples; implement the interface to plug in a real registry. `file:` references always resolve through `FileResolver`, which enforces containment.
+
+The Python port has a few documented edge-case differences: it reports only the first YAML syntax error, loads explicit YAML 1.1 tags such as `!!timestamp` as strings, cannot compile schema patterns that use JavaScript-only regex features such as `\p{L}`, and turns integers above 2^53 into floats.

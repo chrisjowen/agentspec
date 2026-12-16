@@ -1,0 +1,140 @@
+---
+title: Hooks and guards
+description: Attach runtime handlers to agent events. Hooks observe and cannot block; guards return allow, deny or ask. The event list, verdicts, match globs, guard sets and evaluation order.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+Hooks and guards attach named runtime handlers to the same set of events, but they do different jobs, and the file says which is which so a reader knows which entries can stop an action.
+
+## Hooks observe
+
+A **hook** observes or enriches an event: an audit log, a metric, a trace. It cannot block anything. If a hook fails, the runtime records the failure and carries on.
+
+## Guards decide
+
+A **guard** returns a verdict:
+
+| Verdict | Meaning |
+| --- | --- |
+| `allow` | The action may proceed, as far as this guard is concerned. |
+| `deny` | The action does not happen. The first `deny` is final. |
+| `ask` | The runtime must get a decision from the user, or an operator acting for them, before the action proceeds. A declined `ask` is a `deny`. |
+
+Guards are how an agent file constrains what the agent may do. They are runtime code, so a prompt cannot talk its way past them. A guard that fails (throws or times out) is treated as `deny`: checks fail closed.
+
+## Events
+
+<SpecTable table="events" />
+
+[Extensions](/spec/extensions/) may add events. An event name that is neither in this table nor added by a declared extension is an `unknown-event` error:
+
+```yaml expect=unknown-event
+hooks:
+  on_tool_call:
+    - handler: audit-log
+```
+
+## Entries
+
+`hooks` and `guards` map an event name to a list of entries.
+
+```yaml
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      with: { level: info }
+guards:
+  before_tool_call:
+    - handler: cost-budget
+      with: { max_usd: 5 }
+    - handler: ask-on
+      match: { tool: "shell.*" }
+    - use: guardsets://agentspec/safe-shell@1
+```
+
+A handler entry has:
+
+- **`handler`** (required): the name of a handler the runtime registers, matching `^[a-z0-9][a-z0-9._-]*$`. The name is opaque. It is not a code path, module or URL, and the spec defines no handlers.
+- **`with`**: a mapping passed to the handler. When the handler publishes a JSON Schema for its configuration, `with` (or `{}` when absent) must validate against it.
+- **`match`**: narrows when the entry runs. See [Match](#match).
+
+### Unknown handlers are errors
+
+A runtime must refuse to load an agent file that names a handler it has not registered, including handlers inside expanded guard sets. A handler may be registered for hooks only or for guards only; using it in the other section is a `handler-kind` error. A validator checks handler names against the runtime's [handler catalogue](/spec/validation/#handler-catalogues):
+
+```yaml expect=handler-kind
+hooks:
+  before_tool_call:
+    - handler: ask-on
+```
+
+(`ask-on` is registered as a guard only in the sample catalogue.)
+
+```yaml expect=handler-with
+guards:
+  before_tool_call:
+    - handler: cost-budget
+      with: { max_usd: -1 }
+```
+
+## Match
+
+`match` is a mapping with one or more of these keys:
+
+<SpecTable table="match" />
+
+Each value is a glob or a list of globs; a list matches if any glob matches. A glob matches the whole name, case-sensitively:
+
+- `*` matches any run of characters, including none and including `.`;
+- `?` matches exactly one character;
+- every other character matches itself.
+
+An entry runs only if every key it gives matches. An entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
+
+```yaml
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { mcp: analytics, tool: query }
+    - handler: deny-on
+      match: { tool: ["*.create*", "*.update*", "*.delete*"] }
+  after_tool_call:
+    - handler: redact-pii
+      match: { mcp: [github, tickets] }
+```
+
+## Guard sets
+
+A guard entry may instead be `use: <guard set reference>`, with no other keys. It is replaced, in place, by the guard set's entries for the same event. A guard set with no entries for that event is an error when the set is expanded. Hook entries cannot `use` a set in `agent/v1`.
+
+A guard set part is a YAML document, `guardset.yaml` in a directory part:
+
+```yaml title="registry/guardsets/agentspec/safe-shell/1.0.0/guardset.yaml"
+spec: guardset/v1
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: ["shell.*", "exec.*"] }
+    - handler: deny-on
+      match: { tool: "shell.rm*" }
+```
+
+## Evaluation
+
+For each event the runtime:
+
+1. **Evaluates the agent's guards in the order written**, with guard sets expanded in place. The first `deny` ends evaluation and the action is denied. If no guard denies and at least one returned `ask`, the runtime asks once. Otherwise the action is allowed.
+2. **Runs the event's hooks in the order written.** Hooks see the final verdict.
+
+A runtime may evaluate guard layers it owns, such as organisation-wide or user-level guards, before the agent's. A `deny` in any layer is final, and an agent file cannot weaken a layer outside it. The specification defines only the agent layer.
+
+## In the adapters
+
+The adapter core runs session, turn and response events around the harness, and each adapter reports tool calls from the harness's own interception point (middleware, a hook callback or an extension event), so guards also cover the harness's built-in tools.
+
+- `on_session_start` runs before the harness session opens; `on_session_end` after it closes.
+- Each user turn runs `before_turn`, then the harness, then `before_response`, then `after_turn`. A `before_turn` deny skips the turn, a `before_response` deny withholds the response, and an `after_turn` deny ends the session.
+- When a guard says `ask`, the host's `approve` callback is called once. With no approver configured, `ask` denies.
+- A hook that throws is reported through `onHookError`, and the session carries on.
+- `session.dispatch(event, data)` fires extension-defined events, because only the host knows when they happen.

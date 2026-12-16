@@ -1,0 +1,125 @@
+---
+title: Claude Agent SDK
+description: Run agent/v1 agents on the Claude Agent SDK in TypeScript or Python. Install, usage, options, how tools and skills are served, and the capability matrix.
+---
+
+import CapabilityMatrix from '../../../components/CapabilityMatrix.astro';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+The Claude Agent SDK adapters run an agent on the [Claude Agent SDK](https://docs.claude.com/en/api/agent-sdk/overview), which drives the Claude Code CLI. In TypeScript (`@anthropic-ai/claude-agent-sdk`) a session maps onto `query()` in streaming-input mode, so one CLI process serves the whole session; in Python (`claude-agent-sdk`) it maps onto a `ClaudeSDKClient`. The two SDKs cover the same surface, so the two adapters carry the same parts.
+
+## Install
+
+The packages are not published yet. In a checkout of the repository:
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```sh
+npm install        # installs @agentspec/adapter-claude-agent-sdk and @anthropic-ai/claude-agent-sdk
+```
+
+Once published: `npm install @agentspec/adapter @agentspec/adapter-claude-agent-sdk`.
+
+  </TabItem>
+  <TabItem label="Python">
+
+```sh
+uv sync --all-packages
+```
+
+Once published: `pip install agentspec-claude-agent-sdk`.
+
+  </TabItem>
+</Tabs>
+
+## Usage
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import { createAgent } from '@agentspec/adapter';
+import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
+
+const agent = await createAgent('config.yaml', {
+  adapter: new ClaudeAgentSdkAdapter(),
+  tools: { lookup_order: ({ order_id }) => orders.get(order_id) },
+});
+const result = await agent.run('Where is order A-1001?');
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+from agentspec_adapter import create_agent
+from agentspec_claude_agent_sdk import ClaudeAgentSdkAdapter
+
+agent = await create_agent("config.yaml", ClaudeAgentSdkAdapter(), tools={"lookup_order": lookup_order})
+result = await agent.run("Where is order A-1001?")
+```
+
+  </TabItem>
+</Tabs>
+
+## How the agent maps onto Claude Code
+
+- **Only the file's tools.** Claude Code's built-in tools are off unless you enable some with `builtinTools`, so the agent has only the tools its file declares.
+- **Function tools** (and sub-agents) are served by an in-process MCP server named `agent_tools` that lists each tool's exact JSON Schema. Claude Code names them `mcp__agent_tools__<name>`, but guards match the agent's own name.
+- **No outside settings.** `settingSources: []` keeps user and project settings out.
+- **Skills** are written into a temporary local plugin, so only the agent's skills load.
+- **Fail closed.** Anything a PreToolUse hook did not allow is denied by `canUseTool`.
+- **Claude models only.** `claude-opus`, `claude-sonnet` and `claude-haiku` map to the `opus`, `sonnet` and `haiku` aliases; other families are refused.
+
+## Options
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS` (`claude-opus` → `opus`, `claude-sonnet` → `sonnet`, `claude-haiku` → `haiku`). Other families are refused. |
+| `model` | Force one Claude Code model name. Recorded as a substitution. |
+| `builtinTools` | Claude Code built-in tools to enable (`Read`, `Bash`, …). Default: none. |
+| `cwd`, `maxTurns` | Passed to the SDK. |
+| `sdkOptions` | Any other SDK `Options` (for example `env`), applied last. |
+| `pathToClaudeCodeExecutable`, `spawnClaudeCodeProcess` | Passed to the SDK; the offline tests use them to run a fake CLI. |
+| `mcpConnectTimeoutMs` | How long to wait for MCP servers before checking their allow-lists (default 30 s). |
+
+  </TabItem>
+  <TabItem label="Python">
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS` (`claude-opus` → `opus`, `claude-sonnet` → `sonnet`, `claude-haiku` → `haiku`). Other families are refused. |
+| `model` | Force one Claude Code model name. Recorded as a substitution. |
+| `builtin_tools` | Claude Code built-in tools to enable. Default: none. |
+| `cwd`, `max_turns` | Passed to the SDK. |
+| `sdk_options` | Any other `ClaudeAgentOptions` fields (for example `env`), applied last. |
+| `transport` | Build a custom SDK `Transport` from the options; the offline tests use it to plug in a fake CLI. |
+| `mcp_connect_timeout` | Seconds to wait for MCP servers before checking their allow-lists (default 30). |
+
+  </TabItem>
+</Tabs>
+
+## Capability matrix
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+    <CapabilityMatrix adapter="claude-agent-sdk-ts" />
+  </TabItem>
+  <TabItem label="Python">
+    <CapabilityMatrix adapter="claude-agent-sdk-py" />
+  </TabItem>
+</Tabs>
+
+## Tests and the example
+
+- The conformance suite runs against the real SDK with a fake Claude Code CLI that speaks the SDK's stream-json control protocol (initialize, `mcp_status`, hook callbacks and `mcp_message` tool calls) and plays each scenario's script as the model.
+- The live test runs the real CLI against OpenRouter's Anthropic-compatible API and is skipped unless `OPENROUTER_API_KEY` is set.
+- The support-desk example runs the [support-desk agent](/reference/examples/#support-desk) offline, or with `--live` against the real CLI:
+
+```sh
+npx moon run adapter-claude-agent-sdk:example
+```
