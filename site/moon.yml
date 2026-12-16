@@ -13,6 +13,7 @@ tasks:
     outputs: ['src/generated', 'src/content/docs/reference/fields.md', 'src/content/docs/reference/specification.md']
   typecheck:
     command: tsc --noEmit -p tsconfig.scripts.json
+    deps: ['~:sync']
     inputs: ['scripts/**/*', 'src/lib/**/*', 'tsconfig.scripts.json', '/tsconfig.base.json']
   build:
     command: astro build
