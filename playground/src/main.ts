@@ -10,6 +10,9 @@
  *   AGENTSPEC_ROOT           the repository root holding registry/ and examples/handlers.yaml
  *   MAX_ACTIVE_TURNS         turns that may run at once across all sessions (default 3)
  *   MAX_SESSIONS             open sessions at once (default 24)
+ *   KEST_SIDECAR             the agentspec-kest command (optional: Kest is installed separately); without
+ *                            it, files that use Kest are refused
+ *   MAX_KEST_SESSIONS        sessions with a Kest sidecar at once (default 4)
  */
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -38,13 +41,15 @@ const playground = new Playground({
   workRoot: process.env.PLAYGROUND_WORK_DIR ?? join(tmpdir(), 'agentspec-playground'),
   maxActiveTurns: Number(process.env.MAX_ACTIVE_TURNS ?? 3),
   maxSessions: Number(process.env.MAX_SESSIONS ?? 24),
+  kestCommand: process.env.KEST_SIDECAR || undefined,
+  maxKestSessions: Number(process.env.MAX_KEST_SESSIONS ?? 4),
 });
 const sweeper = setInterval(() => playground.sweep(), 60_000);
 
 const server = playgroundServer(playground, { live: apiKey !== '' });
 const port = Number(process.env.PORT ?? 8787);
 server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
-  console.log(`playground: listening on :${port} (${apiKey ? 'live' : 'no OPENROUTER_API_KEY: checks only'}; daily cap ${ledger.capUsd} USD, spent ${ledger.spentUsd.toFixed(4)})`);
+  console.log(`playground: listening on :${port} (${apiKey ? 'live' : 'no OPENROUTER_API_KEY: checks only'}; daily cap ${ledger.capUsd} USD, spent ${ledger.spentUsd.toFixed(4)}; Kest ${process.env.KEST_SIDECAR ? 'on' : 'off'})`);
 });
 
 const shutdown = async () => {

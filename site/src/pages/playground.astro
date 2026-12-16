@@ -21,6 +21,11 @@ import reviewCrew from '../../../examples/design-review/crew.yaml?raw';
 import reviewUx from '../../../examples/design-review/agents/ux.yaml?raw';
 import reviewProduct from '../../../examples/design-review/agents/product.yaml?raw';
 import reviewChair from '../../../examples/design-review/agents/chair.yaml?raw';
+import kestCrew from '../../../examples/kest-crew/crew.yaml?raw';
+import kestLead from '../../../examples/kest-crew/agents/lead.yaml?raw';
+import kestOperator from '../../../examples/kest-crew/agents/operator.yaml?raw';
+import kestCommands from '../../../examples/kest-crew/policies/commands.rego?raw';
+import kestMessages from '../../../examples/kest-crew/policies/messages.cedar?raw';
 
 // The repository's own examples, minus the editor-only schema comment.
 const strip = (text: string) => text.replace(/^# yaml-language-server:.*\n/, '');
@@ -31,6 +36,7 @@ const presets = {
   persona: { files: files({ 'config.yaml': personaConfig }) },
   research: { files: files({ 'crew.yaml': researchCrew, 'agents/lead.yaml': researchLead, 'agents/researcher.yaml': researcher, 'agents/writer.yaml': researchWriter }) },
   committee: { files: files({ 'crew.yaml': reviewCrew, 'agents/ux.yaml': reviewUx, 'agents/product.yaml': reviewProduct, 'agents/chair.yaml': reviewChair }) },
+  kest: { files: files({ 'crew.yaml': kestCrew, 'agents/lead.yaml': kestLead, 'agents/operator.yaml': kestOperator, 'policies/commands.rego': kestCommands, 'policies/messages.cedar': kestMessages }) },
 };
 
 // Each harness's capability table, from its adapter README (the same data the harness pages use).

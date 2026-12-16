@@ -120,6 +120,8 @@ hooks:
 
 The operator's own file guards its shell with the Rego policy above (`with: { policy: file:../policies/commands.rego }`) and signs each call. One run, one lineage: every member's session (`<run>:<member>`) shares its crew run's, so the lead reading the web taints what the operator may do next. In a crew/v2 workflow, each instance has its own lineage (`<workflow>/<key>`), shared by its command events and its gates.
 
+You can run this crew in the [playground](/playground/?example=kest): ask for a safe command and a risky one, and the trace shows each Kest verdict, every entry signed into the run's lineage with its trust score and taints, and the lineage verified at the end of the turn. There the shell and the web page are stand-ins, and each session gets its own sidecar, signing with a key made for that session.
+
 ## In Python
 
 ```python

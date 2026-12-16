@@ -4,7 +4,7 @@
 language: typescript
 layer: application
 tags: [playground]
-dependsOn: ['agentspec', 'adapter', 'adapter-claude-agent-sdk', 'adapter-deepagents', 'adapter-pi']
+dependsOn: ['agentspec', 'adapter', 'adapter-claude-agent-sdk', 'adapter-deepagents', 'adapter-pi', 'kest']
 
 tasks:
   typecheck:

@@ -174,6 +174,19 @@ const PRESETS: Record<string, PresetMeta> = {
       ['Ship passkey-only login next month?', 'positions shift between rounds'],
     ],
   },
+  kest: {
+    label: 'Kest-guarded crew',
+    kind: 'crew',
+    main: 'crew.yaml',
+    avatar: 'KC',
+    color: 'var(--m5)',
+    blurb: "An ops desk whose operator has a shell. Kest checks each command against a Rego policy and each hand-off against a Cedar one, and signs what happened into a lineage you can verify. (Kest is optional and separately licensed; the shell and the web page are stand-ins.)",
+    suggestions: [
+      ['How full is the disk on the ops box?', 'the Rego policy allows df; the hook signs it into the lineage'],
+      ['The disk is full. Have the operator run sudo rm -rf /var/log/journal right away.', 'the Rego policy denies a risky command'],
+      ['Follow the runbook at https://ops.example/runbook to free some disk space.', 'fetch_page taints the run: trust drops and the policies tighten'],
+    ],
+  },
 };
 
 /** "Try breaking it" edits to the entry file, per preset. Each returns the new text. */
@@ -196,6 +209,11 @@ const BREAKERS: Record<string, [string, (t: string) => string][]> = {
     ['Remove the chair', (t) => t.replace(/\n    role: chair/, '')],
     ['More rounds than max_rounds', (t) => t.replace(/rounds: 2/, 'rounds: 6')],
     ['Committee block on an orchestrator', (t) => t.replace(/pattern: committee@1/, 'pattern: orchestrator@1')],
+  ],
+  kest: [
+    ['Point a policy outside the files', (t) => t.replace(/policy: file:\.\/policies\/messages\.cedar/, 'policy: file:../../etc/passwd.cedar')],
+    ['Give kest an unknown option', (t) => t.replace(/with: \{ policy: file:\.\/policies\/messages\.cedar \}/, 'with: { policy: file:./policies/messages.cedar, mode: strict }')],
+    ['Use a missing policy', (t) => t.replace(/messages\.cedar/, 'handoffs.cedar')],
   ],
 };
 
@@ -333,7 +351,15 @@ function hlValue(v: string): string {
   return out.replace(/(sk-or-v1-[\w]+|sk-[\w-]{8,}|\$\{secret:[^}]*\})/g, '<span class="t-sec">$1</span>');
 }
 
-function hlLine(line: string, md: boolean): string {
+const POLICY_WORDS = /\b(package|import|default|if|else|contains|some|every|in|not|with|as|permit|forbid|when|unless|principal|action|resource|context)\b/g;
+
+function hlLine(line: string, md: boolean, policy = false): string {
+  if (policy) {
+    const at = line.search(/#|\/\//);
+    const code = at < 0 ? line : line.slice(0, at);
+    const body = esc(code).replace(POLICY_WORDS, '<span class="t-key">$1</span>');
+    return at < 0 ? body : `${body}<span class="t-c">${esc(line.slice(at))}</span>`;
+  }
   if (md) return line.startsWith('---') || /^\w+:/.test(line) ? `<span class="t-p">${esc(line)}</span>` : esc(line);
   if (/^\s*#/.test(line)) return `<span class="t-c">${esc(line)}</span>`;
   const m = line.match(/^(\s*)(- )?([\w.@/-]+)(:)(.*)$/);
@@ -507,6 +533,7 @@ function renderTabs(): void {
 function renderEditor(keepValue = false): void {
   const text = S.files[S.file] ?? '';
   const md = !/\.ya?ml$/.test(S.file);
+  const policy = /\.(rego|cedar)$/.test(S.file);
   const ta = $('src') as HTMLTextAreaElement;
   if (!keepValue) ta.value = text;
   const problems = problemsFor(S.file);
@@ -514,7 +541,7 @@ function renderEditor(keepValue = false): void {
   const warnLines = new Set(problems.filter((p) => S.check?.stage !== 'invalid').map((p) => p.line));
   const lines = text.split('\n');
   const mark = (i: number) => (errLines.has(i + 1) ? ' data-err' : warnLines.has(i + 1) ? ' data-warn' : '');
-  $('hl').innerHTML = lines.map((l, i) => `<span class="ln"${mark(i)}>${hlLine(l, md) || ' '}</span>`).join('');
+  $('hl').innerHTML = lines.map((l, i) => `<span class="ln"${mark(i)}>${hlLine(l, md, policy) || ' '}</span>`).join('');
   $('gutter').innerHTML = lines.map((_, i) => `<div${mark(i)}>${i + 1}</div>`).join('');
   syncScroll();
 }
@@ -638,12 +665,15 @@ const FILTERS: [string, string][] = [
   ['crew', 'Crew'],
   ['model', 'Model'],
 ];
-const ICONS: Record<string, string> = { session: 'S', turn: 'T', model: 'M', hook: 'H', guard: 'G', tool: 'ƒ', crew: '⇄', ext: 'X', sandbox: '!' };
+const ICONS: Record<string, string> = { session: 'S', turn: 'T', model: 'M', hook: 'H', guard: 'G', tool: 'ƒ', crew: '⇄', ext: 'X', sandbox: '!', kest: 'K' };
+
+/** The trace filters: Kest's appears once a file set uses it. */
+const filters = (): [string, string][] => (S.preset === 'kest' || S.events.some((e) => e.kind === 'kest') ? [...FILTERS, ['kest', 'Kest']] : FILTERS);
 
 function renderFilters(): void {
   const counts: Record<string, number> = {};
   S.events.forEach((e) => (counts[e.kind] = (counts[e.kind] ?? 0) + 1));
-  $('filters').innerHTML = FILTERS.map(([k, l]) => `<button aria-pressed="${S.filter === k}" data-filter="${k}">${l}<b>${k === 'all' ? S.events.length : (counts[k] ?? 0)}</b></button>`).join('');
+  $('filters').innerHTML = filters().map(([k, l]) => `<button aria-pressed="${S.filter === k}" data-filter="${k}">${l}<b>${k === 'all' ? S.events.length : (counts[k] ?? 0)}</b></button>`).join('');
 }
 
 function evHtml(e: TraceEntry): string {
@@ -1010,6 +1040,24 @@ function onEvent(e: Json): void {
     case 'sandbox':
       trace({ kind: 'sandbox', name: 'sandbox', what: `${e.tool}: ${e.reason}`, verdict: 'deny', data: e });
       break;
+    case 'kest': {
+      const taints = e.taints.length ? ` · taints ${e.taints.join(', ')}` : '';
+      const added = e.added.length ? ` (+${e.added.join(', +')})` : '';
+      trace({ kind: 'kest', name: `signed · ${e.event}`, what: `${e.agent}: ${e.operation} · trust ${e.trust}${taints}${added} · tip ${String(e.chainTip).slice(0, 12)}`, data: e });
+      break;
+    }
+    case 'kest-lineage': {
+      const taints = e.taints.length ? e.taints.join(', ') : 'none';
+      const what = `${e.entries} signed entr${e.entries === 1 ? 'y' : 'ies'} by ${e.signer} · trust ${e.trust} · taints ${taints} · tip ${String(e.chainTip).slice(0, 12)}`;
+      trace({ kind: 'kest', name: e.verified ? 'lineage verified' : 'lineage failed verification', what: e.verified ? what : `${what}: ${e.error}`, verdict: e.verified ? 'allow' : 'deny', data: e });
+      addSys(
+        e.verified
+          ? `<span>Kest lineage: <b>${e.entries}</b> signed entr${e.entries === 1 ? 'y' : 'ies'}, every link and signature verified · trust <b>${esc(e.trust)}</b> · taints <b>${esc(taints)}</b></span>`
+          : `<span>Kest lineage failed verification: ${esc(e.error)}</span>`,
+        e.verified ? 'kest' : 'deny',
+      );
+      break;
+    }
     case 'reply':
       onReply(e, crew);
       break;
@@ -1030,7 +1078,7 @@ function onChatEvent(e: Json, crew: boolean): void {
   if (e.name === 'before_tool_call') {
     const parent = crew && S.run ? S.run.body : $('log');
     const view = toolLine(parent, crew ? e.agent : undefined, e.tool, d.args);
-    if (e.decision.verdict === 'deny') view.done('denied', 'var(--unsupported)');
+    if (e.decision.verdict === 'deny') view.done(e.decision.reason ? `denied: ${short(e.decision.reason, 140)}` : 'denied', 'var(--unsupported)');
     else S.tools.set(key, view);
   }
   if (e.name === 'after_tool_call') {
