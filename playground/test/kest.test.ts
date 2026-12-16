@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -49,7 +49,7 @@ let proxy: MeteringProxy;
 let script: ScriptedModel;
 const scripted: AdapterFactory = () => new DeepAgentsAdapter({ model: new ScriptedChatModel(script), onNotice: () => {} });
 
-function playground(options: { kestCommand?: string; adapters?: AdapterFactory } = {}): Playground {
+function playground(options: { kestCommand?: string; adapters?: AdapterFactory; maxKestSessions?: number } = {}): Playground {
   return new Playground({
     proxy,
     ledger: new Ledger({ capUsd: 10 }),
@@ -58,7 +58,16 @@ function playground(options: { kestCommand?: string; adapters?: AdapterFactory }
     adapters: options.adapters ?? liveAdapter,
     workRoot: mkdtempSync(join(tmpdir(), 'playground-kest-')),
     kestCommand: options.kestCommand,
+    ...(options.maxKestSessions !== undefined ? { maxKestSessions: options.maxKestSessions } : {}),
   });
+}
+
+/** A fake `agentspec-kest` that reports ready, then idles, regardless of its arguments. */
+function fakeKestCommand(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'fake-kest-'));
+  const command = join(dir, 'agentspec-kest');
+  writeFileSync(command, '#!/bin/sh\nsleep 0.3\necho "listening on http://127.0.0.1:1"\nsleep 5\n', { mode: 0o755 });
+  return command;
 }
 
 const request = (files: Record<string, string>, entry: string, harness: RunRequest['harness']): RunRequest => ({ files, entry, harness });
@@ -82,6 +91,20 @@ describe('Kest in the playground', () => {
     const result = await playground().check(request(KEST_CREW, 'crew.yaml', 'pi'));
     assert.equal(result.stage, 'sandbox');
     assert.match(result.problems[0]!.message, /Kest is not installed/);
+  });
+
+  it('caps concurrent Kest sidecars even when sessions race to start one', async () => {
+    script = new ScriptedModel();
+    const pg = playground({ kestCommand: fakeKestCommand(), adapters: scripted, maxKestSessions: 1 });
+    after(() => pg.closeAll());
+    const results = await Promise.allSettled([
+      pg.create(request(KEST_CREW, 'crew.yaml', 'deepagents')),
+      pg.create(request(KEST_CREW, 'crew.yaml', 'deepagents')),
+    ]);
+    const capped = results.filter((r) => r.status === 'rejected' && /too many Kest sessions/.test((r.reason as Error).message));
+    assert.equal(capped.length, 1, JSON.stringify(results));
+    const started = results.filter((r) => r.status === 'fulfilled' && r.value.session !== undefined);
+    assert.equal(started.length, 1, JSON.stringify(results));
   });
 
   it('keeps policies inside the file set', async () => {

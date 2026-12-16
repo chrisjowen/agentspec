@@ -120,6 +120,8 @@ export class Playground {
   readonly #options: ServiceOptions;
   readonly #sessions = new Map<string, PlaygroundSession>();
   #activeTurns = 0;
+  /** Kest sidecars running or starting: reserved synchronously, so concurrent `create()` calls cannot both pass the cap. */
+  #kestSessions = 0;
 
   constructor(options: ServiceOptions) {
     this.#options = options;
@@ -283,8 +285,11 @@ export class Playground {
     if (usesKest(loaded)) {
       if (!live) registerKestForCheck(handlers);
       else {
-        const running = [...this.#sessions.values()].filter((s) => s.kest).length;
-        if (running >= (this.#options.maxKestSessions ?? 4)) throw new RequestError('too many Kest sessions are open right now; try again in a few minutes', 503);
+        if (this.#kestSessions >= (this.#options.maxKestSessions ?? 4)) throw new RequestError('too many Kest sessions are open right now; try again in a few minutes', 503);
+        this.#kestSessions++;
+        live.session.onKestRelease(() => {
+          this.#kestSessions--;
+        });
         try {
           live.session.useKest(await startKestSidecar(this.#options.kestCommand!, loaded, dir, entry), handlers);
         } catch (error) {
@@ -375,6 +380,7 @@ export class PlaygroundSession {
   #searches = 0;
   #closed = false;
   #kest: KestSidecar | undefined;
+  #releaseKest: (() => void) | undefined;
   busy = false;
   lastUsed: number;
   spentUsd = 0;
@@ -397,9 +403,9 @@ export class PlaygroundSession {
     return this.#kind;
   }
 
-  /** Whether this session has a Kest sidecar. */
-  get kest(): boolean {
-    return this.#kest !== undefined;
+  /** Called once, when the session closes, to release the Kest slot `create()` reserved for it. */
+  onKestRelease(release: () => void): void {
+    this.#releaseKest = release;
   }
 
   /** Give the session its Kest sidecar: the kest handlers call it, and each signed entry shows in the stream. */
@@ -551,6 +557,7 @@ export class PlaygroundSession {
     await this.#agentSession?.close().catch(() => {});
     await this.#crew?.close().catch(() => {});
     this.#kest?.close();
+    this.#releaseKest?.();
     for (const token of this.#tokens) this.#options.proxy.unregister(token);
     await rm(this.#root, { recursive: true, force: true });
   }
