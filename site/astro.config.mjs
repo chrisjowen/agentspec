@@ -1,0 +1,68 @@
+// @ts-check
+import starlight from '@astrojs/starlight';
+import { defineConfig } from 'astro/config';
+
+export default defineConfig({
+  integrations: [
+    starlight({
+      title: 'agentspec',
+      description: 'agent/v1: one harness-neutral config.yaml for an AI agent, a validator and lock file, and adapters that run it on Deep Agents, the Claude Agent SDK and Pi.',
+      logo: { src: './src/assets/mark.svg', alt: '', replacesTitle: false },
+      favicon: '/favicon.svg',
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/chrisjowen/agentspec' }],
+      editLink: { baseUrl: 'https://github.com/chrisjowen/agentspec/edit/main/site/' },
+      customCss: [
+        '@fontsource-variable/bricolage-grotesque',
+        '@fontsource-variable/public-sans',
+        '@fontsource/ibm-plex-mono/400.css',
+        '@fontsource/ibm-plex-mono/500.css',
+        './src/styles/theme.css',
+      ],
+      expressiveCode: {
+        themes: ['github-dark-default', 'github-light'],
+        styleOverrides: {
+          borderRadius: '6px',
+          codeFontFamily: "'IBM Plex Mono', ui-monospace, monospace",
+          uiFontFamily: "'Public Sans Variable', system-ui, sans-serif",
+        },
+      },
+      sidebar: [
+        {
+          label: 'Start here',
+          items: ['start/introduction', 'start/first-agent', 'start/cli'],
+        },
+        {
+          label: 'The spec',
+          items: [
+            'spec/overview',
+            'spec/prompt',
+            'spec/model',
+            'spec/params',
+            'spec/tools',
+            'spec/mcp',
+            'spec/skills',
+            'spec/hooks-and-guards',
+            'spec/extensions',
+            'spec/references',
+            'spec/secrets',
+            'spec/validation',
+          ],
+        },
+        {
+          label: 'Harnesses',
+          items: [
+            'harnesses/overview',
+            'harnesses/deep-agents',
+            'harnesses/claude-agent-sdk',
+            'harnesses/pi',
+            'harnesses/write-an-adapter',
+          ],
+        },
+        {
+          label: 'Reference',
+          items: ['reference/fields', 'reference/examples', 'reference/specification'],
+        },
+      ],
+    }),
+  ],
+});

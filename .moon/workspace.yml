@@ -12,6 +12,7 @@ projects:
     py-adapter: packages/py/agentspec-adapter
     py-adapter-deepagents: packages/py/agentspec-deepagents
     py-adapter-claude-agent-sdk: packages/py/agentspec-claude-agent-sdk
+    site: site
 
 vcs:
   defaultBranch: main

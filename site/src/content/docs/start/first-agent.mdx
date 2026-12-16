@@ -1,0 +1,298 @@
+---
+title: Create your first agent
+description: A step-by-step guide that grows a minimal config.yaml into a support agent with params, tools, a guard, a hook, a skill, an extension and a lock file, then runs it on a harness.
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+This guide builds `support-desk`, an agent that answers order questions for an online shop and needs a person's approval before it refunds anything. It is the same agent every harness adapter in the repository runs as its example ([`examples/support-desk`](/reference/examples/#support-desk)). Each step ends with a file the validator accepts.
+
+## Before you start
+
+You need Node.js 22.18 or later. The packages are not published yet, so work from a checkout of the repository:
+
+```sh
+git clone https://github.com/chrisjowen/agentspec.git
+cd agentspec
+npm install
+npx moon run agentspec:build    # builds the agentspec CLI
+```
+
+Python users can run every command below as `uv run agentspec-py …` after `uv sync --all-packages`; the output and exit codes are the same.
+
+## Build the agent
+
+<Steps>
+
+1. **Create the file.** Make a directory for the agent and add `config.yaml` with the three keys every agent needs: `spec`, `name` and a prompt.
+
+    ```yaml title="agents/support-desk/config.yaml"
+    # yaml-language-server: $schema=../../schema/agent.schema.json
+    spec: agent/v1
+    name: support-desk
+    prompt: |
+      You help customers of an online shop with their orders.
+      Always look an order up before you answer a question about it.
+    ```
+
+    The first line is optional. It points editors that use the YAML language server at the JSON Schema, so you get completion and inline errors as you type.
+
+    Validate it:
+
+    ```sh
+    npx agentspec validate agents/support-desk/config.yaml
+    ```
+
+    The validator prints `ok agents/support-desk/config.yaml`, and a note that handler names were not checked because you have not given it a handler catalogue yet.
+
+2. **Describe the agent and choose models.** `version` and `description` are for people. `model` lists the model families you prefer, best first, and how hard the model should think. It never names a provider or endpoint; the runtime maps each family to a model it can serve.
+
+    ```yaml
+    spec: agent/v1
+    name: support-desk
+    version: 1.0.0
+    description: Answers order questions for an online shop; refunds need a human's approval.
+    prompt: You help customers of an online shop with their orders.
+    model:
+      prefer: [claude-haiku, claude-sonnet]
+      reasoning: low
+    ```
+
+3. **Add a param.** Params are typed inputs supplied when a session starts. Each one is a JSON Schema; a param with a `default` is optional.
+
+    ```yaml
+    params:
+      store:
+        type: string
+        default: Acme Outfitters
+    ```
+
+4. **Add tools.** A function tool is a name, a description the model reads, and a JSON Schema for its arguments. The file says nothing about how the tool works. Your host code supplies the implementation when it runs the agent.
+
+    ```yaml
+    tools:
+      lookup_order:
+        type: function
+        description: Look up an order by its id.
+        parameters:
+          type: object
+          properties:
+            order_id: { type: string }
+          required: [order_id]
+      refund_order:
+        type: function
+        description: Refund an order in full.
+        parameters:
+          type: object
+          properties:
+            order_id: { type: string }
+            reason: { type: string }
+          required: [order_id, reason]
+    ```
+
+5. **Guard the refund and audit tool calls.** A guard returns `allow`, `deny` or `ask` before something happens. Here `ask-on` asks a person before any `refund_order` call runs. A hook observes and cannot block; `audit-log` records each tool call after it returns.
+
+    ```yaml
+    hooks:
+      after_tool_call:
+        - handler: audit-log
+          with: { level: info }
+    guards:
+      before_tool_call:
+        - handler: ask-on
+          match: { tool: refund_order }
+    ```
+
+    `audit-log` and `ask-on` are handler names your runtime registers. Tell the validator which handlers exist with a `handlers/v1` catalogue, and it will reject a misspelt name or a bad `with:` value:
+
+    ```yaml title="handlers.yaml"
+    spec: handlers/v1
+    handlers:
+      audit-log:
+        kinds: [hook]
+        schema:
+          type: object
+          properties:
+            level: { enum: [debug, info, warn] }
+          additionalProperties: false
+      ask-on:
+        kinds: [guard]
+    ```
+
+    ```sh
+    npx agentspec validate agents/support-desk/config.yaml --handlers handlers.yaml
+    ```
+
+6. **Load a skill.** Skills are referenced, not written inline. A `file:` reference points at a directory next to the agent file; a registry reference such as `skills://skillhub/code-review@1.4` points at a shared one.
+
+    ```yaml base=examples/support-desk
+    skills:
+      - file:./skills/refund-policy
+    ```
+
+    Create `agents/support-desk/skills/refund-policy/SKILL.md` with the policy the agent should follow. `agent/v1` does not define the skill format; the [example skill](/reference/examples/#support-desk) uses a `SKILL.md` with front matter.
+
+7. **Give it a persona with an extension.** `persona` is not a core key, so using it is an error until you declare the extension that owns it. `persona@1` is a sample extension in the repository's registry.
+
+    ```yaml
+    extensions: [persona@1]
+    persona:
+      name: Sam
+      tone: friendly and brief
+    ```
+
+    Validate against the registry so the extension resolves and its block is checked against the extension's schema:
+
+    ```sh
+    npx agentspec validate agents/support-desk/config.yaml \
+      --registry registry --default-registry agentspec --handlers handlers.yaml
+    ```
+
+8. **Lock it.** Resolving the agent's references writes `config.lock` next to `config.yaml`, recording the exact version and SHA-256 hash of every part. Commit it, and check it in CI so a changed part cannot slip in.
+
+    ```sh
+    npx agentspec lock agents/support-desk/config.yaml --registry registry --default-registry agentspec
+    npx agentspec lock agents/support-desk/config.yaml --registry registry --default-registry agentspec --check
+    ```
+
+</Steps>
+
+## The finished file
+
+```yaml title="agents/support-desk/config.yaml" base=examples/support-desk
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: support-desk
+version: 1.0.0
+description: Answers order questions for an online shop; refunds need a human's approval.
+
+extensions: [persona@1]
+
+prompt: |
+  You help customers of an online shop with their orders.
+  Always look an order up before you answer a question about it.
+  Offer a refund only when an order arrived damaged, and follow the refund-policy skill.
+
+model:
+  prefer: [claude-haiku, claude-sonnet]
+  reasoning: low
+
+params:
+  store:
+    type: string
+    default: Acme Outfitters
+
+tools:
+  lookup_order:
+    type: function
+    description: Look up an order by its id.
+    parameters:
+      type: object
+      properties:
+        order_id: { type: string }
+      required: [order_id]
+  refund_order:
+    type: function
+    description: Refund an order in full.
+    parameters:
+      type: object
+      properties:
+        order_id: { type: string }
+        reason: { type: string }
+      required: [order_id, reason]
+
+skills:
+  - file:./skills/refund-policy
+
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      with: { level: info }
+
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: refund_order }
+
+persona:
+  name: Sam
+  tone: friendly and brief
+```
+
+## Run it on a harness
+
+The adapter core loads the file, validates it, holds every reference to the lock, binds your tool implementations, handlers and secrets, and refuses to start if the harness cannot carry a part. Pick the harness you use; the agent file does not change.
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import { createAgent, HandlerRegistry } from '@agentspec/adapter';
+import { PiAdapter } from '@agentspec/adapter-pi'; // or DeepAgentsAdapter, ClaudeAgentSdkAdapter
+import { DirectoryRegistry } from 'agentspec';
+
+const handlers = new HandlerRegistry()
+  .hook('audit-log', (event, config) => console.log(config.level, event.name, event.tool, event.verdict))
+  .guard('ask-on', () => ({ verdict: 'ask', reason: 'refunds need a human' }));
+
+const agent = await createAgent('agents/support-desk/config.yaml', {
+  adapter: new PiAdapter(),
+  handlers,
+  registry: new DirectoryRegistry('registry', { defaultRegistry: 'agentspec' }),
+  tools: {
+    lookup_order: ({ order_id }) => orders.get(order_id),
+    refund_order: ({ order_id }, context) => refunds.issue(order_id, context.params.store),
+  },
+  approve: async ({ event }) => confirm(`Allow ${event.tool}?`),
+});
+
+const session = await agent.startSession({ params: { store: 'Acme Outfitters' } });
+const result = await session.turn('Where is order A-1001?');
+console.log(result.status === 'ok' ? result.text : `${result.status}: ${result.reason}`);
+await session.close();
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+from agentspec import DirectoryRegistry
+from agentspec_adapter import GuardDecision, HandlerRegistry, create_agent
+from agentspec_deepagents import DeepAgentsAdapter  # or agentspec_claude_agent_sdk.ClaudeAgentSdkAdapter
+
+handlers = (
+    HandlerRegistry()
+    .hook("audit-log", lambda event, config: print(config.get("level"), event.name, event.tool, event.verdict))
+    .guard("ask-on", lambda event, config: GuardDecision("ask", "refunds need a human"))
+)
+
+agent = await create_agent(
+    "agents/support-desk/config.yaml",
+    DeepAgentsAdapter(),
+    handlers=handlers,
+    registry=DirectoryRegistry("registry", default_registry="agentspec"),
+    tools={
+        "lookup_order": lambda args, ctx: orders.get(args["order_id"]),
+        "refund_order": lambda args, ctx: refunds.issue(args["order_id"], ctx.params["store"]),
+    },
+    approve=lambda request: ask_the_user(f"Allow {request.event.tool}?"),
+)
+session = await agent.start_session(params={"store": "Acme Outfitters"})
+result = await session.turn("Where is order A-1001?")
+await session.close()
+```
+
+  </TabItem>
+</Tabs>
+
+Each adapter's example runs this agent offline against a scripted model:
+
+```sh
+npx moon run adapter-pi:example
+```
+
+## What to read next
+
+- [Hooks and guards](/spec/hooks-and-guards/) covers every event, the verdicts and how guards are evaluated.
+- [References and the lock file](/spec/references/) explains version constraints, hashes and `file:` containment.
+- [Harnesses](/harnesses/overview/) shows what each adapter does natively and what the core emulates.

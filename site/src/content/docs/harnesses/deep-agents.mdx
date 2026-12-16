@@ -1,0 +1,112 @@
+---
+title: LangChain Deep Agents
+description: Run agent/v1 agents on LangChain Deep Agents in TypeScript or Python. Install, usage, options and the capability matrix.
+---
+
+import CapabilityMatrix from '../../../components/CapabilityMatrix.astro';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+The Deep Agents adapters map an agent session onto [LangChain Deep Agents](https://github.com/langchain-ai/deepagentsjs): `createDeepAgent` in TypeScript (`deepagents`) and `create_deep_agent` in Python (`deepagents`). Loading, binding, guards and sessions work as described in [Harnesses](/harnesses/overview/#how-the-work-is-split).
+
+## Install
+
+The packages are not published yet. In a checkout of the repository they are workspace packages:
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```sh
+npm install        # installs @agentspec/adapter-deepagents and its deepagents, langchain and MCP dependencies
+```
+
+Once published: `npm install @agentspec/adapter @agentspec/adapter-deepagents`, plus the LangChain provider package for your models.
+
+  </TabItem>
+  <TabItem label="Python">
+
+```sh
+uv sync --all-packages
+```
+
+Once published: `pip install "agentspec-deepagents[anthropic]"` or `"agentspec-deepagents[openai]"`, choosing the extra for the provider you use.
+
+  </TabItem>
+</Tabs>
+
+## Usage
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import { createAgent } from '@agentspec/adapter';
+import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
+
+const agent = await createAgent('config.yaml', {
+  adapter: new DeepAgentsAdapter(),
+  tools: { lookup_order: ({ order_id }) => orders.get(order_id) },
+});
+const result = await agent.run('Where is order A-1001?');
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+from agentspec_adapter import create_agent
+from agentspec_deepagents import DeepAgentsAdapter
+
+agent = await create_agent("config.yaml", DeepAgentsAdapter(), tools={"lookup_order": lookup_order})
+result = await agent.run("Where is order A-1001?")
+```
+
+  </TabItem>
+</Tabs>
+
+Each session builds a deep agent with an in-memory checkpointer and uses its session id as the thread id, so turns share history. Deep Agents' built-in tools (todos, filesystem, `task`) stay available, and guards gate them too. MCP servers connect through `@langchain/mcp-adapters` (TypeScript) or `langchain-mcp-adapters` (Python).
+
+## Options
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS` (`claude-opus`, `claude-sonnet`, `claude-haiku`, `gpt-5`). A value is a `provider:model` string or a chat model instance, with its context window. |
+| `model` | Force one model (for example a fake). Recorded as a substitution and reported through `onNotice`. |
+| `resolveModel` | Turns a chosen string and `model.reasoning` into what `createDeepAgent` receives. The default maps reasoning to Anthropic thinking budgets or OpenAI reasoning effort. |
+| `onNotice` | Operator-visible notices; defaults to `console.warn`. |
+
+  </TabItem>
+  <TabItem label="Python">
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS` (`claude-opus`, `claude-sonnet`, `claude-haiku`, `gpt-5`). A value is a `ModelOption` of a `provider:model` string or a chat model, with its context window. |
+| `model` | Force one model (for example a fake). Recorded as a substitution and reported through `on_notice`. |
+| `resolve_model` | Turns a chosen string and `model.reasoning` into what `create_deep_agent` receives. The default maps reasoning to Anthropic `effort` or OpenAI `reasoning_effort`. |
+| `on_notice` | Operator-visible notices; defaults to a warning. |
+
+  </TabItem>
+</Tabs>
+
+## Capability matrix
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+    <CapabilityMatrix adapter="deepagents-ts" />
+  </TabItem>
+  <TabItem label="Python">
+    <CapabilityMatrix adapter="deepagents-py" />
+  </TabItem>
+</Tabs>
+
+## Tests and the example
+
+- The conformance suite runs with `ScriptedChatModel`, a LangChain chat model that answers from each scenario's script, so it runs offline. The MCP scenarios connect to a real stdio server.
+- The live test runs one tool call through a real model on OpenRouter and is skipped unless `OPENROUTER_API_KEY` is set.
+- The support-desk example runs the [support-desk agent](/reference/examples/#support-desk) offline, or with `--live` against a real model:
+
+```sh
+npx moon run adapter-deepagents:example
+```

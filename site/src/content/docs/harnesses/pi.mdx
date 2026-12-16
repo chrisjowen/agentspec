@@ -1,0 +1,58 @@
+---
+title: Pi coding agent
+description: Run agent/v1 agents on the Pi coding agent SDK. Install, usage, options, session isolation and the capability matrix.
+---
+
+import CapabilityMatrix from '../../../components/CapabilityMatrix.astro';
+
+The Pi adapter runs an agent on the [Pi coding agent](https://github.com/earendil-works/pi) SDK (`@earendil-works/pi-coding-agent`), mapping each session onto `createAgentSession`. It is TypeScript only.
+
+## Install
+
+The package is not published yet. In a checkout of the repository, `npm install` installs `@agentspec/adapter-pi` with the Pi SDK, model runtime and MCP client (Node.js 22.19 or later, Pi's minimum). Once published: `npm install @agentspec/adapter @agentspec/adapter-pi`.
+
+## Usage
+
+```ts
+import { createAgent } from '@agentspec/adapter';
+import { PiAdapter } from '@agentspec/adapter-pi';
+
+const agent = await createAgent('config.yaml', {
+  adapter: new PiAdapter(),
+  tools: { lookup_order: ({ order_id }) => orders.get(order_id) },
+});
+const result = await agent.run('Where is order A-1001?');
+```
+
+By default the adapter uses Pi's own model runtime, so Pi's `auth.json` and `models.json` decide which models and keys are available.
+
+## A clean Pi session
+
+Each session gets an in-memory session and settings manager and a temporary agent directory, so nothing from `~/.pi` (extensions, skills, context files) leaks into the agent. The agent's system prompt replaces Pi's.
+
+MCP servers are connected with `@earendil-works/pi-mcp`, not Pi's MCP extension. That gives the adapter control of the allow-list, which it checks up front, and calls still go through Pi's tool pipeline, so the guard extension sees them. MCP tools are named `mcp__<server>__<tool>`.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS`. A value is a Pi `{ provider, id }` looked up in the model runtime, with its context window. |
+| `model` | Force one Pi model (for example the faux provider's). Recorded as a substitution. |
+| `modelRuntime` | Pi's model and auth runtime, or a factory for it. Defaults to `ModelRuntime.create()`. |
+| `cwd` | Working directory for Pi's built-in tools. |
+| `builtinTools` | Pi built-in tools to enable. Default: none, except `read` when the agent has skills, because Pi needs it to open `SKILL.md`. |
+| `onNotice` | Operator-visible notices; defaults to `console.warn`. |
+
+## Capability matrix
+
+<CapabilityMatrix adapter="pi-ts" />
+
+## Tests and the example
+
+- The conformance suite runs through `scriptedPiAdapter`, which uses Pi's own faux provider answering from each scenario's script, so the whole Pi agent loop runs offline.
+- The live test runs one tool call through Pi's OpenRouter provider and is skipped unless `OPENROUTER_API_KEY` is set.
+- The support-desk example runs the [support-desk agent](/reference/examples/#support-desk) offline, or with `--live` against a real model:
+
+```sh
+npx moon run adapter-pi:example
+```

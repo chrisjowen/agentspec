@@ -1,0 +1,84 @@
+---
+title: Tools
+description: Declare function tools the host implements, sub-agents the model can call as tools, and shared tool sets pulled in by reference.
+---
+
+`tools` maps a tool name (`^[A-Za-z_][A-Za-z0-9_-]*$`) to an entry. Each entry is exactly one of three forms: a function tool, an agent tool, or a tool set.
+
+## Function tools
+
+A function tool is implemented by the runtime or its client. The agent file gives the model what it needs to call it and nothing more.
+
+```yaml
+tools:
+  search_docs:
+    type: function
+    description: Search the team's internal engineering docs.
+    parameters:
+      type: object
+      properties:
+        q: { type: string }
+      required: [q]
+```
+
+- `description` is required and non-empty, because it is what the model sees.
+- `parameters`, when present, is a JSON Schema of the arguments.
+- There are no import paths, endpoints or code. The runtime binds the name to an implementation and must fail to load the agent if it cannot. In the adapters that is the `tools` option of `createAgent`; a missing implementation is a `BindingError` before any session starts.
+
+## Agent tools (sub-agents)
+
+An agent tool lets the model call another agent as a tool.
+
+```yaml base=examples/reviewer
+tools:
+  run_tests:
+    type: agent
+    description: Runs the test suite and summarises failures.
+    ref: file:./agents/test-runner.yaml
+```
+
+`ref` names another agent file, and in `agent/v1` it must be a `file:` reference (a registry kind for agents is reserved for a later version). The sub-agent is a complete, independent agent: nothing is inherited from the parent, and nothing flows back except the tool call's result. It is validated as an agent file in its own right and has its own lock file; the parent's lock pins its content hash.
+
+The adapters run each agent tool as its own session on the same harness, so guards match the tool's name (`run_tests`) rather than a harness-specific sub-agent mechanism.
+
+## Tool sets
+
+A `use` entry pulls in a shared set of tools whole.
+
+```yaml
+tools:
+  git:
+    use: toolsets://agentspec/git-readonly@1
+```
+
+A `use` entry has no other keys. Its name (`git` above) only identifies the entry; the tools it adds keep the names the set gives them. A tool name that appears both in the agent and in a set, or in two sets, is an error when the runtime expands the sets.
+
+A tool set part is a YAML document, `toolset.yaml` in a directory part, with the same `tools` shape as an agent:
+
+```yaml title="registry/toolsets/agentspec/git-readonly/1.2.0/toolset.yaml"
+spec: toolset/v1
+tools:
+  git_log:
+    type: function
+    description: Show commit history for a path.
+    parameters:
+      type: object
+      properties:
+        path: { type: string }
+        limit: { type: integer, minimum: 1, maximum: 200 }
+  git_diff:
+    type: function
+    description: Show the diff between two revisions.
+    parameters:
+      type: object
+      properties:
+        from: { type: string }
+        to: { type: string }
+      required: [from]
+```
+
+Tool sets do not nest: a set cannot contain `use` entries, or `agent` tools whose `ref` leaves the set.
+
+## Guards see every tool
+
+`before_tool_call` and `after_tool_call` [guards](/spec/hooks-and-guards/) fire for every kind of tool: function, agent, tool-set and MCP tools, and in the adapters also the harness's own built-in tools. `match: { tool: … }` matches the tool's name as the model sees it in the agent: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes.

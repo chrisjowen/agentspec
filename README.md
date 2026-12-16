@@ -36,6 +36,7 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 | [`packages/ts/adapter-pi`](packages/ts/adapter-pi) | The adapter for the Pi coding agent. |
 | [`conformance/`](conformance) | The adapter conformance scenarios that every adapter, in both languages, runs against a fake model, plus the stdio MCP server they use. |
 | [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions and the parts the examples use. |
+| [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification page and capability matrices are generated from `schema/`, `SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
 | [`examples/`](examples) | Five agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, and `support-desk`, which every adapter's example runs) and a sample handler catalogue. |
 
 ## The rules in brief
@@ -115,6 +116,7 @@ npm install
 uv sync --all-packages
 npx moon run :check                 # every package: typecheck/lint, tests, build, examples
 npx moon run adapter-pi:test        # one task of one package
+npx moon run site:dev               # the docs site, with live reload
 ```
 
 TypeScript tests run on Node's built-in test runner directly against the sources (packages resolve each other's `src/` through the `agentspec-source` export condition). Python tests run with pytest. All tests use fake model backends. The optional live tests run one tool call through a real model on OpenRouter, and are skipped unless `OPENROUTER_API_KEY` is set (for example `wh-vault run --only OPENROUTER_API_KEY -- npx moon run :test`). CI runs `moon run :check` on Node 22 and 24.

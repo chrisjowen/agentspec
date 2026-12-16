@@ -1,0 +1,44 @@
+---
+title: Prompt
+description: Give an agent its system prompt inline with prompt, or by reference with prompt_ref to a file or a shared registry prompt.
+---
+
+Every agent has exactly one of `prompt` and `prompt_ref`. Having neither, or both, is a `prompt` error.
+
+## Inline: `prompt`
+
+A non-empty string. Use a YAML block scalar (`|`) for more than a line:
+
+```yaml
+prompt: |
+  You answer questions about our engineering data. Prefer the analytics
+  database for numbers, GitHub for issue history and the local files for docs.
+  Never write to any system.
+```
+
+## By reference: `prompt_ref`
+
+A [reference](/spec/references/) of kind `prompts` or a `file:` reference. Long prompts belong in their own file; prompts shared between agents belong in a registry.
+
+```yaml base=examples/reviewer
+prompt_ref: file:./prompts/reviewer.md
+```
+
+```yaml
+prompt_ref: prompts://agentspec/concierge@1
+```
+
+A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtime reads `prompt.md` inside it. Like every reference, a prompt is pinned by version and hash in the [lock file](/spec/references/#the-lock-file), so a shared prompt cannot change under an agent unnoticed.
+
+```yaml expect=prompt
+spec: agent/v1
+name: helper
+prompt: You are a helpful assistant.
+prompt_ref: prompts://agentspec/concierge@1
+```
+
+## Templates
+
+`agent/v1` defines no template syntax. A runtime may substitute [params](/spec/params/) into the prompt, and if it does, it documents how. The adapter core leaves the prompt unchanged unless the host passes a `renderPrompt` function.
+
+Extensions can add to the prompt too: the adapter core's appliers for the sample `persona@1` and `emoji@1` extensions append a description of the persona and the emoji preferences to the system prompt. See [Extensions](/spec/extensions/#what-a-runtime-does-with-a-block).

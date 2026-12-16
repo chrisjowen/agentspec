@@ -1,0 +1,35 @@
+---
+title: Params
+description: Declare typed inputs an agent takes when a session starts, each a JSON Schema, with defaults and validation.
+---
+
+`params` declares the inputs supplied when an agent is instantiated: the repository a reviewer works on, the store a support agent serves. Each key is a parameter name (`^[A-Za-z_][A-Za-z0-9_-]*$`) and each value is a JSON Schema (draft 2020-12).
+
+```yaml
+params:
+  repo:
+    type: string
+    description: owner/name of the repository under review
+    pattern: "^[^/]+/[^/]+$"
+  strict:
+    type: boolean
+    default: false
+```
+
+The runtime validates the supplied values against these schemas before the agent starts. How values reach the prompt, tools or handlers is up to the runtime.
+
+## In the adapters
+
+The adapter core validates params when a session starts and applies defaults. A param without a `default` is required. Values reach tool implementations and handlers through their context:
+
+```ts
+const agent = await createAgent('config.yaml', {
+  adapter,
+  tools: {
+    refund_order: (args, context) => refunds.issue(args.order_id, context.params.store),
+  },
+});
+const session = await agent.startSession({ params: { store: 'Acme Outfitters' } });
+```
+
+The prompt is not changed, because `agent/v1` has no template syntax. Pass `renderPrompt(prompt, params)` to `createAgent` if you want params in the prompt. Every adapter marks `params` as emulated: the core does the work, not the harness.

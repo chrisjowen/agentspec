@@ -8,7 +8,8 @@
     "node": ">=22.19"
   },
   "workspaces": [
-    "packages/ts/*"
+    "packages/ts/*",
+    "site"
   ],
   "scripts": {
     "check": "moon run :check"
@@ -17,5 +18,8 @@
     "@moonrepo/cli": "2.6.10",
     "@types/node": "^24.19.5",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "@astrojs/mdx": "~8.1.6"
   }
 }

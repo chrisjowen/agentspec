@@ -1,0 +1,55 @@
+---
+title: Examples
+description: The five complete agents in the repository's examples directory, from a three-line minimal agent to MCP-heavy and persona agents, each validated and locked in CI.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import minimal from '../../../../../examples/minimal/config.yaml?raw';
+import supportDesk from '../../../../../examples/support-desk/config.yaml?raw';
+import reviewer from '../../../../../examples/reviewer/config.yaml?raw';
+import testRunner from '../../../../../examples/reviewer/agents/test-runner.yaml?raw';
+import persona from '../../../../../examples/persona/config.yaml?raw';
+import mcpHeavy from '../../../../../examples/mcp-heavy/config.yaml?raw';
+import handlers from '../../../../../examples/handlers.yaml?raw';
+
+These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run agentspec:validate-examples` and `agentspec:lock-check`).
+
+## minimal
+
+The smallest valid agent: a spec, a name and a prompt.
+
+<Code code={minimal} lang="yaml" title="examples/minimal/config.yaml" />
+
+## support-desk
+
+The agent every harness adapter runs as its example: params, two function tools, a skill, an audit hook, an `ask` guard on refunds and a persona.
+
+<Code code={supportDesk} lang="yaml" title="examples/support-desk/config.yaml" />
+
+## reviewer
+
+A pull-request reviewer that uses most of the spec: a prompt from a file, model preferences with a minimum context, params, a function tool, a sub-agent, a tool set, registry and local skills, hooks, and guards including a guard set.
+
+<Code code={reviewer} lang="yaml" title="examples/reviewer/config.yaml" />
+
+Its `run_tests` tool is a sub-agent, an agent file of its own:
+
+<Code code={testRunner} lang="yaml" title="examples/reviewer/agents/test-runner.yaml" />
+
+## persona
+
+A hotel concierge that declares the `persona@1` and `emoji@1` extensions and uses both of their blocks.
+
+<Code code={persona} lang="yaml" title="examples/persona/config.yaml" />
+
+## mcp-heavy
+
+A data desk wired to four MCP servers (remote, local stdio and registered), with allow-lists, secret placeholders, and guards matched by server and tool name.
+
+<Code code={mcpHeavy} lang="yaml" title="examples/mcp-heavy/config.yaml" />
+
+## The handler catalogue
+
+The `handlers/v1` catalogue the examples are validated against.
+
+<Code code={handlers} lang="yaml" title="examples/handlers.yaml" />

@@ -1,0 +1,165 @@
+---
+title: Extensions
+description: Carry concerns the core does not define, such as a persona, as schema-validated blocks owned by declared extensions. How to declare one, what the manifest says, and how to write your own.
+---
+
+Extensions let an agent file carry things the core does not define, such as a persona or emoji preferences, without changing `agent/v1` and without losing typo detection. Extensions **describe**: the runtime decides what, if anything, to do with an extension block.
+
+## Declaring an extension
+
+```yaml
+spec: agent/v1
+name: concierge
+prompt_ref: prompts://agentspec/concierge@1
+extensions:
+  - persona@1                     # bare: the runtime's default registry
+  - ext://agentspec/emoji@1
+persona:                          # owned by persona@1
+  name: Aunty Chan
+  tone: warm, cheeky
+  traits: [knows every hawker stall, remembers names]
+  greeting: Eh, welcome back! Hungry or not?
+  locale: en-SG
+emoji:                            # owned by emoji@1
+  style: sparse
+  palette: ["🍜", "🌶️", "😉"]
+  avoid: ["💀"]
+  max_per_message: 1
+```
+
+Each entry of `extensions` is an `ext://` reference, a bare reference such as `persona@1` (resolved against the runtime's default registry), or a `file:` reference to a local extension. Declaring an extension:
+
+- lets the file use the top-level keys the extension owns, each validated against the extension's schema for it;
+- adds the extension's events to the events hooks and guards may use.
+
+A declared extension that cannot be resolved makes the file invalid; validation never skips it. Declaring an extension without using its blocks is fine. A block that does not match its schema is an `extension-block` error:
+
+```yaml expect=extension-block
+extensions: [persona@1]
+persona: { tone: warm }
+```
+
+(`persona@1` requires `name`.)
+
+## The manifest
+
+An extension part is a manifest: `extension.yaml`, `extension.yml` or `extension.json` in a directory part, or the file itself for a single-file part.
+
+```yaml title="registry/ext/agentspec/persona/1.0.0/extension.yaml"
+spec: extension/v1
+id: persona
+version: 1.0.0
+description: >-
+  A named character the agent speaks as. Describes who the agent is;
+  the runtime decides how to apply it (for example by adding it to the prompt).
+blocks:
+  persona:
+    description: The character the agent plays.
+    schema:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: Display name of the character.
+        tone:
+          type: string
+          description: How the character sounds, in a few words.
+        traits:
+          type: array
+          uniqueItems: true
+          items: { type: string, minLength: 1 }
+        greeting:
+          type: string
+          description: First message in a new conversation.
+        locale:
+          type: string
+          pattern: "^[a-z]{2,3}(-[A-Z]{2})?$"
+          description: BCP 47 language tag the character speaks, e.g. en-GB.
+      additionalProperties: false
+```
+
+| Key | Rule |
+| --- | --- |
+| `spec` | Always `extension/v1`. |
+| `id` | Must equal the name in the reference that resolved to it (`persona` for `persona@1`). |
+| `version` | The exact semantic version; must equal the version the reference resolved to. |
+| `blocks` | The top-level keys the extension owns, each with an optional `description` and a required JSON Schema. |
+| `events` | Optional new hook and guard events, each a `name` and a `description`. |
+
+Rules the validator enforces:
+
+- A block key matches `^[a-z][a-z0-9_]*$` and is not a core top-level key.
+- Two declared extensions cannot own the same key, and the same extension `id` cannot be declared twice (`extension-conflict`).
+- Each block's `schema` must be a valid JSON Schema (`extension-invalid` if it does not compile).
+- Event names match `^[a-z][a-z0-9_]*$`.
+
+## Writing your own
+
+Say your runtime routes conversations to a human team, and you want agents to state which team takes over. That is not core `agent/v1`, so make it an extension.
+
+1. **Write the manifest.** Give it an id, a version, the block it owns with a closed schema, and any events it adds. Document when an event fires and what a `deny` means.
+
+    ```yaml title="extensions/handoff/extension.yaml"
+    spec: extension/v1
+    id: handoff
+    version: 1.0.0
+    description: Which human team takes over when the agent hands a conversation off.
+    blocks:
+      handoff:
+        description: The team and when to hand off.
+        schema:
+          type: object
+          required: [team]
+          properties:
+            team: { type: string, minLength: 1 }
+            after_turns: { type: integer, minimum: 1 }
+          additionalProperties: false
+    events:
+      - name: before_handoff
+        description: The agent is about to hand the conversation to a person. A deny keeps the agent in the conversation.
+    ```
+
+    Close your objects with `additionalProperties: false`, so a typo in an agent's block is an error rather than silently ignored.
+
+2. **Publish it.** Put it in your registry as `ext/<registry>/handoff/1.0.0/extension.yaml`, or keep it next to your agents and reference it with `file:`.
+
+3. **Use it from an agent.** Declare it, then use its block and its events:
+
+    ```yaml
+    spec: agent/v1
+    name: support-desk
+    prompt: You help customers of an online shop with their orders.
+    extensions: [ext://docs/handoff@1]
+    handoff:
+      team: tier-2-support
+      after_turns: 6
+    guards:
+      before_handoff:
+        - handler: ask-on
+    ```
+
+4. **Teach your runtime what it means.** In the adapter core an *applier* is the host's decision for one block key; today an applier can add text to the system prompt. A block with no applier fails `createAgent` unless you list it in `ignoreExtensions`, so an extension cannot be silently dropped.
+
+    ```ts
+    const agent = await createAgent('config.yaml', {
+      adapter,
+      extensions: {
+        handoff: (block) => ({ prompt: `When you cannot help, hand off to ${(block as { team: string }).team}.` }),
+      },
+    });
+    // Fire the extension's event when the host decides to hand off:
+    const decision = await session.dispatch('before_handoff', { team: 'tier-2-support' });
+    ```
+
+## What a runtime does with a block
+
+Nothing is implied. The adapter core ships appliers for the two sample extensions, which add a description of the block to the system prompt:
+
+| Extension | Block | What the adapter core's applier adds to the prompt |
+| --- | --- | --- |
+| `persona@1` | `persona` | "You speak as …", then the tone, traits, locale and greeting. |
+| `emoji@1` | `emoji` | How freely to use emoji, which to prefer and avoid, and how many per message. |
+
+Every adapter marks extension blocks as emulated (applied by the core) and extension-defined events as emulated (fired by the host with `session.dispatch`).

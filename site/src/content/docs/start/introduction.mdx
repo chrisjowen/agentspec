@@ -1,0 +1,61 @@
+---
+title: What is agentspec?
+description: agent/v1 is a declarative, harness-neutral YAML format for an AI agent. This page explains what it covers, what it leaves to the runtime, and what ships in the repository.
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+`agent/v1` is a declarative format for describing an AI agent in one YAML file, conventionally named `config.yaml`. The file says what the agent is: its prompt, the models it prefers, the inputs it takes, its tools and MCP servers, the skills it loads, the hooks that observe it, the guards that constrain it, and any extensions it carries. Anything shared between agents (prompts, skills, extensions, tool sets, guard sets and MCP server definitions) is pulled in by reference and pinned in a lock file.
+
+```yaml title="config.yaml"
+spec: agent/v1
+name: helper
+prompt: You are a helpful assistant. Answer briefly and say when you are unsure.
+```
+
+That is a complete, valid agent. Everything else is optional.
+
+## A specification, not a runtime
+
+`agent/v1` does not run agents. It does not choose providers, hold credentials, sandbox processes, or define sessions, conversations or transport. The *runtime*, the software that loads agent files, owns all of that. This split is deliberate:
+
+- **The file stays portable.** It names a model family such as `claude-sonnet`, never an endpoint or an API key, so the same file works wherever a runtime can serve that family.
+- **The file stays safe to load.** Tools, handlers and MCP servers are named, not implemented. Loading an agent file never imports or evaluates code from it.
+- **The runtime stays in charge.** Guards are runtime code. The agent file asks for them by name; the runtime enforces them, so a prompt cannot talk its way past them.
+
+## The words used in these docs
+
+| Term | Meaning |
+| --- | --- |
+| Agent file | A YAML document that conforms to `agent/v1`. |
+| Runtime | Software that loads agent files and runs agents. A [harness adapter](/harnesses/overview/) turns an existing agent harness into one. |
+| Validator | Software that checks agent files without running them. The [`agentspec` CLI](/start/cli/) is the reference validator. |
+| Part | Anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition or sub-agent file. |
+| Registry | A service that serves parts by name and version. The spec defines how parts are named, not how a registry works. |
+| Handler | A named piece of runtime code that a hook or guard invokes. |
+
+A conforming runtime must reject any file a conforming validator rejects. `agent/v1` has no warnings: every rule that makes a file invalid is an error, and nothing in an invalid file is loaded.
+
+## What's in the repository
+
+agentspec is a [moon](https://moonrepo.dev) monorepo with TypeScript (npm workspaces) and Python (uv workspace) packages.
+
+| Path | What it is |
+| --- | --- |
+| `SPEC.md` | The normative specification. This site's [Specification](/reference/specification/) page is a copy of it. |
+| `schema/` | JSON Schemas for `agent/v1`, extension manifests and handler catalogues. The [field reference](/reference/fields/) is generated from them. |
+| `packages/ts/agentspec`, `packages/py/agentspec` | The reference validator and lock-file resolver, as a library and the `agentspec` CLI, in TypeScript and Python. |
+| `packages/ts/adapter`, `packages/py/agentspec-adapter` | The harness adapter core. |
+| `packages/*/…deepagents`, `…claude-agent-sdk`, `packages/ts/adapter-pi` | Adapters for LangChain Deep Agents, the Claude Agent SDK and the Pi coding agent. |
+| `conformance/` | Scenarios every adapter runs against a fake model. |
+| `registry/` | A sample registry with the `persona@1` and `emoji@1` extensions and the parts the examples use. |
+| `examples/` | Five complete agents. See [Examples](/reference/examples/). |
+
+## Where to go next
+
+<CardGrid>
+  <LinkCard title="Create your first agent" href="/start/first-agent/" description="Build an agent step by step, validating as you go." />
+  <LinkCard title="Tour the spec" href="/spec/overview/" description="Every top-level area of config.yaml, with examples." />
+  <LinkCard title="Pick a harness" href="/harnesses/overview/" description="What each adapter supports, natively or emulated." />
+  <LinkCard title="Field reference" href="/reference/fields/" description="Every key, generated from the JSON Schema." />
+</CardGrid>

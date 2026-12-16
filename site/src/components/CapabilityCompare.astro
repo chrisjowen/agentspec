@@ -1,0 +1,72 @@
+---
+/** Every adapter's support for every part of agent/v1, side by side. */
+import { adapters } from '../lib/data.ts';
+import { inline } from '../lib/inline.ts';
+
+const parts = adapters[0]!.rows.map((r) => r.part);
+const short = { native: 'native', emulated: 'emulated', unsupported: 'unsupported' } as const;
+---
+
+<div class="as-compare-wrap">
+  <table class="as-compare">
+    <thead>
+      <tr>
+        <th scope="col">Part</th>
+        {
+          adapters.map((a) => (
+            <th scope="col">
+              {a.harness}
+              <span class="lang">{a.language}</span>
+            </th>
+          ))
+        }
+      </tr>
+    </thead>
+    <tbody>
+      {
+        parts.map((part, i) => (
+          <tr>
+            <th scope="row" set:html={inline(part)} />
+            {adapters.map((a) => {
+              const row = a.rows[i]!;
+              return (
+                <td title={row.how}>
+                  <span class="as-support" data-support={row.support}>
+                    {short[row.support]}
+                  </span>
+                </td>
+              );
+            })}
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</div>
+
+<style>
+  .as-compare-wrap {
+    overflow-x: auto;
+    margin-top: 1.5rem;
+  }
+  .as-compare {
+    display: table !important;
+    width: 100%;
+    font-size: 0.85rem;
+  }
+  .as-compare thead th {
+    vertical-align: bottom;
+    font-size: 0.85rem;
+    line-height: 1.25;
+  }
+  .as-compare .lang {
+    display: block;
+    font-family: var(--sl-font);
+    font-weight: 400;
+    color: var(--sl-color-gray-3);
+  }
+  .as-compare th[scope='row'] {
+    font-weight: 500;
+    white-space: nowrap;
+  }
+</style>

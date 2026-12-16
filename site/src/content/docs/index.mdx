@@ -1,0 +1,169 @@
+---
+title: agentspec
+description: One harness-neutral config.yaml for an AI agent. Validate it, lock it, and run it on LangChain Deep Agents, the Claude Agent SDK or Pi.
+template: splash
+pagefind: false
+editUrl: false
+lastUpdated: false
+tableOfContents: false
+---
+
+import AnnotatedConfig from '../../components/AnnotatedConfig.astro';
+import HarnessStrip from '../../components/HarnessStrip.astro';
+import hero from '../../examples/hero.yaml?raw';
+
+<div class="as-landing not-content">
+
+<section class="as-hero">
+  <div class="as-hero-copy">
+    <h1>Describe the agent once. Run it on any harness.</h1>
+    <p class="as-hero-lede">
+      <code>agent/v1</code> is a small, strict YAML format for an AI agent: its prompt, model preferences, params, tools,
+      MCP servers, skills, hooks, guards and extensions. A validator catches mistakes before anything runs, a lock file
+      pins every shared part, and adapters run the same file on LangChain Deep Agents, the Claude Agent SDK and Pi.
+    </p>
+    <div class="as-actions">
+      <a class="as-button" data-primary href="/start/first-agent/">Create your first agent</a>
+      <a class="as-button" href="/spec/overview/">Read the spec</a>
+    </div>
+  </div>
+  <AnnotatedConfig source={hero} />
+</section>
+
+<section class="as-section">
+  <h2>Why a neutral agent config</h2>
+  <p class="as-lede">
+    Every harness has its own way to say what an agent is. agentspec gives the definition one home that no harness owns,
+    so you can review it, version it and move it.
+  </p>
+  <dl class="as-rules">
+    <div>
+      <dt>One file, nothing hidden</dt>
+      <dd>No inheritance and no <code>extends</code>. Shared parts come in by reference, so every file reads on its own.</dd>
+    </div>
+    <div>
+      <dt>Typos are errors</dt>
+      <dd>An unknown key, event, handler or extension fails validation. A check that silently does nothing is worse than none.</dd>
+    </div>
+    <div>
+      <dt>Preferences, not providers</dt>
+      <dd><code>model</code> says <code>prefer: [claude-opus]</code> and a reasoning level. Endpoints and credentials belong to the runtime.</dd>
+    </div>
+    <div>
+      <dt>Guards that fail closed</dt>
+      <dd>Guards answer allow, deny or ask on seven events. A guard that throws denies, and the first deny is final.</dd>
+    </div>
+    <div>
+      <dt>Secrets by name</dt>
+      <dd>Credentials are <code>$&#123;secret:NAME&#125;</code> placeholders. A literal API key in the file is a validation error.</dd>
+    </div>
+    <div>
+      <dt>Reproducible</dt>
+      <dd><code>config.lock</code> pins every reference to an exact version and SHA-256 hash, byte-identical on every machine.</dd>
+    </div>
+  </dl>
+</section>
+
+<section class="as-section">
+  <h2>Runs on the harnesses you already use</h2>
+  <p class="as-lede">
+    An adapter maps agent/v1 onto one harness. The adapter core does the rest the same way everywhere: loading, binding
+    tools and secrets, and running hooks and guards.
+  </p>
+  <HarnessStrip />
+  <div class="as-actions">
+    <a class="as-button" href="/harnesses/overview/">Compare the harnesses</a>
+  </div>
+</section>
+
+<section class="as-section">
+  <h2>From a file to a running agent</h2>
+  <ol class="as-steps">
+    <li>
+      <h3>Write config.yaml</h3>
+      <p>Start with three keys: <code>spec</code>, <code>name</code> and a <code>prompt</code>. Add tools, guards and the rest as you need them.</p>
+    </li>
+    <li>
+      <h3>Validate it</h3>
+      <p>The validator reports every problem with a stable code and the exact line and column.</p>
+
+```sh
+npx agentspec validate config.yaml --handlers handlers.yaml
+```
+
+    </li>
+    <li>
+      <h3>Lock its references</h3>
+      <p>Resolve every prompt, skill, tool set and extension to an exact version, and check the lock in CI.</p>
+
+```sh
+npx agentspec lock config.yaml --registry registry --check
+```
+
+    </li>
+    <li>
+      <h3>Run it on a harness</h3>
+      <p>Bind your tool implementations and handlers, pick an adapter, and start a session.</p>
+
+```ts
+const agent = await createAgent('config.yaml', {
+  adapter: new PiAdapter(),
+  tools,
+  handlers,
+});
+const result = await agent.run('Where is order A-1001?');
+```
+
+    </li>
+  </ol>
+</section>
+
+<section class="as-closing">
+  <h2>Ready to write one?</h2>
+  <p>The guide takes a minimal agent to one with tools, a guard, a skill and a lock file, validating at every step.</p>
+  <div class="as-actions">
+    <a class="as-button" data-primary href="/start/first-agent/">Create your first agent</a>
+    <a class="as-button" href="/reference/fields/">Browse every field</a>
+  </div>
+</section>
+
+</div>
+
+<style>{`
+  /* The hero's headline is the page title; hide Starlight's own title bar. */
+  .content-panel:has(> .sl-container > h1#_top) {
+    display: none;
+  }
+  .as-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: clamp(2rem, 4vw, 4rem);
+    align-items: center;
+    padding-top: clamp(1rem, 4vw, 3rem);
+  }
+  .as-hero h1 {
+    font-family: var(--as-font-display);
+    font-size: clamp(2.4rem, 1.5rem + 3.6vw, 4.1rem);
+    line-height: 1;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    font-variation-settings: 'wdth' 85;
+    color: var(--sl-color-white);
+    margin: 0;
+    max-width: 13ch;
+  }
+  .as-hero-lede {
+    font-size: 1.1rem;
+    line-height: 1.6;
+    color: var(--sl-color-gray-2);
+    margin-top: 1.5rem;
+  }
+  .as-steps .expressive-code {
+    max-width: 40rem;
+  }
+  @media (max-width: 60rem) {
+    .as-hero {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+`}</style>

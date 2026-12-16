@@ -1,0 +1,73 @@
+---
+title: MCP servers
+description: Connect an agent to remote (Streamable HTTP), local (stdio) or registered MCP servers, and limit which of their tools it may use.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+`mcp` maps a server name (`^[A-Za-z_][A-Za-z0-9_-]*$`) to an MCP server. Servers live in their own block, not under `tools`, because a server is a connection rather than a tool. The tools a server publishes become available to the agent, keep flat names, and guards can match them by server with `match: { mcp: … }`.
+
+```yaml
+mcp:
+  github:                                    # remote (Streamable HTTP)
+    url: https://mcp.example.com/github
+    headers: { Authorization: "Bearer ${secret:GITHUB_TOKEN}" }
+    tools: [search_issues, get_pull_request]
+  local_fs:                                  # local (stdio)
+    command: npx
+    args: [-y, "@acme/fs-mcp"]
+    env: { LOG_LEVEL: warn }
+  analytics:                                 # registered definition
+    ref: mcp://agentspec/postgres@3
+    tools: [query]
+```
+
+## The three forms
+
+<SpecTable table="mcpForms" />
+
+A server entry must match exactly one form. Mixing keys of two forms is an error:
+
+```yaml expect=schema
+mcp:
+  confused:
+    url: https://mcp.example.com/x
+    command: npx
+```
+
+## The tools allow-list
+
+`tools`, when present, is an allow-list: the runtime exposes only the listed tools of that server, and must fail to load the agent if a listed tool does not exist on the server. Without it, every tool the server publishes is available.
+
+All three adapters honour the allow-list. Deep Agents and Pi give the agent only the listed tools. The Claude Agent SDK has no per-server tool filter, so its adapter denies unlisted tools in its PreToolUse hook and checks that the listed ones exist when the session starts. See the [capability matrices](/harnesses/overview/).
+
+## Credentials
+
+Credentials in `headers` and `env` must be [secret placeholders](/spec/secrets/). A value whose key names a credential (`Authorization`, `*_TOKEN`, `*_KEY`, `*PASSWORD*`, `Cookie` and similar) may contain only placeholders, optionally after a scheme word such as `Bearer`:
+
+```yaml expect=literal-secret
+mcp:
+  tickets:
+    url: https://tickets.example.com/mcp
+    headers:
+      X-Api-Key: sk-live-0123456789abcdef0123456789abcdef
+```
+
+## Registered servers
+
+A `ref` entry points at an MCP server part, of kind `mcp` or a `file:` reference. The part is a YAML document, `server.yaml` in a directory part, holding a remote or local server entry without `ref` or `tools`:
+
+```yaml title="registry/mcp/agentspec/postgres/3.1.0/server.yaml"
+spec: mcp/v1
+server:
+  command: npx
+  args: [-y, "@acme/postgres-mcp@3"]
+  env:
+    DATABASE_URL: "${secret:DATABASE_URL}"
+```
+
+The agent can still narrow it with its own `tools` list. Registering a server once lets every agent use the same, locked definition.
+
+## Security
+
+Local `command`s are executed by the runtime, which decides whether and how to sandbox them. The agent file only names the command.
