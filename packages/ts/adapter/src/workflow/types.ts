@@ -195,6 +195,8 @@ export interface InstanceRecord {
   visits: Record<string, number>;
   /** Values of commands that succeeded, by idempotency key. */
   done: Record<string, unknown>;
+  /** A gate's `then` value, once it has run for that visit, by `<gate>#<visit>`. Kept apart from `done` so it can never collide with a user `idempotency` key. */
+  thenDone: Record<string, unknown>;
   /** Spend reported by this instance's agent steps. */
   costUsd: number;
   startedAt: string;

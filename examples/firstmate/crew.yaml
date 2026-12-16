@@ -157,6 +157,7 @@ commands:
     run: gh
     args: [pr, merge, "{{pr.url}}", --squash]
     cwd: "{{params.repo}}"
+    retry: { max: 3, every: 15s }
 
 workflows:
   intake:

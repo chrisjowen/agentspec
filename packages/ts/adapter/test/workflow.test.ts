@@ -295,6 +295,27 @@ ${ITEMS}workflows:
   it('refuses a crew whose gates need a person when no human channel is given', async () => {
     await assert.rejects(crewOf(GATED, { handlers: new HandlerRegistry().gate('triage', () => 'ask') }), /no human channel/);
   });
+
+  it('keeps a gate `then` value apart from a command idempotency value, even one that would collide on the same key', async () => {
+    const handlers = new HandlerRegistry().gate('approve', () => 'approve');
+    const crew = await crewOf(
+      `${SUPERVISOR}commands:
+${ITEMS}  mark: { run: node, args: ["${TOOL}", json, "source=mark"], output: json, idempotency: "gate:ok:1" }
+  notify: { run: node, args: ["${TOOL}", json, "source=notify"], output: json }
+workflows:
+  work:
+    stages:
+      - { id: before, do: command:mark, as: marked }
+      - { id: approve, do: gate:ok }
+    gates: { ok: { by: [handler:approve], then: { do: command:notify, as: notified } } }
+`,
+      { handlers },
+    );
+    const record = await crew.run('work', {});
+    assert.equal(record.status, 'done', record.error);
+    assert.deepEqual(record.bindings.marked, { source: 'mark' });
+    assert.deepEqual(record.bindings.notified, { source: 'notify' }, "the gate's then ran, not the colliding command's cached value");
+  });
 });
 
 describe('crew/v2 durable state', () => {
@@ -412,7 +433,7 @@ workflows:
     crashed.status = 'running';
     crashed.gates.ok = { verdict: 'approve', by: 'human', gate: 'ok', at: new Date().toISOString() };
     crashed.cursor = { phase: 'gate', gate: 'ok', stage: 1, visit: 1, decided: true };
-    crashed.done['gate:ok:1'] = { n: 1 };
+    crashed.thenDone['ok#1'] = { n: 1 };
     await crew1.store.save(crashed);
 
     const second = noAskExpected();

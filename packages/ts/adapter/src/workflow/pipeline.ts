@@ -114,12 +114,12 @@ export async function runPipeline(record: InstanceRecord, workflow: WorkflowSpec
           await host.save(record);
         }
         if (decision.verdict !== 'deny' && gate.then) {
-          const thenKey = `gate:${gate.name}:${cursor.visit}`;
-          if (Object.hasOwn(record.done, thenKey)) {
-            if (gate.then.as) record.bindings[gate.then.as] = record.done[thenKey];
+          const thenKey = `${gate.name}#${cursor.visit}`;
+          if (Object.hasOwn(record.thenDone, thenKey)) {
+            if (gate.then.as) record.bindings[gate.then.as] = record.thenDone[thenKey];
           } else {
             const value = await host.runStep(gate.then, instanceScope(record, params), { record, workflow, gate: gate.name, signal });
-            record.done[thenKey] = value;
+            record.thenDone[thenKey] = value;
             if (gate.then.as) record.bindings[gate.then.as] = value;
             await host.save(record);
           }

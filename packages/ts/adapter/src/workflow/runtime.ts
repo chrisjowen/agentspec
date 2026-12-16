@@ -427,6 +427,7 @@ export class WorkflowCrew {
       routes: {},
       visits: {},
       done: {},
+      thenDone: {},
       costUsd: 0,
       startedAt: now,
       updatedAt: now,
