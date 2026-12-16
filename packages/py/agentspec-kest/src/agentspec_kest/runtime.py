@@ -285,7 +285,10 @@ class Kest:
             # An event that does not name the file's agent (a crew/v2 gate names its workflow): any bound
             # file naming this reference will do, as long as they all mean the same policy.
             candidates = {path for (_, r), path in self._bound.items() if r == ref}
-            bound = candidates.pop() if len(candidates) == 1 else None
+            if len(candidates) > 1:
+                named = ", ".join(sorted(str(path) for path in candidates))
+                raise KestPolicyError(f'policy "{ref}" is ambiguous for agent "{agent}": bound to {named}')
+            bound = candidates.pop() if candidates else None
         if bound is not None:
             return bound
         path = (self.root / ref.removeprefix("file:")).resolve()

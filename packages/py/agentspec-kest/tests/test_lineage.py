@@ -8,7 +8,7 @@ import pytest
 from opentelemetry import baggage, context
 
 from agentspec_kest import Kest, KestEvent, KestPolicyError, KestSettings, LineageError, TaintRule
-from kest_helpers import EXAMPLE, example_crew, policy_for, secrets
+from kest_helpers import EXAMPLE, example_crew, policy_for, secrets, write_policies
 
 
 def payload(jws: str) -> dict:
@@ -169,6 +169,27 @@ def test_bind_resolves_policies_against_the_file_that_names_them(policies) -> No
     kest = Kest(KestSettings(), root=policies).bind(EXAMPLE / "crew.yaml")
     assert kest._path("file:../policies/commands.rego", "ops-operator") == EXAMPLE / "policies" / "commands.rego"
     assert kest._path("file:./policies/messages.cedar", "kest-crew") == EXAMPLE / "policies" / "messages.cedar"
+
+
+def test_bind_refuses_an_ambiguous_policy_ref_shared_by_two_agents(tmp_path, policies) -> None:
+    """Two members bind the same relative `file:` ref from different directories: an event naming neither
+    agent (e.g. a crew/v2 gate) must not silently fall through to `root`, which could pick the wrong file."""
+    for member in ("member_a", "member_b"):
+        policy_dir = tmp_path / member / "policies"
+        policy_dir.mkdir(parents=True)
+        write_policies(policy_dir)
+        (tmp_path / member / "agent.yaml").write_text(
+            f"spec: agent/v1\nname: {member}\nhooks:\n  after_tool_call:\n    - handler: kest\n"
+            "      with: { policy: file:./policies/shell.rego }\n"
+        )
+    (tmp_path / "crew.yaml").write_text(
+        "spec: crew/v1\nname: crew\nmembers:\n"
+        "  a: { agent: file:./member_a/agent.yaml }\n"
+        "  b: { agent: file:./member_b/agent.yaml }\n"
+    )
+    kest = Kest(KestSettings(), root=policies).bind(tmp_path / "crew.yaml")
+    with pytest.raises(KestPolicyError, match="ambiguous"):
+        kest._path("file:./policies/shell.rego", "crew")
 
 
 def test_an_auto_identity_signs_verifiable_entries(policies) -> None:
