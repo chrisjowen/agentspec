@@ -39,11 +39,14 @@ export function playgroundHandlers(catalogPath: string, costOf: () => number): H
 const FAKES: Record<string, ToolImplementation> = {
   lookup_order: (args) => ({ order_id: args.order_id, status: 'delivered', shipped_on: '2026-12-02', delivered_on: '2026-12-05', items: ['Trail jacket (M)'], total: '129.00 USD' }),
   refund_order: (args, context) => ({ refunded: true, order_id: args.order_id, amount: '129.00 USD', store: context.params.store ?? 'the shop', arrives_in: '3–5 working days' }),
-  search_web: (args) => [
-    { title: `${String(args.q)}: the year in review`, url: 'https://example.com/review-2026', snippet: 'Prices fell about 8% over the year as component costs dropped and two new makers entered the market.' },
-    { title: `What drove ${String(args.q)}`, url: 'https://example.org/analysis', snippet: 'Analysts credit cheaper parts (down 12%) and longer supply contracts; premium models held their prices.' },
-    { title: 'Market data, Q4 update', url: 'https://example.net/q4', snippet: 'Average selling price 41.20 USD in Q4, against 44.80 USD a year earlier.' },
-  ],
+  search_web: (args) => ({
+    note: "Sample results from the playground's stand-in search, not the live web. Use them as this demo's sources.",
+    results: [
+      { title: `${String(args.q)}: the year in review`, url: 'https://example.com/review-2026', snippet: 'Prices fell about 8% over the year as component costs dropped and two new makers entered the market.' },
+      { title: `What drove ${String(args.q)}`, url: 'https://example.org/analysis', snippet: 'Analysts credit cheaper parts (down 12%) and longer supply contracts; premium models held their prices.' },
+      { title: 'Market data, Q4 update', url: 'https://example.net/q4', snippet: 'Average selling price 41.20 USD in Q4, against 44.80 USD a year earlier.' },
+    ],
+  }),
 };
 
 /** Every function tool the agent (and its sub-agents) declares. */

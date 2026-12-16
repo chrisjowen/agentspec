@@ -40,6 +40,7 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 | [`conformance/`](conformance) | The adapter conformance scenarios, for agents and for crews, that every adapter in both languages runs against a fake model, plus the stdio MCP server and the fake A2A agent they use. |
 | [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions, the standard patterns `orchestrator@1` and `committee@1`, and the parts the examples use. |
 | [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification page and capability matrices are generated from `schema/`, `SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
+| [`playground/`](playground) | The runner behind the site's [playground](https://agentspec.chrisjowen.net/playground/): it runs visitors' agent and crew files on the Claude Agent SDK, Pi and Deep Agents through a metering proxy to OpenRouter. |
 | [`examples/`](examples) | Six agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs, and `remote-tool`, which calls a remote agent as a tool), three crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members) and a sample handler catalogue. |
 
 ## The rules in brief
@@ -144,6 +145,7 @@ uv sync --all-packages
 npx moon run :check                 # every package: typecheck/lint, tests, build, examples
 npx moon run adapter-pi:test        # one task of one package
 npx moon run site:dev               # the docs site, with live reload
+npx moon run playground:dev         # the playground runner the site's /playground page calls
 ```
 
 TypeScript tests run on Node's built-in test runner directly against the sources (packages resolve each other's `src/` through the `agentspec-source` export condition). Python tests run with pytest. All tests use fake model backends, and the crew scenarios use a fake A2A agent. The optional live tests run one tool call, and a small crew, through a real model on OpenRouter, and are skipped unless `OPENROUTER_API_KEY` is set (for example `wh-vault run --only OPENROUTER_API_KEY -- npx moon run :test`). CI runs `moon run :check` on Node 22 and 24.
