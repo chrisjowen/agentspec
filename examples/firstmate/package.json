@@ -1,0 +1,22 @@
+{
+  "name": "@agentspec/example-firstmate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An always-on Firstmate as a crew/v2 crew: a supervisor shipping backlog tasks through treehouse worktrees, worker agents, no-mistakes and gh, run on the Claude Agent SDK through a metering proxy to OpenRouter",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "start": "node --conditions=agentspec-source src/main.ts run",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@agentspec/adapter": "0.1.0",
+    "@agentspec/adapter-claude-agent-sdk": "0.1.0",
+    "@agentspec/playground": "0.1.0",
+    "agentspec": "0.1.0"
+  }
+}

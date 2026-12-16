@@ -33,6 +33,8 @@ export interface PatternInfo {
   /** Supported `outcome.by` kinds; the first is the default. */
   outcomes: OutcomeKind[];
   events: string[];
+  /** crew/v2: JSON Pointers into the block whose values are step targets. */
+  stepFields: string[];
   /** JSON Schema of the block. */
   schema: unknown;
 }
@@ -51,6 +53,7 @@ interface PatternManifest {
   required?: boolean;
   schema: unknown;
   member_fields?: string[];
+  step_fields?: string[];
   requires?: CrewCapability[];
   outcomes?: OutcomeKind[];
   events?: { name: string }[];
@@ -232,7 +235,8 @@ export async function validateCrew(doc: unknown, options: ValidateOptions = {}):
   return result(pattern);
 }
 
-async function loadPattern(ref: Reference, options: ValidateOptions): Promise<{ info: PatternInfo } | { code: DiagnosticCode; message: string }> {
+/** Resolve a pattern reference and read its pattern/v1 manifest. */
+export async function loadPattern(ref: Reference, options: ValidateOptions): Promise<{ info: PatternInfo } | { code: DiagnosticCode; message: string }> {
   let resolved;
   try {
     resolved = await resolvePinned(ref, options, options.lock, { pinFiles: true });
@@ -272,6 +276,7 @@ async function loadPattern(ref: Reference, options: ValidateOptions): Promise<{ 
     requires: m.requires ?? [],
     outcomes: m.outcomes ?? ['lead', 'vote', 'last', 'judge'],
     events: (m.events ?? []).map((e) => e.name),
+    stepFields: m.step_fields ?? [],
     schema: m.schema,
   };
   if (m.description !== undefined) info.description = m.description;

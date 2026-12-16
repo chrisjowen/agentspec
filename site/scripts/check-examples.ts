@@ -8,7 +8,7 @@
  * - `spec: agent/v1` documents are validated as written.
  * - Fragments whose top-level keys are all core keys (`tools:`, `guards:` ...) are
  *   validated inside a minimal agent (`spec`, `name` and `prompt` added when missing).
- * - `spec: crew/v1` documents are validated as written (use `base=` for their `file:` members).
+ * - `spec: crew/v1` and `spec: crew/v2` documents are validated as written (use `base=` for their `file:` members).
  * - `spec: extension/v1` manifests are served from an in-memory `docs` registry, so a
  *   page can declare `ext://docs/<id>@1` and validate an agent that uses it.
  * - `spec: pattern/v1` manifests are served the same way as `pattern://docs/<id>`, and
@@ -42,7 +42,7 @@ import {
 const SITE = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = join(SITE, '..');
 const DOCS = join(SITE, 'src/content/docs');
-const GENERATED = new Set(['reference/fields.md', 'reference/specification.md', 'reference/crew-specification.md']);
+const GENERATED = new Set(['reference/fields.md', 'reference/specification.md', 'reference/crew-specification.md', 'reference/workflow-specification.md']);
 const CORE: ReadonlySet<string> = new Set(CORE_KEYS);
 
 type Json = Record<string, unknown>;
@@ -153,10 +153,10 @@ for (const pageBlocks of pages) {
     }
 
     let agent: Json;
-    if (doc.spec === 'crew/v1' || doc.spec === 'pattern/v1') {
+    if (doc.spec === 'crew/v1' || doc.spec === 'crew/v2' || doc.spec === 'pattern/v1') {
       // A pattern manifest is proved by a minimal crew that uses it.
       const crew: Json =
-        doc.spec === 'crew/v1'
+        doc.spec === 'crew/v1' || doc.spec === 'crew/v2'
           ? doc
           : { spec: 'crew/v1', name: 'docs-example', pattern: `pattern://docs/${String(doc.id)}@${String(doc.version)}`, members: { a: { remote: { protocol: 'http', url: 'https://agents.example.com/a' } } } };
       if (doc.spec === 'pattern/v1' && doc.required === true) crew[String(doc.block)] = {};

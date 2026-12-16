@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:agentspec:schema:pattern:v1",
   "title": "agentspec pattern/v1 manifest",
-  "description": "Describes an interaction pattern for crew/v1: the crew block it owns with its JSON Schema, which block fields name members, the capabilities every member needs, the outcomes it supports and any crew events it adds. A runtime registers a runner for the pattern's id and major version.",
+  "description": "Describes an interaction pattern for crew/v1 or crew/v2: the crew block it owns with its JSON Schema, which block fields name members, the capabilities every member needs, the outcomes it supports and any crew events it adds. A runtime registers a runner for the pattern's id and major version.",
   "type": "object",
   "required": ["spec", "id", "version", "block", "schema"],
   "properties": {
@@ -36,6 +36,12 @@
       "type": "array",
       "uniqueItems": true,
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+    },
+    "step_fields": {
+      "description": "crew/v2: JSON Pointers into the block whose string values are step targets (command:<name>, workflow:<name>, ...) that must name something the crew declares.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(/[a-z][a-z0-9_]*)+$" }
     },
     "requires": {
       "description": "Capabilities every member must have, whatever the block says. A runner may require more for particular settings.",

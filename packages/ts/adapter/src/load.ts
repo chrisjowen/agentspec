@@ -19,6 +19,7 @@ import {
   type Resolved,
 } from 'agentspec';
 import { AgentLoadError } from './errors.ts';
+import { SUBJECT_KEYS } from './policy.ts';
 import type {
   ExtensionSpec,
   HandlerEntry,
@@ -423,7 +424,7 @@ async function resolveSkills(state: ResolveState, skills: unknown): Promise<Skil
 function normaliseMatch(match: unknown): Match | undefined {
   if (!isObject(match)) return undefined;
   const out: Match = {};
-  for (const key of ['tool', 'mcp', 'skill', 'from', 'to'] as const) {
+  for (const key of SUBJECT_KEYS) {
     const value = match[key];
     if (typeof value === 'string') out[key] = [value];
     else if (Array.isArray(value)) out[key] = value.map(String);

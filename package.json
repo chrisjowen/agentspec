@@ -10,6 +10,7 @@
   "workspaces": [
     "packages/ts/*",
     "playground",
+    "examples/firstmate",
     "site"
   ],
   "scripts": {

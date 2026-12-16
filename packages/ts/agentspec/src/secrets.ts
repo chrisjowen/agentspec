@@ -29,14 +29,16 @@ const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
   { name: 'credentials in a URL', pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i },
 ];
 
-/** The document's spec with its article, for messages: "an agent/v1" or "a crew/v1". */
-const SPEC_OF = (doc: unknown): string => (isObject(doc) && doc.spec === 'crew/v1' ? 'a crew/v1' : 'an agent/v1');
+const isCrew = (doc: unknown): boolean => isObject(doc) && (doc.spec === 'crew/v1' || doc.spec === 'crew/v2');
+
+/** The document's spec with its article, for messages: "an agent/v1", "a crew/v1" or "a crew/v2". */
+const SPEC_OF = (doc: unknown): string => (isObject(doc) && isCrew(doc) ? `a ${String(doc.spec)}` : 'an agent/v1');
 
 /** Every remote agent in an agent document (`tools.<name>.remote`) or a crew document (`members.<name>.remote`). */
 function remoteAgents(doc: unknown): { path: string[]; remote: Record<string, unknown> }[] {
   const out: { path: string[]; remote: Record<string, unknown> }[] = [];
   if (!isObject(doc)) return out;
-  const section = doc.spec === 'crew/v1' ? 'members' : 'tools';
+  const section = isCrew(doc) ? 'members' : 'tools';
   const entries = doc[section];
   if (!isObject(entries)) return out;
   for (const [name, entry] of Object.entries(entries)) {
@@ -45,11 +47,16 @@ function remoteAgents(doc: unknown): { path: string[]; remote: Record<string, un
   return out;
 }
 
-/** The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, and remote agents' `headers`. */
+/** The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, remote agents' `headers` and crew/v2 commands' `env`. */
 function credentialMaps(doc: unknown): { path: string[]; field: string; map: Record<string, unknown> }[] {
   const out: { path: string[]; field: string; map: Record<string, unknown> }[] = [];
   if (!isObject(doc)) return out;
-  if (doc.spec !== 'crew/v1' && isObject(doc.mcp)) {
+  if (doc.spec === 'crew/v2' && isObject(doc.commands)) {
+    for (const [name, command] of Object.entries(doc.commands)) {
+      if (isObject(command) && isObject(command.env)) out.push({ path: ['commands', name], field: 'env', map: command.env });
+    }
+  }
+  if (!isCrew(doc) && isObject(doc.mcp)) {
     for (const [server, def] of Object.entries(doc.mcp)) {
       if (!isObject(def)) continue;
       for (const field of ['headers', 'env']) {

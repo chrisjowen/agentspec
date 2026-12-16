@@ -13,6 +13,7 @@ projects:
     py-adapter-deepagents: packages/py/agentspec-deepagents
     py-adapter-claude-agent-sdk: packages/py/agentspec-claude-agent-sdk
     playground: playground
+    example-firstmate: examples/firstmate
     site: site
 
 vcs:

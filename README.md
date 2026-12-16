@@ -4,6 +4,8 @@
 
 `crew/v1` is a separate layer for teams of agents: a `crew.yaml` that references agent files (or remote agents other people run, over A2A, MCP or HTTP) and names the interaction pattern that coordinates them, such as `orchestrator@1` (a lead delegating to sub-agents) or `committee@1` (a committee that discusses and votes). Agent files never change to join a crew.
 
+`crew/v2` adds **workflows**, for crews that run for a long time: triggers that wake them (a schedule, a message), templates (one agent instance per task), CLI commands run as real processes (never shell strings), stage graphs with polling, retries and gates a handler, an agent or a person decides, and durable state that survives a restart. [`examples/firstmate`](examples/firstmate) is an always-on supervisor in one crew file, driving `tasks-axi`, `treehouse`, `no-mistakes` and `gh`.
+
 The specification itself is not a runtime: it has no gateway and no session model. This repository defines the formats and checks files against them. It also ships harness adapters that run an `agent/v1` agent, or a `crew/v1` crew, on an existing agent harness: LangChain Deep Agents (TypeScript and Python), the Claude Agent SDK (TypeScript and Python) and the Pi coding agent.
 
 ```yaml
@@ -30,18 +32,19 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 | --- | --- |
 | [`SPEC.md`](SPEC.md) | The normative `agent/v1` specification, with what we borrowed from Omnigent (and why) in Appendix A. |
 | [`CREW_SPEC.md`](CREW_SPEC.md) | The normative `crew/v1` specification: members, remote agents, patterns, messages, outcomes, limits and crew capabilities. |
-| [`schema/`](schema) | JSON Schemas for `agent/v1` (the source of truth for the document's shape), `crew/v1`, pattern manifests (`pattern/v1`), extension manifests (`extension/v1`) and handler catalogues (`handlers/v1`). The validator packages ship byte-identical copies; their tests fail if the copies drift. |
+| [`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) | The normative `crew/v2` specification: triggers, templates, commands, workflows, gates, the `supervisor@1` pattern and durable state. |
+| [`schema/`](schema) | JSON Schemas for `agent/v1` (the source of truth for the document's shape), `crew/v1`, `crew/v2`, pattern manifests (`pattern/v1`), extension manifests (`extension/v1`) and handler catalogues (`handlers/v1`). The validator packages ship byte-identical copies; their tests fail if the copies drift. |
 | [`packages/ts/agentspec`](packages/ts/agentspec) | The reference validator and lock-file resolver: a TypeScript library and the `agentspec` CLI. |
-| [`packages/py/agentspec`](packages/py/agentspec) | The same validator and resolver in Python, with the same diagnostics and byte-identical lock files. |
-| [`packages/ts/adapter`](packages/ts/adapter), [`packages/py/agentspec-adapter`](packages/py/agentspec-adapter) | The harness adapter core: load, validate and resolve an agent, bind tools, handlers, secrets and params, and run it through a `HarnessAdapter` strategy. It also runs crews: the coordinator, the pattern runners (`orchestrator@1`, `committee@1`) and the remote adapter (A2A, MCP, HTTP). |
+| [`packages/py/agentspec`](packages/py/agentspec) | The same validator and resolver in Python, with the same diagnostics and byte-identical lock files (`agent/v1` and `crew/v1`; `crew/v2` is TypeScript only for now). |
+| [`packages/ts/adapter`](packages/ts/adapter), [`packages/py/agentspec-adapter`](packages/py/agentspec-adapter) | The harness adapter core: load, validate and resolve an agent, bind tools, handlers, secrets and params, and run it through a `HarnessAdapter` strategy. It also runs crews: the coordinator, the pattern runners (`orchestrator@1`, `committee@1`) and the remote adapter (A2A, MCP, HTTP); and, in TypeScript, `crew/v2` workflows (`createWorkflowCrew`). |
 | [`packages/ts/adapter-deepagents`](packages/ts/adapter-deepagents), [`packages/py/agentspec-deepagents`](packages/py/agentspec-deepagents) | Adapters for LangChain Deep Agents. |
 | [`packages/ts/adapter-claude-agent-sdk`](packages/ts/adapter-claude-agent-sdk), [`packages/py/agentspec-claude-agent-sdk`](packages/py/agentspec-claude-agent-sdk) | Adapters for the Claude Agent SDK. |
 | [`packages/ts/adapter-pi`](packages/ts/adapter-pi) | The adapter for the Pi coding agent. |
 | [`conformance/`](conformance) | The adapter conformance scenarios, for agents and for crews, that every adapter in both languages runs against a fake model, plus the stdio MCP server and the fake A2A agent they use. |
-| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions, the standard patterns `orchestrator@1` and `committee@1`, and the parts the examples use. |
+| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions, the standard patterns `orchestrator@1`, `committee@1` and `supervisor@1`, and the parts the examples use. |
 | [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification page and capability matrices are generated from `schema/`, `SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
 | [`playground/`](playground) | The runner behind the site's [playground](https://agentspec.chrisjowen.net/playground/): it runs visitors' agent and crew files on the Claude Agent SDK, Pi and Deep Agents through a metering proxy to OpenRouter. |
-| [`examples/`](examples) | Six agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs, and `remote-tool`, which calls a remote agent as a tool), three crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members) and a sample handler catalogue. |
+| [`examples/`](examples) | Six agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs, and `remote-tool`, which calls a remote agent as a tool), three crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members), `firstmate` (a `crew/v2` supervisor with its host program) and a sample handler catalogue. |
 
 ## The rules in brief
 
@@ -73,6 +76,37 @@ guards:
 ```
 
 Every message between members passes through a coordinator that runs the crew's guards, records the transcript and enforces the limits. On Deep Agents and the Claude Agent SDK the orchestrator's local delegates run as the harness's own sub-agents; on Pi, and for remote members, they are coordinated tools. A capability a crew needs and a member lacks is a load-time error, never a silent fallback. See [`CREW_SPEC.md`](CREW_SPEC.md).
+
+## Workflows: a crew that runs for a long time
+
+```yaml
+# yaml-language-server: $schema=../../schema/crew-v2.schema.json
+spec: crew/v2
+name: firstmate
+pattern: supervisor@1                                  # on every wake: run the intake, dispatch new items
+templates: { worker: { agent: file:./agents/worker.yaml, max: 2, isolation: worktree } }
+triggers: [{ id: tick, on: schedule, every: 1m }]
+supervisor:
+  intake: { do: command:backlog, items: tasks }
+  dispatch: { start: workflow:ship, key: "{{item.id}}", input: { task: "{{item}}" } }
+commands:
+  backlog:  { run: tasks-axi, args: [list, --state, queued], output: toon }
+  worktree: { run: treehouse, args: [get, --lease, --json, -b, "fm/{{input.task.id}}"], output: json, idempotency: "wt-{{input.task.id}}" }
+  merge:    { run: gh, args: [pr, merge, "{{pr.url}}", --squash] }
+workflows:
+  ship:
+    key: "{{input.task.id}}"
+    stages:
+      - { id: isolate, do: command:worktree, as: worktree }
+      - { id: implement, do: template:worker, cwd: "{{worktree.path}}", prompt: "{{input.task.title}}" }
+      # ... validate with no-mistakes, open and watch the pull request ...
+      - { id: approve, do: gate:merge }
+      - { id: merge, do: command:merge }
+    gates: { merge: { by: [human] } }                  # only a person approves a merge
+state: { durable: true }
+```
+
+Commands are programs and arguments, never shell strings, and every one passes the crew's `before_command` guards. Gates are decided in order by handlers, agents, commands or a person; a stage can poll (`until`), retry, route (`goto` with a `max`, `gate`, `fail`), and `finally` steps always run. The runtime checkpoints each instance after every stage and resumes it after a restart. See [`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) and [`examples/firstmate`](examples/firstmate).
 
 ## Running an agent on a harness
 

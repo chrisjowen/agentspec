@@ -1,0 +1,82 @@
+---
+title: Workflows
+sidebar:
+  label: Overview
+description: crew/v2 is for crews that run for a long time. Triggers wake them; templates give each task its own agent; commands run real CLIs, never shell strings; workflows are stage graphs with gates a handler, an agent or a person decides; and state survives a restart.
+---
+
+`crew/v1` describes one interaction: a lead delegating, a committee voting. Real agent operations run for days: something wakes the crew, it picks up work, gives each piece its own worker in its own checkout, drives the tools a team already uses, stops for a person where a person must decide, and carries on after a restart. `crew/v2` describes that in one file. The normative text is the [workflow specification](/reference/workflow-specification/).
+
+## The parts
+
+```yaml
+# yaml-language-server: $schema=../../schema/crew-v2.schema.json
+spec: crew/v2
+name: shipper
+pattern: supervisor@1                   # what the crew does when it wakes
+
+triggers:
+  - { id: tick, on: schedule, every: 1m }
+
+supervisor:                             # the block supervisor@1 owns
+  intake: { do: command:backlog, items: tasks }
+  dispatch: { start: workflow:ship, key: "{{item.id}}", input: { task: "{{item}}" } }
+
+commands:                               # programs and arguments, never shell strings
+  backlog: { run: tasks-axi, args: [list, --state, queued], output: toon }
+  checks:
+    run: gh
+    args: [pr, checks, "{{input.task.pr}}", --json, "name,bucket"]
+    output: json
+    ok_exit: [0, 1, 8]                  # gh exits 8 while checks are pending
+  merge: { run: gh, args: [pr, merge, "{{input.task.pr}}", --squash] }
+
+workflows:
+  ship:
+    key: "{{input.task.id}}"            # one instance per task
+    stages:
+      - id: ci
+        do: command:checks
+        as: checks
+        until: { do: command:checks, as: checks, every: 30s, timeout: 1h, when: { not: { some: checks, where: { path: bucket, equals: pending } } } }
+        on: [{ when: { some: checks, where: { path: bucket, equals: fail } }, fail: "CI failed" }]
+      - { id: approve, do: gate:merge }
+      - { id: merge, do: command:merge }
+    gates:
+      merge: { by: [human], question: "Merge {{input.task.pr}}?" }
+
+state: { durable: true }
+limits: { max_in_flight: 2 }
+guards:
+  before_command:
+    - { handler: allow-commands, with: { allow: [tasks-axi, gh] } }
+    - { handler: require-gate, match: { command: "gh pr merge *" }, with: { gate: merge } }
+```
+
+- **Triggers** wake the crew: a `schedule`, or a `message` (for example from the captain). A trigger with `start:` starts a workflow; one without it wakes the crew's **pattern**.
+- **`supervisor@1`** is the always-on pattern: on every wake it runs the intake, and starts the dispatch workflow once for each new item, up to `limits.max_in_flight`.
+- **Commands** are programs with an argv. The runtime never starts a shell, the validator refuses a shell as a program, and every command passes the crew's `before_command` guards, which see the whole command line. Output is read as `text`, `lines`, `json`, `toon` (what the `axi` CLIs print) or `exit`.
+- **Workflows** are stage graphs. A stage is a step (`command:`, `agent:`, `template:`, `workflow:` or `gate:`), with `as` to keep its value, `when` to skip it, `until` to poll, `retry`, `timeout`, and `on` routes (`goto` with a `max`, `gate`, `fail`, `end`). `finally` steps always run.
+- **Gates** have four verdicts, `approve`, `fix`, `deny` and `ask`. Deciders are asked in order (a handler, an agent, a command, then `human`), and `ask` passes the gate on. A person decides last, and is never asked the same question twice.
+- **Templates** are dynamic members: one agent instance per key, such as one worker per task, in its own worktree, stopped when the task's instance ends.
+- **State** is durable: the runtime checkpoints each instance after every stage and resumes it after a restart. A command with an `idempotency` key runs once per instance.
+
+Templates read values with `{{path}}` and conditions compare them (`equals`, `in`, `exists`, `all`, `any`, `not`, `every`, `some`). There is nothing else: no expressions, no code. Everything bespoke is a handler the runtime registers by name, like `require-gate` above.
+
+## Running a crew/v2 crew
+
+The TypeScript adapter core runs it on the same harness adapters as agents and `crew/v1` crews:
+
+```ts
+import { createWorkflowCrew, FileStateStore } from '@agentspec/adapter';
+
+const crew = await createWorkflowCrew('crew.yaml', {
+  adapter: (context) => harnessFor(context), // context.cwd is a template instance's worktree
+  handlers,                                  // hooks, guards and gate handlers
+  human: { ask: (request, signal) => askThePerson(request, signal) },
+  store: new FileStateStore('.crew/state'),
+});
+await crew.start();
+```
+
+[The Firstmate example](/workflows/firstmate/) runs a whole crew this way against a real repository.

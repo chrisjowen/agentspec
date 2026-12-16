@@ -103,6 +103,40 @@ What the core adds for crews:
 
 An adapter declares `crew: CrewCapabilities` (`native_subagents`, `parallel_sessions`, `structured_output`, `streaming`, `cost_reporting`), and `crewCapabilityTable(crew)` renders it for its README. A `type: agent` tool with `remote:` is bound by the core to a fresh remote connection per call.
 
+## Workflows (crew/v2)
+
+`createWorkflowCrew` loads a `crew/v2` file ([`WORKFLOW_SPEC.md`](../../../WORKFLOW_SPEC.md)) and runs it: triggers, templates (one agent instance per key), declared commands run as real processes, `pipeline@1` workflows with gates, and the `supervisor@1` crew pattern, over a durable state store.
+
+```ts
+import { createWorkflowCrew, FileStateStore } from '@agentspec/adapter';
+
+const crew = await createWorkflowCrew('examples/firstmate/crew.yaml', {
+  // One harness for all, or one per agent context ({ kind, name, key, workflow, cwd }),
+  // so each template instance can work in its own worktree.
+  adapter: (context) => new ClaudeAgentSdkAdapter({ cwd: context.cwd, builtinTools: ['Read', 'Edit', 'Bash'] }),
+  registry, // resolves supervisor@1 and agent:// members
+  handlers, // hooks, guards and gate handlers (HandlerRegistry.gate) the crew names
+  human: { ask: async (request, signal) => askSomeone(request, signal) }, // `by: [human]` gate deciders
+  store: new FileStateStore('.crew/state'), // required when the crew says state.durable: true
+  params: { repo: '/src/textkit' },
+});
+await crew.start(); // resumes unfinished instances, arms the schedule triggers
+await crew.deliver({ from: 'captain', text: 'add a truncate helper', data: { title: 'Add truncate' } });
+// ... later
+await crew.stop(); // every instance stops where it is; the next start() resumes it
+```
+
+What the core does for workflows:
+
+- **Loading and binding.** `loadCrewV2` validates the file (step targets, stages, gates, bindings, shells, handlers, secrets) and loads every member and template agent, held to `crew.lock`. `createWorkflowCrew` binds each agent once to fail fast, refuses a durable crew on a store that is not, a `human` gate with no `human` channel, an unregistered gate handler and a pattern with no runner.
+- **Commands.** `runCommand` starts the program with its rendered argv (no shell), in its `cwd`, with `env` secrets filled; runs `before_command` and `after_command`; applies `ok_exit`, `timeout` and `retry`; and parses stdout as `text`, `lines`, `json`, `toon` or `exit`. Members and templates that list `commands` get them as tools, through the same guards.
+- **The pipeline.** `runPipeline` drives one instance from its checkpoint: `when`, `until` polling, `retry`, `timeout`, `on` routes with `max`, gates and their deciders (handler, agent, command, human), `finally` steps and `output`. It checkpoints after every stage and decision and appends every step to the instance's event log.
+- **Templates.** A `template:` step gets the session for its key, started with the step's `cwd` and released when the workflow instance ends; `max` is a semaphore.
+- **Patterns.** A `CrewPatternRunner` runs when a trigger without `start` wakes the crew. `supervisor` (`supervisor@1`) dispatches the intake's new items, up to `limits.max_in_flight`.
+- **State.** `StateStore` is the seam for durability; `FileStateStore` (JSON checkpoints and JSON Lines event logs) and `MemoryStateStore` ship here.
+
+The Python adapter does not run crew/v2 yet.
+
 ## Writing an adapter
 
 ```ts

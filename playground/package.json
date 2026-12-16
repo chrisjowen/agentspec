@@ -8,6 +8,11 @@
   "engines": {
     "node": ">=22.19"
   },
+  "exports": {
+    "./ledger": "./src/ledger.ts",
+    "./models": "./src/models.ts",
+    "./proxy": "./src/proxy.ts"
+  },
   "scripts": {
     "start": "node --conditions=agentspec-source src/main.ts",
     "typecheck": "tsc --noEmit",

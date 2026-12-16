@@ -374,3 +374,10 @@ class TestAgentRemoteAgentTools:
     def test_still_accepts_agent_references_nowhere_in_an_agent_file(self) -> None:
         result = validate_agent(agent(skills=["agent://agentspec/security-reviewer@1"]))
         assert codes(result) == ["reference-kind"]
+
+
+def test_crew_v2_is_refused_plainly_not_read_as_an_agent() -> None:
+    result = validate_document({"spec": "crew/v2", "name": "x", "pattern": "supervisor@1", "workflows": {}})
+    assert result.valid is False
+    assert [(d.code, d.pointer) for d in result.diagnostics] == [("schema", "/spec")]
+    assert "TypeScript reference validator" in result.diagnostics[0].message

@@ -13,7 +13,7 @@ export interface LockEntry {
 }
 
 /** The specs a lock file can belong to. */
-export type LockSpec = 'agent/v1' | 'crew/v1';
+export type LockSpec = 'agent/v1' | 'crew/v1' | 'crew/v2';
 
 /** The contents of a lock file (config.lock for config.yaml, crew.lock for crew.yaml), keyed by each reference exactly as written. */
 export interface Lock {
@@ -94,7 +94,7 @@ export async function createLock(doc: unknown, options: CreateLockOptions): Prom
       diagnostics.push({ code, pointer: site.pointer, message: error.message });
     }
   }
-  const spec: LockSpec = isObject(doc) && doc.spec === 'crew/v1' ? 'crew/v1' : 'agent/v1';
+  const spec: LockSpec = isObject(doc) && (doc.spec === 'crew/v1' || doc.spec === 'crew/v2') ? doc.spec : 'agent/v1';
   return { lock: { lockVersion: 1, spec, references }, diagnostics };
 }
 
@@ -118,8 +118,8 @@ export function serializeLock(lock: Lock): string {
 /** Parse lock file text. Throws on anything that is not a lockVersion 1 lock. */
 export function parseLock(text: string): Lock {
   const value: unknown = JSON.parse(text);
-  if (!isObject(value) || value.lockVersion !== 1 || (value.spec !== 'agent/v1' && value.spec !== 'crew/v1') || !isObject(value.references)) {
-    throw new Error('not an agent/v1 or crew/v1 lockVersion 1 lock file');
+  if (!isObject(value) || value.lockVersion !== 1 || (value.spec !== 'agent/v1' && value.spec !== 'crew/v1' && value.spec !== 'crew/v2') || !isObject(value.references)) {
+    throw new Error('not an agent/v1, crew/v1 or crew/v2 lockVersion 1 lock file');
   }
   const kinds: readonly string[] = [...REGISTRY_KINDS, 'file'];
   for (const [ref, entry] of Object.entries(value.references)) {

@@ -8,7 +8,10 @@ export interface PolicySource {
 }
 
 /** The event fields `match:` can narrow on. */
-export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'from' | 'to'>;
+export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger'>;
+
+/** Every field of {@link Subject}. */
+export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger'] as const;
 
 /** Whether `name` matches a glob: `*` is any run of characters, `?` exactly one, everything else itself. */
 export function globMatch(glob: string, name: string): boolean {
@@ -24,7 +27,7 @@ export function globMatch(glob: string, name: string): boolean {
 /** An entry runs only if every key its `match` gives matches the event; a key the event does not involve never matches. */
 export function matches(match: Match | undefined, event: Subject): boolean {
   if (!match) return true;
-  for (const key of ['tool', 'mcp', 'skill', 'from', 'to'] as const) {
+  for (const key of SUBJECT_KEYS) {
     const globs = match[key];
     if (!globs) continue;
     const value = event[key];
@@ -128,7 +131,7 @@ export class Policy {
   /** Evaluate guards and run hooks for one event. */
   async evaluate(name: string, data: Record<string, unknown> = {}, subject: Subject = {}): Promise<Decision> {
     const event: PolicyEvent = { name, data, session: this.session };
-    for (const key of ['tool', 'mcp', 'skill', 'from', 'to'] as const) {
+    for (const key of SUBJECT_KEYS) {
       const value = subject[key];
       if (value !== undefined) event[key] = value;
     }

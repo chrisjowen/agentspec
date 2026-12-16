@@ -18,6 +18,13 @@ export interface PolicyEvent {
   /** For crew message events: the sender and the recipient. */
   from?: string;
   to?: string;
+  /** crew/v2: the command line (program and arguments joined by spaces), for command events. */
+  command?: string;
+  /** crew/v2: the workflow, stage, gate and trigger the event belongs to. */
+  workflow?: string;
+  stage?: string;
+  gate?: string;
+  trigger?: string;
   /** Event payload: `input`, `args`, `result`, `response`, ... depending on the event. */
   data: Record<string, unknown>;
   session: SessionInfo;
@@ -34,6 +41,38 @@ export type GuardHandler = (event: PolicyEvent, config: Record<string, unknown>)
 /** A hook observes an event after the guards have decided; `verdict` is the final one. */
 export type HookHandler = (event: PolicyEvent & { verdict: Verdict }, config: Record<string, unknown>) => void | Promise<void>;
 
+/** A crew/v2 gate verdict. `ask` passes the gate on to the next decider. */
+export type GateVerdict = 'approve' | 'fix' | 'deny' | 'ask';
+
+/** What a gate decider says: a verdict, why, and for `fix` what to change. */
+export interface GateDecision {
+  verdict: GateVerdict;
+  reason?: string;
+  /** Guidance for a `fix` (or conditions on an `approve`). */
+  instructions?: string;
+  /** Anything else the decider returns, bound with the decision. */
+  data?: Record<string, unknown>;
+}
+
+/** A gate as its deciders see it. */
+export interface GateRequest {
+  /** Unique per gate visit, stable across restarts: answer this id. */
+  id: string;
+  workflow: string;
+  key: string;
+  gate: string;
+  /** The stage that raised the gate, when a stage did. */
+  stage?: string;
+  question: string;
+  /** The gate's `with:`, rendered. */
+  context: Record<string, unknown>;
+  /** Deciders asked before, that passed it on. */
+  passed: string[];
+}
+
+/** A crew/v2 gate decider registered by name (`by: [handler:<name>]`). */
+export type GateHandler = (request: GateRequest, config: Record<string, unknown>) => GateDecision | GateVerdict | Promise<GateDecision | GateVerdict>;
+
 export interface HandlerOptions {
   description?: string;
   /** JSON Schema for the entry's `with:`. */
@@ -43,11 +82,12 @@ export interface HandlerOptions {
 interface Registered {
   guard?: GuardHandler;
   hook?: HookHandler;
+  gate?: GateHandler;
   options: HandlerOptions;
 }
 
 /**
- * The named hook and guard handlers a host registers. Agent files name handlers;
+ * The named hook, guard and gate handlers a host registers. Agent and crew files name handlers;
  * this registry binds those names to code and publishes the matching handlers/v1
  * catalogue so unknown names fail when the agent is loaded.
  */
@@ -66,6 +106,16 @@ export class HandlerRegistry {
     return this;
   }
 
+  /** Register a crew/v2 gate decider. */
+  gate(name: string, handler: GateHandler, options: HandlerOptions = {}): this {
+    this.#entry(name, options).gate = handler;
+    return this;
+  }
+
+  getGate(name: string): GateHandler | undefined {
+    return this.#handlers.get(name)?.gate;
+  }
+
   getGuard(name: string): GuardHandler | undefined {
     return this.#handlers.get(name)?.guard;
   }
@@ -77,10 +127,11 @@ export class HandlerRegistry {
   /** The handlers/v1 catalogue for validation. */
   catalog(): HandlerCatalog {
     const catalog: HandlerCatalog = {};
-    for (const [name, { guard, hook, options }] of this.#handlers) {
+    for (const [name, { guard, hook, gate, options }] of this.#handlers) {
       const kinds: HandlerKind[] = [];
       if (hook) kinds.push('hook');
       if (guard) kinds.push('guard');
+      if (gate) kinds.push('gate');
       const info: HandlerInfo = { kinds };
       if (options.description !== undefined) info.description = options.description;
       if (options.schema !== undefined) info.schema = options.schema;

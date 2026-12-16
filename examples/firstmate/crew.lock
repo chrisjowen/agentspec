@@ -1,0 +1,22 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./agents/mate.yaml": {
+      "integrity": "sha256-11b6b9359993bb5ebdfe1db551bd8169bf805be8ff37f1d94028a57f59192aac",
+      "kind": "file",
+      "url": "file:agents/mate.yaml"
+    },
+    "file:./agents/worker.yaml": {
+      "integrity": "sha256-7638ff767418fb1b4f1093329db40d399bf3a60edd2f881f2d02bdd21c7cbd2c",
+      "kind": "file",
+      "url": "file:agents/worker.yaml"
+    },
+    "supervisor@1": {
+      "integrity": "sha256-b4bd55bf3b8cf1ddabfb077b3ca72f8ecd645ef8ad3346b0122686522820808b",
+      "kind": "pattern",
+      "url": "pattern://agentspec/supervisor@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "crew/v2"
+}

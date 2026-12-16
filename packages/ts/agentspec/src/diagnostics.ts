@@ -23,9 +23,17 @@ export type DiagnosticCode =
   | 'pattern-invalid'
   | 'pattern-block'
   | 'unknown-member'
-  | 'member-override';
+  | 'member-override'
+  | 'unknown-step'
+  | 'unknown-stage'
+  | 'unknown-gate'
+  | 'unknown-binding'
+  | 'duplicate-name'
+  | 'shell-command'
+  | 'interpolation'
+  | 'gate-order';
 
-/** One validation problem. Every diagnostic in agent/v1 and crew/v1 is an error: nothing loads with a warning. */
+/** One validation problem. Every diagnostic in agent/v1, crew/v1 and crew/v2 is an error: nothing loads with a warning. */
 export interface Diagnostic {
   code: DiagnosticCode;
   /** JSON Pointer into the agent or crew document; '' is the document itself. */

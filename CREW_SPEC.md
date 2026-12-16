@@ -274,6 +274,8 @@ Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the w
 
 `spec: crew/v1` names the schema and its major version; changes within `crew/v1` are additive only, as in `agent/v1` §11. Pattern manifests (`pattern/v1`) are versioned the same way. A pattern's own major version (`committee@1`) is independent: a change to what a pattern's block means or how its runner behaves requires a new major version of the pattern.
 
+[`crew/v2`](WORKFLOW_SPEC.md) is the next major version, for crews that run for a long time (triggers, templates, commands, workflows, gates and durable state); a `crew/v1` file keeps its meaning.
+
 `crew/v1` added one thing to `agent/v1`, as an additive minor change: a `type: agent` tool may name a remote agent with `remote:` (§5) instead of a sub-agent file with `ref:`.
 
 ## 15. Validation
