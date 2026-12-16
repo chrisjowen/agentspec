@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# A crew guarded by Kest (optional: Kest is installed separately, see packages/py/agentspec-kest).
+# The lead reads the web and hands work to the operator, who has a shell. Every tool call and
+# message is signed into one Kest lineage for the run; reading the web taints it, and the
+# operator's Rego policy refuses risky commands, and any command that writes once the lineage
+# is tainted. The crew's Cedar policy keeps tainted work from reaching the operator unflagged.
+spec: crew/v1
+name: kest-crew
+version: 1.0.0
+description: An ops desk whose shell is guarded by Kest policies and whose actions are signed into a Kest lineage.
+
+pattern: orchestrator@1
+
+members:
+  lead:
+    agent: file:./agents/lead.yaml
+  operator:
+    agent: file:./agents/operator.yaml
+    description: Runs shell commands on the ops box and reports what they printed.
+
+orchestrator:
+  lead: lead
+  delegates: [operator]
+  mode: auto
+  max_delegations: 4
+
+outcome: { by: lead }
+limits: { max_messages: 10, timeout: 10m }
+
+guards:
+  before_message:
+    - handler: kest
+      with: { policy: file:./policies/messages.cedar }
+hooks:
+  after_message:
+    - handler: kest

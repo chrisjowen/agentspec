@@ -1,0 +1,22 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./agents/lead.yaml": {
+      "integrity": "sha256-1fd373c3599dc8750a2389f0bfbfebf439a2b128cd4abf1a4527eea048d67d2f",
+      "kind": "file",
+      "url": "file:agents/lead.yaml"
+    },
+    "file:./agents/operator.yaml": {
+      "integrity": "sha256-8b3ee86e3c8572916ad7ace5afc99d0bb8e18dfef3657d4500fead93005112f4",
+      "kind": "file",
+      "url": "file:agents/operator.yaml"
+    },
+    "orchestrator@1": {
+      "integrity": "sha256-d89bb9574c2f9bc53e8f3a297adefb19bf380d9dfeeb11e3af0f7edc2e9ff450",
+      "kind": "pattern",
+      "url": "pattern://agentspec/orchestrator@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "crew/v1"
+}

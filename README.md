@@ -40,11 +40,12 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 | [`packages/ts/adapter-deepagents`](packages/ts/adapter-deepagents), [`packages/py/agentspec-deepagents`](packages/py/agentspec-deepagents) | Adapters for LangChain Deep Agents. |
 | [`packages/ts/adapter-claude-agent-sdk`](packages/ts/adapter-claude-agent-sdk), [`packages/py/agentspec-claude-agent-sdk`](packages/py/agentspec-claude-agent-sdk) | Adapters for the Claude Agent SDK. |
 | [`packages/ts/adapter-pi`](packages/ts/adapter-pi) | The adapter for the Pi coding agent. |
+| [`packages/py/agentspec-kest`](packages/py/agentspec-kest), [`packages/ts/kest`](packages/ts/kest) | Optional [Kest](https://github.com/eterna2/kest) integration: a `kest` guard (Rego or Cedar policies), hook (a signed lineage) and crew/v2 gate decider, in Python and, through a local sidecar, TypeScript. Kest itself is not bundled. |
 | [`conformance/`](conformance) | The adapter conformance scenarios, for agents and for crews, that every adapter in both languages runs against a fake model, plus the stdio MCP server and the fake A2A agent they use. |
-| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions, the standard patterns `orchestrator@1`, `committee@1` and `supervisor@1`, and the parts the examples use. |
+| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1`, `emoji@1` and `kest@1` extensions, the standard patterns `orchestrator@1`, `committee@1` and `supervisor@1`, and the parts the examples use. |
 | [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification page and capability matrices are generated from `schema/`, `SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
 | [`playground/`](playground) | The runner behind the site's [playground](https://agentspec.chrisjowen.net/playground/): it runs visitors' agent and crew files on the Claude Agent SDK, Pi and Deep Agents through a metering proxy to OpenRouter. |
-| [`examples/`](examples) | Six agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs, and `remote-tool`, which calls a remote agent as a tool), three crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members), `firstmate` (a `crew/v2` supervisor with its host program) and a sample handler catalogue. |
+| [`examples/`](examples) | Six agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs, and `remote-tool`, which calls a remote agent as a tool), four crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members; `kest-crew`, guarded by Kest), `firstmate` (a `crew/v2` supervisor with its host program) and a sample handler catalogue. |
 
 ## The rules in brief
 
@@ -107,6 +108,23 @@ state: { durable: true }
 ```
 
 Commands are programs and arguments, never shell strings, and every one passes the crew's `before_command` guards. Gates are decided in order by handlers, agents, commands or a person; a stage can poll (`until`), retry, route (`goto` with a `max`, `gate`, `fail`), and `finally` steps always run. The runtime checkpoints each instance after every stage and resumes it after a restart. See [`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) and [`examples/firstmate`](examples/firstmate).
+
+## Kest guards (optional)
+
+[Kest](https://github.com/eterna2/kest) can guard an agent or a crew: the `kest` guard checks events against Rego or Cedar policies with Kest's engines, the `kest` hook signs every action into a Kest lineage (an Ed25519-signed Merkle DAG passport) that a crew run's members share, and the `kest@1` extension carries the identity, signing key (by secret name), trust and taint rules.
+
+```yaml
+guards:
+  before_tool_call:
+    - handler: kest
+      match: { tool: shell }
+      with: { policy: file:../policies/commands.rego }   # or a .cedar policy
+hooks:
+  after_tool_call:
+    - handler: kest
+```
+
+Kest is licensed under the PolyForm Shield License 1.0.0, so it is not bundled and nothing depends on it: install it yourself (`pip install "agentspec-kest[kest]"`) if its terms suit you. Python hosts use [`agentspec-kest`](packages/py/agentspec-kest); TypeScript hosts run its sidecar (`agentspec-kest serve`) and use [`@agentspec/kest`](packages/ts/kest). See [`examples/kest-crew`](examples/kest-crew) and the [docs page](https://agentspec.chrisjowen.net/integrations/kest/).
 
 ## Running an agent on a harness
 

@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: ops-lead
+description: Investigates an ops question, reading the web when it must, and has the operator run commands.
+extensions: [kest@1]
+prompt: |
+  You lead a small ops desk. Read the runbook or the web to work out what to check, then ask
+  the operator to run the commands. Answer with what the commands showed.
+model: { prefer: [claude-sonnet, gpt-5], reasoning: medium }
+tools:
+  fetch_page:
+    type: function
+    description: Fetch a web page and return its text.
+    parameters:
+      type: object
+      properties:
+        url: { type: string }
+      required: [url]
+hooks:
+  after_tool_call:
+    - handler: kest
+# The crew's Kest settings: who signs the lineage, with which key, and what taints it.
+kest:
+  identity: { principal: "spiffe://example.org/crews/kest-crew", user: ops-oncall }
+  signing_key: "${secret:KEST_SIGNING_KEY}"
+  trust: { initial: 100 }
+  taints:
+    - { match: { tool: fetch_page }, add: [internet], origin: internet }
+    - { match: { from: operator }, add: [shell_output] }       # the operator's answers carry shell output

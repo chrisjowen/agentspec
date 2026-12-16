@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../node_modules/@moonrepo/cli/schemas/project.json
+language: typescript
+layer: library
+tags: [integration]
+# The end-to-end tests start the Python sidecar from the uv workspace.
+dependsOn: ['adapter', 'py-kest']
+
+tasks:
+  typecheck:
+    command: tsc --noEmit
+    inputs: ['src/**/*', 'test/**/*', 'tsconfig.json', '/tsconfig.base.json']
+  test:
+    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
+    inputs: ['src/**/*', 'test/**/*', '/packages/py/agentspec-kest/src/**/*', '/examples/kest-crew/**/*', '/examples/handlers.yaml', '/registry/**/*', '/uv.lock']
+  build:
+    command: tsc -p tsconfig.build.json
+    deps: ['^:build']
+    inputs: ['src/**/*', 'tsconfig*.json', '/tsconfig.base.json']
+    outputs: ['dist']
+  check:
+    command: noop
+    deps: ['~:typecheck', '~:test', '~:build']
