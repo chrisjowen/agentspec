@@ -32,4 +32,9 @@ Edit the source, not the output. The sync fails if an adapter README loses its `
 
 ## Hosting
 
-Not deployed yet. `dist/` is a static site that any static host can serve.
+Live at <https://agentspec.chrisjowen.net>: an nginx pod in the `agentspec-site` namespace on the Hostinger k3s node, behind Traefik with a Let's Encrypt certificate. The image holds only `dist/` and [`deploy/nginx.conf`](deploy/nginx.conf).
+
+```sh
+site/deploy/scripts/deploy.sh   # build, import the image over SSH, apply deploy/k8s/site.yaml
+site/deploy/scripts/dns.sh      # once: the Route 53 A record for agentspec.chrisjowen.net
+```

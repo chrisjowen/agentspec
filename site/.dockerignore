@@ -1,0 +1,4 @@
+# The image is only the built site and its nginx config (deploy/Dockerfile).
+*
+!dist
+!deploy/nginx.conf
