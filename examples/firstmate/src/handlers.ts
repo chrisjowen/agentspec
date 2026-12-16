@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { HandlerRegistry, type GateDecision, type GateRequest, type GuardResult, type PolicyEvent } from '@agentspec/adapter';
 
@@ -47,7 +47,18 @@ export function requireGate(event: PolicyEvent, config: Record<string, unknown>)
 const FILE_TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Glob', 'Grep', 'LS'];
 const PATH_ARGS = ['file_path', 'path', 'notebook_path'];
 /** Shell commands a worker must leave to the supervisor: publishing, the crew's own tools, the network. */
-const FORBIDDEN_SHELL = /(^|[\s;&|(`])(git\s+(push|remote|config|worktree)|gh|no-mistakes|treehouse|tasks-axi|curl|wget|ssh|scp|sudo|npm\s+publish)(\s|$)/;
+const FORBIDDEN_SHELL = /(^|[\s;&|(`/])(git\s+(push|remote|config|worktree)|gh|no-mistakes|treehouse|tasks-axi|curl|wget|ssh|scp|sudo|npm\s+publish)(\s|$)/;
+
+/** The real path of `path`, resolving symlinks in it or in its nearest existing ancestor (for a path not yet created). */
+function realContaining(path: string): string {
+  let current = path;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) return path;
+    current = parent;
+  }
+  return current === path ? realpathSync(current) : resolve(realpathSync(current), relative(current, path));
+}
 
 /**
  * `stay-in-worktree`: a worker's file tools stay inside its worktree, and its shell leaves
@@ -60,10 +71,11 @@ export function stayInWorktree(worktreeOf: (sessionId: string) => string | undef
     if (!root) return { verdict: 'deny', reason: 'this session has no worktree' };
     const args = (event.data.args ?? {}) as Record<string, unknown>;
     if (event.tool && FILE_TOOLS.includes(event.tool)) {
+      const realRoot = realContaining(root);
       for (const key of PATH_ARGS) {
         const value = args[key];
         if (typeof value !== 'string') continue;
-        const inside = relative(root, resolve(root, value));
+        const inside = relative(realRoot, realContaining(resolve(root, value)));
         if (inside.startsWith('..') || isAbsolute(inside)) return { verdict: 'deny', reason: `${value} is outside your worktree (${root})` };
       }
     }

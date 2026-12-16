@@ -106,6 +106,7 @@ export async function runPipeline(record: InstanceRecord, workflow: WorkflowSpec
         const checked = await host.evaluate('on_gate', { key: record.key, gate: gate.name, decision }, { workflow: workflow.name, gate: gate.name, ...(raisedBy ? { stage: raisedBy.id } : {}) });
         if (checked.verdict === 'deny') throw new InstanceFailure(`the decision on gate "${gate.name}" was refused: ${checked.reason ?? 'denied'}`);
         if (raisedBy?.kind === 'gate' && raisedBy.as) record.bindings[raisedBy.as] = decision;
+        await host.save(record);
         if (decision.verdict !== 'deny' && gate.then) {
           const value = await host.runStep(gate.then, instanceScope(record, params), { record, workflow, gate: gate.name, signal });
           if (gate.then.as) record.bindings[gate.then.as] = value;
@@ -138,8 +139,6 @@ export async function runPipeline(record: InstanceRecord, workflow: WorkflowSpec
         continue;
       }
 
-      record.runs += 1;
-      if (record.runs > host.limits.maxStageRuns) throw new InstanceFailure(`ran ${host.limits.maxStageRuns} stages, the limit (limits.max_stage_runs)`);
       const subject = { workflow: workflow.name, stage: stage.id };
       const start = await host.evaluate('on_stage_start', { key: record.key, stage: stage.id, run: record.runs }, subject);
       if (start.verdict === 'deny') throw new InstanceFailure(`stage "${stage.id}" was refused: ${start.reason ?? 'denied'}`);
@@ -197,6 +196,8 @@ export async function runPipeline(record: InstanceRecord, workflow: WorkflowSpec
 async function runStage(stage: StageSpec, record: InstanceRecord, workflow: WorkflowSpec, params: Record<string, unknown>, host: PipelineHost, outer: AbortSignal): Promise<void> {
   const attempts = 1 + (stage.retry?.max ?? 0);
   for (let attempt = 1; ; attempt++) {
+    record.runs += 1;
+    if (record.runs > host.limits.maxStageRuns) throw new InstanceFailure(`ran ${host.limits.maxStageRuns} stages, the limit (limits.max_stage_runs)`);
     const controller = new AbortController();
     const onAbort = () => controller.abort();
     outer.addEventListener('abort', onAbort, { once: true });

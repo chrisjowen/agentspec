@@ -166,6 +166,13 @@ describe('crew/v2', () => {
     assert.deepEqual(ok.diagnostics, []);
   });
 
+  it('rejects a secret placeholder outside a command env or a remote member auth/headers', async () => {
+    const inArgs = await check(edit((d) => (d.commands.open_pr.args = ['pr', 'create', '--token', '${secret:API_KEY}'])));
+    assert.deepEqual(at(inArgs, 'invalid-secret-placeholder'), ['/commands/open_pr/args/3']);
+    const inCwd = await check(edit((d) => (d.commands.open_pr.cwd = '${secret:API_KEY}')));
+    assert.deepEqual(at(inCwd, 'invalid-secret-placeholder'), ['/commands/open_pr/cwd']);
+  });
+
   it('rejects unknown top-level keys and unknown events', async () => {
     const result = await check(crew({ workflow: {}, hooks: { on_stage_ended: [{ handler: 'audit-log' }] } }));
     assert.deepEqual(at(result, 'unknown-key'), ['/workflow']);

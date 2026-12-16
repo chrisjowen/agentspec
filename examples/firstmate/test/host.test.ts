@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -42,6 +42,26 @@ describe('the Firstmate handlers', () => {
     assert.equal((call('Bash', { command: 'git add -A && git push origin HEAD' }) as { verdict: string }).verdict, 'deny');
     assert.equal((call('Bash', { command: 'gh pr create --fill' }) as { verdict: string }).verdict, 'deny');
     assert.equal((call('Edit', { file_path: '/work/wt 1/a' }, 'other') as { verdict: string }).verdict, 'deny');
+  });
+
+  it('stay-in-worktree catches path-qualified programs too, not just bare ones', () => {
+    const guard = stayInWorktree((id) => (id === 's1' ? '/work/wt 1' : undefined));
+    const call = (command: string) => guard(event({ name: 'before_tool_call', tool: 'Bash', data: { args: { command } }, session: { id: 's1', agent: 'worker', params: {} } }));
+    assert.equal((call('/usr/bin/gh pr merge u --squash') as { verdict: string }).verdict, 'deny');
+    assert.equal((call('./gh pr merge u --squash') as { verdict: string }).verdict, 'deny');
+    assert.equal((call('env gh pr merge u --squash') as { verdict: string }).verdict, 'deny');
+  });
+
+  it('stay-in-worktree follows symlinks before checking containment', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'firstmate-worktree-'));
+    const root = join(dir, 'wt');
+    mkdirSync(root);
+    writeFileSync(join(dir, 'secret.txt'), 'top secret');
+    symlinkSync(join(dir, 'secret.txt'), join(root, 'leak'));
+    const guard = stayInWorktree(() => root);
+    const call = (file_path: string) => guard(event({ name: 'before_tool_call', tool: 'Read', data: { args: { file_path } }, session: { id: 's1', agent: 'worker', params: {} } }));
+    assert.equal((call('leak') as { verdict: string }).verdict, 'deny');
+    assert.equal(call(join(root, 'inside.txt')), 'allow');
   });
 });
 

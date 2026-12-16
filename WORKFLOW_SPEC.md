@@ -291,7 +291,7 @@ A handler catalogue (`handlers/v1`) entry MAY list kind `gate`: it decides gates
 
 ## 14. References, lock and secrets
 
-References, versions, integrity pins and `file:` containment are those of `crew/v1` §13, and `templates.<name>.agent` takes the same references as a member's `agent`. The lock file (`crew.lock`, `"spec": "crew/v2"`) records the pattern and every member and template agent reference. Crew files MUST NOT contain secrets: `agent/v1` §10 applies to the whole file and to each command's `env`, whose credentials are `${secret:NAME}` placeholders filled from the runtime's secret store when the command runs.
+References, versions, integrity pins and `file:` containment are those of `crew/v1` §13, and `templates.<name>.agent` takes the same references as a member's `agent`. The lock file (`crew.lock`, `"spec": "crew/v2"`) records the pattern and every member and template agent reference. Crew files MUST NOT contain secrets: `agent/v1` §10 applies to the whole file and to each command's `env`, whose credentials are `${secret:NAME}` placeholders filled from the runtime's secret store when the command runs. A well-formed `${secret:NAME}` placeholder is only resolved in a command's `env` and a remote member's `auth`/`headers`; a validator rejects one anywhere else (a command's `args` or `cwd`, a gate's `with` or `question`, a step's `with`), since the runtime would otherwise run or render it as literal, unresolved text (`invalid-secret-placeholder`).
 
 ## 15. Versioning
 

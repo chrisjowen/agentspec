@@ -71,14 +71,31 @@ function credentialMaps(doc: unknown): { path: string[]; field: string; map: Rec
   return out;
 }
 
+/** crew/v2 pointers where a secret placeholder is allowed to resolve: a command's `env`, and a remote member's `auth.bearer` or `headers`. */
+function allowedSecretPointers(doc: unknown): Set<string> {
+  const allowed = new Set<string>();
+  for (const { path, field, map } of credentialMaps(doc)) {
+    for (const key of Object.keys(map)) allowed.add(pointer([...path, field, key]));
+  }
+  for (const { path, remote } of remoteAgents(doc)) {
+    if (isObject(remote.auth) && typeof remote.auth.bearer === 'string') allowed.add(pointer([...path, 'auth', 'bearer']));
+  }
+  return allowed;
+}
+
 /**
  * Find literal secrets and malformed `${secret:...}` placeholders.
  * Every string in the document is checked for well-known credential shapes; the
  * values of MCP `headers` and `env` maps and of remote agents' `headers` must also keep
  * credentials in placeholders, and a remote agent's `auth.bearer` must be placeholders only.
+ * In a crew/v2 file, a well-formed placeholder is only resolved in a command's `env` and a
+ * remote member's `auth`/`headers` (§14); elsewhere (args, cwd, a gate's `with`/`question`,
+ * a step's `with`) it would run or render as the literal, unresolved text.
  */
 export function findSecrets(doc: unknown): SecretFinding[] {
   const findings: SecretFinding[] = [];
+  const isCrewV2 = isObject(doc) && doc.spec === 'crew/v2';
+  const allowed = isCrewV2 ? allowedSecretPointers(doc) : undefined;
   visitStrings(doc, [], (value, path) => {
     const ptr = pointer(path);
     for (const match of value.matchAll(PLACEHOLDER)) {
@@ -87,6 +104,12 @@ export function findSecrets(doc: unknown): SecretFinding[] {
           code: 'invalid-secret-placeholder',
           pointer: ptr,
           message: `secret placeholder "${match[0]}" must name a secret as \${secret:NAME} (NAME is A-Z, 0-9 and _)`,
+        });
+      } else if (allowed && !allowed.has(ptr)) {
+        findings.push({
+          code: 'invalid-secret-placeholder',
+          pointer: ptr,
+          message: `secret placeholder "${match[0]}" may only appear in a command's env or a remote member's auth/headers`,
         });
       }
     }

@@ -86,6 +86,14 @@ describe('crew/v2 templates and conditions', () => {
     assert.ok(holds({ all: [{ path: 'nm.outcome', not_in: ['failed'] }, { not: { path: 'nm.outcome', equals: 'x' } }] }, scope));
   });
 
+  it('compares objects and lists structurally, independent of key order', () => {
+    const scope = { result: { code: 0, ok: true } };
+    assert.ok(holds({ path: 'result', equals: { ok: true, code: 0 } }, scope));
+    assert.ok(holds({ path: 'result', in: [{ code: 1, ok: false }, { ok: true, code: 0 }] }, scope));
+    assert.ok(!holds({ path: 'result', equals: { ok: true, code: 1 } }, scope));
+    assert.ok(!holds({ path: 'result', equals: { ok: true } }, scope));
+  });
+
   it('reads verdicts from an agent decider', () => {
     assert.deepEqual(parseVerdict('VERDICT: fix\nREASON: tests missing\nINSTRUCTIONS: add a test'), { verdict: 'fix', reason: 'tests missing', instructions: 'add a test' });
     assert.equal(parseVerdict('**VERDICT:** Approve').verdict, 'approve');
@@ -142,6 +150,22 @@ workflows:
     const types = (await crew.store.events('work', record.key)).map((e) => e.type);
     assert.equal(types.filter((t) => t === 'command_failed').length, 1);
     assert.ok(!types.includes('stage_retry'), 'command retries happen inside the step');
+  });
+
+  it('counts every stage retry toward limits.max_stage_runs, not just one per stage visit', async () => {
+    const crew = await crewOf(`${SUPERVISOR}limits: { max_stage_runs: 3 }
+commands:
+${ITEMS}  bad: { run: node, args: ["${TOOL}", fail, "1"] }
+workflows:
+  work:
+    stages:
+      - { id: bad, do: command:bad, retry: { max: 10, every: 1ms } }
+`);
+    const record = await crew.run('work', {});
+    assert.equal(record.status, 'failed');
+    assert.match(record.error!, /ran 3 stages, the limit \(limits\.max_stage_runs\)/);
+    const types = (await crew.store.events('work', record.key)).map((e) => e.type);
+    assert.equal(types.filter((t) => t === 'command_failed').length, 3, 'the cap stopped it after 3 attempts, far short of the 11 the retry allows');
   });
 
   it('runs before_command guards on the command line, which can refuse it', async () => {
