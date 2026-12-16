@@ -131,7 +131,7 @@ export async function loadCrew(path: string, options: LoadCrewOptions = {}): Pro
 }
 
 /** Load a member's agent file: `file:` from the crew's directory, `agent://` from the registry at its locked version. */
-async function loadMemberAgent(ref: string, baseDir: string, lock: Lock | undefined, options: LoadCrewOptions): Promise<ResolvedAgent> {
+export async function loadMemberAgent(ref: string, baseDir: string, lock: Lock | undefined, options: LoadCrewOptions): Promise<ResolvedAgent> {
   const parsed = parseReference(ref, { kind: 'agent' });
   if (!parsed.ok) throw new ResolveError('not-found', parsed.message);
   if (parsed.ref.scheme === 'file') {
@@ -166,7 +166,7 @@ function limitsSpec(limits: unknown): LimitsSpec {
   return spec;
 }
 
-function handlerSection(section: unknown, kind: 'hooks' | 'guards'): Record<string, HandlerEntry[]> {
+export function handlerSection(section: unknown, kind: 'hooks' | 'guards'): Record<string, HandlerEntry[]> {
   if (!isObject(section)) return {};
   const out: Record<string, HandlerEntry[]> = {};
   for (const [event, entries] of Object.entries(section)) {

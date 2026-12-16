@@ -5,6 +5,7 @@
  * - src/content/docs/reference/fields.md   field reference, from schema/*.schema.json
  * - src/content/docs/reference/specification.md   SPEC.md, verbatim apart from links
  * - src/content/docs/reference/crew-specification.md   CREW_SPEC.md, verbatim apart from links
+ * - src/content/docs/reference/workflow-specification.md   WORKFLOW_SPEC.md, verbatim apart from links
  * - src/generated/data.json   capability matrices and crew capabilities (adapter READMEs), SPEC.md and CREW_SPEC.md tables
  *
  * Every output is gitignored and rebuilt by `moon run site:sync` before dev and build.
@@ -123,6 +124,7 @@ function capabilities() {
 
 const spec = read('SPEC.md');
 const crewSpec = read('CREW_SPEC.md');
+const workflowSpec = read('WORKFLOW_SPEC.md');
 
 function rowsToObjects(rows: string[][]) {
   const [header, ...body] = rows;
@@ -137,6 +139,7 @@ function rewriteLinks(markdown: string): string {
     if (target.startsWith('schema/')) return `](/reference/fields/)`;
     if (target === 'SPEC.md') return '](/reference/specification/)';
     if (target === 'CREW_SPEC.md') return '](/reference/crew-specification/)';
+    if (target === 'WORKFLOW_SPEC.md') return '](/reference/workflow-specification/)';
     return `](${repoLink(target)})`;
   });
 }
@@ -172,6 +175,24 @@ tableOfContents:
 
 :::note[Generated page]
 This is [CREW_SPEC.md](${repoLink('CREW_SPEC.md')}), copied verbatim when the site is built. The [Crews](/crews/overview/) pages explain it; where they differ, this text wins.
+:::
+
+${rewriteLinks(body)}`;
+}
+
+function workflowSpecificationPage(): string {
+  const body = workflowSpec
+    .replace(/^# .*\n+/, '')
+    .replace(/^Status: .*\n+/m, '');
+  return `---
+title: Workflow specification
+description: The full normative text of crew/v2, copied from WORKFLOW_SPEC.md at build time.
+tableOfContents:
+  maxHeadingLevel: 3
+---
+
+:::note[Generated page]
+This is [WORKFLOW_SPEC.md](${repoLink('WORKFLOW_SPEC.md')}), copied verbatim when the site is built. The [Workflows](/workflows/overview/) pages explain it; where they differ, this text wins.
 :::
 
 ${rewriteLinks(body)}`;
@@ -395,3 +416,4 @@ write('src/generated/data.json', `${JSON.stringify(data, null, 2)}\n`);
 write('src/content/docs/reference/fields.md', fieldsPage());
 write('src/content/docs/reference/specification.md', specificationPage());
 write('src/content/docs/reference/crew-specification.md', crewSpecificationPage());
+write('src/content/docs/reference/workflow-specification.md', workflowSpecificationPage());

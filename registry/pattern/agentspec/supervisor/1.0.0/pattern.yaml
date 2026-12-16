@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../../../../schema/pattern.schema.json
+spec: pattern/v1
+id: supervisor
+version: 1.0.0
+description: >-
+  crew/v2: an always-on supervisor. Each time a trigger without start: wakes the
+  crew (and once when it starts), it runs the intake step, reads the work items
+  from its value, and starts the dispatch workflow for every item whose key has
+  no instance yet, up to the crew's limits.max_in_flight. Instances that were
+  running or waiting when the crew stopped resume when it starts again.
+block: supervisor
+required: true
+step_fields: [/intake/do, /dispatch/start]
+outcomes: [last]
+schema:
+  type: object
+  required: [intake, dispatch]
+  properties:
+    intake:
+      type: object
+      required: [do]
+      properties:
+        do:
+          type: string
+          pattern: '^(command|workflow):[a-z][a-z0-9_-]{0,63}$'
+          description: The step that lists the work, run on every wake.
+        with:
+          type: object
+          description: The step's values, as templates over {{params}} and {{trigger}}.
+        items:
+          type: string
+          pattern: '^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*$'
+          description: Dotted path to the list of items in the step's value (default the value itself). Anything there that is not a list is no items, as when a CLI prints a sentence for an empty table.
+      additionalProperties: false
+    dispatch:
+      type: object
+      required: [start, key]
+      properties:
+        start:
+          type: string
+          pattern: '^workflow:[a-z][a-z0-9_-]{0,63}$'
+          description: The workflow started for each new item.
+        key:
+          type: string
+          minLength: 1
+          description: The instance key for an item, as a template over {{item}}. An item whose key has an instance, in any state, is not started again.
+        input:
+          type: object
+          description: The workflow's input, as templates over {{item}} and {{params}}. Default { item }.
+      additionalProperties: false
+  additionalProperties: false

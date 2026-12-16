@@ -2,12 +2,13 @@ import type { ValidateFunction } from 'ajv/dist/2020.js';
 import { compileForeignSchema, schemaIssues, validateHandlersSchema, type SchemaIssue } from './schemas.ts';
 import { isObject } from './locations.ts';
 
-export type HandlerKind = 'hook' | 'guard';
+/** Where a handler may be used: hooks, guards, and (crew/v2) gate deciders. */
+export type HandlerKind = 'hook' | 'guard' | 'gate';
 
 /** What a runtime publishes about one registered handler. */
 export interface HandlerInfo {
   description?: string;
-  /** Where the handler may be used; both when omitted. */
+  /** Where the handler may be used; hooks and guards when omitted. */
   kinds?: HandlerKind[];
   /** JSON Schema for the entry's `with:` value. */
   schema?: unknown;

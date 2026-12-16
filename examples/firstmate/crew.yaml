@@ -1,0 +1,265 @@
+# yaml-language-server: $schema=../../schema/crew-v2.schema.json
+#
+# An always-on Firstmate in configuration: a supervisor that takes tasks from its own backlog,
+# gives each a worktree and a worker agent, validates the work with no-mistakes, watches the
+# pull request's checks, and merges only after a person approves. Every tool is the real CLI:
+# tasks-axi, treehouse, git, no-mistakes and gh. The host program in src/ supplies the
+# harness, the gate handlers, the human channel and the spend cap.
+spec: crew/v2
+name: firstmate
+version: 0.1.0
+description: An always-on supervisor that ships backlog tasks through worktrees, worker agents, no-mistakes and pull requests.
+pattern: supervisor@1
+
+params:
+  home: { type: string, description: "The crew's own home: its backlog, state and logs." }
+  repo: { type: string, description: The main checkout of the repository the crew works on. }
+  repo_name: { type: string, description: The repository's short name, recorded on backlog tasks. }
+  pool: { type: string, description: The root of the crew's own treehouse worktree pool. }
+  backlog: { type: string, description: "The crew's tasks-axi backlog file." }
+
+members:
+  mate: { agent: file:./agents/mate.yaml }
+
+templates:
+  worker:
+    agent: file:./agents/worker.yaml
+    description: One per task, working in that task's worktree.
+    max: 2
+    isolation: worktree
+
+triggers:
+  - { id: tick, on: schedule, every: 1m, description: Look at the backlog every minute. }
+  - id: captain
+    on: message
+    from: captain
+    description: The captain asks for something; it becomes a task with a brief.
+    start: workflow:intake
+    input: { text: "{{trigger.text}}", title: "{{trigger.data.title}}" }
+
+supervisor:
+  intake: { do: command:backlog_queued, items: tasks }
+  dispatch: { start: workflow:ship, key: "{{item.id}}", input: { task: "{{item}}" } }
+
+commands:
+  backlog_queued:
+    description: The tasks waiting in the crew's backlog.
+    run: tasks-axi
+    args: [list, --state, queued, --fields, body, --file, "{{params.backlog}}"]
+    cwd: "{{params.home}}"
+    output: toon
+  backlog_add:
+    description: Add a task to the crew's backlog.
+    run: tasks-axi
+    params:
+      title: { type: string }
+      body: { type: string }
+    args: [add, --mint, "{{args.title}}", --kind, ship, --repo, "{{params.repo_name}}", --body, "{{args.body}}", --file, "{{params.backlog}}", --json]
+    cwd: "{{params.home}}"
+    output: json
+  backlog_start:
+    run: tasks-axi
+    args: [start, "{{input.task.id}}", --file, "{{params.backlog}}", --json]
+    cwd: "{{params.home}}"
+    output: json
+  backlog_done:
+    run: tasks-axi
+    args: [done, "{{input.task.id}}", --pr, "{{pr.url}}", --file, "{{params.backlog}}", --json]
+    cwd: "{{params.home}}"
+    output: json
+  backlog_hold:
+    run: tasks-axi
+    args: [hold, "{{input.task.id}}", --reason, the crew could not finish it - see its run log, --kind, captain, --file, "{{params.backlog}}", --json]
+    cwd: "{{params.home}}"
+    output: json
+
+  worktree_get:
+    description: Lease a worktree from the crew's own pool, on a new branch for the task.
+    run: treehouse
+    args: [get, --lease, --json, --root, "{{params.pool}}", -b, "fm/{{input.task.id}}"]
+    cwd: "{{params.repo}}"
+    output: json
+    timeout: 5m
+    idempotency: "worktree-{{input.task.id}}"
+  worktree_return:
+    run: treehouse
+    args: [return, --root, "{{params.pool}}", "{{worktree.path}}"]
+    cwd: "{{params.repo}}"
+    timeout: 2m
+
+  changes:
+    run: git
+    args: [status, --porcelain]
+    cwd: "{{worktree.path}}"
+    output: lines
+  stage_all:
+    run: git
+    args: [add, --all]
+    cwd: "{{worktree.path}}"
+  commit:
+    run: git
+    args: [commit, --message, "{{input.task.title}}", --message, "Task {{input.task.id}} from the crew's backlog."]
+    cwd: "{{worktree.path}}"
+
+  nm_drive:
+    description: Start a no-mistakes run (or reattach to the current one) and wait for its next gate or outcome.
+    run: no-mistakes
+    args:
+      - axi
+      - run
+      - when: { any: [{ path: nm, exists: false }, { path: nm.outcome, exists: true }] }
+        args: [--intent, "{{input.task.title}}\n\n{{input.task.body?}}"]
+      - --wait
+      - 8m
+    cwd: "{{worktree.path}}"
+    output: toon
+    ok_exit: [0, 1]
+    timeout: 10m
+  nm_respond:
+    description: Answer the no-mistakes gate with the gate's decision, and wait for the next gate or outcome.
+    run: no-mistakes
+    args:
+      - axi
+      - respond
+      - --action
+      - "{{decision.verdict}}"
+      - when: { path: decision.data.findings, exists: true }
+        args: [--findings, "{{decision.data.findings}}"]
+      - when: { path: decision.instructions, exists: true }
+        args: [--instructions, "{{decision.instructions}}"]
+      - --wait
+      - 8m
+    cwd: "{{worktree.path}}"
+    output: toon
+    ok_exit: [0, 1]
+    timeout: 10m
+  nm_abort:
+    run: no-mistakes
+    args: [axi, abort]
+    cwd: "{{worktree.path}}"
+    output: toon
+    ok_exit: [0, 1]
+
+  pr_view:
+    run: gh
+    args: [pr, view, --json, "url,number,state,isDraft,headRefName"]
+    cwd: "{{worktree.path}}"
+    output: json
+    retry: { max: 3, every: 10s }
+  pr_checks:
+    description: The pull request's checks; gh exits 8 while some are pending.
+    run: gh
+    args: [pr, checks, "{{pr.url}}", --json, "name,state,bucket"]
+    cwd: "{{params.repo}}"
+    output: json
+    ok_exit: [0, 1, 8]
+  pr_merge:
+    run: gh
+    args: [pr, merge, "{{pr.url}}", --squash]
+    cwd: "{{params.repo}}"
+    retry: { max: 3, every: 15s }
+
+workflows:
+  intake:
+    description: A message from the captain becomes a backlog task with a brief the mate writes.
+    input: { type: object, required: [text, title], properties: { text: { type: string }, title: { type: string, minLength: 1 } } }
+    stages:
+      - id: brief
+        do: agent:mate
+        prompt: |
+          The captain says: "{{input.text}}"
+
+          Write the brief for the task "{{input.title}}" in the {{params.repo_name}} repository.
+        as: brief
+      - { id: queue, do: command:backlog_add, with: { title: "{{input.title}}", body: "{{brief.text}}" }, as: added }
+    output: { task: "{{added.task.id}}" }
+
+  ship:
+    description: One backlog task, from a worktree to a merged pull request.
+    input:
+      type: object
+      required: [task]
+      properties: { task: { type: object, required: [id, title], properties: { id: { type: string }, title: { type: string } } } }
+    key: "{{input.task.id}}"
+    stages:
+      - { id: claim, do: command:backlog_start }
+      - { id: isolate, do: command:worktree_get, as: worktree }
+      - id: implement
+        do: template:worker
+        key: "{{input.task.id}}"
+        cwd: "{{worktree.path}}"
+        prompt: |
+          Task {{input.task.id}}: {{input.task.title}}
+
+          {{input.task.body?}}
+        as: work
+      - id: diff
+        do: command:changes
+        as: changes
+        on: [{ when: { path: changes, equals: [] }, fail: the worker changed nothing }]
+      - { id: stage, do: command:stage_all }
+      - { id: commit, do: command:commit }
+      - id: validate
+        do: command:nm_drive
+        as: nm
+        until:
+          do: command:nm_drive
+          as: nm
+          every: 5s
+          timeout: 4h
+          when: { any: [{ path: nm.gate, exists: true }, { path: nm.outcome, exists: true }] }
+        on:
+          - { when: { path: nm.outcome, in: [checks-passed, passed, passed-with-skips, passed-with-override] }, goto: pr }
+          - { when: { path: nm.outcome, exists: true }, fail: "no-mistakes ended the run: {{nm.outcome}}" }
+          - { when: { some: nm.gate.findings, where: { path: action, equals: ask-user } }, gate: captain }
+          - { gate: drive }
+      - { id: pr, do: command:pr_view, as: pr }
+      - id: checks
+        do: command:pr_checks
+        as: checks
+        until: { do: command:pr_checks, as: checks, every: 20s, timeout: 1h, when: { not: { some: checks, where: { path: bucket, equals: pending } } } }
+        on: [{ when: { some: checks, where: { path: bucket, in: [fail, cancel] } }, fail: "CI failed on {{pr.url}}" }]
+      - { id: approve, do: gate:merge }
+      - { id: merge, do: command:pr_merge }
+      - { id: close, do: command:backlog_done, as: closed }
+    gates:
+      drive:
+        description: The crew's own call on a no-mistakes gate with no ask-user findings.
+        by: [handler:nm-findings, human]
+        question: "no-mistakes stopped at its {{nm.gate.step}} step on sandbox task {{input.task.id}} ({{input.task.title}})"
+        with: { step: "{{nm.gate.step}}", findings: "{{nm.gate.findings?}}", help: "{{nm.help?}}" }
+        then: { do: command:nm_respond }
+        on: { approve: { goto: validate, max: 12 }, fix: { goto: validate, max: 12 } }
+      captain:
+        description: no-mistakes raised findings only the captain may answer.
+        by: [human]
+        question: "no-mistakes raised ask-user findings on sandbox task {{input.task.id}} ({{input.task.title}}): approve, fix (with instructions) or deny?"
+        with: { step: "{{nm.gate.step}}", findings: "{{nm.gate.findings}}" }
+        then: { do: command:nm_respond }
+        on: { approve: { goto: validate, max: 6 }, fix: { goto: validate, max: 6 } }
+      merge:
+        description: A person approves every merge.
+        by: [human]
+        question: "Merge {{pr.url}} ({{input.task.title}}) into the sandbox's main? no-mistakes passed and CI is green."
+        with: { pr: "{{pr.url}}", worker_summary: "{{work.text}}" }
+    finally:
+      - { do: command:nm_abort, when: { all: [{ path: instance.ending, equals: failed }, { path: nm.gate, exists: true }] } }
+      - { do: command:backlog_hold, when: { path: instance.ending, equals: failed } }
+      - { do: command:worktree_return, when: { path: worktree, exists: true } }
+    output: { pr: "{{pr.url?}}", merged: "{{closed.task.state?}}" }
+
+state: { durable: true }
+limits: { max_in_flight: 2, max_stage_runs: 80, budget_usd: 15 }
+
+hooks:
+  on_workflow_start: [{ handler: status-log }]
+  on_stage_end: [{ handler: status-log }]
+  on_gate: [{ handler: status-log }]
+  on_workflow_end: [{ handler: status-log }]
+guards:
+  before_command:
+    - handler: allow-commands
+      with: { allow: [tasks-axi, treehouse, git, no-mistakes, gh] }
+    - handler: require-gate
+      match: { command: "gh pr merge *" }
+      with: { gate: merge }

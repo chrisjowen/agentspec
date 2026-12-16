@@ -28,3 +28,30 @@ handlers:
   redact-pii:
     description: Removes personal data. As a guard it can deny a response it cannot clean.
     kinds: [hook, guard]
+  status-log:
+    description: crew/v2. Appends each event to the crew's own status log.
+    kinds: [hook]
+  allow-commands:
+    description: crew/v2. Allows only commands whose program is on the list.
+    kinds: [guard]
+    schema:
+      type: object
+      required: [allow]
+      properties:
+        allow: { type: array, minItems: 1, items: { type: string } }
+      additionalProperties: false
+  require-gate:
+    description: crew/v2. Allows a command only once the named gate has approved, in the same workflow instance.
+    kinds: [guard]
+    schema:
+      type: object
+      required: [gate]
+      properties:
+        gate: { type: string }
+      additionalProperties: false
+  nm-findings:
+    description: crew/v2 gate decider for a no-mistakes gate. Fixes the auto-fix findings, approves when there are none, and passes anything else on.
+    kinds: [gate]
+  stay-in-worktree:
+    description: Keeps an agent's file and shell tools inside its working directory, and away from publishing tools.
+    kinds: [guard]

@@ -20,6 +20,7 @@ import { ResolveError, type RegistryResolver } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateAgentSchema, validateExtensionSchema } from './schemas.ts';
 import { findSecrets } from './secrets.ts';
 import { validateCrew, type PatternInfo } from './crew.ts';
+import { validateCrewV2 } from './crew-v2.ts';
 import { parseYaml } from './yaml.ts';
 
 export interface ValidateOptions {
@@ -46,7 +47,7 @@ export interface ValidationResult {
   valid: boolean;
   diagnostics: Diagnostic[];
   extensions: ExtensionInfo[];
-  /** For a crew/v1 document: the pattern, when it resolved and loaded. */
+  /** For a crew/v1 or crew/v2 document: the pattern, when it resolved and loaded. */
   pattern?: PatternInfo;
   /** False when no handler catalogue was supplied, so handler names went unchecked. */
   handlersChecked: boolean;
@@ -270,9 +271,10 @@ async function loadExtension(
   };
 }
 
-/** Validate a parsed agent/v1 or crew/v1 document, by its `spec`. */
+/** Validate a parsed agent/v1, crew/v1 or crew/v2 document, by its `spec`. */
 export async function validateDocument(doc: unknown, options: ValidateOptions = {}): Promise<ValidationResult> {
   if (isObject(doc) && doc.spec === 'crew/v1') return validateCrew(doc, options);
+  if (isObject(doc) && doc.spec === 'crew/v2') return validateCrewV2(doc, options);
   return validateAgent(doc, options);
 }
 

@@ -362,7 +362,19 @@ def validate_document(
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
 ) -> ValidationResult:
-    """Validate a parsed agent/v1 or crew/v1 document, by its `spec`."""
+    """Validate a parsed agent/v1 or crew/v1 document, by its `spec`.
+
+    crew/v2 (WORKFLOW_SPEC.md) is validated by the TypeScript reference validator only, for now;
+    this port refuses it plainly rather than reading it as an agent.
+    """
+    if is_object(doc) and doc.get("spec") == "crew/v2":
+        message = "crew/v2 is not supported by the Python validator yet; validate it with the TypeScript reference validator (npx agentspec validate)"
+        return ValidationResult(
+            valid=False,
+            diagnostics=[Diagnostic("schema", "/spec", message)],
+            extensions=[],
+            handlers_checked=handlers is not None,
+        )
     if is_object(doc) and doc.get("spec") == "crew/v1":
         from .crew import validate_crew  # crew imports this module
 

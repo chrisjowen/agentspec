@@ -1,0 +1,62 @@
+---
+title: A Firstmate in one file
+description: examples/firstmate is an always-on supervisor as a crew/v2 crew. It ships backlog tasks through treehouse worktrees, a worker agent, no-mistakes validation and pull requests, and stops for a person before every merge.
+---
+
+[`examples/firstmate`](https://github.com/chrisjowen/agentspec/tree/main/examples/firstmate) emulates a Firstmate: a supervisor that takes tasks from its own `tasks-axi` backlog, leases a `treehouse` worktree for each, has a worker agent implement it there, commits, validates the work with `no-mistakes`, watches the pull request's checks with `gh`, and merges after a person approves. Every tool is the real CLI.
+
+## The ship workflow
+
+```yaml check=skip
+# An excerpt of examples/firstmate/crew.yaml, which the validator checks in full.
+ship:
+  key: "{{input.task.id}}"
+  stages:
+    - { id: claim, do: command:backlog_start }
+    - { id: isolate, do: command:worktree_get, as: worktree }     # treehouse get --lease --json -b fm/<task>
+    - { id: implement, do: template:worker, key: "{{input.task.id}}", cwd: "{{worktree.path}}", prompt: "...", as: work }
+    - { id: diff, do: command:changes, as: changes, on: [{ when: { path: changes, equals: [] }, fail: the worker changed nothing }] }
+    - { id: stage, do: command:stage_all }
+    - { id: commit, do: command:commit }
+    - id: validate                                              # no-mistakes axi run, reattached until a gate or an outcome
+      do: command:nm_drive
+      as: nm
+      until: { do: command:nm_drive, as: nm, every: 5s, timeout: 4h, when: { any: [{ path: nm.gate, exists: true }, { path: nm.outcome, exists: true }] } }
+      on:
+        - { when: { path: nm.outcome, in: [checks-passed, passed] }, goto: pr }
+        - { when: { path: nm.outcome, exists: true }, fail: "no-mistakes ended the run: {{nm.outcome}}" }
+        - { when: { some: nm.gate.findings, where: { path: action, equals: ask-user } }, gate: captain }
+        - { gate: drive }
+    - { id: pr, do: command:pr_view, as: pr }
+    - { id: checks, do: command:pr_checks, as: checks, until: { ... } }
+    - { id: approve, do: gate:merge }
+    - { id: merge, do: command:pr_merge }                       # guarded: needs gate merge approved
+    - { id: close, do: command:backlog_done }
+  gates:
+    drive:   { by: [handler:nm-findings, human], then: { do: command:nm_respond }, on: { approve: { goto: validate, max: 12 }, fix: { goto: validate, max: 12 } } }
+    captain: { by: [human], then: { do: command:nm_respond }, on: { approve: { goto: validate }, fix: { goto: validate } } }
+    merge:   { by: [human] }
+  finally:
+    - { do: command:nm_abort, when: { all: [{ path: instance.ending, equals: failed }, { path: nm.gate, exists: true }] } }
+    - { do: command:backlog_hold, when: { path: instance.ending, equals: failed } }
+    - { do: command:worktree_return, when: { path: worktree, exists: true } }
+```
+
+How it follows Firstmate's rules:
+
+- **no-mistakes is driven, not imitated.** `nm_drive` is `no-mistakes axi run` (with `--intent` only when it starts a run), `nm_respond` is `no-mistakes axi respond --action <verdict> [--findings] [--instructions]`. Both print TOON, which the commands read with `output: toon`.
+- **The crew's own judgment, then a person.** The `drive` gate asks the `nm-findings` handler first: it fixes `auto-fix` findings and approves informational ones. Anything else, and every `ask-user` finding (the `captain` gate), goes to a person.
+- **A person approves every merge.** The `merge` gate's only decider is `human`, and a `require-gate` guard on `gh pr merge *` refuses the merge unless that gate approved in the same instance.
+- **Cleanup always happens.** The worktree goes back to the pool in `finally`, and a failed task is put on hold in the backlog.
+
+A message from the captain starts the `intake` workflow: the `mate` agent turns it into a brief, and `tasks-axi add` queues it for the next tick.
+
+## The host
+
+The crew file names its handlers; [`src/`](https://github.com/chrisjowen/agentspec/tree/main/examples/firstmate/src) binds them and supplies the rest:
+
+- the harness: the Claude Agent SDK, one session per worker in its worktree, through the playground's metering proxy to OpenRouter, whose ledger refuses every model call once the day's spend reaches the cap;
+- the human channel: each question becomes a `needs-decision` line in a supervisor's status file, and the answer is a file (written by a supervisor relaying a person's answer, or by the dashboard's buttons);
+- a dashboard: the tasks with their passage through the stages, gates with decision buttons, the timeline with each command's output, the workers' turns and tool calls, and the specs.
+
+Its tests run the whole crew offline against a real git repository, with stand-ins for `tasks-axi`, `treehouse`, `no-mistakes` and `gh`.

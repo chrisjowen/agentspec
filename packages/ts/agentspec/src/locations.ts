@@ -35,6 +35,38 @@ export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', '
 /** Hook and guard events defined by crew/v1. Patterns may add more. */
 export const CREW_EVENTS = ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end'] as const;
 
+/** The fixed top-level keys of crew/v2. */
+export const CREW_V2_KEYS = [
+  'spec',
+  'name',
+  'version',
+  'description',
+  'pattern',
+  'params',
+  'members',
+  'templates',
+  'triggers',
+  'commands',
+  'workflows',
+  'state',
+  'limits',
+  'hooks',
+  'guards',
+] as const;
+
+/** Hook and guard events defined by crew/v2: crew/v1's, plus triggers, workflows, stages, commands and gates. Patterns may add more. */
+export const CREW_V2_EVENTS = [
+  ...CREW_EVENTS,
+  'on_trigger',
+  'on_workflow_start',
+  'on_stage_start',
+  'on_stage_end',
+  'before_command',
+  'after_command',
+  'on_gate',
+  'on_workflow_end',
+] as const;
+
 export type JsonObject = Record<string, unknown>;
 
 export function isObject(value: unknown): value is JsonObject {
@@ -70,6 +102,7 @@ export function referenceSites(doc: unknown): ReferenceSite[] {
   const sites: ReferenceSite[] = [];
   if (!isObject(doc)) return sites;
   if (doc.spec === 'crew/v1') return crewReferenceSites(doc);
+  if (doc.spec === 'crew/v2') return crewV2ReferenceSites(doc);
   const add = (path: (string | number)[], raw: unknown, options: ParseReferenceOptions) => {
     sites.push({ pointer: pointer(path), raw, options });
   };
@@ -112,6 +145,17 @@ export function crewReferenceSites(doc: unknown): ReferenceSite[] {
   if (isObject(doc.members)) {
     for (const [name, member] of Object.entries(doc.members)) {
       if (isObject(member) && 'agent' in member) sites.push({ pointer: pointer(['members', name, 'agent']), raw: member.agent, options: { kind: 'agent' } });
+    }
+  }
+  return sites;
+}
+
+/** Every reference site in a crew/v2 document: its pattern, and its members' and templates' agent files. */
+export function crewV2ReferenceSites(doc: unknown): ReferenceSite[] {
+  const sites = crewReferenceSites(doc);
+  if (isObject(doc) && isObject(doc.templates)) {
+    for (const [name, template] of Object.entries(doc.templates)) {
+      if (isObject(template) && 'agent' in template) sites.push({ pointer: pointer(['templates', name, 'agent']), raw: template.agent, options: { kind: 'agent' } });
     }
   }
   return sites;

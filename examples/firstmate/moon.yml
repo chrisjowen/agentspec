@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../../node_modules/@moonrepo/cli/schemas/project.json
+# The Firstmate example's host. It runs from source (node strips the types), so there is no build.
+# Its tests are offline: real CLIs stand in where they are safe (git, a fake tasks-axi), and no model is called.
+language: typescript
+layer: application
+tags: [example]
+dependsOn: ['agentspec', 'adapter', 'adapter-claude-agent-sdk']
+
+tasks:
+  typecheck:
+    command: tsc --noEmit
+    inputs: ['src/**/*', 'test/**/*', 'tsconfig.json', '/tsconfig.base.json']
+  test:
+    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
+    inputs: ['src/**/*', 'test/**/*', '*.yaml', '*.lock', 'agents/**/*', '/registry/**/*', '/examples/handlers.yaml', '/packages/ts/*/src/**/*', '/playground/src/**/*']
+  check:
+    command: noop
+    deps: ['~:typecheck', '~:test']

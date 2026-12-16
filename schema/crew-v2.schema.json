@@ -1,0 +1,1205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentspec:schema:crew:v2",
+  "title": "agentspec crew/v2",
+  "description": "A long-running crew (crew.yaml) with workflows: triggers that wake it, members and templates (dynamic members, one per key), declared CLI commands run as real processes, pipeline workflows of stages with gates, and durable state. See WORKFLOW_SPEC.md. Plain JSON Schema cannot express every rule (step targets, stage and gate names, bindings, shells, file containment, literal secrets); the reference validator enforces the rest.",
+  "type": "object",
+  "required": [
+    "spec",
+    "name",
+    "pattern",
+    "workflows"
+  ],
+  "properties": {
+    "spec": {
+      "description": "Schema id and major version of this document.",
+      "const": "crew/v2"
+    },
+    "name": {
+      "description": "Stable crew id.",
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+    },
+    "version": {
+      "description": "Semantic version of this crew definition.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "pattern": {
+      "description": "The crew's pattern, by reference (for example supervisor@1): what the crew does when a trigger without start: wakes it. The pattern owns the top-level block of the key its manifest names.",
+      "$ref": "#/$defs/patternRef"
+    },
+    "params": {
+      "description": "Typed values the host supplies when it starts the crew, by name, each a JSON Schema. Templates read them as {{params.<name>}}.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "https://json-schema.org/draft/2020-12/schema"
+      }
+    },
+    "members": {
+      "description": "Long-lived members by name: local agent files (agent) or remote agents (remote), as in crew/v1.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/memberName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/member"
+      }
+    },
+    "templates": {
+      "description": "Dynamic members by name: an agent file the runtime instantiates once per key (for example one worker per task) and stops when the workflow instance that started it ends.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/memberName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/template"
+      }
+    },
+    "triggers": {
+      "description": "What wakes the crew: a schedule or a message. A trigger with start: starts that workflow; one without it wakes the crew's pattern.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/trigger"
+      }
+    },
+    "commands": {
+      "description": "CLI commands the crew may run, by name: a program and its arguments, never a shell string. Usable as workflow steps and as member tools.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/command"
+      }
+    },
+    "workflows": {
+      "description": "Named workflows: stage graphs a trigger, the pattern or another workflow starts, one instance per key.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/workflow"
+      }
+    },
+    "state": {
+      "$ref": "#/$defs/state"
+    },
+    "limits": {
+      "$ref": "#/$defs/limits"
+    },
+    "hooks": {
+      "$ref": "#/$defs/hooks"
+    },
+    "guards": {
+      "$ref": "#/$defs/guards"
+    }
+  },
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*$": {
+      "description": "Pattern block. Allowed only when the crew's pattern owns this key; the reference validator validates the block against the pattern's schema."
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "name": {
+      "description": "A command, workflow, stage, gate, trigger, binding or param name.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "memberName": {
+      "description": "A member's or template's name. coordinator and user are reserved.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+    },
+    "fileRef": {
+      "description": "file:<relative path>, resolved from the crew file's directory; must not escape it.",
+      "type": "string",
+      "pattern": "^file:(?![/\\\\~])(?![A-Za-z]:)[^\\s#?]+$"
+    },
+    "patternRef": {
+      "type": "string",
+      "anyOf": [
+        {
+          "pattern": "^pattern://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$"
+        },
+        {
+          "pattern": "^[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$"
+        },
+        {
+          "$ref": "#/$defs/fileRef"
+        }
+      ]
+    },
+    "agentRef": {
+      "description": "agent://<registry>/<name>[@<version>][#sha256-<hex>] or file:<path> to an agent/v1 file.",
+      "type": "string",
+      "anyOf": [
+        {
+          "pattern": "^agent://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$"
+        },
+        {
+          "$ref": "#/$defs/fileRef"
+        }
+      ]
+    },
+    "duration": {
+      "description": "A duration such as 500ms, 30s, 15m or 2h.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+    },
+    "stepTarget": {
+      "description": "What a step does: command:<name> runs a declared command, agent:<member> sends a member a prompt, template:<name> sends the template's instance for this key a prompt, workflow:<name> runs another workflow to its end, gate:<name> decides a gate.",
+      "type": "string",
+      "pattern": "^(command|agent|template|workflow|gate):[a-z][a-z0-9_-]{0,63}$"
+    },
+    "commandNames": {
+      "description": "Declared commands the agent may call as tools, each named after its command.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/name"
+      }
+    },
+    "member": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/agentRef"
+        },
+        "remote": {
+          "$ref": "#/$defs/remoteAgent"
+        },
+        "role": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "params": {
+          "description": "Values for the member agent's params. Local members only.",
+          "type": "object"
+        },
+        "overrides": {
+          "$ref": "#/$defs/overrides"
+        },
+        "commands": {
+          "$ref": "#/$defs/commandNames"
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "remote"
+        ]
+      },
+      "then": {},
+      "else": {
+        "required": [
+          "agent"
+        ]
+      }
+    },
+    "remoteAgent": {
+      "description": "An agent someone else runs, reached over a protocol: a2a (an agent card), mcp (one tool of an MCP server) or http (JSON request and response). Credentials appear only as ${secret:NAME} placeholders.",
+      "type": "object",
+      "required": [
+        "protocol"
+      ],
+      "properties": {
+        "protocol": {
+          "enum": [
+            "a2a",
+            "mcp",
+            "http"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "protocol"
+            ],
+            "properties": {
+              "protocol": {
+                "const": "a2a"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "card"
+            ],
+            "properties": {
+              "protocol": true,
+              "card": {
+                "description": "URL of the agent card, e.g. https://agents.example.com/.well-known/agent-card.json.",
+                "$ref": "#/$defs/httpUrl"
+              },
+              "auth": {
+                "$ref": "#/$defs/remoteAuth"
+              },
+              "headers": {
+                "$ref": "#/$defs/secretMap"
+              },
+              "timeout": {
+                "$ref": "#/$defs/duration"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "protocol"
+            ],
+            "properties": {
+              "protocol": {
+                "const": "mcp"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "url",
+              "tool"
+            ],
+            "properties": {
+              "protocol": true,
+              "url": {
+                "description": "Streamable HTTP endpoint of the MCP server.",
+                "$ref": "#/$defs/httpUrl"
+              },
+              "tool": {
+                "description": "The server's tool that runs the agent.",
+                "type": "string",
+                "minLength": 1
+              },
+              "auth": {
+                "$ref": "#/$defs/remoteAuth"
+              },
+              "headers": {
+                "$ref": "#/$defs/secretMap"
+              },
+              "timeout": {
+                "$ref": "#/$defs/duration"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "protocol"
+            ],
+            "properties": {
+              "protocol": {
+                "const": "http"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "protocol": true,
+              "url": {
+                "description": "Endpoint that takes a JSON POST of { input, context_id } and answers { output } or plain text.",
+                "$ref": "#/$defs/httpUrl"
+              },
+              "auth": {
+                "$ref": "#/$defs/remoteAuth"
+              },
+              "headers": {
+                "$ref": "#/$defs/secretMap"
+              },
+              "timeout": {
+                "$ref": "#/$defs/duration"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "remoteAuth": {
+      "description": "How to authenticate to the remote agent. bearer is sent as Authorization: Bearer <value> and must be a ${secret:NAME} placeholder.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "bearer": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "secretMap": {
+      "description": "String values. Secrets appear only as ${secret:NAME} placeholders.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "httpUrl": {
+      "type": "string",
+      "pattern": "^https?://[^\\s]+$"
+    },
+    "overrides": {
+      "type": "object",
+      "properties": {
+        "prompt_append": {
+          "type": "string",
+          "minLength": 1
+        },
+        "visibility": {
+          "enum": [
+            "transcript",
+            "own",
+            "none"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "template": {
+      "type": "object",
+      "required": [
+        "agent"
+      ],
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/agentRef"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "max": {
+          "description": "Instances that may run at once. A step that would start one more waits for a free slot.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "isolation": {
+          "description": "A hint to the host for how far apart instances run: none, process, or worktree (each in its own checkout, given by the step's cwd).",
+          "enum": [
+            "none",
+            "process",
+            "worktree"
+          ]
+        },
+        "params": {
+          "description": "Values for the template agent's params.",
+          "type": "object"
+        },
+        "overrides": {
+          "type": "object",
+          "properties": {
+            "prompt_append": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "commands": {
+          "$ref": "#/$defs/commandNames"
+        }
+      },
+      "additionalProperties": false
+    },
+    "trigger": {
+      "type": "object",
+      "required": [
+        "id",
+        "on"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/name"
+        },
+        "on": {
+          "enum": [
+            "schedule",
+            "message"
+          ]
+        },
+        "description": {
+          "type": "string"
+        },
+        "every": {
+          "description": "schedule: how often it fires.",
+          "$ref": "#/$defs/duration"
+        },
+        "immediately": {
+          "description": "schedule: also fire once when the crew starts. Default true.",
+          "type": "boolean"
+        },
+        "from": {
+          "description": "message: the senders it accepts, as globs.",
+          "$ref": "#/$defs/glob"
+        },
+        "start": {
+          "description": "The workflow it starts (workflow:<name>). Without it, the trigger wakes the crew's pattern.",
+          "type": "string",
+          "pattern": "^workflow:[a-z][a-z0-9_-]{0,63}$"
+        },
+        "input": {
+          "description": "The started workflow's input; strings are templates over {{trigger}} and {{params}}.",
+          "type": "object"
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "on"
+            ],
+            "properties": {
+              "on": {
+                "const": "schedule"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "every"
+            ],
+            "not": {
+              "required": [
+                "from"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "on"
+            ],
+            "properties": {
+              "on": {
+                "const": "message"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "every"
+                  ]
+                },
+                {
+                  "required": [
+                    "immediately"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "condition": {
+      "description": "A condition over the workflow's values, by dotted path. Exactly one form: a comparison (path with equals, in, not_in or exists), all/any of conditions, not a condition, or every/some element of a list matching where (whose paths are relative to the element).",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$"
+        },
+        "equals": {},
+        "in": {
+          "type": "array",
+          "minItems": 1
+        },
+        "not_in": {
+          "type": "array",
+          "minItems": 1
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/condition"
+          }
+        },
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/condition"
+          }
+        },
+        "not": {
+          "$ref": "#/$defs/condition"
+        },
+        "every": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$"
+        },
+        "some": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$"
+        },
+        "where": {
+          "$ref": "#/$defs/condition"
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "maxProperties": 2,
+          "anyOf": [
+            {
+              "required": [
+                "equals"
+              ]
+            },
+            {
+              "required": [
+                "in"
+              ]
+            },
+            {
+              "required": [
+                "not_in"
+              ]
+            },
+            {
+              "required": [
+                "exists"
+              ]
+            }
+          ]
+        },
+        {
+          "required": [
+            "all"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "any"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "not"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "every",
+            "where"
+          ],
+          "maxProperties": 2
+        },
+        {
+          "required": [
+            "some",
+            "where"
+          ],
+          "maxProperties": 2
+        }
+      ]
+    },
+    "retry": {
+      "description": "Run a failed step again: up to max more times, waiting every between attempts.",
+      "type": "object",
+      "required": [
+        "max"
+      ],
+      "properties": {
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "every": {
+          "$ref": "#/$defs/duration"
+        }
+      },
+      "additionalProperties": false
+    },
+    "command": {
+      "type": "object",
+      "required": [
+        "run"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "run": {
+          "description": "The program: a name looked up on PATH or a path. Never a shell: sh, bash, zsh, fish, cmd, powershell and pwsh are refused.",
+          "type": "string",
+          "pattern": "^[^\\s{}$`;|&<>]+$"
+        },
+        "args": {
+          "description": "The arguments, each one argv entry, as templates. An entry {when, args} adds its args only when its condition holds.",
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "when",
+                  "args"
+                ],
+                "properties": {
+                  "when": {
+                    "$ref": "#/$defs/condition"
+                  },
+                  "args": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "params": {
+          "description": "The values a step's with: (or a tool call) passes, by name, each a JSON Schema. The command reads them as {{args.<name>}}.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "https://json-schema.org/draft/2020-12/schema"
+          }
+        },
+        "cwd": {
+          "description": "Working directory, as a template. Default: the runtime's.",
+          "type": "string",
+          "minLength": 1
+        },
+        "env": {
+          "description": "Environment variables added to the runtime's, as templates. Secrets appear only as ${secret:NAME} placeholders.",
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "output": {
+          "description": "How stdout is read into the step's value: text (trimmed, the default), lines (non-empty lines), json, toon (Token-Oriented Object Notation, as the axi CLIs print) or exit (only the exit code).",
+          "enum": [
+            "text",
+            "lines",
+            "json",
+            "toon",
+            "exit"
+          ]
+        },
+        "ok_exit": {
+          "description": "Exit codes that count as success. Default [0]. Ignored for output: exit.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "retry": {
+          "$ref": "#/$defs/retry"
+        },
+        "idempotency": {
+          "description": "A template for the command's idempotency key. Within one workflow instance, a command that already succeeded with the same key is not run again; its recorded value is used.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "step": {
+      "description": "One step: what it does and with what.",
+      "type": "object",
+      "required": [
+        "do"
+      ],
+      "properties": {
+        "do": {
+          "$ref": "#/$defs/stepTarget"
+        },
+        "with": {
+          "description": "Values passed to the step, as templates: a command's {{args}}, a workflow's input.",
+          "type": "object"
+        },
+        "prompt": {
+          "description": "agent: and template: steps: the message sent, as a template.",
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "description": "template: steps: the instance's working directory (for isolation: worktree, its checkout). command: steps: overrides the command's cwd.",
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "description": "template: steps: the instance key. Default: the workflow instance's key.",
+          "type": "string",
+          "minLength": 1
+        },
+        "as": {
+          "description": "Bind the step's value under this name for later templates and conditions.",
+          "$ref": "#/$defs/name"
+        }
+      },
+      "additionalProperties": false
+    },
+    "route": {
+      "description": "Where a workflow goes next: goto a stage (at most max times through this route), decide a gate, fail with a reason, or end.",
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "goto": {
+          "$ref": "#/$defs/name"
+        },
+        "gate": {
+          "$ref": "#/$defs/name"
+        },
+        "fail": {
+          "type": "string",
+          "minLength": 1
+        },
+        "end": {
+          "const": true
+        },
+        "max": {
+          "description": "goto only: how many times this route may be taken in one instance; past it the instance fails.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "goto"
+          ]
+        },
+        {
+          "required": [
+            "gate"
+          ]
+        },
+        {
+          "required": [
+            "fail"
+          ]
+        },
+        {
+          "required": [
+            "end"
+          ]
+        }
+      ]
+    },
+    "stage": {
+      "type": "object",
+      "required": [
+        "id",
+        "do"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/name"
+        },
+        "description": {
+          "type": "string"
+        },
+        "do": {
+          "$ref": "#/$defs/stepTarget"
+        },
+        "with": {
+          "description": "Values passed to the step, as templates: a command's {{args}}, a workflow's input.",
+          "type": "object"
+        },
+        "prompt": {
+          "description": "agent: and template: steps: the message sent, as a template.",
+          "type": "string",
+          "minLength": 1
+        },
+        "cwd": {
+          "description": "template: steps: the instance's working directory (for isolation: worktree, its checkout). command: steps: overrides the command's cwd.",
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "description": "template: steps: the instance key. Default: the workflow instance's key.",
+          "type": "string",
+          "minLength": 1
+        },
+        "as": {
+          "description": "Bind the step's value under this name for later templates and conditions.",
+          "$ref": "#/$defs/name"
+        },
+        "when": {
+          "description": "Run the stage only when this holds; otherwise skip it.",
+          "$ref": "#/$defs/condition"
+        },
+        "until": {
+          "description": "After the stage's step, poll: run this step every interval until its condition holds or the timeout passes (which fails the stage).",
+          "type": "object",
+          "required": [
+            "do",
+            "when"
+          ],
+          "properties": {
+            "do": {
+              "$ref": "#/$defs/stepTarget"
+            },
+            "with": {
+              "type": "object"
+            },
+            "as": {
+              "$ref": "#/$defs/name"
+            },
+            "when": {
+              "$ref": "#/$defs/condition"
+            },
+            "every": {
+              "$ref": "#/$defs/duration"
+            },
+            "timeout": {
+              "$ref": "#/$defs/duration"
+            }
+          },
+          "additionalProperties": false
+        },
+        "retry": {
+          "$ref": "#/$defs/retry"
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "on": {
+          "description": "Routes checked in order after the stage; the first whose when holds (or that has none) is taken. With none taken, the next stage runs.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/route"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "decider": {
+      "description": "Who decides a gate: handler:<name> (a gate handler the runtime registers), agent:<member>, command:<name> (its value's verdict) or human.",
+      "type": "string",
+      "pattern": "^(human|handler:[a-z0-9][a-z0-9._-]*|agent:[a-z][a-z0-9_-]{0,63}|command:[a-z][a-z0-9_-]{0,63})$"
+    },
+    "gate": {
+      "type": "object",
+      "required": [
+        "by"
+      ],
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "by": {
+          "description": "Deciders asked in order. Each returns approve, fix, deny or ask; ask passes the gate to the next. human never asks.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/decider"
+          }
+        },
+        "question": {
+          "description": "What the deciders are asked, as a template.",
+          "type": "string",
+          "minLength": 1
+        },
+        "with": {
+          "description": "Context the deciders are shown, as templates.",
+          "type": "object"
+        },
+        "then": {
+          "description": "A step run after any verdict but deny, with the decision bound as {{decision}} and {{gates.<name>}}.",
+          "$ref": "#/$defs/step"
+        },
+        "on": {
+          "description": "Where the workflow goes for each verdict. Default: approve and fix continue after the stage that raised the gate; deny fails the instance.",
+          "type": "object",
+          "properties": {
+            "approve": {
+              "$ref": "#/$defs/route"
+            },
+            "fix": {
+              "$ref": "#/$defs/route"
+            },
+            "deny": {
+              "$ref": "#/$defs/route"
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "workflow": {
+      "type": "object",
+      "required": [
+        "stages"
+      ],
+      "properties": {
+        "pattern": {
+          "description": "The workflow pattern. pipeline@1 (the default) runs stages in order, with routes, polling, retries, gates and finally steps.",
+          "const": "pipeline@1"
+        },
+        "description": {
+          "type": "string"
+        },
+        "input": {
+          "description": "JSON Schema of the workflow's input; instances read it as {{input}}.",
+          "$ref": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "key": {
+          "description": "The instance key, as a template over {{input}}: one instance per key. Default: a fresh id.",
+          "type": "string",
+          "minLength": 1
+        },
+        "timeout": {
+          "$ref": "#/$defs/duration"
+        },
+        "stages": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/stage"
+          }
+        },
+        "gates": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/gate"
+          }
+        },
+        "finally": {
+          "description": "Steps run when the instance ends, however it ends. A failing finally step is recorded and the rest still run.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "do"
+            ],
+            "properties": {
+              "do": {
+                "$ref": "#/$defs/stepTarget"
+              },
+              "with": {
+                "description": "Values passed to the step, as templates: a command's {{args}}, a workflow's input.",
+                "type": "object"
+              },
+              "prompt": {
+                "description": "agent: and template: steps: the message sent, as a template.",
+                "type": "string",
+                "minLength": 1
+              },
+              "cwd": {
+                "description": "template: steps: the instance's working directory (for isolation: worktree, its checkout). command: steps: overrides the command's cwd.",
+                "type": "string",
+                "minLength": 1
+              },
+              "key": {
+                "description": "template: steps: the instance key. Default: the workflow instance's key.",
+                "type": "string",
+                "minLength": 1
+              },
+              "as": {
+                "description": "Bind the step's value under this name for later templates and conditions.",
+                "$ref": "#/$defs/name"
+              },
+              "when": {
+                "description": "Run the step only when this holds.",
+                "$ref": "#/$defs/condition"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "output": {
+          "description": "The instance's result, as a template (a string, or an object of templates)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "state": {
+      "description": "durable: true requires a durable store: the runtime checkpoints each instance after every stage and resumes it after a restart.",
+      "type": "object",
+      "properties": {
+        "durable": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_in_flight": {
+          "description": "Workflow instances that may run at once, across the crew.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_stage_runs": {
+          "description": "Stage runs allowed in one instance, counting every goto and retry. Default 50.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeout": {
+          "description": "Default timeout for one workflow instance.",
+          "$ref": "#/$defs/duration"
+        },
+        "budget_usd": {
+          "description": "Model spend allowed per UTC day across the crew; agent steps are refused once it is reached.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "eventName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "glob": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
+    },
+    "match": {
+      "description": "Narrows an entry to events whose subject matches a glob. All given keys must match.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/glob"
+        },
+        "to": {
+          "$ref": "#/$defs/glob"
+        },
+        "command": {
+          "description": "The command line: program and arguments joined by spaces.",
+          "$ref": "#/$defs/glob"
+        },
+        "workflow": {
+          "$ref": "#/$defs/glob"
+        },
+        "stage": {
+          "$ref": "#/$defs/glob"
+        },
+        "gate": {
+          "$ref": "#/$defs/glob"
+        },
+        "trigger": {
+          "$ref": "#/$defs/glob"
+        }
+      },
+      "additionalProperties": false
+    },
+    "handlerEntry": {
+      "type": "object",
+      "required": [
+        "handler"
+      ],
+      "properties": {
+        "handler": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "with": {
+          "type": "object"
+        },
+        "match": {
+          "$ref": "#/$defs/match"
+        }
+      },
+      "additionalProperties": false
+    },
+    "handlerList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/handlerEntry"
+      }
+    },
+    "hooks": {
+      "description": "Handlers that observe crew events. A hook cannot block.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/eventName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/handlerList"
+      }
+    },
+    "guards": {
+      "description": "Handlers that return a verdict (allow, deny or ask) for a crew event, in written order; the first deny stops the rest.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/eventName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/handlerList"
+      }
+    }
+  }
+}

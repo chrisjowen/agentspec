@@ -29,14 +29,16 @@ const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
   { name: 'credentials in a URL', pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i },
 ];
 
-/** The document's spec with its article, for messages: "an agent/v1" or "a crew/v1". */
-const SPEC_OF = (doc: unknown): string => (isObject(doc) && doc.spec === 'crew/v1' ? 'a crew/v1' : 'an agent/v1');
+const isCrew = (doc: unknown): boolean => isObject(doc) && (doc.spec === 'crew/v1' || doc.spec === 'crew/v2');
+
+/** The document's spec with its article, for messages: "an agent/v1", "a crew/v1" or "a crew/v2". */
+const SPEC_OF = (doc: unknown): string => (isObject(doc) && isCrew(doc) ? `a ${String(doc.spec)}` : 'an agent/v1');
 
 /** Every remote agent in an agent document (`tools.<name>.remote`) or a crew document (`members.<name>.remote`). */
 function remoteAgents(doc: unknown): { path: string[]; remote: Record<string, unknown> }[] {
   const out: { path: string[]; remote: Record<string, unknown> }[] = [];
   if (!isObject(doc)) return out;
-  const section = doc.spec === 'crew/v1' ? 'members' : 'tools';
+  const section = isCrew(doc) ? 'members' : 'tools';
   const entries = doc[section];
   if (!isObject(entries)) return out;
   for (const [name, entry] of Object.entries(entries)) {
@@ -45,11 +47,16 @@ function remoteAgents(doc: unknown): { path: string[]; remote: Record<string, un
   return out;
 }
 
-/** The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, and remote agents' `headers`. */
+/** The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, remote agents' `headers` and crew/v2 commands' `env`. */
 function credentialMaps(doc: unknown): { path: string[]; field: string; map: Record<string, unknown> }[] {
   const out: { path: string[]; field: string; map: Record<string, unknown> }[] = [];
   if (!isObject(doc)) return out;
-  if (doc.spec !== 'crew/v1' && isObject(doc.mcp)) {
+  if (doc.spec === 'crew/v2' && isObject(doc.commands)) {
+    for (const [name, command] of Object.entries(doc.commands)) {
+      if (isObject(command) && isObject(command.env)) out.push({ path: ['commands', name], field: 'env', map: command.env });
+    }
+  }
+  if (!isCrew(doc) && isObject(doc.mcp)) {
     for (const [server, def] of Object.entries(doc.mcp)) {
       if (!isObject(def)) continue;
       for (const field of ['headers', 'env']) {
@@ -64,14 +71,31 @@ function credentialMaps(doc: unknown): { path: string[]; field: string; map: Rec
   return out;
 }
 
+/** crew/v2 pointers where a secret placeholder is allowed to resolve: a command's `env`, and a remote member's `auth.bearer` or `headers`. */
+function allowedSecretPointers(doc: unknown): Set<string> {
+  const allowed = new Set<string>();
+  for (const { path, field, map } of credentialMaps(doc)) {
+    for (const key of Object.keys(map)) allowed.add(pointer([...path, field, key]));
+  }
+  for (const { path, remote } of remoteAgents(doc)) {
+    if (isObject(remote.auth) && typeof remote.auth.bearer === 'string') allowed.add(pointer([...path, 'auth', 'bearer']));
+  }
+  return allowed;
+}
+
 /**
  * Find literal secrets and malformed `${secret:...}` placeholders.
  * Every string in the document is checked for well-known credential shapes; the
  * values of MCP `headers` and `env` maps and of remote agents' `headers` must also keep
  * credentials in placeholders, and a remote agent's `auth.bearer` must be placeholders only.
+ * In a crew/v2 file, a well-formed placeholder is only resolved in a command's `env` and a
+ * remote member's `auth`/`headers` (§14); elsewhere (args, cwd, a gate's `with`/`question`,
+ * a step's `with`) it would run or render as the literal, unresolved text.
  */
 export function findSecrets(doc: unknown): SecretFinding[] {
   const findings: SecretFinding[] = [];
+  const isCrewV2 = isObject(doc) && doc.spec === 'crew/v2';
+  const allowed = isCrewV2 ? allowedSecretPointers(doc) : undefined;
   visitStrings(doc, [], (value, path) => {
     const ptr = pointer(path);
     for (const match of value.matchAll(PLACEHOLDER)) {
@@ -80,6 +104,12 @@ export function findSecrets(doc: unknown): SecretFinding[] {
           code: 'invalid-secret-placeholder',
           pointer: ptr,
           message: `secret placeholder "${match[0]}" must name a secret as \${secret:NAME} (NAME is A-Z, 0-9 and _)`,
+        });
+      } else if (allowed && !allowed.has(ptr)) {
+        findings.push({
+          code: 'invalid-secret-placeholder',
+          pointer: ptr,
+          message: `secret placeholder "${match[0]}" may only appear in a command's env or a remote member's auth/headers`,
         });
       }
     }

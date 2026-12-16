@@ -96,13 +96,18 @@ export interface SkillSpec {
   files: ReadonlyMap<string, Uint8Array>;
 }
 
-/** `match:` with every value normalised to a list of globs. `from` and `to` are crew/v1's. */
+/** `match:` with every value normalised to a list of globs. `from` and `to` are crew/v1's; `command`, `workflow`, `stage`, `gate` and `trigger` are crew/v2's. */
 export interface Match {
   tool?: string[];
   mcp?: string[];
   skill?: string[];
   from?: string[];
   to?: string[];
+  command?: string[];
+  workflow?: string[];
+  stage?: string[];
+  gate?: string[];
+  trigger?: string[];
 }
 
 /** A hook or guard entry, with guard sets already expanded in place. */
