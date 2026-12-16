@@ -21,9 +21,11 @@ import {
   type ResolvedAgent,
   type ResolvedCrew,
 } from '@agentspec/adapter';
+import { registerKest } from '@agentspec/kest';
 import { parseYaml, type RegistryResolver } from 'agentspec';
 import type { AdapterFactory, HarnessId } from './harness.ts';
 import { playgroundHandlers, playgroundTools, webSearch } from './host.ts';
+import { kestExtensions, kestIssues, KestStartError, registerKestForCheck, startKestSidecar, usesKest, type KestEntryView, type KestSidecar } from './kest.ts';
 import type { Ledger } from './ledger.ts';
 import { chooseModel, DEFAULT_MODEL, type PlaygroundModel } from './models.ts';
 import type { MeteringProxy, Usage } from './proxy.ts';
@@ -68,6 +70,8 @@ export type StreamEvent =
   | { type: 'ask'; at: number; id: string; agent: string; name: string; tool?: string; data: unknown; handlers: string[]; reasons: string[] }
   | { type: 'model'; at: number; model: string; inputTokens: number; outputTokens: number; costUsd: number; search?: boolean; sessionUsd: number }
   | { type: 'sandbox'; at: number; tool: string; reason: string }
+  | ({ type: 'kest'; at: number } & KestEntryView)
+  | { type: 'kest-lineage'; at: number; lineage: string; entries: number; chainTip: string; trust: number; taints: string[]; signer: string; verified: boolean; error?: string }
   | { type: 'reply'; at: number; status: string; text: string; reason?: string; decision?: string; votes?: Record<string, string | null>; ended?: boolean }
   | { type: 'error'; at: number; message: string }
   | { type: 'done'; at: number; sessionUsd: number };
@@ -86,6 +90,10 @@ export interface ServiceOptions {
   idleMs?: number;
   /** How long an `ask` waits for the visitor before it declines. */
   askTimeoutMs?: number;
+  /** The `agentspec-kest` command. Without it, files that use Kest are refused. */
+  kestCommand?: string | undefined;
+  /** Sessions with a Kest sidecar running at once (default 4). */
+  maxKestSessions?: number;
   /** For the web search tool's calls to the proxy (tests swap it). */
   fetch?: typeof fetch;
   now?: () => number;
@@ -198,8 +206,15 @@ export class Playground {
     }
   }
 
+  /** The handlers files are checked against: the sample catalogue, and kest. */
+  #catalog() {
+    const handlers = playgroundHandlers(this.#options.handlersPath, () => 0);
+    registerKestForCheck(handlers);
+    return handlers.catalog();
+  }
+
   async #load(dir: string, entry: string): Promise<Loaded> {
-    const handlers = playgroundHandlers(this.#options.handlersPath, () => 0).catalog();
+    const handlers = this.#catalog();
     const path = join(dir, entry);
     const parsed = parseYaml(await readFile(path, 'utf8'));
     const spec = (parsed.value as { spec?: unknown } | undefined)?.spec;
@@ -230,7 +245,7 @@ export class Playground {
     }
     const kind = loaded.kind;
 
-    const refused = sandboxIssues(loaded);
+    const refused = [...sandboxIssues(loaded), ...kestIssues(loaded, dir, this.#options.kestCommand !== undefined)];
     if (refused.length > 0) return result('sandbox', kind, refused.map((i) => problem(fileOf(i.file), 'sandbox', i.pointer, i.message)));
 
     // The model each agent runs on.
@@ -265,8 +280,22 @@ export class Playground {
       fetch: this.#options.fetch,
     });
     const handlers: HandlerRegistry = playgroundHandlers(this.#options.handlersPath, () => live?.session.spentUsd ?? 0);
+    if (usesKest(loaded)) {
+      if (!live) registerKestForCheck(handlers);
+      else {
+        const running = [...this.#sessions.values()].filter((s) => s.kest).length;
+        if (running >= (this.#options.maxKestSessions ?? 4)) throw new RequestError('too many Kest sessions are open right now; try again in a few minutes', 503);
+        try {
+          live.session.useKest(await startKestSidecar(this.#options.kestCommand!, loaded, dir, entry), handlers);
+        } catch (error) {
+          if (error instanceof KestStartError) return result('invalid', kind, [problem(entry, 'kest', '', `Kest: ${error.message}`)], { bindings, clamped });
+          throw error;
+        }
+      }
+    }
     const common = {
       handlers,
+      extensions: kestExtensions,
       approve: live ? live.session.approver() : () => false,
       observe: live ? live.session.observer() : undefined,
       onHookError: () => {},
@@ -314,7 +343,7 @@ export class Playground {
       const member = /^cannot load (.+?):\n/.exec(d.message)?.[1];
       if (d.code === 'reference-unresolved' && member && (member.startsWith(`${dir}/`) || member.startsWith(`${real}/`))) {
         try {
-          await loadAgent(member, { registry: this.#options.registry, handlers: playgroundHandlers(this.#options.handlersPath, () => 0).catalog(), lock: false });
+          await loadAgent(member, { registry: this.#options.registry, handlers: this.#catalog(), lock: false });
         } catch (inner) {
           if (inner instanceof AgentLoadError) {
             const file = scrub(inner.file ?? member);
@@ -345,6 +374,7 @@ export class PlaygroundSession {
   #turns = 0;
   #searches = 0;
   #closed = false;
+  #kest: KestSidecar | undefined;
   busy = false;
   lastUsed: number;
   spentUsd = 0;
@@ -365,6 +395,44 @@ export class PlaygroundSession {
 
   get kind(): 'agent' | 'crew' | undefined {
     return this.#kind;
+  }
+
+  /** Whether this session has a Kest sidecar. */
+  get kest(): boolean {
+    return this.#kest !== undefined;
+  }
+
+  /** Give the session its Kest sidecar: the kest handlers call it, and each signed entry shows in the stream. */
+  useKest(sidecar: KestSidecar, handlers: HandlerRegistry): void {
+    this.#kest = sidecar;
+    sidecar.client.onEntry = (entry) => this.emit({ type: 'kest', at: Date.now(), ...entry });
+    registerKest(handlers, sidecar.client);
+  }
+
+  /** Each lineage the turn signed into, with its verification: every Merkle link and every signature. */
+  async #reportLineages(emit: (event: StreamEvent) => void): Promise<void> {
+    const client = this.#kest?.client;
+    if (!client) return;
+    for (const key of client.lineages) {
+      try {
+        const [lineage, verified, signer] = await Promise.all([client.lineage(key), client.verify(key), client.health()]);
+        emit({
+          type: 'kest-lineage',
+          at: Date.now(),
+          lineage: key,
+          entries: lineage.entries.length,
+          chainTip: lineage.chain_tip,
+          trust: lineage.trust_score,
+          taints: lineage.taints,
+          signer: signer.principal,
+          verified: verified.ok,
+          ...(verified.ok ? {} : { error: verified.error }),
+        });
+      } catch (error) {
+        emit({ type: 'error', at: Date.now(), message: `Kest lineage ${key}: ${(error as Error).message}` });
+      }
+    }
+    client.lineages.clear();
   }
 
   touch(): void {
@@ -468,6 +536,7 @@ export class PlaygroundSession {
       emit({ type: 'error', at: Date.now(), message: describe(error) });
     } finally {
       for (const settle of this.#asks.values()) settle(false);
+      await this.#reportLineages(emit);
       emit({ type: 'done', at: Date.now(), sessionUsd: this.spentUsd });
       this.#emit = undefined;
       this.busy = false;
@@ -481,6 +550,7 @@ export class PlaygroundSession {
     for (const settle of this.#asks.values()) settle(false);
     await this.#agentSession?.close().catch(() => {});
     await this.#crew?.close().catch(() => {});
+    this.#kest?.close();
     for (const token of this.#tokens) this.#options.proxy.unregister(token);
     await rm(this.#root, { recursive: true, force: true });
   }

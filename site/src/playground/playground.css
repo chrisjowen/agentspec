@@ -200,6 +200,7 @@ details.unused summary { cursor: pointer; font-size: .8rem; color: var(--accent)
 .byline { font-size: .72rem; color: var(--g4); margin-top: .35rem; display: flex; gap: .6rem; flex-wrap: wrap; }
 .sys { align-self: center; font-size: .76rem; color: var(--g4); display: flex; align-items: center; gap: .4rem; text-align: center; }
 .sys[data-kind='deny'] { color: var(--unsupported); }
+.sys[data-kind='kest'] { color: var(--native); }
 .toolline { font-family: var(--mono); font-size: .76rem; color: var(--g3); background: var(--g7); border: 1px solid var(--rule); border-radius: 8px; padding: .4rem .6rem; display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; margin-left: 34px; }
 .toolline .tn { color: var(--white); }
 .toolline .st { margin-left: auto; font-family: var(--font); font-size: .72rem; }
@@ -296,6 +297,8 @@ details.unused summary { cursor: pointer; font-size: .8rem; color: var(--accent)
 .k-tool .ic { background: var(--ok-wash); color: var(--native); }
 .k-crew .ic { background: color-mix(in srgb, var(--m4) 18%, transparent); color: var(--m4); }
 .k-ext .ic { background: var(--g6); color: var(--mark); }
+.k-kest .ic { background: color-mix(in srgb, var(--m5) 20%, transparent); color: var(--m5); }
+.k-kest[data-v='deny'] { border-left-color: var(--unsupported); }
 .trace-foot { border-top: 1px solid var(--rule); padding: .5rem .75rem; font-size: .74rem; color: var(--g4); display: flex; gap: .9rem; flex-wrap: wrap; }
 .trace-foot b { color: var(--g2); font-weight: 600; font-variant-numeric: tabular-nums; }
 
