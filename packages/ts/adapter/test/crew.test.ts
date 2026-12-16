@@ -260,9 +260,9 @@ describe('crews', () => {
         if (plan.agent.name !== 'lead') return session;
         return {
           ...session,
-          async send() {
+          async send(input: string) {
             await new Promise((r) => setTimeout(r, 200));
-            return session.send();
+            return session.send(input);
           },
         };
       },
