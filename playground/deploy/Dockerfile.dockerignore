@@ -1,0 +1,12 @@
+# Only what the runner image copies: package manifests, sources, the registry and the
+# handler catalogue. Tests, the site, Python and every node_modules stay out.
+*
+!package.json
+!package-lock.json
+!packages/ts/*/package.json
+!packages/ts/*/src
+!packages/ts/agentspec/schema
+!playground/package.json
+!playground/src
+!registry
+!examples/handlers.yaml

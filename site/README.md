@@ -32,9 +32,17 @@ Edit the source, not the output. The sync fails if an adapter README loses its `
 
 ## Hosting
 
-Live at <https://agentspec.chrisjowen.net>: an nginx pod in the `agentspec-site` namespace on the Hostinger k3s node, behind Traefik with a Let's Encrypt certificate. The image holds only `dist/` and [`deploy/nginx.conf`](deploy/nginx.conf).
+Live at <https://agentspec.chrisjowen.net>, in the `agentspec-site` namespace on the Hostinger k3s node, behind Traefik with a Let's Encrypt certificate: an nginx pod serving `dist/` (the image holds only `dist/` and [`deploy/nginx.conf`](deploy/nginx.conf)), and the playground runner ([`playground/`](../playground)), which the ingress sends `/api/playground` to.
+
+The Deploy workflow (`.github/workflows/deploy.yml`) deploys both on every push to main while the repository variable `DEPLOY_ENABLED` is `true`. It and a laptop run the same script:
 
 ```sh
-site/deploy/scripts/deploy.sh   # build, import the image over SSH, apply deploy/k8s/site.yaml
-site/deploy/scripts/dns.sh      # once: the Route 53 A record for agentspec.chrisjowen.net
+site/deploy/scripts/deploy.sh [all|site|playground]   # build, import the images over SSH, apply the manifests
+site/deploy/scripts/dns.sh                             # once: the Route 53 A record for agentspec.chrisjowen.net
+```
+
+The script reaches the node only through its deploy gate, [`deploy/node/agentspec-deploy`](deploy/node/agentspec-deploy) (`/usr/local/bin/agentspec-deploy` on the node), which imports an image and applies a manifest in this namespace, nothing else. The workflow's key, `NODE_SSH_KEY` in the `production` environment, is pinned to the gate in root's `authorized_keys`; its public half is [`deploy/node/deploy-key.pub`](deploy/node/deploy-key.pub), and the repository variable `DEPLOY_HOST_KNOWN_HOSTS` pins the node's host key. After changing the gate or the key, from a machine with root SSH to the node:
+
+```sh
+site/deploy/scripts/install-deploy-gate.sh
 ```

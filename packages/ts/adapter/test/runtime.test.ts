@@ -121,3 +121,80 @@ describe('capabilities', () => {
     assert.equal(table.split('\n').length, 23);
   });
 });
+
+describe('observe', () => {
+  it('reports every evaluated event with each guard verdict, the approval and each hook', async () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: a',
+        'prompt: a',
+        'tools:',
+        '  refund:',
+        '    type: function',
+        '    description: Refund.',
+        '    parameters: { type: object, properties: {} }',
+        'hooks:',
+        '  after_tool_call: [{ handler: audit }]',
+        'guards:',
+        '  before_tool_call:',
+        '    - { handler: fine }',
+        '    - { handler: careful, match: { tool: refund } }',
+        '',
+      ].join('\n'),
+    });
+    const model = new ScriptedModel();
+    model.push([{ tool_calls: [{ name: 'refund', args: {} }] }, { text: 'done' }]);
+    const traces: import('../src/index.ts').PolicyTrace[] = [];
+    const handlers = new HandlerRegistry()
+      .guard('fine', () => 'allow')
+      .guard('careful', () => ({ verdict: 'ask', reason: 'money' }))
+      .hook('audit', () => {
+        throw new Error('disk full');
+      });
+    const agent = await createAgent(join(dir, 'config.yaml'), {
+      adapter: referenceAdapter(model),
+      handlers,
+      tools: { refund: () => 'refunded' },
+      approve: () => true,
+      onHookError: () => {},
+      observe: (trace) => {
+        traces.push(trace);
+        throw new Error('observers cannot break a run');
+      },
+    });
+    const result = await agent.run('refund please');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(
+      traces.map((t) => t.event.name),
+      ['on_session_start', 'before_turn', 'before_tool_call', 'after_tool_call', 'before_response', 'after_turn', 'on_session_end'],
+    );
+    const before = traces[2]!;
+    assert.equal(before.event.tool, 'refund');
+    assert.deepEqual(before.guards, [
+      { handler: 'fine', verdict: 'allow' },
+      { handler: 'careful', verdict: 'ask', reason: 'money' },
+    ]);
+    assert.deepEqual(before.approval, { handlers: ['careful'], approved: true });
+    assert.deepEqual(before.decision, { verdict: 'allow', asked: true });
+    assert.deepEqual(traces[3]!.hooks, [{ handler: 'audit', ok: false, error: 'disk full' }]);
+    assert.equal(traces[1]!.event.data.input, 'refund please');
+  });
+
+  it('reports a guard that throws as an error verdict', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: a\nprompt: a\nguards:\n  before_turn: [{ handler: broken }]\n' });
+    const traces: import('../src/index.ts').PolicyTrace[] = [];
+    const agent = await createAgent(join(dir, 'config.yaml'), {
+      adapter: referenceAdapter(new ScriptedModel()),
+      handlers: new HandlerRegistry().guard('broken', () => {
+        throw new Error('boom');
+      }),
+      observe: (trace) => traces.push(trace),
+    });
+    const result = await agent.run('hi');
+    assert.equal(result.status, 'denied');
+    const turn = traces.find((t) => t.event.name === 'before_turn')!;
+    assert.deepEqual(turn.guards, [{ handler: 'broken', verdict: 'error', reason: 'guard "broken" failed: boom' }]);
+    assert.equal(turn.decision.verdict, 'deny');
+  });
+});

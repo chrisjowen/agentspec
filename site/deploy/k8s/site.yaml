@@ -1,6 +1,6 @@
 # The agentspec site on the Hostinger k3s node: https://agentspec.chrisjowen.net
 # One static nginx pod in its own namespace, behind Traefik with a Let's Encrypt certificate.
-# IMAGE is replaced by site/deploy/scripts/deploy.sh with the imported image tag (no registry).
+# IMAGE is replaced with the imported image tag when deployed (site/deploy/scripts/deploy.sh; no registry).
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -123,6 +123,8 @@ spec:
     - host: agentspec.chrisjowen.net
       http:
         paths:
+          # The playground's API goes to its runner (playground/deploy/k8s/playground.yaml).
+          - { path: /api/playground, pathType: Prefix, backend: { service: { name: playground, port: { name: http } } } }
           - { path: /, pathType: Prefix, backend: { service: { name: web, port: { name: http } } } }
   tls:
     - hosts: [agentspec.chrisjowen.net]

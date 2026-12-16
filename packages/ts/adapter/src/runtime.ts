@@ -6,7 +6,7 @@ import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError,
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry } from './handlers.ts';
 import { loadAgent } from './load.ts';
-import { Policy, type Approver, type HookFailure } from './policy.ts';
+import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
 
@@ -31,6 +31,8 @@ export interface AgentOptions {
   /** Render the prompt with the session's params. agent/v1 defines no template syntax, so the default leaves the prompt unchanged. */
   renderPrompt?: ((prompt: string, params: Record<string, unknown>) => string) | undefined;
   onHookError?: ((failure: HookFailure) => void) | undefined;
+  /** Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run. */
+  observe?: PolicyObserver | undefined;
   /** For loading by path: the registry for registry references. */
   registry?: RegistryResolver | undefined;
   /** For loading by path: the lock to hold references to (default: the sibling .lock file). */
@@ -141,6 +143,7 @@ export class Agent {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
+      observe: this.#options.observe,
     });
     const prompt = this.#prompt(params);
     return {

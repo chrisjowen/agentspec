@@ -45,7 +45,22 @@ export {
 } from './handlers.ts';
 export { loadAgent, loadAgentDocument, lockPathFor, parseContext, parseDuration, remoteSpec, skillFrontMatter, type LoadOptions } from './load.ts';
 export { selectModel, type ModelChoice, type ModelOption, type SelectModelOptions } from './models.ts';
-export { globMatch, matches, Policy, type ApprovalRequest, type Approver, type Decision, type HookFailure, type PolicyOptions, type PolicySource, type Subject } from './policy.ts';
+export {
+  globMatch,
+  matches,
+  Policy,
+  type ApprovalRequest,
+  type Approver,
+  type Decision,
+  type GuardTrace,
+  type HookFailure,
+  type HookTrace,
+  type PolicyObserver,
+  type PolicyOptions,
+  type PolicySource,
+  type PolicyTrace,
+  type Subject,
+} from './policy.ts';
 export {
   Agent,
   AgentSession,

@@ -1,0 +1,172 @@
+---
+/*
+ * The playground: edit an agent/v1 or crew/v1 file, pick a harness and a model, and talk to
+ * it. Runs happen on the playground runner (playground/ at the repository root), which this
+ * page reaches at /api/playground on the same host; the OpenRouter key never leaves it.
+ */
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/public-sans';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '../playground/playground.css';
+import { adapter } from '../lib/data.ts';
+import supportConfig from '../../../examples/support-desk/config.yaml?raw';
+import refundPolicy from '../../../examples/support-desk/skills/refund-policy/SKILL.md?raw';
+import personaConfig from '../../../examples/persona/config.yaml?raw';
+import researchCrew from '../../../examples/research-crew/crew.yaml?raw';
+import researchLead from '../../../examples/research-crew/agents/lead.yaml?raw';
+import researcher from '../../../examples/research-crew/agents/researcher.yaml?raw';
+import researchWriter from '../../../examples/research-crew/agents/writer.yaml?raw';
+import reviewCrew from '../../../examples/design-review/crew.yaml?raw';
+import reviewUx from '../../../examples/design-review/agents/ux.yaml?raw';
+import reviewProduct from '../../../examples/design-review/agents/product.yaml?raw';
+import reviewChair from '../../../examples/design-review/agents/chair.yaml?raw';
+
+// The repository's own examples, minus the editor-only schema comment.
+const strip = (text: string) => text.replace(/^# yaml-language-server:.*\n/, '');
+const files = (entries: Record<string, string>) => Object.fromEntries(Object.entries(entries).map(([path, text]) => [path, strip(text)]));
+
+const presets = {
+  support: { files: files({ 'config.yaml': supportConfig, 'skills/refund-policy/SKILL.md': refundPolicy }) },
+  persona: { files: files({ 'config.yaml': personaConfig }) },
+  research: { files: files({ 'crew.yaml': researchCrew, 'agents/lead.yaml': researchLead, 'agents/researcher.yaml': researcher, 'agents/writer.yaml': researchWriter }) },
+  committee: { files: files({ 'crew.yaml': reviewCrew, 'agents/ux.yaml': reviewUx, 'agents/product.yaml': reviewProduct, 'agents/chair.yaml': reviewChair }) },
+};
+
+// Each harness's capability table, from its adapter README (the same data the harness pages use).
+const rows = {
+  'claude-agent-sdk': adapter('claude-agent-sdk-ts').rows,
+  pi: adapter('pi-ts').rows,
+  deepagents: adapter('deepagents-ts').rows,
+};
+const pageData = JSON.stringify({ presets, rows }).replace(/</g, '\\u003c');
+---
+
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Playground | agentspec</title>
+    <meta name="description" content="Edit an agent/v1 or crew/v1 file, switch between the Claude Agent SDK, Pi and Deep Agents, and watch every hook, guard, tool call and crew message as it runs." />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script is:inline>
+      // The docs' theme choice (Starlight keeps it under starlight-theme), else the system's.
+      try {
+        const saved = localStorage.getItem('starlight-theme');
+        const theme = saved === 'light' || saved === 'dark' ? saved : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
+  </head>
+  <body data-view="chat" data-side="config">
+    <header class="site">
+      <a class="brand" href="/" aria-label="agentspec home">
+        <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="3" y="3" width="26" height="26" rx="6" fill="#3044d0"></rect><path d="M9 11h9M12 16h11M12 21h7" stroke="#fff" stroke-width="2.4" stroke-linecap="round"></path><circle cx="9" cy="21" r="2" fill="#f0b429"></circle></svg>
+        agentspec
+      </a>
+      <nav aria-label="Site">
+        <a href="/start/introduction/">Start here</a><a href="/spec/overview/">The spec</a><a href="/crews/overview/">Crews</a><a href="/harnesses/overview/">Harnesses</a><a href="/playground/" aria-current="page">Playground</a>
+      </nav>
+      <span class="spacer"></span>
+      <span class="live-badge" id="liveBadge" data-state="checking">Connecting…</span>
+      <button class="icon-btn" id="themeBtn" aria-label="Toggle light and dark theme" title="Theme">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+      </button>
+    </header>
+
+    <section class="intro">
+      <div>
+        <h1>Playground</h1>
+        <p>Edit an <code>agent/v1</code> or <code>crew/v1</code> file, pick a harness and a model, and talk to it. It runs for real on the server, and every hook, guard, tool call and crew message shows up in the trace as it happens.</p>
+      </div>
+      <div class="server-facts">
+        <span class="fact" title="The OpenRouter key lives on the playground server. The browser never sees it, and neither do the harnesses: they reach OpenRouter through a metering proxy."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>OpenRouter key: <b>server-side</b></span>
+        <span class="fact" id="dayFact" title="What every visitor's runs have cost today, against the playground's daily cap. Runs stop when it is reached and start again at 00:00 UTC."><span>Today</span><span class="meter" id="dayMeter"><i></i></span><b id="dayText">…</b></span>
+        <span class="fact" title="What this session's model calls have cost, as OpenRouter priced them."><span>This session</span><b id="sessionText">$0.0000</b></span>
+      </div>
+    </section>
+
+    <div class="notice" id="notice" role="status" hidden></div>
+
+    <div class="toolbar">
+      <div class="tb-group">
+        <span class="field-label" id="lblPreset">Example</span>
+        <div class="seg" role="group" aria-labelledby="lblPreset" id="presetSeg"></div>
+      </div>
+      <div class="tb-group">
+        <span class="field-label" id="lblHarness">Harness</span>
+        <div class="seg" role="group" aria-labelledby="lblHarness" id="harnessSeg"></div>
+      </div>
+      <div class="tb-group">
+        <label class="field-label" for="modelSel">Model · OpenRouter</label>
+        <select class="select" id="modelSel"></select>
+      </div>
+    </div>
+
+    <div class="viewtabs" role="tablist" aria-label="Panels">
+      <button role="tab" data-view="config" aria-selected="false">Config<span class="dot" id="dotConfig"></span></button>
+      <button role="tab" data-view="chat" aria-selected="true">Chat<span class="dot" id="dotChat"></span></button>
+      <button role="tab" data-view="trace" aria-selected="false">Trace<span class="dot" id="dotTrace"></span></button>
+    </div>
+
+    <main class="workspace">
+      <section class="panel config" data-tab="file" aria-label="Config">
+        <div class="panel-head">
+          <div class="ftabs" role="tablist" id="ftabs"></div>
+        </div>
+        <div class="editor">
+          <div class="gutter" id="gutter"></div>
+          <div class="code">
+            <pre id="hl" aria-hidden="true"></pre>
+            <textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="File contents"></textarea>
+          </div>
+        </div>
+        <div class="diag" id="diag"></div>
+        <div class="map" id="map"></div>
+      </section>
+
+      <section class="panel chat" aria-label="Chat">
+        <div class="panel-head chat-head">
+          <div class="who">
+            <span class="avatar" id="chatAvatar">S</span>
+            <div style="min-width:0">
+              <div class="title" id="chatTitle">support-desk</div>
+              <div class="on" id="chatOn"></div>
+            </div>
+          </div>
+          <span class="grow"></span>
+          <button class="btn" id="resetBtn" title="End this session and start a new one with the current file">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path></svg>New session
+          </button>
+        </div>
+        <div class="log" id="log" aria-live="polite"></div>
+        <div class="composer">
+          <div class="row">
+            <textarea id="input" rows="1" placeholder="Message…" aria-label="Message" maxlength="4000"></textarea>
+            <button class="send" id="sendBtn" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>
+          </div>
+          <div class="hint" id="hint"></div>
+        </div>
+      </section>
+
+      <section class="panel trace" aria-label="Trace">
+        <div class="panel-head">
+          <h2>Trace</h2><span class="sub" id="traceSub">events as the runtime fires them</span><span class="grow"></span>
+          <button class="btn" id="clearTrace" title="Clear the trace">Clear</button>
+        </div>
+        <div class="filters" id="filters"></div>
+        <div class="trace" id="trace"></div>
+        <div class="trace-foot" id="traceFoot"></div>
+      </section>
+    </main>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script type="application/json" id="pg-data" set:html={pageData} />
+    <script>
+      import { start } from '../playground/app.ts';
+      start();
+    </script>
+  </body>
+</html>

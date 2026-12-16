@@ -1,0 +1,85 @@
+# agentspec playground runner
+
+The server behind the site's [playground](https://agentspec.chrisjowen.net/playground/)
+(`site/src/pages/playground.astro`). A visitor edits an `agent/v1` or `crew/v1` file set, picks a
+harness and a model, and talks to it; this runner checks the files, runs them on the real
+adapters and streams back every event the runtime evaluates.
+
+```sh
+wh-vault run --only OPENROUTER_API_KEY -- npx moon run playground:dev   # :8787, live runs
+npx moon run playground:dev                                              # no key: checks only
+npx moon run site:dev                                                    # the page; proxies /api/playground to :8787
+```
+
+## How a run goes
+
+1. **Check.** The file set is written to a scratch directory and loaded with the reference
+   validator (`loadAgent` or `loadCrew`), with the repository's `registry/` and the handler
+   catalogue in `examples/handlers.yaml`. Diagnostics come back with their file and line.
+2. **Sandbox.** MCP servers, remote agents and remote crew members are refused. Crew limits are
+   lowered to at most 16 messages, 3 rounds and a 4-minute timeout.
+3. **Bind.** Each agent (each crew member) gets a model: the visitor's pick, or the first
+   `model.prefer` family the playground serves (see `src/models.ts`). Then `createAgent` or
+   `createCrew` binds it to the chosen harness, so a harness's load-time refusals
+   (`UnsupportedFeatureError`, `BindingError`) show up as they would for anyone.
+4. **Run.** Each turn streams NDJSON: every agent/v1 and crew/v1 event through the adapter
+   core's `observe` option, with each guard's verdict and each hook; each model call's tokens
+   and cost; the guards' `ask`s, which wait up to two minutes for the visitor's answer; and the
+   reply.
+
+Function tools named `search_web` (or `web_search`) are a real web search: OpenRouter's web
+plugin with the Exa engine, called through the metering proxy with the session's token, so it
+uses the same key, shows in the trace with its cost and counts against the daily cap. It
+returns up to five sources (title, URL, text) and runs at most 6 times a turn. It runs on the
+server, so it works the same on all three harnesses. The support desk's `lookup_order` and
+`refund_order` get canned results, and any other tool a visitor invents gets a labelled mock;
+none of these touches the disk or the network.
+
+## The key and the money
+
+`OPENROUTER_API_KEY` is read once at start-up and removed from the environment. Only the
+metering proxy (`src/proxy.ts`, on a loopback port) holds it. Harnesses get the proxy's address
+and a per-session token instead: Claude Code through `ANTHROPIC_BASE_URL`, Pi through its
+OpenRouter model's base URL, Deep Agents through `ChatOpenAI`'s `baseURL`. The proxy:
+
+- sends only the models in `src/models.ts`; a request for any other model goes to the
+  session's own,
+- caps each call's output at 8192 tokens,
+- prices each call (OpenRouter's reported cost, which includes any web search, else the token
+  counts) and adds it to the daily ledger, and
+- refuses every call once the UTC day's spend reaches `DAILY_CAP_USD` (10 in production). The
+  page then says the playground is paused until 00:00 UTC.
+
+The ledger is written to `LEDGER_PATH` (a small volume in production), so a restart does not
+reset the day.
+
+## Sandboxed harnesses
+
+Every tool call passes `src/sandbox.ts` before the agent's own guards. A session may call its
+own tools and delegates, and only these harness built-ins:
+
+| Harness | Built-ins allowed |
+| --- | --- |
+| Claude Agent SDK | `Skill` (and `Agent` for crew delegates). Claude Code runs with a clean environment, its home and working directory in the session's scratch directory. |
+| Pi | `read`, of the session's skill files only, by absolute path. |
+| Deep Agents | Its file tools, which work on in-memory state and the read-only `/skills/` mount, and `task` for delegates. |
+
+The pod adds a read-only root filesystem, no service-account token, and an egress policy that
+allows DNS and HTTPS to public addresses only.
+
+## Limits
+
+Requests are capped at 96 KB; a file set at 16 files, 24 KB each and 64 KB in all; a message at
+4,000 characters; a session at 30 turns. Sessions close after 15 idle minutes. At most
+`MAX_ACTIVE_TURNS` turns run at once (2 in production) and `MAX_SESSIONS` sessions stay open.
+
+## Deploying
+
+The runner deploys with the site: `site/deploy/scripts/deploy.sh` (or the Deploy workflow on
+every push to main) builds `deploy/Dockerfile` and applies `deploy/k8s/playground.yaml` in the
+`agentspec-site` namespace. The Secret it needs comes from the vault, once, and again after
+rotating the key:
+
+```sh
+playground/deploy/scripts/secrets-from-vault.sh
+```

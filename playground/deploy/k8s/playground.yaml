@@ -1,0 +1,93 @@
+# The playground runner, beside the site in the agentspec-site namespace (site/deploy/k8s/site.yaml
+# creates the namespace and routes /api/playground here). One pod: the API, the metering proxy
+# and the harness sessions. IMAGE is replaced with the imported image tag when deployed.
+# Needs the Secret playground-secrets (playground/deploy/scripts/secrets-from-vault.sh).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: playground-data
+  namespace: agentspec-site
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: { requests: { storage: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: playground
+  namespace: agentspec-site
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # One pod owns the daily ledger's volume, so the old pod stops before the new one starts.
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: agentspec-playground } }
+  template:
+    metadata: { labels: { app: agentspec-playground } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: playground
+          image: IMAGE
+          imagePullPolicy: Never
+          ports: [{ name: http, containerPort: 8787 }]
+          env:
+            - name: OPENROUTER_API_KEY
+              valueFrom: { secretKeyRef: { name: playground-secrets, key: OPENROUTER_API_KEY } }
+            # The playground's one money limit: every visitor's runs together, per UTC day.
+            - { name: DAILY_CAP_USD, value: "10" }
+            # Claude Agent SDK sessions are Claude Code processes; keep a lid on how many run at once.
+            - { name: MAX_ACTIVE_TURNS, value: "2" }
+            - { name: MAX_SESSIONS, value: "16" }
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30 }
+          resources: { requests: { cpu: 100m, memory: 384Mi }, limits: { memory: 2Gi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: data, mountPath: /data }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 2Gi } }
+        - { name: data, persistentVolumeClaim: { claimName: playground-data } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: playground
+  namespace: agentspec-site
+spec:
+  selector: { app: agentspec-playground }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: playground-from-traefik
+  namespace: agentspec-site
+spec:
+  podSelector: { matchLabels: { app: agentspec-playground } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 8787 }]
+---
+# Out: DNS, and HTTPS to the public internet (OpenRouter) only. Nothing in the cluster or the
+# node's private networks is reachable from a visitor's run.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: playground-egress
+  namespace: agentspec-site
+spec:
+  podSelector: { matchLabels: { app: agentspec-playground } }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8]
+      ports: [{ port: 443, protocol: TCP }]

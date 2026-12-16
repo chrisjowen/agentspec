@@ -4,7 +4,7 @@ import type { BoundTool, HarnessAdapter, SubAgentPlan, ToolImplementation } from
 import { BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from '../errors.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import { HandlerRegistry } from '../handlers.ts';
-import { Policy, type Approver, type Decision, type HookFailure } from '../policy.ts';
+import { Policy, type Approver, type Decision, type HookFailure, type PolicyObserver } from '../policy.ts';
 import { connectRemote, type RemoteConnection, type RemoteOptions } from '../remote.ts';
 import { Agent, envSecrets, fillRemoteSecrets, type AgentSession, type CrewSessionOptions, type SecretResolver } from '../runtime.ts';
 import { loadCrew } from './load.ts';
@@ -29,6 +29,8 @@ export interface CrewOptions {
   extensions?: Record<string, ExtensionApplier> | undefined;
   ignoreExtensions?: string[] | undefined;
   onHookError?: ((failure: HookFailure) => void) | undefined;
+  /** Sees every event the crew evaluates (messages, rounds, votes) and every event of its local members' sessions. */
+  observe?: PolicyObserver | undefined;
   /** The pattern runners the host provides. Default: orchestrator@1 and committee@1. */
   patterns?: PatternRegistry | undefined;
   /** How remote members and remote tools are reached. */
@@ -107,6 +109,7 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           extensions: options.extensions,
           ignoreExtensions: options.ignoreExtensions,
           onHookError: options.onHookError,
+          observe: options.observe,
           remote: options.remote,
         });
         agents.set(spec.name, agent);
@@ -192,6 +195,7 @@ export class Crew {
       handlers: this.#handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
+      observe: this.#options.observe,
     });
     const start = await policy.evaluate('on_crew_start', { input });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_crew_start', start.reason);

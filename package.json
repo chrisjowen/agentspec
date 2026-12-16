@@ -9,6 +9,7 @@
   },
   "workspaces": [
     "packages/ts/*",
+    "playground",
     "site"
   ],
   "scripts": {

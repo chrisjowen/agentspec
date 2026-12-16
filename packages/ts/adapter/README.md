@@ -66,6 +66,10 @@ Each session then runs the agent/v1 events around the harness:
   throws is reported through `onHookError` while the session carries on.
 - `session.dispatch(event, data)` fires extension-defined events, because only the
   host knows when those happen.
+- `observe` (on `createAgent` and `createCrew`) sees every evaluated event as a
+  `PolicyTrace`: the event and its data, each guard's verdict, the approver's answer,
+  the final decision and each hook run. Events nobody watches are reported too, so a
+  host can trace a whole session (or crew run) without adding handlers to the file.
 
 Params are validated with JSON Schema when the session starts, and defaults are
 applied. A param without a `default` is required. Params reach tool
