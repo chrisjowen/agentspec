@@ -8,10 +8,12 @@ projects:
     adapter-deepagents: packages/ts/adapter-deepagents
     adapter-claude-agent-sdk: packages/ts/adapter-claude-agent-sdk
     adapter-pi: packages/ts/adapter-pi
+    kest: packages/ts/kest
     py-agentspec: packages/py/agentspec
     py-adapter: packages/py/agentspec-adapter
     py-adapter-deepagents: packages/py/agentspec-deepagents
     py-adapter-claude-agent-sdk: packages/py/agentspec-claude-agent-sdk
+    py-kest: packages/py/agentspec-kest
     playground: playground
     example-firstmate: examples/firstmate
     site: site

@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: ops-operator
+description: Runs shell commands on the ops box and reports what they printed.
+prompt: You run the shell commands you are asked to and report their output verbatim.
+model: { prefer: [claude-haiku, gpt-5] }
+tools:
+  shell:
+    type: function
+    description: Run one shell command and return what it printed.
+    parameters:
+      type: object
+      properties:
+        command: { type: string }
+      required: [command]
+guards:
+  before_tool_call:
+    - handler: kest
+      match: { tool: shell }
+      with: { policy: file:../policies/commands.rego }
+hooks:
+  after_tool_call:
+    - handler: kest

@@ -64,6 +64,10 @@ export default defineConfig({
           items: ['workflows/overview', 'workflows/firstmate'],
         },
         {
+          label: 'Integrations',
+          items: ['integrations/kest'],
+        },
+        {
           label: 'Harnesses',
           items: [
             'harnesses/overview',

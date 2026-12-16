@@ -1,0 +1,92 @@
+# yaml-language-server: $schema=../../../../../schema/extension.schema.json
+spec: extension/v1
+id: kest
+version: 1.0.0
+description: >-
+  Settings for the optional `kest` guard and hook handlers, which check events against
+  Kest policies (Rego or Cedar) and sign each completed action into a Kest lineage
+  (an Ed25519-signed Merkle DAG passport). Describes the workload's identity, its signing
+  key (by secret name), the initial trust score and the taint rules; the handlers do the work.
+  Kest itself (https://github.com/eterna2/kest, PolyForm Shield 1.0.0) is not bundled.
+blocks:
+  kest:
+    description: Kest identity, signing key, trust and taint rules for this agent's handlers.
+    schema:
+      type: object
+      properties:
+        identity:
+          type: object
+          description: Who signs the lineage entries.
+          properties:
+            source:
+              enum: [static, auto]
+              default: static
+              description: >-
+                static: the principal below, signing with signing_key (or an ephemeral key when none is
+                given). auto: Kest's own detection (SPIRE, then AWS STS, then an ephemeral local key).
+            principal:
+              type: string
+              minLength: 1
+              description: The workload's identity for a static source, e.g. spiffe://example.org/agents/ops.
+            user:
+              type: string
+              minLength: 1
+              description: The person the workload acts for, shown to policies as subject.user.
+          additionalProperties: false
+        signing_key:
+          type: string
+          pattern: "^\\$\\{secret:[A-Z][A-Z0-9_]*\\}$"
+          description: >-
+            The Ed25519 private key that signs lineage entries, by secret name only
+            (PEM, or the 32-byte seed as base64 or hex).
+        trust:
+          type: object
+          properties:
+            initial:
+              type: integer
+              minimum: 0
+              maximum: 100
+              default: 100
+              description: The trust score of a lineage's first entry when no taint rule names an origin.
+          additionalProperties: false
+        propagate:
+          type: object
+          properties:
+            otel:
+              type: boolean
+              default: true
+              description: >-
+                Put the lineage into OpenTelemetry baggage before a message is delivered, so an
+                OpenTelemetry-instrumented HTTP client carries it to a remote member.
+          additionalProperties: false
+        taints:
+          type: array
+          description: Rules the kest hook applies, in order, to every lineage entry it records.
+          items:
+            type: object
+            required: [match]
+            properties:
+              match:
+                type: object
+                description: Globs, as in hook and guard `match:`. Every key given must match.
+                minProperties: 1
+                patternProperties:
+                  "^(tool|mcp|skill|from|to|command|workflow|stage|gate|trigger)$":
+                    oneOf:
+                      - { type: string, minLength: 1 }
+                      - { type: array, minItems: 1, items: { type: string, minLength: 1 } }
+                additionalProperties: false
+              add:
+                type: array
+                items: { type: string, minLength: 1 }
+              remove:
+                type: array
+                items: { type: string, minLength: 1 }
+              origin:
+                type: string
+                minLength: 1
+                description: >-
+                  Where the result came from, as a Kest origin (system, internal, verified_rag,
+                  third_party_api, user_input, internet, llm): its trust score attenuates the lineage.
+            additionalProperties: false
+      additionalProperties: false

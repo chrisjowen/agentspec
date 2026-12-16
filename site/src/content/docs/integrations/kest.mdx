@@ -1,0 +1,165 @@
+---
+title: Kest guards and lineage
+description: An optional kest guard, hook and gate decider that check agentspec events against Kest's Rego or Cedar policies and sign every action into a Kest lineage, an Ed25519-signed Merkle DAG passport a crew run's members share.
+---
+
+[Kest](https://github.com/eterna2/kest) is a Python library for zero-trust execution lineage: policy engines (Rego and Cedar, in process), trust scores that only go down, taint tracking, and an Ed25519-signed Merkle DAG "passport" of everything that ran, carried across services in OpenTelemetry baggage. agentspec can use it as an optional guard.
+
+:::caution[Optional, and installed separately]
+Kest is licensed under the [PolyForm Shield License 1.0.0](https://polyformproject.org/licenses/shield/1.0.0/), not an open source licence, so agentspec does not bundle it or depend on it. Check its terms suit you, then install it yourself:
+
+```sh
+pip install "agentspec-kest[kest]"     # the handlers and the sidecar, with kest[rego,cedar]
+```
+
+Without Kest the handlers refuse to start and say how to install it. Nothing else in agentspec changes.
+:::
+
+## What you get
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| `kest` guard | `before_tool_call`, `before_message`, `before_command`, any guard event | Evaluates the entry's Rego or Cedar policy (`with: { policy: file:..., engine: rego \| cedar }`) on the event, with the run's trust score and taints. An allow is `allow`; a deny is `deny` (or `ask`, with `on_deny: ask`), with the policy's reason. |
+| `kest` hook | `after_tool_call`, `after_message`, `after_command`, any hook event | Signs the event into the run's lineage: a Kest audit entry chained to the previous one, carrying its taints and trust score and hashes of its input and output. |
+| `kest` gate decider | crew/v2 gates (`by: [handler:kest, ...]`) | Evaluates the gate's `with.policy`: a deny denies the gate; an allow passes it on to the next decider, or approves with `on_allow: approve`. |
+| `kest@1` extension | an agent file's `kest:` block | Who signs (identity), with which key (by secret name), the initial trust and the taint rules. |
+| `agentspec-kest` (Python) | `packages/py/agentspec-kest` | `Kest`, `register_kest(registry, kest)`, and the sidecar. |
+| `@agentspec/kest` (TypeScript) | `packages/ts/kest` | `registerKest(registry, { url })`: the same handlers, served by the sidecar. |
+
+A guard that cannot run (Kest missing, a policy that does not load, the sidecar down) throws, and agentspec treats that as `deny`: checks fail closed.
+
+## The settings
+
+```yaml
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: ops-lead
+prompt: You lead a small ops desk.
+extensions: [kest@1]
+tools:
+  fetch_page:
+    type: function
+    description: Fetch a web page and return its text.
+    parameters: { type: object, properties: { url: { type: string } }, required: [url] }
+hooks:
+  after_tool_call:
+    - handler: kest
+kest:
+  identity: { principal: "spiffe://example.org/crews/kest-crew", user: ops-oncall }
+  signing_key: "${secret:KEST_SIGNING_KEY}"      # Ed25519: PEM, or the 32-byte seed in base64 or hex
+  trust: { initial: 100 }
+  taints:
+    - { match: { tool: fetch_page }, add: [internet], origin: internet }
+```
+
+- `identity.source` is `static` (the default: `principal`, signing with `signing_key`, or an ephemeral key when none is given) or `auto` (Kest's own detection: SPIRE, then AWS STS, then a local key).
+- `taints` rules match events like hook and guard `match:` (`tool`, `mcp`, `skill`, `from`, `to`, `command`, `workflow`, `stage`, `gate`, `trigger`). A rule adds and removes taints, and its `origin` (one of Kest's: `system`, `internal`, `verified_rag`, `third_party_api`, `user_input`, `internet`, `llm`) attenuates the trust score with Kest's weakest-link rule: reading the web once takes a run from 100 to 10, twice to 1. Removing a taint never restores trust.
+- `propagate.otel` (default true): before a message is delivered, the Python handlers put the lineage into OpenTelemetry baggage, so an OpenTelemetry-instrumented HTTP client carries it to a remote member, where Kest (or `Kest.adopt`) continues the chain.
+
+Crews have no extension blocks, so a crew's settings come from the host: from an agent file that declares `kest@1` (usually the lead's), or a file holding only a `kest:` block.
+
+## What a policy sees
+
+The context is Kest's own shape, with the flat keys its engines read alongside:
+
+```json
+{
+  "principal": "spiffe://example.org/crews/kest-crew",
+  "agent": "ops-operator", "user": "ops-oncall", "task": "run-1:operator",
+  "trust_score": 10, "taints": ["internet"], "event": "before_tool_call",
+  "subject": { "workload": "spiffe://...", "user": "ops-oncall", "agent": "ops-operator", "task": "run-1:operator", "trust_score": 10, "taints": ["internet"] },
+  "object": { "id": "shell", "kind": "tool", "tool": "shell", "attributes": { "args": { "command": "touch /tmp/x" } } },
+  "environment": { "event": "before_tool_call", "is_root": false, "parent_hash": "9c1e...", "policy_names": ["commands"], "policy_tier": "function" }
+}
+```
+
+The object is the tool, the command line, the gate or the message's recipient. Rego policies are queried at `data.<package>.allow`; a policy may also define `reason` (a string) or `reasons` (a set of strings), which become the denial's reason. Cedar policies are asked whether `Workload::"<principal>"` may `Action::"execute"` on `Resource::"<object id>"`, with the context above.
+
+```text
+package agentspec.commands
+
+import rego.v1
+
+default allow := false
+
+allow if count(reasons) == 0
+
+command := input.object.attributes.args.command
+
+reasons contains sprintf("%s is a risky command", [command]) if regex.match(`(^|\s)rm\s+-[a-zA-Z]*[rf]`, command)
+
+reasons contains "the run has read content from the internet, so only read-only commands may run" if {
+	"internet" in input.taints
+	not split(trim_space(command), " ")[0] in {"ls", "cat", "grep", "df", "ps"}
+}
+```
+
+Policy references are `file:` references and resolve against the file that names them, once the host has bound that file (`Kest.bind`, or the sidecar's `--bind`); other references resolve against the policy root.
+
+## A guarded crew
+
+[`examples/kest-crew`](https://github.com/chrisjowen/agentspec/tree/main/examples/kest-crew) is an ops desk: the lead reads the web and hands work to an operator with a shell.
+
+```yaml base=examples/kest-crew
+# yaml-language-server: $schema=../../schema/crew.schema.json
+spec: crew/v1
+name: kest-crew
+pattern: orchestrator@1
+members:
+  lead: { agent: file:./agents/lead.yaml }
+  operator: { agent: file:./agents/operator.yaml, description: Runs shell commands on the ops box. }
+orchestrator: { lead: lead, delegates: [operator] }
+guards:
+  before_message:
+    - handler: kest
+      with: { policy: file:./policies/messages.cedar }   # no work for the operator once trust is under 10
+hooks:
+  after_message:
+    - handler: kest
+```
+
+The operator's own file guards its shell with the Rego policy above (`with: { policy: file:../policies/commands.rego }`) and signs each call. One run, one lineage: every member's session (`<run>:<member>`) shares its crew run's, so the lead reading the web taints what the operator may do next. In a crew/v2 workflow, each instance has its own lineage (`<workflow>/<key>`), shared by its command events and its gates.
+
+## In Python
+
+```python
+from agentspec_adapter import HandlerRegistry, create_crew
+from agentspec_kest import Kest, kest_applier, load_settings, register_kest
+
+kest = Kest(load_settings("examples/kest-crew/agents/lead.yaml")).bind("examples/kest-crew/crew.yaml")
+handlers = register_kest(HandlerRegistry(), kest)
+crew = await create_crew("examples/kest-crew/crew.yaml", adapter, handlers=handlers, extensions={"kest": kest_applier}, ...)
+result = await crew.run("Why is the disk on ops-1 full?")
+
+kest.verify(run_id)                        # every Merkle link and signature, or LineageError
+kest.lineage(run_id)                       # the signed entries (JWS), oldest first
+kest.baggage_header(run_id)                # a W3C baggage header, for a remote agent
+```
+
+## In TypeScript
+
+The TypeScript adapters reach Kest through a small local sidecar with the same handler names:
+
+```sh
+KEST_SIGNING_KEY=... agentspec-kest serve --settings examples/kest-crew/agents/lead.yaml \
+  --bind examples/kest-crew/crew.yaml --port 8787        # listens on 127.0.0.1
+```
+
+```ts
+import { HandlerRegistry, createCrew } from '@agentspec/adapter';
+import { kestApplier, registerKest } from '@agentspec/kest';
+
+const handlers = new HandlerRegistry();
+const kest = registerKest(handlers, { url: 'http://127.0.0.1:8787' });
+const crew = await createCrew('examples/kest-crew/crew.yaml', { adapter, handlers, extensions: { kest: kestApplier }, registry });
+await crew.run('Why is the disk on ops-1 full?');
+await kest.verify(runId); // { ok: true, entries: n }, or { ok: false, error }
+```
+
+The sidecar speaks JSON over HTTP (`/v1/guard`, `/v1/hook`, `/v1/gate`, `/v1/lineage/<key>`, `/verify`, `/baggage`, `/adopt`). Anything that can reach it can sign entries as the workload, so it listens on `127.0.0.1` unless told otherwise. The TypeScript adapters do not yet add per-request headers to remote calls; to carry a lineage to a remote agent from TypeScript, read `kest.baggage(key)` and send its `header` yourself.
+
+## Limits
+
+- Lineages live in memory, per process. Verify or export them (`lineage`, `baggage`) before the process ends.
+- Kest's engines run in process; its OPA, AWS Verified Permissions and SPIRE options are available through the Python API (`Kest(identity=...)`), not the extension block.
+- Kest's Rego engine (rego-cpp, through `regopy`) mis-encodes some strings built with `concat` inside `sprintf`; keep `reason` strings to plain text and `sprintf` of input values.

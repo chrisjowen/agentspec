@@ -1,0 +1,32 @@
+{
+  "name": "@agentspec/kest",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Optional Kest integration for the TypeScript adapters: the kest guard, hook and gate decider, served by the agentspec-kest sidecar",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "exports": {
+    ".": {
+      "agentspec-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@agentspec/adapter": "0.1.0"
+  },
+  "devDependencies": {
+    "agentspec": "0.1.0"
+  }
+}

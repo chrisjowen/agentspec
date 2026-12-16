@@ -1,6 +1,6 @@
 ---
 title: Examples
-description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee and a mixed local and remote crew, each validated and locked in CI.
+description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee, a mixed local and remote crew and a crew guarded by Kest, each validated and locked in CI.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -15,6 +15,8 @@ import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
 import mixedCrew from '../../../../../examples/mixed-crew/crew.yaml?raw';
+import kestCrew from '../../../../../examples/kest-crew/crew.yaml?raw';
+import kestOperator from '../../../../../examples/kest-crew/agents/operator.yaml?raw';
 
 These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run agentspec:validate-examples` and `agentspec:lock-check`), and runs every adapter's crew conformance scenarios against the same patterns offline.
 
@@ -75,6 +77,14 @@ A [committee](/crews/patterns/#committee1) of three reviewers, one from the regi
 A [mixed crew](/crews/members/#remote-members): a local analyst leads, delegating to a remote research agent over A2A and a remote pricing agent over MCP.
 
 <Code code={mixedCrew} lang="yaml" title="examples/mixed-crew/crew.yaml" />
+
+## kest-crew
+
+A crew [guarded by Kest](/integrations/kest/) (optional; Kest is installed separately): the operator's shell passes a Rego policy, messages to it pass a Cedar policy, and every tool call and answer is signed into one Kest lineage for the run. The lead's file carries the `kest@1` settings; the policies are in `examples/kest-crew/policies/`.
+
+<Code code={kestCrew} lang="yaml" title="examples/kest-crew/crew.yaml" />
+
+<Code code={kestOperator} lang="yaml" title="examples/kest-crew/agents/operator.yaml" />
 
 ## The handler catalogue
 
