@@ -1,0 +1,36 @@
+{
+  "name": "@agentspec/adapter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Harness adapter core for agent/v1: load, validate and resolve an agent, bind tools and handlers, and run it on any harness through a HarnessAdapter strategy",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": {
+      "agentspec-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./conformance": {
+      "agentspec-source": "./src/conformance/index.ts",
+      "types": "./dist/conformance/index.d.ts",
+      "default": "./dist/conformance/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "agentspec": "0.1.0",
+    "ajv": "^8.20.0",
+    "yaml": "^2.9.1"
+  }
+}

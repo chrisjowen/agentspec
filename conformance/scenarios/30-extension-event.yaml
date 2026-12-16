@@ -1,0 +1,26 @@
+description: Extension-defined events are fired by the host and run the agent's guards and hooks.
+files:
+  ext/mood/extension.yaml: |
+    spec: extension/v1
+    id: mood
+    version: 1.0.0
+    blocks:
+      mood:
+        schema: { enum: [calm, chirpy] }
+    events:
+      - name: on_mood_change
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  extensions: [file:./ext/mood]
+  hooks:
+    on_mood_change: [{ handler: record }]
+  guards:
+    on_mood_change: [{ handler: deny-on }]
+ignore_extensions: [mood]
+turns:
+  - dispatch: { event: on_mood_change, data: { to: chirpy } }
+    expect: { verdict: deny }
+expect:
+  records: [on_mood_change=deny]

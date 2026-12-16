@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../node_modules/@moonrepo/cli/schemas/workspace.json
+# One moon workspace for every language. TypeScript packages live under
+# packages/ts (npm workspaces), Python packages under packages/py (uv workspace).
+projects:
+  sources:
+    agentspec: packages/ts/agentspec
+    adapter: packages/ts/adapter
+    adapter-deepagents: packages/ts/adapter-deepagents
+    adapter-claude-agent-sdk: packages/ts/adapter-claude-agent-sdk
+    adapter-pi: packages/ts/adapter-pi
+    py-agentspec: packages/py/agentspec
+    py-adapter: packages/py/agentspec-adapter
+    py-adapter-deepagents: packages/py/agentspec-deepagents
+    py-adapter-claude-agent-sdk: packages/py/agentspec-claude-agent-sdk
+
+vcs:
+  defaultBranch: main
+  provider: github

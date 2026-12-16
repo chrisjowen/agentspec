@@ -1,0 +1,28 @@
+description: An agent tool runs a complete, independent sub-agent and returns its answer.
+files:
+  agents/helper.yaml: |
+    spec: agent/v1
+    name: helper
+    prompt: You are the helper sub-agent.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Delegate to the helper.
+  tools:
+    helper:
+      type: agent
+      description: Ask the helper.
+      ref: file:./agents/helper.yaml
+  hooks:
+    before_tool_call: [{ handler: record }]
+turns:
+  - input: delegate
+    model:
+      - tool_calls: [{ name: helper, args: { prompt: do the thing } }]
+      - text: helper says done
+      - text: The helper finished.
+    expect: { status: ok, text: The helper finished. }
+expect:
+  records: [before_tool_call:helper=allow]
+  model_saw: [helper says done]
+  system_prompt_contains: [You are the helper sub-agent.]

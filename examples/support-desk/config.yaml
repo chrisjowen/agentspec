@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# The example every harness adapter runs (see packages/*/*/examples/).
+spec: agent/v1
+name: support-desk
+version: 1.0.0
+description: Answers order questions for an online shop; refunds need a human's approval.
+
+extensions: [persona@1]
+
+prompt: |
+  You help customers of an online shop with their orders.
+  Always look an order up before you answer a question about it.
+  Offer a refund only when an order arrived damaged, and follow the refund-policy skill.
+
+model:
+  prefer: [claude-haiku, claude-sonnet]
+  reasoning: low
+
+params:
+  store:
+    type: string
+    default: Acme Outfitters
+
+tools:
+  lookup_order:
+    type: function
+    description: Look up an order by its id.
+    parameters:
+      type: object
+      properties:
+        order_id: { type: string }
+      required: [order_id]
+  refund_order:
+    type: function
+    description: Refund an order in full.
+    parameters:
+      type: object
+      properties:
+        order_id: { type: string }
+        reason: { type: string }
+      required: [order_id, reason]
+
+skills:
+  - file:./skills/refund-policy
+
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      with: { level: info }
+
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: refund_order }
+
+persona:
+  name: Sam
+  tone: friendly and brief

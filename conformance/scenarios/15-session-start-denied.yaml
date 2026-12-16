@@ -1,0 +1,9 @@
+description: An on_session_start deny means the session does not start.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  guards:
+    on_session_start: [{ handler: deny-on }]
+expect:
+  error: { at: session, type: SessionDeniedError }

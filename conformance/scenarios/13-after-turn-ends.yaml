@@ -1,0 +1,15 @@
+description: An after_turn deny ends the session; no further turns run.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  guards:
+    after_turn: [{ handler: deny-on }]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi., ended: true }
+  - input: again
+    model: []
+    expect: { error: SessionDeniedError }

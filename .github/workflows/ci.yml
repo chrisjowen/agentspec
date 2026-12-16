@@ -16,13 +16,17 @@ jobs:
         node: [22, 24]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-      - run: npm run validate:examples
-      - run: npm run lock:check
+      - run: uv sync --all-packages --frozen
+      # Every package's typecheck, tests (offline: fake model backends), build and the
+      # spec's example checks. Live smoke tests skip without OPENROUTER_API_KEY.
+      - run: npx moon run :check

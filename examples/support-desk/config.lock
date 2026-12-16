@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./skills/refund-policy": {
+      "integrity": "sha256-d1399051dbc06344d128daaf42a88aaa5eedaaa3eb4bdb109c0b4b7f8bf60e37",
+      "kind": "file",
+      "url": "file:skills/refund-policy"
+    },
+    "persona@1": {
+      "integrity": "sha256-687c8784112ac31dd66c9e93ea9063fd7cf90a818e4e179f21c662b3e910724b",
+      "kind": "ext",
+      "url": "ext://agentspec/persona@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "agent/v1"
+}

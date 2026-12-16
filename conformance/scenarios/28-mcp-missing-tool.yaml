@@ -1,0 +1,12 @@
+description: An allow-listed tool the server does not publish fails the session.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use the fixture server.
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+      tools: [echo, no_such_tool]
+expect:
+  error: { at: session, type: BindingError, message_contains: no_such_tool }

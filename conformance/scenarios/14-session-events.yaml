@@ -1,0 +1,18 @@
+description: Session, turn and response events fire in order and hooks see the final verdict.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  hooks:
+    on_session_start: [{ handler: record }]
+    before_turn: [{ handler: record }]
+    before_response: [{ handler: record }]
+    after_turn: [{ handler: record }]
+    on_session_end: [{ handler: record }]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+expect:
+  records: [on_session_start=allow, before_turn=allow, before_response=allow, after_turn=allow, on_session_end=allow]

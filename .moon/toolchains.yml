@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../node_modules/@moonrepo/cli/schemas/toolchains.json
+# No versions are pinned here, so moon uses the node, npm and uv already on PATH
+# (CI installs them with setup-node and setup-uv).
+javascript:
+  packageManager: npm
+  installDependencies: false
+node: {}
+npm: {}
+typescript:
+  syncProjectReferences: false
+  routeOutDirToCache: false
+unstable_python:
+  packageManager: uv
+unstable_uv: {}

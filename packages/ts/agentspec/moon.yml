@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../node_modules/@moonrepo/cli/schemas/project.json
+language: typescript
+layer: library
+tags: [spec]
+
+tasks:
+  typecheck:
+    command: tsc --noEmit
+    inputs: ['src/**/*', 'test/**/*', 'tsconfig.json', '/tsconfig.base.json']
+  test:
+    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
+    inputs: ['src/**/*', 'test/**/*', 'schema/*', '/schema/*', '/examples/**/*', '/registry/**/*']
+  build:
+    command: tsc -p tsconfig.build.json
+    inputs: ['src/**/*', 'tsconfig*.json', '/tsconfig.base.json']
+    outputs: ['dist']
+  validate-examples:
+    script: node src/cli.ts validate ../../../examples/*/config.yaml ../../../examples/reviewer/agents/test-runner.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml
+    inputs: ['src/**/*', '/examples/**/*', '/registry/**/*']
+  lock-check:
+    script: for c in reviewer persona mcp-heavy support-desk; do node src/cli.ts lock ../../../examples/$c/config.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml --check || exit 1; done
+    inputs: ['src/**/*', '/examples/**/*', '/registry/**/*']
+  check:
+    command: noop
+    deps: ['~:typecheck', '~:test', '~:build', '~:validate-examples', '~:lock-check']

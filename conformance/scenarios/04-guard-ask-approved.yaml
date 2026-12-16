@@ -1,0 +1,25 @@
+description: An ask verdict asks the approver once; approval lets the call run.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  guards:
+    before_tool_call:
+      - handler: ask-on
+      - handler: ask-on
+approve: true
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: echo, args: { text: hi } }]
+  approvals: 1
+  model_saw: ['echo: hi']

@@ -1,0 +1,12 @@
+description: A before_response deny withholds the response from the user.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  guards:
+    before_response: [{ handler: deny-on, with: { reason: response blocked } }]
+turns:
+  - input: hello
+    model:
+      - text: Something unsafe.
+    expect: { status: withheld, reason_contains: response blocked }

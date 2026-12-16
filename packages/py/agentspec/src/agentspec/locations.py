@@ -1,0 +1,163 @@
+"""Where things live in an agent document: core keys and events, reference and handler sites, JSON Pointers."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from .reference import ParseReferenceOptions, Reference, parse_reference
+
+#: The fixed top-level keys of agent/v1.
+CORE_KEYS: tuple[str, ...] = (
+    "spec",
+    "name",
+    "version",
+    "description",
+    "extensions",
+    "prompt",
+    "prompt_ref",
+    "model",
+    "params",
+    "tools",
+    "mcp",
+    "skills",
+    "hooks",
+    "guards",
+)
+
+#: Hook and guard events defined by agent/v1. Extensions may add more.
+CORE_EVENTS: tuple[str, ...] = (
+    "on_session_start",
+    "before_turn",
+    "after_turn",
+    "before_tool_call",
+    "after_tool_call",
+    "before_response",
+    "on_session_end",
+)
+
+
+def is_object(value: Any) -> bool:
+    """A JSON object (a mapping), as opposed to an array or a scalar."""
+    return isinstance(value, dict)
+
+
+def pointer(path: Iterable[str | int]) -> str:
+    """JSON Pointer (RFC 6901) for a path of keys and indexes."""
+    return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in path)
+
+
+def pointer_path(ptr: str) -> list[str]:
+    """Path segments of a JSON Pointer."""
+    if ptr == "":
+        return []
+    return [p.replace("~1", "/").replace("~0", "~") for p in ptr[1:].split("/")]
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceSite:
+    """A value in an agent document that the spec defines as a reference."""
+
+    pointer: str
+    #: The value as written; not necessarily a string, so callers can report it.
+    raw: Any
+    options: ParseReferenceOptions
+
+    def parse(self) -> Reference:
+        """Parse `raw` (which must be a string) with this site's options. Raises ReferenceParseError."""
+        return parse_reference(self.raw, self.options)
+
+
+def reference_sites(doc: Any) -> list[ReferenceSite]:
+    """Every reference site in an agent document, in document order. Non-string values are included so callers can report them."""
+    sites: list[ReferenceSite] = []
+    if not is_object(doc):
+        return sites
+
+    def add(path: list[str | int], raw: Any, options: ParseReferenceOptions) -> None:
+        sites.append(ReferenceSite(pointer(path), raw, options))
+
+    if isinstance(doc.get("extensions"), list):
+        for i, raw in enumerate(doc["extensions"]):
+            add(["extensions", i], raw, ParseReferenceOptions(kind="ext", allow_bare=True))
+    if "prompt_ref" in doc:
+        add(["prompt_ref"], doc["prompt_ref"], ParseReferenceOptions(kind="prompts"))
+    if isinstance(doc.get("skills"), list):
+        for i, raw in enumerate(doc["skills"]):
+            add(["skills", i], raw, ParseReferenceOptions(kind="skills"))
+    if is_object(doc.get("tools")):
+        for name, tool in doc["tools"].items():
+            if not is_object(tool):
+                continue
+            if "use" in tool:
+                add(["tools", name, "use"], tool["use"], ParseReferenceOptions(kind="toolsets"))
+            elif tool.get("type") == "agent" and "ref" in tool:
+                add(["tools", name, "ref"], tool["ref"], ParseReferenceOptions(file_only=True))
+    if is_object(doc.get("mcp")):
+        for name, server in doc["mcp"].items():
+            if is_object(server) and "ref" in server:
+                add(["mcp", name, "ref"], server["ref"], ParseReferenceOptions(kind="mcp"))
+    if is_object(doc.get("guards")):
+        for event, entries in doc["guards"].items():
+            if not isinstance(entries, list):
+                continue
+            for i, entry in enumerate(entries):
+                if is_object(entry) and "use" in entry:
+                    add(["guards", event, i, "use"], entry["use"], ParseReferenceOptions(kind="guardsets"))
+    return sites
+
+
+@dataclass(frozen=True, slots=True)
+class HandlerSite:
+    """A hook or guard entry that names a handler."""
+
+    pointer: str
+    section: Literal["hooks", "guards"]
+    event: str
+    handler: str
+    #: The entry's `with:` value (None when absent).
+    with_: Any
+
+
+def handler_sites(doc: Any) -> list[HandlerSite]:
+    sites: list[HandlerSite] = []
+    if not is_object(doc):
+        return sites
+    section: Literal["hooks", "guards"]
+    for section in ("hooks", "guards"):
+        events = doc.get(section)
+        if not is_object(events):
+            continue
+        for event, entries in events.items():
+            if not isinstance(entries, list):
+                continue
+            for i, entry in enumerate(entries):
+                if is_object(entry) and isinstance(entry.get("handler"), str):
+                    sites.append(
+                        HandlerSite(pointer([section, event, i]), section, event, entry["handler"], entry.get("with"))
+                    )
+    return sites
+
+
+def suggest(word: str, candidates: Iterable[str]) -> str | None:
+    """Closest candidate within a small edit distance, for "did you mean" hints."""
+    best: str | None = None
+    best_distance = max(2, len(word) // 3) + 1
+    for candidate in candidates:
+        d = _edit_distance(word, candidate)
+        if d < best_distance:
+            best = candidate
+            best_distance = d
+    return best
+
+
+def _edit_distance(a: str, b: str) -> int:
+    previous = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        current = [i]
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost))
+        previous = current
+    return previous[len(b)]

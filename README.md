@@ -2,7 +2,7 @@
 
 `agent/v1` is a generic, extensible `config.yaml` format for defining an agent: its prompt, model preferences, typed parameters, tools, MCP servers, skills, hooks, guards and extensions. Anything external (skills, prompts, extensions, tool sets, guard sets and MCP definitions) is pulled in by reference, such as `skills://skillhub/code-review@1.4`, and pinned in a lock file.
 
-It is a specification, not a runtime: no gateway, no harness wrapper, no session model. Your platform reads these files; this repository defines them and checks them.
+The specification itself is not a runtime: it has no gateway and no session model. This repository defines the format and checks files against it. It also ships harness adapters that run an `agent/v1` agent on an existing agent harness: LangChain Deep Agents (TypeScript and Python), the Claude Agent SDK (TypeScript and Python) and the Pi coding agent.
 
 ```yaml
 # yaml-language-server: $schema=../../schema/agent.schema.json
@@ -22,15 +22,21 @@ emoji: { style: sparse }
 
 ## What's here
 
+This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm workspaces and the Python packages are a uv workspace.
+
 | Path | What it is |
 | --- | --- |
 | [`SPEC.md`](SPEC.md) | The normative specification, with what we borrowed from Omnigent (and why) in Appendix A. |
-| [`schema/agent.schema.json`](schema/agent.schema.json) | JSON Schema for `agent/v1`, the source of truth for the document's shape. |
-| [`schema/extension.schema.json`](schema/extension.schema.json) | JSON Schema for extension manifests (`extension/v1`). |
-| [`schema/handlers.schema.json`](schema/handlers.schema.json) | JSON Schema for a runtime's handler catalogue (`handlers/v1`). |
-| [`src/`](src) | The reference validator and lock-file resolver: a TypeScript library and the `agentspec` CLI. |
+| [`schema/`](schema) | JSON Schemas for `agent/v1` (the source of truth for the document's shape), extension manifests (`extension/v1`) and handler catalogues (`handlers/v1`). The validator packages ship byte-identical copies; their tests fail if the copies drift. |
+| [`packages/ts/agentspec`](packages/ts/agentspec) | The reference validator and lock-file resolver: a TypeScript library and the `agentspec` CLI. |
+| [`packages/py/agentspec`](packages/py/agentspec) | The same validator and resolver in Python, with the same diagnostics and byte-identical lock files. |
+| [`packages/ts/adapter`](packages/ts/adapter), [`packages/py/agentspec-adapter`](packages/py/agentspec-adapter) | The harness adapter core: load, validate and resolve an agent, bind tools, handlers, secrets and params, and run it through a `HarnessAdapter` strategy. |
+| [`packages/ts/adapter-deepagents`](packages/ts/adapter-deepagents), [`packages/py/agentspec-deepagents`](packages/py/agentspec-deepagents) | Adapters for LangChain Deep Agents. |
+| [`packages/ts/adapter-claude-agent-sdk`](packages/ts/adapter-claude-agent-sdk), [`packages/py/agentspec-claude-agent-sdk`](packages/py/agentspec-claude-agent-sdk) | Adapters for the Claude Agent SDK. |
+| [`packages/ts/adapter-pi`](packages/ts/adapter-pi) | The adapter for the Pi coding agent. |
+| [`conformance/`](conformance) | The adapter conformance scenarios that every adapter, in both languages, runs against a fake model, plus the stdio MCP server they use. |
 | [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions and the parts the examples use. |
-| [`examples/`](examples) | Four agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`) and a sample handler catalogue. |
+| [`examples/`](examples) | Five agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, and `support-desk`, which every adapter's example runs) and a sample handler catalogue. |
 
 ## The rules in brief
 
@@ -41,24 +47,41 @@ emoji: { style: sparse }
 - **Secrets by name.** `${secret:NAME}` placeholders only; literal credentials are rejected.
 - **Reproducible.** `config.lock` records the exact version and content hash of every reference.
 
+## Running an agent on a harness
+
+```ts
+import { createAgent, HandlerRegistry } from '@agentspec/adapter';
+import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
+
+const agent = await createAgent('examples/support-desk/config.yaml', {
+  adapter: new DeepAgentsAdapter(), // or ClaudeAgentSdkAdapter, PiAdapter
+  handlers: new HandlerRegistry().hook('audit-log', (e) => console.log(e.name, e.tool)).guard('ask-on', () => 'ask'),
+  tools: { lookup_order: ({ order_id }) => orders.get(order_id), refund_order: ({ order_id }) => refunds.issue(order_id) },
+  approve: async ({ event }) => confirm(`Allow ${event.tool}?`),
+});
+const result = await agent.run('Where is order A-1001?');
+```
+
+The adapter core loads the file, validates it, resolves every reference and holds it to the lock. It requires a binding for every tool, handler and secret, and runs the hook and guard events. Each adapter maps the rest onto its harness. A part a harness cannot carry is an `UnsupportedFeatureError` before any session starts, never silently dropped. Each adapter's README has a capability matrix that marks every part of `agent/v1` as native, emulated or unsupported. See [`packages/ts/adapter`](packages/ts/adapter) for the design and for how to write an adapter for another harness.
+
 ## Using the validator
 
-Requires Node.js 22.18 or later.
+Requires Node.js 22.18 or later. The Python port runs the same commands as `uv run agentspec-py ...`.
 
 ```sh
 npm install
-npm run build
+npx moon run agentspec:build
 
 # Validate one or more agent files
-node dist/cli.js validate examples/*/config.yaml \
+npx agentspec validate examples/*/config.yaml \
   --registry registry --default-registry agentspec \
   --handlers examples/handlers.yaml
 
 # Resolve references into config.lock (next to config.yaml)
-node dist/cli.js lock examples/reviewer/config.yaml --registry registry
+npx agentspec lock examples/reviewer/config.yaml --registry registry
 
 # Fail if config.lock is missing or stale (for CI)
-node dist/cli.js lock examples/reviewer/config.yaml --registry registry --check
+npx agentspec lock examples/reviewer/config.yaml --registry registry --check
 ```
 
 | Option | Meaning |
@@ -85,8 +108,13 @@ Registry lookups go through the `RegistryResolver` interface (`resolve(ref) → 
 
 ## Development
 
+You need Node.js 22.19 or later (the Pi SDK's minimum) and [uv](https://docs.astral.sh/uv/). moon itself is a dev dependency.
+
 ```sh
-npm run check   # typecheck, tests, validate the examples, check their lock files
+npm install
+uv sync --all-packages
+npx moon run :check                 # every package: typecheck/lint, tests, build, examples
+npx moon run adapter-pi:test        # one task of one package
 ```
 
-Tests run on Node's built-in test runner directly against the TypeScript sources. CI runs the same checks on Node 22 and 24.
+TypeScript tests run on Node's built-in test runner directly against the sources (packages resolve each other's `src/` through the `agentspec-source` export condition). Python tests run with pytest. All tests use fake model backends. The optional live tests run one tool call through a real model on OpenRouter, and are skipped unless `OPENROUTER_API_KEY` is set (for example `wh-vault run --only OPENROUTER_API_KEY -- npx moon run :test`). CI runs `moon run :check` on Node 22 and 24.

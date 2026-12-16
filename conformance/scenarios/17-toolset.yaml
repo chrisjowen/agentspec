@@ -1,0 +1,25 @@
+description: A tool set adds its tools under their own names.
+files:
+  sets/text/toolset.yaml: |
+    spec: toolset/v1
+    tools:
+      echo:
+        type: function
+        description: Echo text.
+        parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    text:
+      use: file:./sets/text
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: from-set } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: echo, args: { text: from-set } }]
+  model_saw: ['echo: from-set']

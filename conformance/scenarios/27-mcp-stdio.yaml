@@ -1,0 +1,25 @@
+description: A local MCP server's listed tools are usable, unlisted ones are not, and secrets are filled.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use the fixture server.
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+      env: { FIXTURE_SECRET: "${secret:TEST_TOKEN}" }
+      tools: [echo, whoami]
+  hooks:
+    before_tool_call: [{ handler: record, match: { mcp: fixture } }]
+turns:
+  - input: use the server
+    model:
+      - tool_calls: [{ name: echo, mcp: fixture, args: { text: over-mcp } }]
+      - tool_calls: [{ name: whoami, mcp: fixture, args: {} }]
+      - tool_calls: [{ name: shout, mcp: fixture, args: { text: not-allowed } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  records: [before_tool_call:fixture/echo=allow, before_tool_call:fixture/whoami=allow]
+  model_saw: ['echo: over-mcp', 'identity: conformance-secret']
+  model_did_not_see: ['SHOUT: NOT-ALLOWED']

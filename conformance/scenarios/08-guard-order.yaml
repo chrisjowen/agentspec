@@ -1,0 +1,26 @@
+description: Guards run in written order; the first deny is final and no ask is raised.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  guards:
+    before_tool_call:
+      - handler: ask-on
+      - handler: allow
+      - handler: deny-on
+      - handler: ask-on
+approve: true
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Denied.
+    expect: { status: ok, text: Denied. }
+expect:
+  tool_runs: []
+  approvals: 0

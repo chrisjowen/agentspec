@@ -1,0 +1,27 @@
+description: A before_tool_call deny stops the call and the model is told it was denied.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  hooks:
+    before_tool_call: [{ handler: record }]
+  guards:
+    before_tool_call:
+      - handler: deny-on
+        with: { reason: echo is off limits }
+        match: { tool: echo }
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: It was denied.
+    expect: { status: ok, text: It was denied. }
+expect:
+  tool_runs: []
+  records: [before_tool_call:echo=deny]
+  model_saw: [echo is off limits]

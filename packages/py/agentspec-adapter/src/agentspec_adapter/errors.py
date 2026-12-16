@@ -1,0 +1,63 @@
+"""Errors raised while loading, binding or running an agent."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from agentspec import Diagnostic
+
+
+class AgentLoadError(Exception):
+    """The agent file is invalid, or a reference could not be resolved: nothing is loaded."""
+
+    def __init__(self, file: str | None, diagnostics: list[Diagnostic]) -> None:
+        where = file or "agent"
+        lines = []
+        for d in diagnostics:
+            at = f"{where}:{d.line}:{d.column or 1}" if d.line is not None else where
+            lines.append(f"{at}: [{d.code}] {d.pointer or '/'}: {d.message}")
+        super().__init__(f"cannot load {where}:\n" + "\n".join(lines))
+        self.file = file
+        self.diagnostics = diagnostics
+
+
+@dataclass(frozen=True, slots=True)
+class UnsupportedIssue:
+    """One part of an agent that a harness cannot carry."""
+
+    #: Capability key, e.g. `mcp.remote` or `guards.ask`.
+    part: str
+    #: JSON Pointer into the agent document.
+    pointer: str
+    message: str
+
+
+class UnsupportedFeatureError(Exception):
+    """The agent uses parts this harness cannot map. Raised instead of dropping parts silently; lists every problem."""
+
+    def __init__(self, harness: str, issues: list[UnsupportedIssue]) -> None:
+        body = "\n".join(f"- {i.part} at {i.pointer or '/'}: {i.message}" for i in issues)
+        super().__init__(f"{harness} cannot run this agent:\n{body}")
+        self.harness = harness
+        self.issues = issues
+
+
+class BindingError(Exception):
+    """The host did not supply something the agent needs: a tool implementation, a handler, a secret or a model."""
+
+
+class ParamsError(Exception):
+    """Supplied params do not satisfy the agent's `params` schemas."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("invalid params:\n" + "\n".join(f"- {p}" for p in problems))
+        self.problems = problems
+
+
+class SessionDeniedError(Exception):
+    """A guard denied an event that stops the session from starting or continuing."""
+
+    def __init__(self, event: str, reason: str | None) -> None:
+        super().__init__(f"{event} was denied" + (f": {reason}" if reason else ""))
+        self.event = event
+        self.reason = reason

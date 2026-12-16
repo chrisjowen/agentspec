@@ -1,0 +1,123 @@
+import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import type { ResolvedAgent } from './types.ts';
+
+/** How a harness carries one part of agent/v1. */
+export type Support = 'native' | 'emulated' | 'unsupported';
+
+export interface Capability {
+  support: Support;
+  /** How the part maps, in one sentence, for the README's capability matrix. */
+  note: string;
+}
+
+/** Every part of agent/v1 an adapter declares support for, in README order. */
+export const CAPABILITY_PARTS = [
+  'prompt',
+  'model.prefer',
+  'model.reasoning',
+  'model.min_context',
+  'params',
+  'tools.function',
+  'tools.toolset',
+  'tools.agent',
+  'mcp.local',
+  'mcp.remote',
+  'mcp.registered',
+  'mcp.tool_allowlist',
+  'skills',
+  'events.session',
+  'events.turn',
+  'events.tool',
+  'events.response',
+  'events.extension',
+  'guards.ask',
+  'extensions',
+] as const;
+
+export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
+
+export type CapabilityMatrix = Record<CapabilityPart, Capability>;
+
+const PART_LABELS: Record<CapabilityPart, string> = {
+  prompt: '`prompt` / `prompt_ref`',
+  'model.prefer': '`model.prefer`',
+  'model.reasoning': '`model.reasoning`',
+  'model.min_context': '`model.min_context`',
+  params: '`params`',
+  'tools.function': 'function tools',
+  'tools.toolset': 'tool sets (`use:`)',
+  'tools.agent': 'agent tools (sub-agents)',
+  'mcp.local': 'MCP, local (stdio)',
+  'mcp.remote': 'MCP, remote (HTTP)',
+  'mcp.registered': 'MCP, registered (`mcp://`)',
+  'mcp.tool_allowlist': 'MCP `tools` allow-list',
+  skills: '`skills`',
+  'events.session': '`on_session_start`, `on_session_end`',
+  'events.turn': '`before_turn`, `after_turn`',
+  'events.tool': '`before_tool_call`, `after_tool_call`',
+  'events.response': '`before_response`',
+  'events.extension': 'extension-defined events',
+  'guards.ask': 'guard verdict `ask`',
+  extensions: 'extension blocks',
+};
+
+/** The capability matrix as a Markdown table, as each adapter's README shows it. */
+export function capabilityTable(matrix: CapabilityMatrix): string {
+  const rows = CAPABILITY_PARTS.map((part) => `| ${PART_LABELS[part]} | ${matrix[part].support} | ${matrix[part].note} |`);
+  return ['| Part | Support | How |', '| --- | --- | --- |', ...rows].join('\n');
+}
+
+const SESSION_EVENTS = new Set(['on_session_start', 'on_session_end']);
+const TURN_EVENTS = new Set(['before_turn', 'after_turn']);
+const TOOL_EVENTS = new Set(['before_tool_call', 'after_tool_call']);
+
+/** The capability parts an agent uses, each with where it uses it. */
+export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer: string }[] {
+  const used: { part: CapabilityPart; pointer: string }[] = [{ part: 'prompt', pointer: '/prompt' }];
+  if (agent.model) {
+    if (agent.model.prefer.length > 0) used.push({ part: 'model.prefer', pointer: '/model/prefer' });
+    if (agent.model.reasoning !== undefined) used.push({ part: 'model.reasoning', pointer: '/model/reasoning' });
+    if (agent.model.minContext !== undefined) used.push({ part: 'model.min_context', pointer: '/model/min_context' });
+  }
+  if (Object.keys(agent.params).length > 0) used.push({ part: 'params', pointer: '/params' });
+  for (const tool of agent.tools) {
+    if (tool.kind === 'agent') used.push({ part: 'tools.agent', pointer: tool.source });
+    else if (tool.source.startsWith('/')) used.push({ part: 'tools.function', pointer: tool.source });
+    else used.push({ part: 'tools.toolset', pointer: `/tools (${tool.source})` });
+  }
+  for (const server of agent.mcp) {
+    const pointer = `/mcp/${server.name}`;
+    used.push({ part: server.transport === 'http' ? 'mcp.remote' : 'mcp.local', pointer });
+    if (server.ref !== undefined) used.push({ part: 'mcp.registered', pointer });
+    if (server.tools) used.push({ part: 'mcp.tool_allowlist', pointer: `${pointer}/tools` });
+  }
+  if (agent.skills.length > 0) used.push({ part: 'skills', pointer: '/skills' });
+  for (const section of ['hooks', 'guards'] as const) {
+    for (const [event, entries] of Object.entries(agent[section])) {
+      if (entries.length === 0) continue;
+      const pointer = `/${section}/${event}`;
+      if (SESSION_EVENTS.has(event)) used.push({ part: 'events.session', pointer });
+      else if (TURN_EVENTS.has(event)) used.push({ part: 'events.turn', pointer });
+      else if (TOOL_EVENTS.has(event)) used.push({ part: 'events.tool', pointer });
+      else if (event === 'before_response') used.push({ part: 'events.response', pointer });
+      else used.push({ part: 'events.extension', pointer });
+    }
+  }
+  for (const ext of agent.extensions) {
+    for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
+  }
+  return used;
+}
+
+/** Every use of a part the matrix marks unsupported. */
+export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  return partsUsed(agent)
+    .filter(({ part }) => matrix[part].support === 'unsupported')
+    .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note }));
+}
+
+/** Throw {@link UnsupportedFeatureError} if the agent uses anything the harness cannot carry. */
+export function assertSupported(harness: string, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: UnsupportedIssue[] = []): void {
+  const issues = [...unsupportedIssues(agent, matrix), ...extra];
+  if (issues.length > 0) throw new UnsupportedFeatureError(harness, issues);
+}

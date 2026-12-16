@@ -1,0 +1,17 @@
+description: An extension block nobody applies is an error, not silently dropped.
+files:
+  ext/mood/extension.yaml: |
+    spec: extension/v1
+    id: mood
+    version: 1.0.0
+    blocks:
+      mood:
+        schema: { enum: [calm, chirpy] }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  extensions: [file:./ext/mood]
+  mood: chirpy
+expect:
+  error: { at: create, type: UnsupportedFeatureError }

@@ -1,0 +1,68 @@
+# agentspec-claude-agent-sdk
+
+Runs `agent/v1` agents on the [Claude Agent SDK](https://docs.claude.com/en/api/agent-sdk/overview)
+for Python (`claude-agent-sdk`). See [`agentspec-adapter`](../agentspec-adapter) for how loading,
+binding, guards and sessions work; this package only maps a session onto a `ClaudeSDKClient`.
+The Python SDK covers the same surface as the TypeScript one, so the two adapters carry
+the same parts.
+
+```python
+from agentspec_adapter import create_agent
+from agentspec_claude_agent_sdk import ClaudeAgentSdkAdapter
+
+agent = await create_agent("config.yaml", ClaudeAgentSdkAdapter(), tools={"lookup_order": lookup_order})
+```
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS` (`claude-opus` → `opus`, `claude-sonnet` → `sonnet`, `claude-haiku` → `haiku`). Other families are refused. |
+| `model` | Force one Claude Code model name. Recorded as a substitution. |
+| `builtin_tools` | Claude Code built-in tools to enable. Default: none, so the agent has only the tools its file declares. |
+| `cwd`, `max_turns` | Passed to the SDK. |
+| `sdk_options` | Any other `ClaudeAgentOptions` fields (for example `env`), applied last. |
+| `transport` | Build a custom SDK `Transport` from the options; the offline tests use it to plug in a fake CLI. |
+| `mcp_connect_timeout` | Seconds to wait for MCP servers before checking their allow-lists (default 30). |
+
+The agent's function tools are served by an in-process SDK MCP server named `agent_tools`.
+`setting_sources=[]` keeps user and project settings out. Skills are written into a
+temporary local plugin.
+
+## Capability matrix
+
+<!-- capabilities:start -->
+| Part | Support | How |
+| --- | --- | --- |
+| `prompt` / `prompt_ref` | native | Passed as `system_prompt` (replaces Claude Code's default prompt). |
+| `model.prefer` | native | First Claude family becomes the `model` alias (`opus`, `sonnet`, `haiku`); other families are refused. |
+| `model.reasoning` | native | Passed as `effort`. |
+| `model.min_context` | native | Families whose table entry has a smaller context window are skipped. |
+| `params` | emulated | Validated by the core; reach tools and handlers through their context. |
+| function tools | native | Served by an in-process SDK MCP server (`agent_tools`) with the JSON Schema as `input_schema`. |
+| tool sets (`use:`) | native | Expanded by the core into function tools. |
+| agent tools (sub-agents) | emulated | A tool that runs the sub-agent in its own SDK session (not an `agents` definition, so guards match the tool name). |
+| MCP, local (stdio) | native | Passed in `mcp_servers` (stdio). |
+| MCP, remote (HTTP) | native | Passed in `mcp_servers` (http). |
+| MCP, registered (`mcp://`) | native | Resolved by the core to a local or remote server. |
+| MCP `tools` allow-list | emulated | Unlisted tools are denied in PreToolUse (Claude Code has no per-server tool filter); listed tools are checked with `get_mcp_status()` at session start. |
+| `skills` | native | Packaged as a local plugin (`plugins`) with `setting_sources=[]`, so only the agent's skills load. |
+| `on_session_start`, `on_session_end` | emulated | Run by the core around the SDK client session. |
+| `before_turn`, `after_turn` | emulated | Run by the core around each `client.query`. |
+| `before_tool_call`, `after_tool_call` | native | PreToolUse (permissionDecision allow/deny) and PostToolUse (updated tool output) hook callbacks. |
+| `before_response` | emulated | Run by the core on the `ResultMessage` text before it is returned. |
+| extension-defined events | emulated | Fired by the host with `session.dispatch`. |
+| guard verdict `ask` | emulated | Resolved by the host approver inside the PreToolUse callback. |
+| extension blocks | emulated | Applied by the core (prompt appliers). |
+<!-- capabilities:end -->
+
+## Tests and example
+
+- `tests/test_conformance.py` runs the shared conformance suite against the real SDK, with
+  `FakeClaudeCode` (`agentspec_claude_agent_sdk.testing`) as its transport. The fake answers
+  the control protocol, runs the hook callbacks, calls in-process MCP tools through the SDK,
+  and plays the scenario's script as the model.
+- `tests/test_live.py` runs the real CLI against OpenRouter's Anthropic-compatible API, and is
+  skipped unless `OPENROUTER_API_KEY` is set.
+- [`examples/support_desk.py`](examples/support_desk.py) runs the repository's
+  [support-desk agent](../../../examples/support-desk/config.yaml) offline (`--live` for the real CLI).

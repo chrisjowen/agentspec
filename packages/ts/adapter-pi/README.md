@@ -1,0 +1,67 @@
+# @agentspec/adapter-pi
+
+Runs `agent/v1` agents on the [Pi coding agent](https://github.com/earendil-works/pi) SDK
+(`@earendil-works/pi-coding-agent`). See [`@agentspec/adapter`](../adapter) for how loading,
+binding, guards and sessions work; this package only maps a session onto `createAgentSession`.
+
+```ts
+import { createAgent } from '@agentspec/adapter';
+import { PiAdapter } from '@agentspec/adapter-pi';
+
+const agent = await createAgent('config.yaml', { adapter: new PiAdapter(), tools: { ... } });
+```
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `models` | Model families the host serves, merged over `DEFAULT_MODELS`. A value is a Pi `{ provider, id }` looked up in the model runtime, with its context window. |
+| `model` | Force one Pi model (for example the faux provider's). Recorded as a substitution. |
+| `modelRuntime` | Pi's model and auth runtime, or a factory for it. Defaults to `ModelRuntime.create()` (Pi's own `auth.json` and `models.json`). |
+| `cwd` | Working directory for Pi's built-in tools. |
+| `builtinTools` | Pi built-in tools to enable. Default: none, except `read` when the agent has skills, because Pi needs it to open `SKILL.md`. |
+| `onNotice` | Operator-visible notices; defaults to `console.warn`. |
+
+Each session gets an in-memory session and settings manager and a temporary agent
+directory, so nothing from `~/.pi` (extensions, skills, context files) leaks into the
+agent. The system prompt replaces Pi's. MCP servers are connected with
+`@earendil-works/pi-mcp`, not Pi's MCP extension. That gives the adapter control of the
+allow-list, which it checks up front, and calls still go through Pi's tool pipeline, so
+the guard extension sees them.
+
+## Capability matrix
+
+<!-- capabilities:start -->
+| Part | Support | How |
+| --- | --- | --- |
+| `prompt` / `prompt_ref` | native | Replaces Pi's system prompt through the resource loader. |
+| `model.prefer` | native | First family in the model table found in the Pi `ModelRuntime`. |
+| `model.reasoning` | native | Passed as Pi `thinkingLevel`; Pi clamps it to what the model supports. |
+| `model.min_context` | native | Families whose table entry has a smaller context window are skipped. |
+| `params` | emulated | Validated by the core; reach tools and handlers through their context. |
+| function tools | native | Registered as Pi custom tools with the JSON Schema as parameters. |
+| tool sets (`use:`) | native | Expanded by the core into function tools. |
+| agent tools (sub-agents) | emulated | A custom tool that runs the sub-agent in its own Pi session (Pi has no built-in sub-agents). |
+| MCP, local (stdio) | native | Connected with `@earendil-works/pi-mcp` (stdio); tools are named `mcp__<server>__<tool>`. |
+| MCP, remote (HTTP) | native | Connected with `@earendil-works/pi-mcp` (Streamable HTTP). |
+| MCP, registered (`mcp://`) | native | Resolved by the core to a local or remote server. |
+| MCP `tools` allow-list | native | Only listed tools are registered; a listed tool the server lacks fails the session. |
+| `skills` | native | Written to a directory and loaded with `loadSkillsFromDir`; Pi lists them in the prompt and the model reads them with `read`. |
+| `on_session_start`, `on_session_end` | emulated | Run by the core around the Pi session. |
+| `before_turn`, `after_turn` | emulated | Run by the core around each `session.prompt`. |
+| `before_tool_call`, `after_tool_call` | native | An inline extension gates `tool_call` (block) and `tool_result` (replace) for every tool. |
+| `before_response` | emulated | Run by the core on the last assistant text before it is returned. |
+| extension-defined events | emulated | Fired by the host with `session.dispatch`. |
+| guard verdict `ask` | emulated | Resolved by the host approver inside the `tool_call` handler. |
+| extension blocks | emulated | Applied by the core (prompt appliers). |
+<!-- capabilities:end -->
+
+## Tests and example
+
+- `test/conformance.test.ts` runs the shared conformance suite through `scriptedPiAdapter`
+  (`@agentspec/adapter-pi/testing`). It uses Pi's own faux provider, answering from the
+  scenario's script, so the whole Pi agent loop runs offline.
+- `test/live.test.ts` runs one tool call through Pi's OpenRouter provider, and is skipped
+  unless `OPENROUTER_API_KEY` is set.
+- [`examples/support-desk.ts`](examples/support-desk.ts) runs the repository's
+  [support-desk agent](../../../examples/support-desk/config.yaml) offline (`--live` for a real model).

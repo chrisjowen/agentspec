@@ -1,0 +1,22 @@
+description: Validated params, with defaults, reach tool implementations.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  params:
+    repo: { type: string }
+    strict: { type: boolean, default: true }
+  tools:
+    show_params:
+      type: function
+      description: Show the session params.
+session:
+  params: { repo: acme/widgets }
+turns:
+  - input: params?
+    model:
+      - tool_calls: [{ name: show_params, args: {} }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  model_saw: ['"repo":"acme/widgets"', '"strict":true']

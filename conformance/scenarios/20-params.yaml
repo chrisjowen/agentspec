@@ -1,0 +1,12 @@
+description: Params are validated before the session starts; a param without a default is required.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  params:
+    repo: { type: string, pattern: "^[^/]+/[^/]+$" }
+    strict: { type: boolean, default: false }
+session:
+  params: { repo: not-a-repo }
+expect:
+  error: { at: session, type: ParamsError }
