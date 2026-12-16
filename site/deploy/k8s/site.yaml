@@ -1,0 +1,129 @@
+# The agentspec site on the Hostinger k3s node: https://agentspec.chrisjowen.net
+# One static nginx pod in its own namespace, behind Traefik with a Let's Encrypt certificate.
+# IMAGE is replaced by site/deploy/scripts/deploy.sh with the imported image tag (no registry).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentspec-site
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+# Nothing reaches the namespace unless a policy below allows it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: agentspec-site
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-from-traefik
+  namespace: agentspec-site
+spec:
+  podSelector: { matchLabels: { app: agentspec-site } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 8080 }]
+---
+# cert-manager's HTTP-01 solver runs here while it issues or renews the certificate.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: acme-solver-from-traefik
+  namespace: agentspec-site
+spec:
+  podSelector: { matchLabels: { acme.cert-manager.io/http01-solver: "true" } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 8089 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: agentspec-site
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector: { matchLabels: { app: agentspec-site } }
+  template:
+    metadata: { labels: { app: agentspec-site } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext: { runAsUser: 101, runAsGroup: 101, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: web
+          image: IMAGE
+          imagePullPolicy: Never
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 30 }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: agentspec-site
+spec:
+  selector: { app: agentspec-site }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: https-redirect
+  namespace: agentspec-site
+spec:
+  redirectScheme: { scheme: https, permanent: true }
+---
+# No frameDeny: Wheelhouse previews the site in a frame.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: headers
+  namespace: agentspec-site
+spec:
+  headers:
+    contentTypeNosniff: true
+    referrerPolicy: same-origin
+    stsSeconds: 31536000
+    customResponseHeaders: { Server: "" }
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: agentspec-chrisjowen-net-tls
+  namespace: agentspec-site
+spec:
+  secretName: agentspec-chrisjowen-net-tls
+  dnsNames: [agentspec.chrisjowen.net]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: letsencrypt }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: agentspec-site
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: agentspec-site-https-redirect@kubernetescrd,agentspec-site-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: agentspec.chrisjowen.net
+      http:
+        paths:
+          - { path: /, pathType: Prefix, backend: { service: { name: web, port: { name: http } } } }
+  tls:
+    - hosts: [agentspec.chrisjowen.net]
+      secretName: agentspec-chrisjowen-net-tls
