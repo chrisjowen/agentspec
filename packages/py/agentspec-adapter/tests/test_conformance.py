@@ -1,4 +1,5 @@
-from agentspec_adapter.conformance import conformance_test
+from agentspec_adapter.conformance import conformance_test, crew_conformance_test
 from reference_adapter import ReferenceAdapter
 
 test_conformance = conformance_test(ReferenceAdapter)
+test_crew_conformance = crew_conformance_test(ReferenceAdapter)

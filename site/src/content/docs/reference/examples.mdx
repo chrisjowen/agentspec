@@ -1,6 +1,6 @@
 ---
 title: Examples
-description: The five complete agents in the repository's examples directory, from a three-line minimal agent to MCP-heavy and persona agents, each validated and locked in CI.
+description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee and a mixed local and remote crew, each validated and locked in CI.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -11,8 +11,12 @@ import testRunner from '../../../../../examples/reviewer/agents/test-runner.yaml
 import persona from '../../../../../examples/persona/config.yaml?raw';
 import mcpHeavy from '../../../../../examples/mcp-heavy/config.yaml?raw';
 import handlers from '../../../../../examples/handlers.yaml?raw';
+import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
+import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
+import designReview from '../../../../../examples/design-review/crew.yaml?raw';
+import mixedCrew from '../../../../../examples/mixed-crew/crew.yaml?raw';
 
-These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run agentspec:validate-examples` and `agentspec:lock-check`).
+These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run agentspec:validate-examples` and `agentspec:lock-check`), and runs every adapter's crew conformance scenarios against the same patterns offline.
 
 ## minimal
 
@@ -47,6 +51,30 @@ A hotel concierge that declares the `persona@1` and `emoji@1` extensions and use
 A data desk wired to four MCP servers (remote, local stdio and registered), with allow-lists, secret placeholders, and guards matched by server and tool name.
 
 <Code code={mcpHeavy} lang="yaml" title="examples/mcp-heavy/config.yaml" />
+
+## remote-tool
+
+An agent that calls a remote research agent over A2A as a tool, with no crew.
+
+<Code code={remoteTool} lang="yaml" title="examples/remote-tool/config.yaml" />
+
+## research-crew
+
+An [orchestrator crew](/crews/patterns/#orchestrator1): the lead delegates to a researcher and a writer, as native sub-agents on Deep Agents and the Claude Agent SDK and as coordinated tools on Pi. Its member agents are in `examples/research-crew/agents/`.
+
+<Code code={researchCrew} lang="yaml" title="examples/research-crew/crew.yaml" />
+
+## design-review
+
+A [committee](/crews/patterns/#committee1) of three reviewers, one from the registry by `agent://`, who discuss over two blind rounds and vote; the chair breaks ties and writes the decision.
+
+<Code code={designReview} lang="yaml" title="examples/design-review/crew.yaml" />
+
+## mixed-crew
+
+A [mixed crew](/crews/members/#remote-members): a local analyst leads, delegating to a remote research agent over A2A and a remote pricing agent over MCP.
+
+<Code code={mixedCrew} lang="yaml" title="examples/mixed-crew/crew.yaml" />
 
 ## The handler catalogue
 

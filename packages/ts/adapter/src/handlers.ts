@@ -15,6 +15,9 @@ export interface PolicyEvent {
   mcp?: string;
   /** For events caused by a skill. */
   skill?: string;
+  /** For crew message events: the sender and the recipient. */
+  from?: string;
+  to?: string;
   /** Event payload: `input`, `args`, `result`, `response`, ... depending on the event. */
   data: Record<string, unknown>;
   session: SessionInfo;
@@ -22,6 +25,7 @@ export interface PolicyEvent {
 
 export interface SessionInfo {
   id: string;
+  /** The agent's name, or the crew's for crew events. */
   agent: string;
   params: Record<string, unknown>;
 }

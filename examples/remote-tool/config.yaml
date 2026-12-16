@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# No crew needed: one agent that calls a remote research agent as a tool.
+spec: agent/v1
+name: briefing
+version: 1.0.0
+description: Answers questions, handing deep research to a remote agent.
+prompt: |
+  You answer questions about markets. For anything that needs real research, call the
+  research tool and base your answer on what it returns.
+model: { prefer: [claude-sonnet, gpt-5] }
+tools:
+  research:
+    type: agent
+    description: Deep research on a topic; returns a cited brief.
+    remote:
+      protocol: a2a
+      card: https://agents.example.com/research/.well-known/agent-card.json
+      auth: { bearer: "${secret:RESEARCH_AGENT_TOKEN}" }
+      timeout: 5m
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: research }

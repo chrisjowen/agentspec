@@ -1,0 +1,88 @@
+---
+title: Running a crew on a harness
+description: How Deep Agents, the Claude Agent SDK and Pi run each crew pattern, natively or coordinated; each adapter's crew capabilities; and createCrew in TypeScript and Python.
+---
+
+import CrewCapabilityCompare from '../../../components/CrewCapabilityCompare.astro';
+import SpecTable from '../../../components/SpecTable.astro';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+A crew runs on the same harness adapters as a single agent. The adapter core loads the crew, binds each local member to its harness like any agent, connects to each remote member, and runs the pattern. Each adapter adds three things for crews: a **session handle** (start a member session, send it a message, stream its answer, stop it), the **message envelope**, and **capability flags** that say what the harness can do for a crew. A remote adapter implements the same session handle over A2A, MCP and HTTP, so patterns see local and remote members the same way.
+
+## How each harness runs each pattern
+
+| Pattern | Deep Agents | Claude Agent SDK | Pi | Remote members |
+| --- | --- | --- | --- | --- |
+| `orchestrator@1` | native sub-agents (`task`) | native sub-agents (`agents`, the Agent tool) | coordinated: one tool per delegate | delegated tools, through the coordinator |
+| `committee@1` | coordinated | coordinated | coordinated | voters like any other |
+
+**Native** means the harness runs the delegation with its own feature, and the adapter reports it from the same interception point it uses for tool guards. **Coordinated** means the coordinator drives each member's session itself. The observable behaviour is the same either way: the same messages in the transcript, the same crew events, the same guards on the lead's tools and on the delegate's turns. Every adapter runs the same shared crew scenarios to prove it, with the delegates native on Deep Agents and the Claude Agent SDK and coordinated on Pi.
+
+A local delegate runs natively only when it runs on the lead's harness and uses no MCP servers or skills; otherwise it is coordinated. With `mode: native`, a delegate that cannot run natively fails the crew at load time.
+
+## Crew capabilities
+
+<SpecTable table="crewCapabilities" />
+
+Read from each adapter's README when the site builds:
+
+<CrewCapabilityCompare />
+
+A remote member's capabilities come from the remote side: an A2A agent's card says whether it streams. `parallel_sessions` is always `false` for a remote member: none of the three protocols can advertise concurrent sessions over one connection.
+
+**Missing means refused, at load time.** If a crew needs a capability a member lacks (the pattern requires it, the block asks for it with `committee.parallel` or `orchestrator.mode: native`, or `limits.budget_usd` needs cost reporting), `createCrew` throws `UnsupportedFeatureError` naming each member and capability. A crew never quietly runs a parallel committee one voter at a time, or an unbudgeted run.
+
+## Running a crew
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+import { createCrew, HandlerRegistry } from '@agentspec/adapter';
+import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
+import { PiAdapter } from '@agentspec/adapter-pi';
+
+const crew = await createCrew('examples/research-crew/crew.yaml', {
+  adapter: new DeepAgentsAdapter(),            // or ClaudeAgentSdkAdapter, PiAdapter
+  adapters: { writer: new PiAdapter() },       // optional: a different harness per member
+  registry,                                    // resolves committee@1, agent:// members
+  handlers: new HandlerRegistry().hook('audit-log', (e) => console.log(e.name, e.from, e.to)).guard('redact-pii', redact),
+  memberTools: { researcher: { search_web: ({ q }) => search(q) } },
+  secrets: (name) => vault.get(name),          // fills ${secret:NAME} for remote members
+});
+
+const result = await crew.run('What changed in the widget market in 2026?', {
+  onEvent: (event) => event.type === 'delta' && process.stdout.write(event.text), // streaming members
+});
+console.log(result.status, result.text, result.transcript.length);
+await crew.close();
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+from agentspec_adapter import HandlerRegistry, create_crew
+from agentspec_deepagents import DeepAgentsAdapter
+
+crew = await create_crew(
+    "examples/research-crew/crew.yaml",
+    DeepAgentsAdapter(),                       # or ClaudeAgentSdkAdapter
+    registry=registry,
+    handlers=HandlerRegistry().hook("audit-log", audit).guard("redact-pii", redact),
+    member_tools={"researcher": {"search_web": search_web}},
+    secrets=vault.get,
+)
+result = await crew.run("What changed in the widget market in 2026?")
+print(result.status, result.text)
+await crew.close()
+```
+
+  </TabItem>
+</Tabs>
+
+`createCrew` fails before anything runs when the file is invalid, a member cannot be bound (an unknown handler, a missing tool implementation or secret, a part its harness cannot carry), a remote member cannot be reached, no runner is registered for the pattern, or a capability is missing. Each `run` starts fresh member sessions, runs `on_crew_start`, the pattern and the outcome, then stops every session it started and runs `on_crew_end`.
+
+## Testing crews offline
+
+`runCrewConformance` (TypeScript, `@agentspec/adapter/conformance`) and `crew_conformance_test` (Python, `agentspec_adapter.conformance`) run the shared scenarios in [`conformance/crews`](https://github.com/chrisjowen/agentspec/tree/main/conformance/crews) against an adapter built around a scripted fake model, with a fake A2A agent for the mixed local and remote crews. Live smoke tests run a small crew through a real model on OpenRouter, and skip without `OPENROUTER_API_KEY`.

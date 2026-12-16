@@ -8,6 +8,8 @@ This document defines `agent/v1`, a declarative, harness-neutral format for desc
 
 The JSON Schema [`schema/agent.schema.json`](schema/agent.schema.json) is the source of truth for the document's shape. This document adds the rules that JSON Schema cannot express. The reference validator in this repository implements both.
 
+An agent file describes one agent. Teams of agents, and how they interact, are described by `crew/v1` ([`CREW_SPEC.md`](CREW_SPEC.md)), a separate layer that references agent files and never changes them.
+
 ## 1. Conventions
 
 The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are to be read as described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals.
@@ -138,6 +140,21 @@ run_tests:
 ```
 
 `ref` names another agent file. The sub-agent is a complete, independent agent: nothing is inherited from the parent and nothing flows back except through the tool call. In `agent/v1` `ref` MUST be a `file:` reference; a registry kind for agents is reserved for a later minor version.
+
+**Remote agent tool**: an agent someone else runs, called as a tool.
+
+```yaml
+research:
+  type: agent
+  description: Deep research on a topic; returns a cited brief.   # REQUIRED with remote
+  remote:
+    protocol: a2a                                                 # a2a, mcp or http
+    card: https://agents.example.com/research/.well-known/agent-card.json
+    auth: { bearer: "${secret:RESEARCH_TOKEN}" }
+    timeout: 5m
+```
+
+An agent tool has exactly one of `ref` and `remote`. `remote` takes the forms `crew/v1` defines for remote agents ([`CREW_SPEC.md`](CREW_SPEC.md) §5): `a2a` with the agent card's `card` URL, `mcp` with a Streamable HTTP `url` and the `tool` that runs the agent, or `http` with a `url` that takes a JSON `input` and answers an `output`; each MAY have `auth.bearer`, `headers` and a `timeout` duration. Each call is a fresh conversation with the remote agent: the model's `prompt` argument is sent and the remote agent's answer is the result. The remote agent's prompt, tools and guards are its owner's; the agent's own `before_tool_call` and `after_tool_call` guards apply to the call as to any tool. A remote endpoint is not a part, so it is not locked.
 
 **Tool set**: pulls in a shared set of tools whole.
 
@@ -367,6 +384,7 @@ bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
 file-ref      = "file:" relative-path
 
 kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp"
+              / "agent" / "pattern"                         ; crew/v1 only
 registry      = lower-digit *( lower-digit / "." / "-" )
 name          = lower-digit *( lower-digit / "." / "_" / "-" )
 version       = 1*DIGIT [ "." 1*DIGIT [ "." 1*DIGIT [ "-" prerelease ] ] ]
@@ -388,6 +406,8 @@ Examples: `skills://skillhub/xyz`, `skills://skillhub/code-review@1.4`, `prompts
 | `tools.<name>.ref` (agent tool) | `file:` |
 | `mcp.<name>.ref` | `mcp://`, `file:` |
 | `guards.<event>[].use` | `guardsets://`, `file:` |
+
+The kinds `agent://` and `pattern://` are used by crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §13); no field of an agent file accepts them.
 
 A registry reference of the wrong kind for its field MUST be rejected. An unknown kind MUST be rejected. A bare reference (`persona@1`) is accepted only in `extensions`; it resolves against a default registry that the runtime configures. A runtime with no default registry MUST reject bare references.
 
@@ -447,14 +467,17 @@ env:
 ```
 
 - A placeholder whose NAME does not match is an error anywhere in the file.
-- In MCP `headers` and `env` values, any `${...}` other than `${secret:NAME}` is an error, and a value whose key names a credential (for example `Authorization`, `*_TOKEN`, `*_KEY`, `*PASSWORD*`, `Cookie`) MUST consist only of placeholders, optionally with an authentication scheme word (`Bearer`, `Basic`, `Token`, `Digest`).
+- In MCP `headers` and `env` values and remote agents' `headers` values, any `${...}` other than `${secret:NAME}` is an error, and a value whose key names a credential (for example `Authorization`, `*_TOKEN`, `*_KEY`, `*PASSWORD*`, `Cookie`) MUST consist only of placeholders, optionally with an authentication scheme word (`Bearer`, `Basic`, `Token`, `Digest`).
+- A remote agent's `auth.bearer` MUST consist only of placeholders.
 - A string anywhere in the file that has the shape of a well-known credential (API keys, access tokens, private keys, JSON Web Tokens, `user:password@` in a URL) is an error.
 
 A runtime MUST NOT log placeholder values after substitution. An agent file names secrets; it never carries them.
 
 ## 11. Versioning
 
-`spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+`spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
+
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -463,7 +486,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 A conforming validator MUST check, for one agent file:
 
 1. YAML well-formedness and duplicate keys (§2).
-2. The core JSON Schema (`agent.schema.json`).
+2. The core JSON Schema (`agent.schema.json`), and that an agent tool has only one of `ref` and `remote` (§6.1).
 3. Exactly one of `prompt` and `prompt_ref` (§4).
 4. Reference syntax, kind-per-field and `file:` containment and existence (§9).
 5. Every declared extension resolves to a valid manifest; ownership conflicts; each owned block against its schema; unknown top-level keys (§3, §8).
@@ -497,6 +520,8 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `handler-with` | `with:` fails the handler's schema. |
 | `literal-secret` | A credential written literally. |
 | `invalid-secret-placeholder` | Malformed or non-secret placeholder. |
+
+`crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15).
 
 ### 12.2 Handler catalogue
 

@@ -19,6 +19,7 @@ import { parseReference, type Reference } from './reference.ts';
 import { ResolveError, type RegistryResolver } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateAgentSchema, validateExtensionSchema } from './schemas.ts';
 import { findSecrets } from './secrets.ts';
+import { validateCrew, type PatternInfo } from './crew.ts';
 import { parseYaml } from './yaml.ts';
 
 export interface ValidateOptions {
@@ -45,6 +46,8 @@ export interface ValidationResult {
   valid: boolean;
   diagnostics: Diagnostic[];
   extensions: ExtensionInfo[];
+  /** For a crew/v1 document: the pattern, when it resolved and loaded. */
+  pattern?: PatternInfo;
   /** False when no handler catalogue was supplied, so handler names went unchecked. */
   handlersChecked: boolean;
 }
@@ -104,6 +107,15 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
         // Unknown top-level keys are reported below, once extensions are known.
       } else {
         add('schema', issue.pointer, issue.message);
+      }
+    }
+  }
+
+  // Agent tools: a sub-agent by ref or a remote agent, never both.
+  if (isObject(doc.tools)) {
+    for (const [name, tool] of Object.entries(doc.tools)) {
+      if (isObject(tool) && tool.type === 'agent' && 'ref' in tool && 'remote' in tool) {
+        add('schema', pointer(['tools', name]), 'set either ref or remote, not both');
       }
     }
   }
@@ -258,13 +270,22 @@ async function loadExtension(
   };
 }
 
-/** Validate an agent file on disk. `file:` references resolve from its directory, and diagnostics carry source positions. */
+/** Validate a parsed agent/v1 or crew/v1 document, by its `spec`. */
+export async function validateDocument(doc: unknown, options: ValidateOptions = {}): Promise<ValidationResult> {
+  if (isObject(doc) && doc.spec === 'crew/v1') return validateCrew(doc, options);
+  return validateAgent(doc, options);
+}
+
+/**
+ * Validate an agent or crew file on disk (by its `spec`). `file:` references resolve from its
+ * directory, and diagnostics carry source positions.
+ */
 export async function validateFile(path: string, options: Omit<ValidateOptions, 'baseDir'> = {}): Promise<ValidationResult> {
   const parsed = parseYaml(await readFile(path, 'utf8'));
   if (parsed.diagnostics.length > 0) {
     return { valid: false, diagnostics: parsed.diagnostics, extensions: [], handlersChecked: options.handlers !== undefined };
   }
-  const result = await validateAgent(parsed.value, { ...options, baseDir: dirname(resolve(path)) });
+  const result = await validateDocument(parsed.value, { ...options, baseDir: dirname(resolve(path)) });
   const diagnostics = sortDiagnostics(
     result.diagnostics.map((d) => {
       const pos = parsed.locate(d.pointer);

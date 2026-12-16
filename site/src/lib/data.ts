@@ -8,6 +8,12 @@ export interface CapabilityRow {
   how: string;
 }
 
+export interface CrewCapabilityRow {
+  capability: string;
+  supported: boolean;
+  meaning: string;
+}
+
 export interface AdapterInfo {
   id: string;
   harness: string;
@@ -16,6 +22,7 @@ export interface AdapterInfo {
   dir: string;
   className: string;
   rows: CapabilityRow[];
+  crew: CrewCapabilityRow[];
 }
 
 export const adapters = data.adapters as AdapterInfo[];
@@ -27,6 +34,10 @@ export const model = data.model as { key: string; type: string; meaning: string 
 export const match = data.match as { key: string; matched_against: string }[];
 export const mcpForms = data.mcpForms as { form: string; keys: string }[];
 export const topLevel = data.topLevel as { key: string; type: string; required: string; section: string }[];
+export const crewEvents = data.crewEvents as { event: string; when: string; effect_of_a_guard_s_deny: string }[];
+export const crewCodes = data.crewCodes as { code: string; meaning: string }[];
+export const crewCapabilities = data.crewCapabilities as { capability: string; meaning: string }[];
+export const remoteProtocols = data.remoteProtocols as { protocol: string; keys: string; what_the_runtime_does: string }[];
 
 export function adapter(id: string): AdapterInfo {
   const found = adapters.find((a) => a.id === id);

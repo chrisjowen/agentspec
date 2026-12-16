@@ -103,6 +103,10 @@ result = await agent.run("Where is order A-1001?")
   </TabItem>
 </Tabs>
 
+## Crews
+
+In an [`orchestrator@1`](/crews/patterns/#orchestrator1) crew, the lead's local delegates run as `agents` sub-agents through Claude Code's Agent tool. Their tools are served on the in-process server as `<delegate>__<tool>`, gated by the delegate's own guards, and only that sub-agent may call them. An Agent call is reported to the lead's guards under the delegate's name, with the crew's message guards and the delegate's turn events around it. Each turn reports its cost, so a crew can set `limits.budget_usd`. Committees are coordinated. See [Running a crew on a harness](/crews/harnesses/).
+
 ## Capability matrix
 
 <Tabs syncKey="lang">

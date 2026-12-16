@@ -1,0 +1,69 @@
+description: >-
+  Each voter gives a position in turn (open: later voters see earlier ones), then votes; the majority
+  decides and the chair writes the report.
+files:
+  agents/a.yaml: |
+    spec: agent/v1
+    name: reviewer-a
+    prompt: You are reviewer A.
+  agents/b.yaml: |
+    spec: agent/v1
+    name: reviewer-b
+    prompt: You are reviewer B.
+  agents/c.yaml: |
+    spec: agent/v1
+    name: reviewer-c
+    prompt: You are reviewer C.
+  agents/chair.yaml: |
+    spec: agent/v1
+    name: chair
+    prompt: You are the chair.
+crew:
+  spec: crew/v1
+  name: conformance-committee
+  pattern: committee@1
+  members:
+    a: { agent: file:./agents/a.yaml }
+    b: { agent: file:./agents/b.yaml }
+    c: { agent: file:./agents/c.yaml }
+    chair: { agent: file:./agents/chair.yaml, role: chair }
+  committee:
+    rounds: 1
+    vote: { method: majority, options: [approve, changes, reject] }
+  outcome: { by: vote, report_by: chair }
+  hooks:
+    on_round_end: [{ handler: record }]
+    before_vote: [{ handler: record }]
+input: Ship the new login page?
+model:
+  - text: A thinks it is ready.
+  - text: B agrees with A.
+  - text: C sees a risk.
+  - text: "approve\nIt is ready."
+  - text: "Approve - fine by me."
+  - text: "reject\nToo risky."
+  - text: 'Report: approved 2 to 1.'
+expect:
+  status: ok
+  decision: approve
+  votes: { a: approve, b: approve, c: reject }
+  text: 'Report: approved 2 to 1.'
+  messages:
+    - { from: coordinator, to: a, contains: Ship the new login page? }
+    - { from: a, to: coordinator }
+    - { from: coordinator, to: b, contains: A thinks it is ready. }
+    - { from: b, to: coordinator }
+    - { from: coordinator, to: c, contains: B agrees with A. }
+    - { from: c, to: coordinator }
+    - { from: coordinator, to: a, contains: 'approve, changes, reject' }
+    - { from: a, to: coordinator }
+    - { from: coordinator, to: b }
+    - { from: b, to: coordinator }
+    - { from: coordinator, to: c }
+    - { from: c, to: coordinator }
+    - { from: coordinator, to: chair, contains: 'The decision: approve.' }
+    - { from: chair, to: coordinator }
+  records:
+    - 'conformance-committee: on_round_end=allow'
+    - 'conformance-committee: before_vote=allow'
+  system_prompt_contains: [You are reviewer A., You are reviewer B., You are reviewer C., You are the chair.]

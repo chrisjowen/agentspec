@@ -1,0 +1,105 @@
+---
+title: Members and remote agents
+description: A crew's members are local agent/v1 files or remote agents reached over A2A, MCP or HTTP. A remote agent can also be a plain tool of one agent, with no crew at all.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+`members` maps a member name to a member. The name is how patterns, guards and the transcript refer to it, and it is the tool name a lead delegates through, so keep it short: `^[a-z][a-z0-9_-]{0,63}$`. `coordinator` and `user` are reserved for the other parties of a message.
+
+## Local members
+
+A local member is an `agent/v1` file the runtime runs on a harness, referenced with `file:` (relative to the crew file) or from a registry with `agent://<registry>/<name>@<version>`.
+
+```yaml base=examples/research-crew
+spec: crew/v1
+name: research-crew
+pattern: orchestrator@1
+members:
+  lead:
+    agent: file:./agents/lead.yaml
+  researcher:
+    agent: file:./agents/researcher.yaml
+    description: Finds and summarises sources on one narrow question.
+  writer:
+    agent: file:./agents/writer.yaml
+    overrides:
+      prompt_append: Keep the brief under 200 words.
+      visibility: own
+orchestrator: { lead: lead }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `role` | The member's role for the pattern, such as `chair` in a committee. |
+| `description` | What the member is for, as the lead and the other members see it. Defaults to the agent file's `description`. |
+| `params` | Values for the agent's `params`. |
+| `overrides.prompt_append` | Text added to the agent's prompt for this crew. |
+| `overrides.visibility` | How much of the crew transcript the member is shown: `transcript` (the default), `own` (only messages to or from it) or `none`. |
+
+The agent file runs exactly as it would on its own. Its hooks and guards still fire: its session events when its session starts and ends, its turn events around each message it answers, and its tool events inside the harness.
+
+## Remote members
+
+A remote member is an agent someone else runs. You describe how to reach it, never what it does: its prompt, tools, model and guards belong to its owner.
+
+```yaml base=examples/mixed-crew
+spec: crew/v1
+name: market-brief
+pattern: orchestrator@1
+members:
+  analyst:
+    agent: file:./agents/analyst.yaml
+  research:
+    description: Deep research on a topic; returns a cited brief.
+    remote:
+      protocol: a2a
+      card: https://agents.example.com/research/.well-known/agent-card.json
+      auth: { bearer: "${secret:RESEARCH_AGENT_TOKEN}" }
+      timeout: 5m
+    overrides: { visibility: none }
+  pricing:
+    description: Looks up list prices for a product.
+    remote:
+      protocol: mcp
+      url: https://mcp.example.com/pricing
+      tool: price_lookup
+      headers: { Authorization: "Bearer ${secret:PRICING_TOKEN}" }
+orchestrator:
+  lead: analyst
+```
+
+<SpecTable table="remoteProtocols" />
+
+- Credentials are always `${secret:NAME}` placeholders; `auth.bearer` must be nothing else.
+- A remote member takes no `params` and no `prompt_append`: the validator rejects them with `member-override`. Only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
+- Capabilities come from the remote side. An A2A member streams only if its agent card says `capabilities.streaming`.
+- The crew's guards run at the boundary: on what is sent to the remote agent (`before_message`) and on what comes back (`after_message`).
+- A remote endpoint is a service, not a part, so it is not in `crew.lock`. The runtime fetches an A2A card, or connects to an MCP server, when the crew is loaded, so a bad endpoint fails before anything runs.
+
+## A remote agent as a tool, without a crew
+
+When one agent just needs to call someone else's agent, no crew is needed. In `agent/v1`, a `type: agent` tool takes `remote:` instead of `ref:`:
+
+```yaml
+spec: agent/v1
+name: briefing
+prompt: |
+  You answer questions about markets. For anything that needs real research, call the
+  research tool and base your answer on what it returns.
+tools:
+  research:
+    type: agent
+    description: Deep research on a topic; returns a cited brief.
+    remote:
+      protocol: a2a
+      card: https://agents.example.com/research/.well-known/agent-card.json
+      auth: { bearer: "${secret:RESEARCH_AGENT_TOKEN}" }
+      timeout: 5m
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: research }
+```
+
+`description` is required with `remote:`, because it is what the model sees. Each call is a fresh conversation with the remote agent, and the agent's own tool guards apply to it like any tool. Every adapter supports remote agent tools; see `remote agent tools` in the [capability matrices](/harnesses/overview/#every-part-every-adapter).

@@ -12,7 +12,13 @@ NAMES = sorted(p.name for p in (ROOT / "schema").glob("*.json"))
 
 
 def test_every_canonical_schema_is_packaged() -> None:
-    assert NAMES == ["agent.schema.json", "extension.schema.json", "handlers.schema.json"]
+    assert NAMES == [
+        "agent.schema.json",
+        "crew.schema.json",
+        "extension.schema.json",
+        "handlers.schema.json",
+        "pattern.schema.json",
+    ]
     assert sorted(p.name for p in (PKG / "src/agentspec/schema").glob("*.json")) == NAMES
 
 

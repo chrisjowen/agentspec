@@ -1,0 +1,17 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./agents/analyst.yaml": {
+      "integrity": "sha256-0f4eacfb25cbef738f43e39a5fce91119c14ca7e514f92f4214dab78601d0354",
+      "kind": "file",
+      "url": "file:agents/analyst.yaml"
+    },
+    "orchestrator@1": {
+      "integrity": "sha256-d89bb9574c2f9bc53e8f3a297adefb19bf380d9dfeeb11e3af0f7edc2e9ff450",
+      "kind": "pattern",
+      "url": "pattern://agentspec/orchestrator@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "crew/v1"
+}

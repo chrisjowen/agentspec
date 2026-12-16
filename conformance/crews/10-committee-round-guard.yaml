@@ -1,0 +1,46 @@
+description: An on_round_end deny ends the discussion early; the vote still runs.
+files:
+  agents/a.yaml: |
+    spec: agent/v1
+    name: reviewer-a
+    prompt: You are reviewer A.
+  agents/b.yaml: |
+    spec: agent/v1
+    name: reviewer-b
+    prompt: You are reviewer B.
+  agents/c.yaml: |
+    spec: agent/v1
+    name: reviewer-c
+    prompt: You are reviewer C.
+  agents/chair.yaml: |
+    spec: agent/v1
+    name: chair
+    prompt: You are the chair.
+crew:
+  spec: crew/v1
+  name: conformance-committee
+  pattern: committee@1
+  members:
+    a: { agent: file:./agents/a.yaml }
+    b: { agent: file:./agents/b.yaml }
+  committee:
+    rounds: 3
+    vote: { method: majority, options: [approve, changes, reject] }
+  outcome: { by: vote }
+  guards:
+    on_round_end: [{ handler: deny-on, with: { reason: enough talk } }]
+  hooks:
+    on_round_end: [{ handler: record }]
+    before_vote: [{ handler: record }]
+input: Ship it?
+model:
+  - text: Yes.
+  - text: Yes.
+  - text: approve
+  - text: approve
+expect:
+  status: ok
+  decision: approve
+  records:
+    - 'conformance-committee: on_round_end=deny'
+    - 'conformance-committee: before_vote=allow'

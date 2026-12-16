@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: researcher
+description: Finds and summarises sources on one question.
+prompt: You research one narrow question at a time and answer with findings and their sources.
+model: { prefer: [claude-haiku, gpt-5] }
+tools:
+  search_web:
+    type: function
+    description: Search the web and return the top results with their URLs.
+    parameters:
+      type: object
+      properties:
+        q: { type: string }
+      required: [q]
+hooks:
+  after_tool_call:
+    - handler: audit-log

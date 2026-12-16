@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# A virtual committee: three reviewers discuss a design over two blind rounds, then
+# vote; the chair breaks a tie and writes the decision up.
+spec: crew/v1
+name: design-review
+version: 1.0.0
+description: Reviews a design proposal and decides whether it ships.
+
+pattern: committee@1
+
+members:
+  security:
+    agent: agent://agentspec/security-reviewer@1
+  ux:
+    agent: file:./agents/ux.yaml
+    overrides:
+      prompt_append: Focus on onboarding.
+  product:
+    agent: file:./agents/product.yaml
+  chair:
+    agent: file:./agents/chair.yaml
+    role: chair
+
+committee:
+  rounds: 2
+  visibility: blind-until-reveal
+  vote:
+    method: majority
+    options: [approve, changes, reject]
+  tie_break: chair
+
+outcome: { by: vote, report_by: chair }
+limits: { max_rounds: 4, timeout: 15m }
+
+hooks:
+  on_round_end:
+    - handler: audit-log
+  before_vote:
+    - handler: audit-log
+guards:
+  before_message:
+    - handler: redact-pii

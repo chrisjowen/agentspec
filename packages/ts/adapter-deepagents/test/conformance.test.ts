@@ -1,8 +1,7 @@
-import { runConformance } from '@agentspec/adapter/conformance';
+import { runConformance, runCrewConformance } from '@agentspec/adapter/conformance';
 import { DeepAgentsAdapter } from '../src/index.ts';
 import { ScriptedChatModel } from '../src/testing.ts';
 
-runConformance({
-  name: 'deepagents (ts)',
-  adapter: (script) => new DeepAgentsAdapter({ model: new ScriptedChatModel(script), onNotice: () => {} }),
-});
+const adapter = (script: ConstructorParameters<typeof ScriptedChatModel>[0]) => new DeepAgentsAdapter({ model: new ScriptedChatModel(script), onNotice: () => {} });
+runConformance({ name: 'deepagents (ts)', adapter });
+runCrewConformance({ name: 'deepagents (ts)', adapter });

@@ -27,15 +27,20 @@ DiagnosticCode: TypeAlias = Literal[
     "handler-with",
     "literal-secret",
     "invalid-secret-placeholder",
+    "pattern-unresolved",
+    "pattern-invalid",
+    "pattern-block",
+    "unknown-member",
+    "member-override",
 ]
 
 
 @dataclass(frozen=True, slots=True)
 class Diagnostic:
-    """One validation problem. Every diagnostic in agent/v1 is an error: nothing loads with a warning."""
+    """One validation problem. Every diagnostic in agent/v1 and crew/v1 is an error: nothing loads with a warning."""
 
     code: DiagnosticCode
-    #: JSON Pointer into the agent document; '' is the document itself.
+    #: JSON Pointer into the agent or crew document; '' is the document itself.
     pointer: str
     message: str
     #: 1-based source position, when the document came from YAML text.

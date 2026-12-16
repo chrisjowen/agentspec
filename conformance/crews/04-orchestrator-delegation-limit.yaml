@@ -1,0 +1,52 @@
+description: max_delegations bounds how often the lead may delegate; a delegation over the limit is refused.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    description: Plans and delegates.
+    prompt: You are the lead.
+    hooks:
+      before_tool_call: [{ handler: record }]
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    description: Researches one question.
+    prompt: You are the researcher.
+    tools:
+      search:
+        type: function
+        description: Search the web.
+        parameters: { type: object, properties: { q: { type: string } }, required: [q] }
+    hooks:
+      on_session_start: [{ handler: record }]
+      before_tool_call: [{ handler: record }]
+      on_session_end: [{ handler: record }]
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    description: Writes briefs.
+    prompt: You are the writer.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml }
+    writer: { agent: file:./agents/writer.yaml, overrides: { prompt_append: Keep it short. } }
+  orchestrator: { lead: lead, delegates: [writer], max_delegations: 1 }
+input: Two briefs, please.
+model:
+  - tool_calls: [{ name: writer, args: { prompt: First brief. } }]
+  - text: Brief one.
+  - tool_calls: [{ name: writer, args: { prompt: Second brief. } }]
+  - text: Only one brief.
+expect:
+  status: ok
+  text: Only one brief.
+  messages:
+    - { from: user, to: lead }
+    - { from: lead, to: writer, contains: First brief. }
+    - { from: writer, to: lead, contains: Brief one. }
+    - { from: lead, to: user }
+  model_saw: ['Brief one.', "[writer: message denied: the lead's delegation limit (1) is reached]"]

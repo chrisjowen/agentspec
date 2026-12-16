@@ -1,10 +1,19 @@
-"""agent/v1 reference validator and lock-file resolver (Python port of packages/ts/agentspec)."""
+"""agent/v1 and crew/v1 reference validator and lock-file resolver (Python port of packages/ts/agentspec)."""
 
 from .content import Content, FileContent, TreeContent, integrity_of
+from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, validate_crew
 from .diagnostics import Diagnostic, DiagnosticCode
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
-from .locations import CORE_EVENTS, CORE_KEYS, ReferenceSite, reference_sites
-from .lock import Lock, LockEntry, LockResult, create_lock, parse_lock, resolve_pinned, serialize_lock
+from .locations import (
+    CORE_EVENTS,
+    CORE_KEYS,
+    CREW_EVENTS,
+    CREW_KEYS,
+    ReferenceSite,
+    crew_reference_sites,
+    reference_sites,
+)
+from .lock import Lock, LockEntry, LockResult, LockSpec, create_lock, parse_lock, resolve_pinned, serialize_lock
 from .reference import (
     REGISTRY_KINDS,
     FileReference,
@@ -30,9 +39,17 @@ from .resolver import (
     ResolveErrorCode,
     resolve_reference,
 )
-from .schemas import SchemaCompileError, SchemaIssue, agent_schema, extension_schema, handlers_schema
+from .schemas import (
+    SchemaCompileError,
+    SchemaIssue,
+    agent_schema,
+    crew_schema,
+    extension_schema,
+    handlers_schema,
+    pattern_schema,
+)
 from .secrets import SecretFinding, find_secrets
-from .validate import ExtensionInfo, ValidationResult, validate_agent, validate_file
+from .validate import ExtensionInfo, ValidationResult, validate_agent, validate_document, validate_file
 from .yaml_load import ParsedYaml, parse_yaml
 
 __version__ = "0.1.0"
@@ -40,8 +57,12 @@ __version__ = "0.1.0"
 __all__ = [
     "CORE_EVENTS",
     "CORE_KEYS",
+    "CREW_CAPABILITIES",
+    "CREW_EVENTS",
+    "CREW_KEYS",
     "REGISTRY_KINDS",
     "Content",
+    "CrewCapability",
     "Diagnostic",
     "DiagnosticCode",
     "DirectoryRegistry",
@@ -55,11 +76,14 @@ __all__ = [
     "Lock",
     "LockEntry",
     "LockResult",
+    "LockSpec",
     "MemoryPart",
     "MemoryRegistry",
+    "OutcomeKind",
     "ParseReferenceOptions",
     "ParsedHandlerCatalog",
     "ParsedYaml",
+    "PatternInfo",
     "Reference",
     "ReferenceParseError",
     "ReferenceSite",
@@ -78,6 +102,8 @@ __all__ = [
     "canonical_reference",
     "compare_versions",
     "create_lock",
+    "crew_reference_sites",
+    "crew_schema",
     "extension_schema",
     "find_secrets",
     "handlers_schema",
@@ -86,6 +112,7 @@ __all__ = [
     "parse_lock",
     "parse_reference",
     "parse_yaml",
+    "pattern_schema",
     "reference_sites",
     "resolve_pinned",
     "resolve_reference",
@@ -93,5 +120,7 @@ __all__ = [
     "select_version",
     "serialize_lock",
     "validate_agent",
+    "validate_crew",
+    "validate_document",
     "validate_file",
 ]

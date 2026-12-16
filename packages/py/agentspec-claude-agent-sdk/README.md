@@ -42,6 +42,7 @@ temporary local plugin.
 | function tools | native | Served by an in-process SDK MCP server (`agent_tools`) with the JSON Schema as `input_schema`. |
 | tool sets (`use:`) | native | Expanded by the core into function tools. |
 | agent tools (sub-agents) | emulated | A tool that runs the sub-agent in its own SDK session (not an `agents` definition, so guards match the tool name). |
+| remote agent tools (`remote:`) | emulated | A tool on the `agent_tools` server that the core binds to the remote agent (A2A, MCP or HTTP). |
 | MCP, local (stdio) | native | Passed in `mcp_servers` (stdio). |
 | MCP, remote (HTTP) | native | Passed in `mcp_servers` (http). |
 | MCP, registered (`mcp://`) | native | Resolved by the core to a local or remote server. |
@@ -56,12 +57,26 @@ temporary local plugin.
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 <!-- capabilities:end -->
 
+## Crews
+
+In an `orchestrator@1` crew, the lead's local delegates on the same adapter run as `agents` sub-agents through Claude Code's Agent tool. Their tools are served on the in-process server as `<delegate>__<tool>`, gated by the delegate's own guards, and PreToolUse lets only that sub-agent call them (it checks `agent_type`). An Agent call is reported to the lead's guards under the delegate's name, with the crew's message guards and the delegate's turn events around it. Each turn reports `total_cost_usd`, so a crew can set `limits.budget_usd`.
+
+<!-- crew-capabilities:start -->
+| Capability | Supported | Meaning |
+| --- | --- | --- |
+| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |
+| `parallel_sessions` | yes | Runs several sessions at once (committee@1 `parallel`). |
+| `structured_output` | no | Returns output that follows a JSON Schema. |
+| `streaming` | no | Streams a reply as it is produced. |
+| `cost_reporting` | yes | Reports what each turn cost (crew `limits.budget_usd`). |
+<!-- crew-capabilities:end -->
+
 ## Tests and example
 
-- `tests/test_conformance.py` runs the shared conformance suite against the real SDK, with
+- `tests/test_conformance.py` runs the shared conformance suites (agents and crews) against the real SDK, with
   `FakeClaudeCode` (`agentspec_claude_agent_sdk.testing`) as its transport. The fake answers
   the control protocol, runs the hook callbacks, calls in-process MCP tools through the SDK,
-  and plays the scenario's script as the model.
+  runs `agents` sub-agents through the Agent tool, and plays the scenario's script as the model.
 - `tests/test_live.py` runs the real CLI against OpenRouter's Anthropic-compatible API, and is
   skipped unless `OPENROUTER_API_KEY` is set.
 - [`examples/support_desk.py`](examples/support_desk.py) runs the repository's

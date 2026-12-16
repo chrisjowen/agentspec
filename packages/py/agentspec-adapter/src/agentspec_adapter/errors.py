@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 from agentspec import Diagnostic
 
@@ -35,9 +36,10 @@ class UnsupportedIssue:
 class UnsupportedFeatureError(Exception):
     """The agent uses parts this harness cannot map. Raised instead of dropping parts silently; lists every problem."""
 
-    def __init__(self, harness: str, issues: list[UnsupportedIssue]) -> None:
+    def __init__(self, harness: str, issues: list[UnsupportedIssue], subject: str = "this agent") -> None:
+        """`subject` names what cannot run: an agent by default, or a crew."""
         body = "\n".join(f"- {i.part} at {i.pointer or '/'}: {i.message}" for i in issues)
-        super().__init__(f"{harness} cannot run this agent:\n{body}")
+        super().__init__(f"{harness} cannot run {subject}:\n{body}")
         self.harness = harness
         self.issues = issues
 
@@ -61,3 +63,11 @@ class SessionDeniedError(Exception):
         super().__init__(f"{event} was denied" + (f": {reason}" if reason else ""))
         self.event = event
         self.reason = reason
+
+
+class CrewLimitError(Exception):
+    """A crew run hit one of its `limits`: the timeout. (Message and budget limits deny messages instead.)"""
+
+    def __init__(self, limit: Literal["timeout"], message: str) -> None:
+        super().__init__(message)
+        self.limit = limit

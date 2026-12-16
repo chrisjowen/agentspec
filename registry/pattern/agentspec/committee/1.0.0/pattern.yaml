@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../../../../schema/pattern.schema.json
+spec: pattern/v1
+id: committee
+version: 1.0.0
+description: >-
+  A virtual committee. Each round the coordinator asks every voter for a position,
+  then the voters vote on fixed options and the method decides; a chair can break
+  ties and write the report.
+block: committee
+member_fields: [voters]
+outcomes: [vote, last, judge]
+schema:
+  type: object
+  properties:
+    rounds:
+      type: integer
+      minimum: 1
+      description: Discussion rounds before the vote. Default 1.
+    visibility:
+      enum: [open, blind-until-reveal]
+      description: >-
+        open: voters speak in turn and each sees what the others said earlier in the
+        round. blind-until-reveal: within a round no voter sees the others' positions;
+        they are revealed when the round ends. Default open.
+    voters:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      items: { type: string }
+      description: The members who take part and vote. Default every member except the chair.
+    vote:
+      type: object
+      required: [options]
+      properties:
+        method:
+          enum: [majority, plurality, unanimous]
+          description: majority (more than half), plurality (most votes) or unanimous. Default majority.
+        options:
+          type: array
+          minItems: 2
+          uniqueItems: true
+          items: { type: string, pattern: "^[a-z][a-z0-9_-]*$" }
+      additionalProperties: false
+    tie_break:
+      enum: [chair, none]
+      description: >-
+        When the method decides nothing: chair (the member whose role is chair picks
+        among the leading options) or none (no decision). Default none.
+    parallel:
+      type: boolean
+      description: >-
+        Ask the voters of a round at the same time. Needs the parallel_sessions
+        capability on every voter. Default false.
+  additionalProperties: false

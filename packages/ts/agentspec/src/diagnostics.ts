@@ -18,12 +18,17 @@ export type DiagnosticCode =
   | 'handler-kind'
   | 'handler-with'
   | 'literal-secret'
-  | 'invalid-secret-placeholder';
+  | 'invalid-secret-placeholder'
+  | 'pattern-unresolved'
+  | 'pattern-invalid'
+  | 'pattern-block'
+  | 'unknown-member'
+  | 'member-override';
 
-/** One validation problem. Every diagnostic in agent/v1 is an error: nothing loads with a warning. */
+/** One validation problem. Every diagnostic in agent/v1 and crew/v1 is an error: nothing loads with a warning. */
 export interface Diagnostic {
   code: DiagnosticCode;
-  /** JSON Pointer into the agent document; '' is the document itself. */
+  /** JSON Pointer into the agent or crew document; '' is the document itself. */
   pointer: string;
   message: string;
   /** 1-based source position, when the document came from YAML text. */

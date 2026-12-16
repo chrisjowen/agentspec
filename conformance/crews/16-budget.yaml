@@ -1,0 +1,27 @@
+description: >-
+  A budget needs every member to report cost; on a harness that cannot, the crew fails at load time
+  rather than running unbudgeted.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    prompt: You are the lead.
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    prompt: You are the writer.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    writer: { agent: file:./agents/writer.yaml }
+  orchestrator: { lead: lead }
+  limits: { budget_usd: 1 }
+input: Anything.
+model:
+  - text: Done.
+expect:
+  status: ok
+  text: Done.

@@ -21,7 +21,9 @@ from .adapter import (
     GateDecision,
     HarnessAdapter,
     HarnessSession,
+    HarnessTurn,
     SessionPlan,
+    SubAgentPlan,
     ToolCallInfo,
     ToolContext,
     ToolImplementation,
@@ -31,7 +33,8 @@ from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo
 from .load import AUTO, load_agent
 from .policy import Approver, Decision, HookFailure, Policy
-from .types import McpServerSpec, ResolvedAgent
+from .remote import RemoteOptions, connect_remote
+from .types import McpServerSpec, RemoteSpec, ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
@@ -46,6 +49,8 @@ class TurnResult:
     reason: str | None = None
     #: True once an after_turn guard has denied: no further turns run.
     ended: bool = False
+    #: What the turn cost, when the harness reports it (`ok` turns only).
+    cost_usd: float | None = None
 
 
 def to_text(value: Any) -> str:
@@ -85,6 +90,17 @@ def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSp
         command=_fill(server.command or "", secrets, where),
         args=[_fill(a, secrets, where) for a in server.args],
         env={k: _fill(v, secrets, where) for k, v in server.env.items()},
+    )
+
+
+def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
+    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
+    return replace(
+        remote,
+        card=_fill(remote.card, secrets, where) if remote.card is not None else None,
+        url=_fill(remote.url, secrets, where) if remote.url is not None else None,
+        bearer=_fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
+        headers={k: _fill(v, secrets, where) for k, v in remote.headers.items()},
     )
 
 
@@ -144,6 +160,8 @@ class AgentOptions:
     #: Render the prompt with the session's params. agent/v1 defines no template syntax, so the default leaves it unchanged.
     render_prompt: Callable[[str, dict[str, Any]], str] | None = None
     on_hook_error: Callable[[HookFailure], None] | None = None
+    #: How remote agents (`type: agent` tools with `remote:`) are reached: an HTTP client, an MCP client.
+    remote: RemoteOptions | None = None
 
 
 async def create_agent(
@@ -160,6 +178,7 @@ async def create_agent(
     on_hook_error: Callable[[HookFailure], None] | None = None,
     registry: RegistryResolver | None = None,
     lock: Lock | bool | str = AUTO,
+    remote: RemoteOptions | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
@@ -176,6 +195,7 @@ async def create_agent(
         ignore_extensions=ignore_extensions or [],
         render_prompt=render_prompt,
         on_hook_error=on_hook_error,
+        remote=remote,
     )
     definition = source if isinstance(source, ResolvedAgent) else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
     return Agent.bind(definition, options)
@@ -207,12 +227,50 @@ class Agent:
             raise BindingError(f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}")
         for server in definition.mcp:
             _fill_secrets(server, options.secrets)
+        for tool in definition.tools:
+            if tool.kind == "remote":
+                fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
         options.adapter.prepare(definition)
         sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
         return cls(definition, options, sub_agents, appliers)
 
-    async def start_session(self, params: dict[str, Any] | None = None, session_id: str | None = None) -> AgentSession:
-        """Validate params, run `on_session_start`, then open the harness session."""
+    async def start_session(
+        self,
+        params: dict[str, Any] | None = None,
+        session_id: str | None = None,
+        *,
+        prompt_append: str | None = None,
+        tools: list[BoundTool] | None = None,
+        subagents: list[SubAgentPlan] | None = None,
+    ) -> AgentSession:
+        """Validate params, run `on_session_start`, then open the harness session.
+
+        The keyword arguments are what a crew adds to a member's session (see `plan`).
+        """
+        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents)
+        start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
+        if start.verdict == "deny":
+            raise SessionDeniedError("on_session_start", start.reason)
+        harness = await self.adapter.create_session(plan)
+        return AgentSession(plan.session_id, plan.policy, harness)
+
+    def plan(
+        self,
+        params: dict[str, Any] | None = None,
+        session_id: str | None = None,
+        *,
+        prompt_append: str | None = None,
+        tools: list[BoundTool] | None = None,
+        subagents: list[SubAgentPlan] | None = None,
+    ) -> SessionPlan:
+        """The session plan a harness would be given, without running any event or opening a session.
+
+        A crew uses it to hand a delegate to its lead's harness as a native sub-agent; the caller
+        then owns the plan's policy events. `prompt_append` is appended to the prompt (a member's
+        `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
+        pass through the agent's tool guards like its own; `subagents` are delegates for the
+        harness to run as native sub-agents.
+        """
         params = validate_params(self.definition, params or {})
         session_id = session_id or str(uuid.uuid4())
         policy = Policy(
@@ -222,23 +280,20 @@ class Agent:
             self._options.approve,
             self._options.on_hook_error,
         )
-        start = await policy.evaluate("on_session_start", {"params": params})
-        if start.verdict == "deny":
-            raise SessionDeniedError("on_session_start", start.reason)
-        plan = SessionPlan(
+        prompt = self._prompt(params)
+        return SessionPlan(
             agent=self.definition,
             session_id=session_id,
-            prompt=self._prompt(params),
+            prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
             model=self.definition.model,
             params=params,
-            tools=self._tools(session_id, params),
+            tools=[*self._tools(session_id, params), *(tools or [])],
             mcp=[_fill_secrets(server, self._options.secrets) for server in self.definition.mcp],
             skills=self.definition.skills,
             gate=_Gate(policy),
             policy=policy,
+            subagents=list(subagents or []),
         )
-        harness = await self.adapter.create_session(plan)
-        return AgentSession(session_id, policy, harness)
 
     async def run(self, text: str, params: dict[str, Any] | None = None) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
@@ -271,6 +326,20 @@ class Agent:
                     return to_text(await _maybe_await(impl(args, ToolContext(session_id, self.definition.name, params))))
 
                 bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
+                continue
+            if tool.kind == "remote":
+                spec = fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
+
+                async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> str:
+                    # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
+                    connection = await connect_remote(spec, self._options.remote)
+                    try:
+                        return (await connection.send(str(args.get("prompt", "")))).text
+                    finally:
+                        await connection.close()
+
+                parameters = {"type": "object", "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}}, "required": ["prompt"]}
+                bound.append(BoundTool(tool.name, tool.description, parameters, "agent", call_remote))
                 continue
             sub = self._sub_agents[tool.name]
             properties: dict[str, Any] = {"prompt": {"type": "string", "description": "The task for the sub-agent."}}
@@ -306,14 +375,15 @@ class AgentSession:
         before = await self.policy.evaluate("before_turn", {"input": text})
         if before.verdict == "deny":
             return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
-        response = await self._harness.send(text)
+        sent = await self._harness.send(text)
+        response, cost = (sent.text, sent.cost_usd) if isinstance(sent, HarnessTurn) else (sent, None)
         decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
         after = await self.policy.evaluate("after_turn", {"input": text, "response": response if decision.verdict == "allow" else None})
         if after.verdict == "deny":
             self._ended = True
         if decision.verdict == "deny":
             return TurnResult("withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended)
-        return TurnResult("ok", text=response, ended=self._ended)
+        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost)
 
     async def dispatch(self, event: str, data: dict[str, Any] | None = None, *, tool: str | None = None, mcp: str | None = None, skill: str | None = None) -> Decision:
         """Fire an extension-defined event. Returns the guards' decision."""

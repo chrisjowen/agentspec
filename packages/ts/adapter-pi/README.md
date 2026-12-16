@@ -42,6 +42,7 @@ the guard extension sees them.
 | function tools | native | Registered as Pi custom tools with the JSON Schema as parameters. |
 | tool sets (`use:`) | native | Expanded by the core into function tools. |
 | agent tools (sub-agents) | emulated | A custom tool that runs the sub-agent in its own Pi session (Pi has no built-in sub-agents). |
+| remote agent tools (`remote:`) | emulated | A custom tool the core binds to the remote agent (A2A, MCP or HTTP). |
 | MCP, local (stdio) | native | Connected with `@earendil-works/pi-mcp` (stdio); tools are named `mcp__<server>__<tool>`. |
 | MCP, remote (HTTP) | native | Connected with `@earendil-works/pi-mcp` (Streamable HTTP). |
 | MCP, registered (`mcp://`) | native | Resolved by the core to a local or remote server. |
@@ -55,6 +56,20 @@ the guard extension sees them.
 | guard verdict `ask` | emulated | Resolved by the host approver inside the `tool_call` handler. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 <!-- capabilities:end -->
+
+## Crews
+
+Pi has no sub-agents, so in an `orchestrator@1` crew the coordinator gives the lead one custom tool per delegate; each call is a message through the coordinator to the delegate's own Pi session. Each turn's cost comes from Pi's session stats, so a crew can set `limits.budget_usd`.
+
+<!-- crew-capabilities:start -->
+| Capability | Supported | Meaning |
+| --- | --- | --- |
+| `native_subagents` | no | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |
+| `parallel_sessions` | yes | Runs several sessions at once (committee@1 `parallel`). |
+| `structured_output` | no | Returns output that follows a JSON Schema. |
+| `streaming` | no | Streams a reply as it is produced. |
+| `cost_reporting` | yes | Reports what each turn cost (crew `limits.budget_usd`). |
+<!-- crew-capabilities:end -->
 
 ## Tests and example
 

@@ -1,0 +1,33 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "agent://agentspec/security-reviewer@1": {
+      "integrity": "sha256-72790f949779e4e5e94a95d5c19921a67c5796e756a53f6bceb7f2697b9a3361",
+      "kind": "agent",
+      "url": "agent://agentspec/security-reviewer@1.0.0",
+      "version": "1.0.0"
+    },
+    "committee@1": {
+      "integrity": "sha256-073ac7a5a43462083b5607599c0b2625843d15d69177af802da4a267e716886b",
+      "kind": "pattern",
+      "url": "pattern://agentspec/committee@1.0.0",
+      "version": "1.0.0"
+    },
+    "file:./agents/chair.yaml": {
+      "integrity": "sha256-3cce6844d06316863a9f86c91e1b9302e228454ccd1a5bf4a1c96eee06a96c89",
+      "kind": "file",
+      "url": "file:agents/chair.yaml"
+    },
+    "file:./agents/product.yaml": {
+      "integrity": "sha256-96875955aaa0efb278123678a11a5deb12d5aa8d2d40e65e030393561a6c08c9",
+      "kind": "file",
+      "url": "file:agents/product.yaml"
+    },
+    "file:./agents/ux.yaml": {
+      "integrity": "sha256-38bdc5f0151611d7fec46512735698d6ce8c8448a507080829295a15685cccc7",
+      "kind": "file",
+      "url": "file:agents/ux.yaml"
+    }
+  },
+  "spec": "crew/v1"
+}

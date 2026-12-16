@@ -29,10 +29,46 @@ const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
   { name: 'credentials in a URL', pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:[^\s/@]+@/i },
 ];
 
+/** The document's spec with its article, for messages: "an agent/v1" or "a crew/v1". */
+const SPEC_OF = (doc: unknown): string => (isObject(doc) && doc.spec === 'crew/v1' ? 'a crew/v1' : 'an agent/v1');
+
+/** Every remote agent in an agent document (`tools.<name>.remote`) or a crew document (`members.<name>.remote`). */
+function remoteAgents(doc: unknown): { path: string[]; remote: Record<string, unknown> }[] {
+  const out: { path: string[]; remote: Record<string, unknown> }[] = [];
+  if (!isObject(doc)) return out;
+  const section = doc.spec === 'crew/v1' ? 'members' : 'tools';
+  const entries = doc[section];
+  if (!isObject(entries)) return out;
+  for (const [name, entry] of Object.entries(entries)) {
+    if (isObject(entry) && isObject(entry.remote)) out.push({ path: [section, name, 'remote'], remote: entry.remote });
+  }
+  return out;
+}
+
+/** The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, and remote agents' `headers`. */
+function credentialMaps(doc: unknown): { path: string[]; field: string; map: Record<string, unknown> }[] {
+  const out: { path: string[]; field: string; map: Record<string, unknown> }[] = [];
+  if (!isObject(doc)) return out;
+  if (doc.spec !== 'crew/v1' && isObject(doc.mcp)) {
+    for (const [server, def] of Object.entries(doc.mcp)) {
+      if (!isObject(def)) continue;
+      for (const field of ['headers', 'env']) {
+        const map = def[field];
+        if (isObject(map)) out.push({ path: ['mcp', server], field, map });
+      }
+    }
+  }
+  for (const { path, remote } of remoteAgents(doc)) {
+    if (isObject(remote.headers)) out.push({ path, field: 'headers', map: remote.headers });
+  }
+  return out;
+}
+
 /**
  * Find literal secrets and malformed `${secret:...}` placeholders.
  * Every string in the document is checked for well-known credential shapes; the
- * values of MCP `headers` and `env` maps must also keep credentials in placeholders.
+ * values of MCP `headers` and `env` maps and of remote agents' `headers` must also keep
+ * credentials in placeholders, and a remote agent's `auth.bearer` must be placeholders only.
  */
 export function findSecrets(doc: unknown): SecretFinding[] {
   const findings: SecretFinding[] = [];
@@ -55,34 +91,44 @@ export function findSecrets(doc: unknown): SecretFinding[] {
     }
   });
 
-  if (isObject(doc) && isObject(doc.mcp)) {
-    for (const [server, def] of Object.entries(doc.mcp)) {
-      if (!isObject(def)) continue;
-      for (const field of ['headers', 'env'] as const) {
-        const map = def[field];
-        if (!isObject(map)) continue;
-        for (const [key, value] of Object.entries(map)) {
-          if (typeof value !== 'string') continue;
-          const ptr = pointer(['mcp', server, field, key]);
-          const unresolved = /\$\{(?!secret:)[^}]*\}/.exec(value);
-          if (unresolved) {
-            findings.push({
-              code: 'invalid-secret-placeholder',
-              pointer: ptr,
-              message: `"${unresolved[0]}" is not an agent/v1 placeholder; secrets are written \${secret:NAME}`,
-            });
-            continue;
-          }
-          const literal = value.replaceAll(PLACEHOLDER, '').replaceAll(AUTH_SCHEMES, '').trim();
-          if (SENSITIVE_KEY.test(key) && literal !== '' && !findings.some((f) => f.pointer === ptr)) {
-            findings.push({
-              code: 'literal-secret',
-              pointer: ptr,
-              message: `${field} value for "${key}" holds a literal credential; use \${secret:NAME}`,
-            });
-          }
-        }
+  for (const { path, field, map } of credentialMaps(doc)) {
+    for (const [key, value] of Object.entries(map)) {
+      if (typeof value !== 'string') continue;
+      const ptr = pointer([...path, field, key]);
+      const unresolved = /\$\{(?!secret:)[^}]*\}/.exec(value);
+      if (unresolved) {
+        findings.push({
+          code: 'invalid-secret-placeholder',
+          pointer: ptr,
+          message: `"${unresolved[0]}" is not ${SPEC_OF(doc)} placeholder; secrets are written \${secret:NAME}`,
+        });
+        continue;
       }
+      const literal = value.replaceAll(PLACEHOLDER, '').replaceAll(AUTH_SCHEMES, '').trim();
+      if (SENSITIVE_KEY.test(key) && literal !== '' && !findings.some((f) => f.pointer === ptr)) {
+        findings.push({
+          code: 'literal-secret',
+          pointer: ptr,
+          message: `${field} value for "${key}" holds a literal credential; use \${secret:NAME}`,
+        });
+      }
+    }
+  }
+
+  // A remote agent's bearer token is a credential through and through: placeholders only.
+  for (const { path, remote } of remoteAgents(doc)) {
+    const auth = remote.auth;
+    if (!isObject(auth) || typeof auth.bearer !== 'string') continue;
+    const ptr = pointer([...path, 'auth', 'bearer']);
+    const unresolved = /\$\{(?!secret:)[^}]*\}/.exec(auth.bearer);
+    if (unresolved) {
+      findings.push({
+        code: 'invalid-secret-placeholder',
+        pointer: ptr,
+        message: `"${unresolved[0]}" is not ${SPEC_OF(doc)} placeholder; secrets are written \${secret:NAME}`,
+      });
+    } else if (auth.bearer.replaceAll(PLACEHOLDER, '').trim() !== '' && !findings.some((f) => f.pointer === ptr)) {
+      findings.push({ code: 'literal-secret', pointer: ptr, message: 'auth.bearer holds a literal credential; use ${secret:NAME}' });
     }
   }
   return findings;

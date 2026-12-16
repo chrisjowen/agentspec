@@ -1,0 +1,76 @@
+description: >-
+  A mixed crew: a local lead delegates to a remote A2A research agent and to a local writer. The
+  remote agent is reached with the crew's bearer token and answers through the coordinator.
+remote: true
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    description: Plans and delegates.
+    prompt: You are the lead.
+    hooks:
+      before_tool_call: [{ handler: record }]
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    description: Researches one question.
+    prompt: You are the researcher.
+    tools:
+      search:
+        type: function
+        description: Search the web.
+        parameters: { type: object, properties: { q: { type: string } }, required: [q] }
+    hooks:
+      on_session_start: [{ handler: record }]
+      before_tool_call: [{ handler: record }]
+      on_session_end: [{ handler: record }]
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    description: Writes briefs.
+    prompt: You are the writer.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    research:
+      description: Deep research on a topic.
+      remote:
+        protocol: a2a
+        card: '@@A2A@@/.well-known/agent-card.json'
+        auth: { bearer: '${secret:TEST_TOKEN}' }
+    writer: { agent: file:./agents/writer.yaml }
+  orchestrator: { lead: lead }
+  hooks:
+    before_message: [{ handler: record }]
+    after_message: [{ handler: record }]
+input: Brief me on widgets.
+model:
+  - tool_calls: [{ name: research, args: { prompt: Research the widget market. } }]
+  - tool_calls: [{ name: writer, args: { prompt: 'Write it up: grew 12%.' } }]
+  - text: Widgets grew 12%.
+  - text: 'Brief: widgets grew 12% in 2026.'
+expect:
+  status: ok
+  text: 'Brief: widgets grew 12% in 2026.'
+  messages:
+    - { from: user, to: lead }
+    - { from: lead, to: research, contains: Research the widget market. }
+    - { from: research, to: lead, contains: the market grew 12% in 2026. }
+    - { from: lead, to: writer }
+    - { from: writer, to: lead }
+    - { from: lead, to: user }
+  records:
+    - 'conformance-crew: before_message:user->lead=allow'
+    - 'lead: before_tool_call:research=allow'
+    - 'conformance-crew: before_message:lead->research=allow'
+    - 'conformance-crew: after_message:research->lead=allow'
+    - 'lead: before_tool_call:writer=allow'
+    - 'conformance-crew: before_message:lead->writer=allow'
+    - 'conformance-crew: after_message:writer->lead=allow'
+    - 'conformance-crew: after_message:lead->user=allow'
+  model_saw: ['Remote findings on "Research the widget market.": the market grew 12% in 2026.']
+  remote_received: [Research the widget market.]
+  remote_auth: Bearer conformance-secret

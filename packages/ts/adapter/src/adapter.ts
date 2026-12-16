@@ -1,4 +1,5 @@
 import type { CapabilityMatrix } from './capabilities.ts';
+import type { CrewCapabilities } from './crew/types.ts';
 import type { Policy } from './policy.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
 
@@ -18,8 +19,31 @@ export interface BoundTool {
   name: string;
   description: string;
   parameters: JsonSchema;
+  /** `agent` for sub-agents, remote agents and a crew lead's delegates. */
   kind: 'function' | 'agent';
   invoke(args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
+}
+
+/**
+ * A crew delegation the harness runs with its own sub-agent feature. The adapter reports
+ * each delegation here, from the same interception point it gates tool calls at, so the
+ * crew's message guards and the delegate's own turn events still run.
+ */
+export interface DelegationGate {
+  /** Before the sub-agent runs. On deny it must not run and the lead is told why. */
+  before(task: string): Promise<{ allowed: boolean; reason?: string }>;
+  /** After it answered. `text` is what the lead must be shown: the answer, or why it was withheld. */
+  after(task: string, result: string): Promise<{ allowed: boolean; reason?: string; text: string }>;
+}
+
+/** A crew delegate the lead's harness runs as a native sub-agent. */
+export interface SubAgentPlan {
+  /** The member's name: the sub-agent's name in the harness and the tool name the lead's guards match. */
+  name: string;
+  description: string;
+  /** The delegate's own plan: its prompt, model, tools (bound, gated by its own guards) and skills. */
+  plan: SessionPlan;
+  delegation: DelegationGate;
 }
 
 /**
@@ -61,11 +85,18 @@ export interface SessionPlan {
   /** Report tool calls to the agent's guards and hooks. */
   gate: ToolCallGate;
   policy: Policy;
+  /**
+   * Crew delegates to run as native sub-agents. Empty unless the adapter declares
+   * `crew.native_subagents` and a crew's pattern asked for them.
+   */
+  subagents: SubAgentPlan[];
 }
 
 /** What a harness returns for one user turn. */
 export interface HarnessTurn {
   text: string;
+  /** What the turn cost, for adapters that declare `crew.cost_reporting`. */
+  costUsd?: number;
 }
 
 /** One running harness session. */
@@ -85,6 +116,8 @@ export interface HarnessAdapter {
   readonly id: string;
   /** What this harness carries natively, emulates or cannot carry. */
   readonly capabilities: CapabilityMatrix;
+  /** What this harness can do for a crew (crew/v1): native sub-agents, parallel sessions and so on. */
+  readonly crew: CrewCapabilities;
   /**
    * Check the agent before any session starts: throw UnsupportedFeatureError for parts the
    * harness cannot carry, or BindingError when it cannot pick a model.

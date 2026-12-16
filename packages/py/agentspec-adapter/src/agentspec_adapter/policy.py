@@ -5,11 +5,25 @@ from __future__ import annotations
 import inspect
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from typing import Any, Literal, TypeAlias
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal, Protocol, TypeAlias
 
 from .handlers import GuardDecision, HandlerRegistry, PolicyEvent, SessionInfo
-from .types import HandlerEntry, Match, ResolvedAgent
+from .types import HandlerEntry, Match
+
+
+class PolicySource(Protocol):
+    """Where a policy's hooks and guards come from: an agent, or a crew."""
+
+    @property
+    def hooks(self) -> dict[str, list[HandlerEntry]]: ...
+
+    @property
+    def guards(self) -> dict[str, list[HandlerEntry]]: ...
+
+
+#: The event fields `match:` can narrow on: the Match attribute and the PolicyEvent attribute.
+_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to")
 
 
 def glob_match(glob: str, name: str) -> bool:
@@ -22,7 +36,7 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
     """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches."""
     if match is None:
         return True
-    for key in ("tool", "mcp", "skill"):
+    for key in _MATCH_KEYS:
         globs = getattr(match, key)
         if globs is None:
             continue
@@ -66,9 +80,9 @@ async def _maybe_await(value: Any) -> Any:
 
 @dataclass
 class Policy:
-    """Evaluates an agent's guards and runs its hooks for one session."""
+    """Evaluates an agent's (or a crew's) guards and runs its hooks for one session."""
 
-    agent: ResolvedAgent
+    agent: PolicySource
     session: SessionInfo
     handlers: HandlerRegistry
     approve: Approver | None = None
@@ -79,9 +93,19 @@ class Policy:
         """Whether any guard or hook is attached to `event`."""
         return bool(self.agent.guards.get(event)) or bool(self.agent.hooks.get(event))
 
-    async def evaluate(self, name: str, data: dict[str, Any] | None = None, *, tool: str | None = None, mcp: str | None = None, skill: str | None = None) -> Decision:
+    async def evaluate(
+        self,
+        name: str,
+        data: dict[str, Any] | None = None,
+        *,
+        tool: str | None = None,
+        mcp: str | None = None,
+        skill: str | None = None,
+        from_: str | None = None,
+        to: str | None = None,
+    ) -> Decision:
         """Evaluate guards and run hooks for one event."""
-        event = PolicyEvent(name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill)
+        event = PolicyEvent(name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill, from_=from_, to=to)
         decision = await self._guards(event, self.agent.guards.get(name, []))
         await self._hooks(event, self.agent.hooks.get(name, []), decision.verdict)
         return decision
@@ -131,7 +155,7 @@ class Policy:
                 hook = self.handlers.get_hook(entry.handler)
                 if hook is None:
                     raise LookupError(f'hook handler "{entry.handler}" is not registered')
-                observed = PolicyEvent(event.name, event.data, event.session, event.tool, event.mcp, event.skill, verdict)
+                observed = replace(event, verdict=verdict)
                 await _maybe_await(hook(observed, entry.with_))
             except Exception as error:
                 failure = HookFailure(event.name, entry.handler, error)

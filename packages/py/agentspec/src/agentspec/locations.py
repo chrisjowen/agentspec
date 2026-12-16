@@ -1,4 +1,4 @@
-"""Where things live in an agent document: core keys and events, reference and handler sites, JSON Pointers."""
+"""Where things live in an agent or crew document: core keys and events, reference and handler sites, JSON Pointers."""
 
 from __future__ import annotations
 
@@ -37,6 +37,30 @@ CORE_EVENTS: tuple[str, ...] = (
     "on_session_end",
 )
 
+#: The fixed top-level keys of crew/v1.
+CREW_KEYS: tuple[str, ...] = (
+    "spec",
+    "name",
+    "version",
+    "description",
+    "pattern",
+    "members",
+    "outcome",
+    "limits",
+    "hooks",
+    "guards",
+)
+
+#: Hook and guard events defined by crew/v1. Patterns may add more.
+CREW_EVENTS: tuple[str, ...] = (
+    "on_crew_start",
+    "before_message",
+    "after_message",
+    "on_round_end",
+    "before_vote",
+    "on_crew_end",
+)
+
 
 def is_object(value: Any) -> bool:
     """A JSON object (a mapping), as opposed to an array or a scalar."""
@@ -70,10 +94,15 @@ class ReferenceSite:
 
 
 def reference_sites(doc: Any) -> list[ReferenceSite]:
-    """Every reference site in an agent document, in document order. Non-string values are included so callers can report them."""
+    """Every reference site in an agent or crew document (by its `spec`), in document order.
+
+    Non-string values are included so callers can report them.
+    """
     sites: list[ReferenceSite] = []
     if not is_object(doc):
         return sites
+    if doc.get("spec") == "crew/v1":
+        return crew_reference_sites(doc)
 
     def add(path: list[str | int], raw: Any, options: ParseReferenceOptions) -> None:
         sites.append(ReferenceSite(pointer(path), raw, options))
@@ -105,6 +134,24 @@ def reference_sites(doc: Any) -> list[ReferenceSite]:
             for i, entry in enumerate(entries):
                 if is_object(entry) and "use" in entry:
                     add(["guards", event, i, "use"], entry["use"], ParseReferenceOptions(kind="guardsets"))
+    return sites
+
+
+def crew_reference_sites(doc: Any) -> list[ReferenceSite]:
+    """Every reference site in a crew document: its pattern and its members' agent files."""
+    sites: list[ReferenceSite] = []
+    if not is_object(doc):
+        return sites
+    if "pattern" in doc:
+        sites.append(ReferenceSite("/pattern", doc["pattern"], ParseReferenceOptions(kind="pattern", allow_bare=True)))
+    if is_object(doc.get("members")):
+        for name, member in doc["members"].items():
+            if is_object(member) and "agent" in member:
+                sites.append(
+                    ReferenceSite(
+                        pointer(["members", name, "agent"]), member["agent"], ParseReferenceOptions(kind="agent")
+                    )
+                )
     return sites
 
 

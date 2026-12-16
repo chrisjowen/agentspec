@@ -1,4 +1,4 @@
-"""agentspec - validate agent/v1 config files and resolve their references (`python -m agentspec`)."""
+"""agentspec - validate agent/v1 and crew/v1 files and resolve their references (`python -m agentspec`)."""
 
 from __future__ import annotations
 
@@ -13,18 +13,18 @@ from .diagnostics import Diagnostic
 from .handlers import HandlerCatalog, parse_handler_catalog
 from .lock import Lock, create_lock, parse_lock, serialize_lock
 from .resolver import DirectoryRegistry, RegistryResolver
-from .validate import ValidationResult, read_text, validate_agent, validate_file
+from .validate import ValidationResult, read_text, validate_document, validate_file
 from .yaml_load import parse_yaml
 
-USAGE = """agentspec - validate agent/v1 config files and resolve their references
+USAGE = """agentspec - validate agent/v1 and crew/v1 files and resolve their references
 
 Usage:
-  agentspec validate <config.yaml>... [options]
-  agentspec lock <config.yaml> [options] [--check | --update]
+  agentspec validate <config.yaml | crew.yaml>... [options]
+  agentspec lock <config.yaml | crew.yaml> [options] [--check | --update]
 
 Options:
   --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
-  --default-registry <name> registry for bare references such as persona@1
+  --default-registry <name> registry for bare references such as persona@1 or committee@1
   --handlers <file>         handlers/v1 catalogue of the runtime's hook/guard handlers
   --json                    print results as JSON (validate)
   --check                   fail if the lock file is missing or out of date (lock)
@@ -93,7 +93,7 @@ def _parse_args(argv: Sequence[str]) -> tuple[Options, list[str]]:
             else:
                 raise _ArgumentError(
                     f"Unknown option '--{name}'. To specify a positional argument starting with a '-', "
-                    f"place it at the end of the command after '--', as in '-- \"--{name}\"'"
+                    f"place it at the end of the command after '--', as in '-- \"--{name}\""
                 )
         elif arg.startswith("-") and arg != "-":
             for short in arg[1:]:
@@ -140,7 +140,7 @@ def _read_text(path: str) -> str:
 
 
 def lock_path_for(config_path: str) -> str:
-    """The lock file sits next to its config and shares its name: config.yaml locks into config.lock."""
+    """The lock file sits next to its file and shares its name: config.yaml locks into config.lock, crew.yaml into crew.lock."""
     absolute = os.path.abspath(config_path)
     stem, _ = os.path.splitext(os.path.basename(absolute))
     return os.path.join(os.path.dirname(absolute), f"{stem}.lock")
@@ -200,7 +200,7 @@ def _run_lock(files: list[str], options: Options, out: TextIO, err: TextIO) -> i
             err.write(format_diagnostic(file, d) + "\n")
         return 1
     base_dir = os.path.dirname(os.path.abspath(file))
-    validation = validate_agent(parsed.value, base_dir=base_dir, registry=registry, handlers=_handlers_from(options))
+    validation = validate_document(parsed.value, base_dir=base_dir, registry=registry, handlers=_handlers_from(options))
     locked = create_lock(parsed.value, base_dir=base_dir, registry=registry, previous=previous, update=options.update)
     problems: list[Diagnostic] = []
     for d in [*validation.diagnostics, *locked.diagnostics]:

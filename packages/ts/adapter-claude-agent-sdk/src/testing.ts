@@ -3,7 +3,8 @@
  * stream-json, for offline tests. It answers the SDK's control protocol
  * (initialize, mcp_status), plays a {@link ScriptedModel} as the model, runs the
  * SDK's PreToolUse/PostToolUse hook callbacks, calls in-process (`sdk`) MCP tools
- * through the SDK and local stdio MCP servers itself, and records what the model saw.
+ * through the SDK and local stdio MCP servers itself, runs `agents` sub-agents through
+ * the Agent tool (a scripted call naming a sub-agent), and records what the model saw.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -92,6 +93,7 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
 
     const setup = async (body: Json) => {
       Object.assign(hooks, body.hooks ?? {});
+      Object.assign(agents, body.agents ?? {});
       for (const prompt of [body.systemPrompt].flat()) if (typeof prompt === 'string') script.sawSystemPrompt(prompt);
       for (const dir of [...pluginDirs, ...(body.plugins ?? []).map((p: Json) => p.path)]) {
         try {
@@ -148,57 +150,88 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
       return { content: [{ type: 'text', text: `<tool_use_error>Error: No such tool available: ${name}</tool_use_error>` }], isError: true };
     };
 
-    const turn = async () => {
-      send({ type: 'system', subtype: 'init', session_id: sessionId, uuid: `${sessionId}-init`, tools: allTools(), mcp_servers: [], model: 'fake', cwd: process.cwd(), permissionMode: 'default', skills: [], slash_commands: [] });
+    const agents: Record<string, { prompt?: string; tools?: string[] }> = {};
+
+    /** Run PreToolUse, the call (an Agent call runs the sub-agent's own loop) and PostToolUse for one call. */
+    const execute = async (call: { id: string; name: string; input: Json }, agent: string | undefined): Promise<{ text: string; isError: boolean }> => {
+      const where = agent !== undefined ? { agent_id: `agent-${agent}`, agent_type: agent } : {};
+      let text: string;
+      let isError = false;
+      const pre = await runHooks('PreToolUse', call.name, { tool_input: call.input, ...where }, call.id);
+      const denied = pre.map((o) => o.hookSpecificOutput).find((o) => o?.permissionDecision === 'deny');
+      if (denied) return { text: denied.permissionDecisionReason ?? 'denied', isError: true };
+      if (call.name === CRASH_TOOL) {
+        const message = typeof call.input.message === 'string' ? call.input.message : 'tool crashed';
+        const post = await runHooks('PostToolUseFailure', call.name, { tool_input: call.input, error: message, ...where }, call.id);
+        text = message;
+        for (const output of post) {
+          const context = output.hookSpecificOutput?.additionalContext;
+          if (typeof context === 'string') text = `${text}\n${context}`;
+        }
+        return { text, isError: true };
+      }
+      let content: Json[];
+      if (call.name === 'Agent' && agents[String(call.input.subagent_type)]) {
+        const sub = String(call.input.subagent_type);
+        content = [{ type: 'text', text: await loop(sub) }];
+      } else {
+        const result = await callTool(call.name, call.input);
+        content = result.content;
+        isError = result.isError;
+      }
+      text = textOf(content);
+      const post = await runHooks('PostToolUse', call.name, { tool_input: call.input, tool_response: { content, isError }, ...where }, call.id);
+      for (const output of post) {
+        const replaced = output.hookSpecificOutput?.updatedMCPToolOutput ?? output.hookSpecificOutput?.updatedToolOutput;
+        if (replaced !== undefined) text = textOf(replaced);
+      }
+      return { text, isError };
+    };
+
+    /** The model/tool loop of the main thread or of one sub-agent; returns the final text. */
+    const loop = async (agent: string | undefined): Promise<string> => {
+      const allowed = agent !== undefined ? (agents[agent]?.tools ?? []) : undefined;
+      if (agent !== undefined) script.sawSystemPrompt(agents[agent]?.prompt ?? '');
+      const harnessName = (c: { name: string; mcp?: string }) => {
+        if (c.mcp !== undefined) return `mcp__${c.mcp}__${c.name}`;
+        if (allowed) return allowed.find((t) => t.endsWith(`__${c.name}`)) ?? c.name;
+        if (agents[c.name] && !allTools().some((t) => t.endsWith(`__${c.name}`))) return 'Agent';
+        const server = [...sdkServers].find(([, tools]) => tools.includes(c.name))?.[0];
+        return server !== undefined ? `mcp__${server}__${c.name}` : c.name;
+      };
       for (let i = 0; i < 25; i++) {
         const step = script.next();
-        if (!step.tool_calls) {
-          const text = step.text ?? '';
-          send({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, uuid: `${sessionId}-a${i}`, message: { role: 'assistant', content: [{ type: 'text', text }] } });
-          send({ type: 'result', subtype: 'success', result: text, is_error: false, num_turns: i + 1, duration_ms: 0, duration_api_ms: 0, total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], session_id: sessionId, uuid: `${sessionId}-r${i}` });
-          return;
+        if (!step.tool_calls) return step.text ?? '';
+        const calls = step.tool_calls.map((c) => {
+          const name = harnessName(c);
+          const input = name === 'Agent' ? { description: `Delegate to ${c.name}`, prompt: String(c.args.prompt ?? ''), subagent_type: c.name } : c.args;
+          return { id: script.id(), name, input };
+        });
+        if (agent === undefined) {
+          send({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, uuid: `${sessionId}-t${i}`, message: { role: 'assistant', content: calls.map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.input })) } });
         }
-        const harnessName = (c: { name: string; mcp?: string }) => {
-          if (c.mcp !== undefined) return `mcp__${c.mcp}__${c.name}`;
-          const server = [...sdkServers].find(([, tools]) => tools.includes(c.name))?.[0];
-          return server !== undefined ? `mcp__${server}__${c.name}` : c.name;
-        };
-        const calls = step.tool_calls.map((c) => ({ id: script.id(), name: harnessName(c), input: c.args }));
-        send({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, uuid: `${sessionId}-t${i}`, message: { role: 'assistant', content: calls.map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.input })) } });
         const results: Json[] = [];
         for (const call of calls) {
-          let text: string;
-          let isError = false;
-          const pre = await runHooks('PreToolUse', call.name, { tool_input: call.input }, call.id);
-          const denied = pre.map((o) => o.hookSpecificOutput).find((o) => o?.permissionDecision === 'deny');
-          if (denied) {
-            text = denied.permissionDecisionReason ?? 'denied';
-            isError = true;
-          } else if (call.name === CRASH_TOOL) {
-            const message = typeof call.input.message === 'string' ? call.input.message : 'tool crashed';
-            const post = await runHooks('PostToolUseFailure', call.name, { tool_input: call.input, error: message }, call.id);
-            text = message;
-            isError = true;
-            for (const output of post) {
-              const context = output.hookSpecificOutput?.additionalContext;
-              if (typeof context === 'string') text = `${text}\n${context}`;
-            }
-          } else {
-            const result = await callTool(call.name, call.input);
-            text = textOf(result.content);
-            isError = result.isError;
-            const post = await runHooks('PostToolUse', call.name, { tool_input: call.input, tool_response: { content: result.content, isError: result.isError } }, call.id);
-            for (const output of post) {
-              const replaced = output.hookSpecificOutput?.updatedMCPToolOutput ?? output.hookSpecificOutput?.updatedToolOutput;
-              if (replaced !== undefined) text = textOf(replaced);
-            }
-          }
+          const { text, isError } = await execute(call, agent);
           script.sawToolResult(text);
           results.push({ type: 'tool_result', tool_use_id: call.id, content: text, is_error: isError });
         }
-        send({ type: 'user', session_id: sessionId, parent_tool_use_id: null, uuid: `${sessionId}-u${i}`, message: { role: 'user', content: results } });
+        if (agent === undefined) send({ type: 'user', session_id: sessionId, parent_tool_use_id: null, uuid: `${sessionId}-u${i}`, message: { role: 'user', content: results } });
       }
-      send({ type: 'result', subtype: 'error_max_turns', is_error: true, errors: ['too many turns'], num_turns: 25, session_id: sessionId, uuid: `${sessionId}-max` });
+      throw new Error('too many turns');
+    };
+
+    const turn = async () => {
+      send({ type: 'system', subtype: 'init', session_id: sessionId, uuid: `${sessionId}-init`, tools: allTools(), mcp_servers: [], model: 'fake', cwd: process.cwd(), permissionMode: 'default', skills: [], slash_commands: [] });
+      let text: string;
+      try {
+        text = await loop(undefined);
+      } catch {
+        send({ type: 'result', subtype: 'error_max_turns', is_error: true, errors: ['too many turns'], num_turns: 25, session_id: sessionId, uuid: `${sessionId}-max` });
+        return;
+      }
+      send({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, uuid: `${sessionId}-a`, message: { role: 'assistant', content: [{ type: 'text', text }] } });
+      send({ type: 'result', subtype: 'success', result: text, is_error: false, num_turns: 1, duration_ms: 0, duration_api_ms: 0, total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], session_id: sessionId, uuid: `${sessionId}-r` });
     };
 
     const exit = (code: number) => {

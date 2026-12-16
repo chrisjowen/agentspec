@@ -1,0 +1,25 @@
+description: A remote agent tool (A2A) is called like any tool, with the bearer token from the secret store, and its answer reaches the model.
+remote: true
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Ask the research agent.
+  tools:
+    research:
+      type: agent
+      description: Deep research on a topic.
+      remote:
+        protocol: a2a
+        card: '@@A2A@@/.well-known/agent-card.json'
+        auth: { bearer: '${secret:TEST_TOKEN}' }
+  hooks:
+    before_tool_call: [{ handler: record }]
+turns:
+  - input: research widgets
+    model:
+      - tool_calls: [{ name: research, args: { prompt: Widgets in 2026 } }]
+      - text: Widgets grew.
+    expect: { status: ok, text: Widgets grew. }
+expect:
+  records: [before_tool_call:research=allow]
+  model_saw: ['Remote findings on "Widgets in 2026": the market grew 12% in 2026.']

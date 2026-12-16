@@ -11,13 +11,33 @@ from pydantic import PrivateAttr
 
 from agentspec_adapter.conformance import ScriptedModel
 
-from . import mcp_tool_name
+from . import TASK_TOOL, mcp_tool_name
+
+
+def _text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list) and all(isinstance(block, dict) and "text" in block for block in content):
+        return "".join(str(block["text"]) for block in content)
+    return str(content)
+
+
+def _tool_name(tool: Any) -> str:
+    if isinstance(tool, dict):
+        return str(tool.get("name") or (tool.get("function") or {}).get("name") or "")
+    return str(getattr(tool, "name", ""))
 
 
 class ScriptedChatModel(BaseChatModel):
-    """Answers from the script and records the system prompt and every tool result it is shown."""
+    """Answers from the script and records the system prompt and every tool result it is shown.
+
+    A scripted call to a tool the agent does not have, when it has deepagents' `task` tool, is a
+    delegation to the sub-agent of that name.
+    """
 
     script: Any
+    #: The tool names bound to this copy (None until `bind_tools`).
+    tool_names: frozenset[str] | None = None
     _seen: set[str] = PrivateAttr(default_factory=set)
 
     def __init__(self, script: ScriptedModel, **kwargs: Any) -> None:
@@ -28,12 +48,15 @@ class ScriptedChatModel(BaseChatModel):
         return "agentspec-scripted"
 
     def bind_tools(self, tools: Any, **kwargs: Any) -> ScriptedChatModel:
-        return self
+        bound = ScriptedChatModel(self.script, tool_names=frozenset(_tool_name(t) for t in tools))
+        # Tool results already reported are shared, so a bound copy does not report them twice.
+        bound._seen = self._seen
+        return bound
 
     def _generate(self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
         script: ScriptedModel = self.script
         for message in messages:
-            text = message.content if isinstance(message.content, str) else str(message.content)
+            text = _text(message.content)
             if message.type == "system":
                 script.saw_system_prompt(text)
             elif message.type == "tool":
@@ -43,13 +66,19 @@ class ScriptedChatModel(BaseChatModel):
                     script.saw_tool_result(text)
         step = script.next()
         if step.tool_calls:
-            message = AIMessage(
-                content="",
-                tool_calls=[
-                    {"name": mcp_tool_name(c.mcp, c.name) if c.mcp else c.name, "args": c.args, "id": script.id(), "type": "tool_call"}
-                    for c in step.tool_calls
-                ],
-            )
+            names = self.tool_names
+            calls = []
+            for c in step.tool_calls:
+                delegate = c.mcp is None and names is not None and c.name not in names and TASK_TOOL in names
+                calls.append(
+                    {
+                        "name": mcp_tool_name(c.mcp, c.name) if c.mcp else TASK_TOOL if delegate else c.name,
+                        "args": {"description": str(c.args.get("prompt", "")), "subagent_type": c.name} if delegate else c.args,
+                        "id": script.id(),
+                        "type": "tool_call",
+                    }
+                )
+            message = AIMessage(content="", tool_calls=calls)
         else:
             message = AIMessage(content=step.text or "")
         return ChatResult(generations=[ChatGeneration(message=message)])

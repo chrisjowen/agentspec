@@ -32,7 +32,9 @@ export function scriptedPiAdapter(script: ScriptedModel, options: PiAdapterOptio
     }
     return fauxAssistantMessage(step.text ?? '');
   };
-  faux.setResponses([respond]);
+  // The faux provider takes a response off its queue before it awaits, so concurrent sessions
+  // (a parallel committee) each need one queued: keep several, each putting itself back.
+  faux.setResponses(Array.from({ length: 8 }, () => respond));
   return new PiAdapter({
     model: faux.getModel(),
     modelRuntime: async () => {

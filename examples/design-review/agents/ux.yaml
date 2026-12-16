@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: ux-reviewer
+description: Reviews designs for usability.
+prompt: You review product designs for usability and accessibility, from a new user's point of view.
+model: { prefer: [claude-sonnet, gpt-5] }

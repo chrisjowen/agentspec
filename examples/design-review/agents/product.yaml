@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: product-reviewer
+description: Reviews designs against the product's goals.
+prompt: You review product designs against the product's goals, scope and cost.
+model: { prefer: [claude-sonnet, gpt-5] }

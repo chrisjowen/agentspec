@@ -53,7 +53,9 @@ version = "0.1.0"
 source = { editable = "packages/py/agentspec-adapter" }
 dependencies = [
     { name = "agentspec" },
+    { name = "httpx" },
     { name = "jsonschema" },
+    { name = "mcp" },
 ]
 
 [package.dev-dependencies]
@@ -65,7 +67,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "agentspec", editable = "packages/py/agentspec" },
+    { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.23" },
+    { name = "mcp", specifier = ">=1.20" },
 ]
 
 [package.metadata.requires-dev]

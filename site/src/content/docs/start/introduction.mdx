@@ -23,6 +23,10 @@ That is a complete, valid agent. Everything else is optional.
 - **The file stays safe to load.** Tools, handlers and MCP servers are named, not implemented. Loading an agent file never imports or evaluates code from it.
 - **The runtime stays in charge.** Guards are runtime code. The agent file asks for them by name; the runtime enforces them, so a prompt cannot talk its way past them.
 
+## Teams of agents
+
+One agent file describes one agent. A team of agents is a [crew](/crews/overview/): a separate `crew/v1` file that references agent files, or remote agents other people run, and names the interaction pattern that coordinates them, such as an orchestrator delegating to sub-agents or a committee that votes. Agent files never change to join a crew.
+
 ## The words used in these docs
 
 | Term | Meaning |

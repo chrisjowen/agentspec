@@ -1,5 +1,14 @@
 import type { GuardResult, HandlerRegistry, PolicyEvent, SessionInfo, Verdict } from './handlers.ts';
-import type { HandlerEntry, Match, ResolvedAgent } from './types.ts';
+import type { HandlerEntry, Match } from './types.ts';
+
+/** Where a policy's hooks and guards come from: an agent, or a crew. */
+export interface PolicySource {
+  hooks: Record<string, HandlerEntry[]>;
+  guards: Record<string, HandlerEntry[]>;
+}
+
+/** The event fields `match:` can narrow on. */
+export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'from' | 'to'>;
 
 /** Whether `name` matches a glob: `*` is any run of characters, `?` exactly one, everything else itself. */
 export function globMatch(glob: string, name: string): boolean {
@@ -13,9 +22,9 @@ export function globMatch(glob: string, name: string): boolean {
 }
 
 /** An entry runs only if every key its `match` gives matches the event; a key the event does not involve never matches. */
-export function matches(match: Match | undefined, event: Pick<PolicyEvent, 'tool' | 'mcp' | 'skill'>): boolean {
+export function matches(match: Match | undefined, event: Subject): boolean {
   if (!match) return true;
-  for (const key of ['tool', 'mcp', 'skill'] as const) {
+  for (const key of ['tool', 'mcp', 'skill', 'from', 'to'] as const) {
     const globs = match[key];
     if (!globs) continue;
     const value = event[key];
@@ -61,17 +70,17 @@ function normalise(result: GuardResult): { verdict: Verdict; reason?: string } {
 }
 
 /**
- * Evaluates an agent's guards and runs its hooks for one session, following
+ * Evaluates an agent's (or a crew's) guards and runs its hooks for one session, following
  * agent/v1 §7.4: guards in written order with the first `deny` final, one `ask`
  * for all asking guards, failures deny, then hooks with the final verdict.
  */
 export class Policy {
-  readonly #agent: ResolvedAgent;
+  readonly #agent: PolicySource;
   readonly #options: PolicyOptions;
   readonly session: SessionInfo;
   readonly hookFailures: HookFailure[] = [];
 
-  constructor(agent: ResolvedAgent, session: SessionInfo, options: PolicyOptions) {
+  constructor(agent: PolicySource, session: SessionInfo, options: PolicyOptions) {
     this.#agent = agent;
     this.session = session;
     this.#options = options;
@@ -83,11 +92,12 @@ export class Policy {
   }
 
   /** Evaluate guards and run hooks for one event. */
-  async evaluate(name: string, data: Record<string, unknown> = {}, subject: Pick<PolicyEvent, 'tool' | 'mcp' | 'skill'> = {}): Promise<Decision> {
+  async evaluate(name: string, data: Record<string, unknown> = {}, subject: Subject = {}): Promise<Decision> {
     const event: PolicyEvent = { name, data, session: this.session };
-    if (subject.tool !== undefined) event.tool = subject.tool;
-    if (subject.mcp !== undefined) event.mcp = subject.mcp;
-    if (subject.skill !== undefined) event.skill = subject.skill;
+    for (const key of ['tool', 'mcp', 'skill', 'from', 'to'] as const) {
+      const value = subject[key];
+      if (value !== undefined) event[key] = value;
+    }
 
     const decision = await this.#guards(event, this.#agent.guards[name] ?? []);
     await this.#hooks(event, this.#agent.hooks[name] ?? [], decision.verdict);

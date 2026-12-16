@@ -33,8 +33,9 @@ export interface UnsupportedIssue {
 export class UnsupportedFeatureError extends Error {
   readonly harness: string;
   readonly issues: UnsupportedIssue[];
-  constructor(harness: string, issues: UnsupportedIssue[]) {
-    super(`${harness} cannot run this agent:\n${issues.map((i) => `- ${i.part} at ${i.pointer || '/'}: ${i.message}`).join('\n')}`);
+  /** `subject` names what cannot run: an agent by default, or a crew. */
+  constructor(harness: string, issues: UnsupportedIssue[], subject = 'this agent') {
+    super(`${harness} cannot run ${subject}:\n${issues.map((i) => `- ${i.part} at ${i.pointer || '/'}: ${i.message}`).join('\n')}`);
     this.name = 'UnsupportedFeatureError';
     this.harness = harness;
     this.issues = issues;
@@ -68,5 +69,15 @@ export class SessionDeniedError extends Error {
     this.name = 'SessionDeniedError';
     this.event = event;
     this.reason = reason;
+  }
+}
+
+/** A crew run hit one of its `limits`: the timeout. (Message and budget limits deny messages instead.) */
+export class CrewLimitError extends Error {
+  readonly limit: 'timeout';
+  constructor(limit: 'timeout', message: string) {
+    super(message);
+    this.name = 'CrewLimitError';
+    this.limit = limit;
   }
 }

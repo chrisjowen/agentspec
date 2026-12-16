@@ -52,16 +52,51 @@ harness's own interception point. Guards follow §7.4:
 Tool implementations, guards, hooks and the approver may each be plain or async
 functions.
 
+## Crews
+
+`create_crew` loads a `crew/v1` file (its pattern from the registry, every local member's
+agent file held to `crew.lock`), binds each local member to its harness and connects to
+each remote member, then checks the capabilities the pattern needs. Nothing degrades
+silently: a member that lacks one fails the load with `UnsupportedFeatureError`.
+
+```python
+from agentspec import DirectoryRegistry
+from agentspec_adapter import create_crew
+
+crew = await create_crew("crew.yaml", DeepAgentsAdapter(), registry=DirectoryRegistry("registry", default_registry="agentspec"), handlers=handlers)
+result = await crew.run("Brief me on widgets.")
+print(result.status, result.text, [f"{m.from_}->{m.to}" for m in result.transcript])
+await crew.close()
+```
+
+Every message passes through the coordinator, which runs the crew's `before_message` and
+`after_message` guards and hooks (`match: { from, to }`), records the transcript and
+enforces `limits`. The standard runners are `orchestrator@1` (the lead delegates through
+tools, or through the harness's own sub-agents when the adapter declares
+`crew["native_subagents"]`) and `committee@1` (rounds, visibility, a vote and a tie-break);
+register others in a `PatternRegistry`. Remote members and `remote:` agent tools are
+reached by `connect_remote` over A2A (JSON-RPC, SSE streaming), MCP (Streamable HTTP) or
+plain HTTP; pass `RemoteOptions` to supply the HTTP or MCP client.
+
+An adapter declares its crew capabilities as `crew` and can return a `HarnessTurn` with
+`cost_usd` from `send` to support `limits.budget_usd`.
+
 ## Conformance
 
 `agentspec_adapter.conformance` runs the shared scenarios in
-[`conformance/scenarios`](../../../conformance/scenarios) under pytest:
+[`conformance/scenarios`](../../../conformance/scenarios) and
+[`conformance/crews`](../../../conformance/crews) under pytest:
 
 ```python
-from agentspec_adapter.conformance import conformance_test
+from agentspec_adapter.conformance import conformance_test, crew_conformance_test
 
 test_conformance = conformance_test(lambda script: MyAdapter(model=FakeModel(script)))
+test_crew_conformance = crew_conformance_test(lambda script: MyAdapter(model=FakeModel(script)))
 ```
+
+Scenarios with remote agents start the fake A2A/HTTP agent in
+[`conformance/fixtures/a2a-server.mjs`](../../../conformance/fixtures/a2a-server.mjs), so
+they need `node` on the `PATH`.
 
 `ScriptedModel` is the fake model backend. `live_smoke(adapter)` runs one tool call
 through a real model for the optional live tests.

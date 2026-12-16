@@ -1,4 +1,4 @@
-"""Lock files: every reference of an agent document resolved to an exact version, URL and integrity."""
+"""Lock files: every reference of an agent or crew document resolved to an exact version, URL and integrity."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, TypeAlias
 
 from .diagnostics import Diagnostic
-from .locations import reference_sites
+from .locations import is_object, reference_sites
 from .reference import REGISTRY_KINDS, FileReference, Reference, ReferenceParseError, RegistryKind, RegistryReference
 from .resolver import RegistryResolver, Resolved, ResolveError, resolve_reference
 
@@ -34,13 +34,17 @@ class LockEntry:
         return out
 
 
+#: The specs a lock file can belong to.
+LockSpec: TypeAlias = Literal["agent/v1", "crew/v1"]
+
+
 @dataclass(slots=True)
 class Lock:
-    """The contents of a lock file (config.lock for config.yaml), keyed by each reference exactly as written in the config."""
+    """The contents of a lock file (config.lock for config.yaml, crew.lock for crew.yaml), keyed by each reference exactly as written."""
 
     references: dict[str, LockEntry] = field(default_factory=dict)
     lock_version: Literal[1] = 1
-    spec: Literal["agent/v1"] = "agent/v1"
+    spec: LockSpec = "agent/v1"
 
     def to_json(self) -> dict[str, Any]:
         """The lock as the JSON value written to disk (before key sorting)."""
@@ -100,7 +104,7 @@ def create_lock(
     previous: Lock | None = None,
     update: bool = False,
 ) -> LockResult:
-    """Resolve every reference in an agent document into a lock.
+    """Resolve every reference in an agent or crew document into a lock.
 
     The `previous` lock's registry versions are kept unless `update` is set, which
     re-resolves registry references to the newest matching versions.
@@ -128,7 +132,8 @@ def create_lock(
             url=resolved.url,
             integrity=resolved.integrity,
         )
-    return LockResult(Lock(references), diagnostics)
+    spec: LockSpec = "crew/v1" if is_object(doc) and doc.get("spec") == "crew/v1" else "agent/v1"
+    return LockResult(Lock(references, spec=spec), diagnostics)
 
 
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
@@ -168,10 +173,10 @@ def parse_lock(text: str) -> Lock:
         not isinstance(value, dict)
         or isinstance(value.get("lockVersion"), bool)
         or value.get("lockVersion") != 1
-        or value.get("spec") != "agent/v1"
+        or value.get("spec") not in ("agent/v1", "crew/v1")
         or not isinstance(value.get("references"), dict)
     ):
-        raise ValueError("not an agent/v1 lockVersion 1 lock file")
+        raise ValueError("not an agent/v1 or crew/v1 lockVersion 1 lock file")
     kinds = (*REGISTRY_KINDS, "file")
     references: dict[str, LockEntry] = {}
     for ref, entry in value["references"].items():
@@ -188,4 +193,4 @@ def parse_lock(text: str) -> Lock:
         references[ref] = LockEntry(
             kind=entry["kind"], url=entry["url"], integrity=entry["integrity"], version=entry.get("version")
         )
-    return Lock(references)
+    return Lock(references, spec=value["spec"])

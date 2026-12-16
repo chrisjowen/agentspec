@@ -1,0 +1,320 @@
+# crew/v1: Multi-Agent Interaction Specification
+
+Status: draft · internal
+
+This document defines `crew/v1`, a declarative, harness-neutral format for a team of agents in one YAML file, conventionally named `crew.yaml`. It says which agents take part (local `agent/v1` files or remote agents other people run), how they interact (an orchestrator delegating to sub-agents, a committee that discusses and votes, or any other pattern), who may see what, which guards and hooks run on the messages between them, and how the crew's result is produced.
+
+`crew/v1` is layered on [`agent/v1`](SPEC.md). An agent file says nothing about the crews it joins: the same agent can be a delegate in one crew and a committee member in another, and it runs unchanged on its own. Everything about the interaction lives in the crew file.
+
+The JSON Schemas [`schema/crew.schema.json`](schema/crew.schema.json) and [`schema/pattern.schema.json`](schema/pattern.schema.json) are the source of truth for the documents' shape. This document adds the rules that JSON Schema cannot express. The reference validator implements both, and the harness adapters in this repository run crews.
+
+## 1. Conventions
+
+The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are to be read as described in RFC 2119 and RFC 8174 when, and only when, they appear in capitals. The terms of `agent/v1` §1 apply, and:
+
+- **Crew file**: a YAML document conforming to this specification.
+- **Member**: one participant of a crew, named in the crew file. A **local member** is an `agent/v1` file the runtime runs on a harness; a **remote member** is an agent someone else runs, reached over a protocol.
+- **Pattern**: a named, versioned kind of interaction (`orchestrator@1`, `committee@1`), defined by a pattern manifest and run by a pattern runner.
+- **Coordinator**: the part of the runtime that runs a crew. Every message between members passes through it.
+- **Message**: one envelope (§8) from one party to another. The parties are the members, `coordinator` and `user`.
+
+`crew/v1` keeps every rule of `agent/v1` §1: a conforming runtime MUST reject any crew file a conforming validator rejects, every rule that makes a file invalid is an error, and nothing in an invalid file is loaded.
+
+## 2. Document
+
+A crew file follows `agent/v1` §2: one YAML 1.2 document whose root is a mapping, UTF-8, no duplicate keys, the YAML 1.2 core schema, no merge keys. It MAY start with a `yaml-language-server` comment that points at `crew.schema.json`.
+
+## 3. Top level
+
+```yaml
+spec: crew/v1                        # REQUIRED
+name: design-review                  # REQUIRED
+version: 1.0.0
+description: Reviews a design and decides whether it ships.
+pattern: committee@1                 # REQUIRED; or pattern://acme/blackboard@1, or file:
+members:                             # REQUIRED
+  security: { agent: agent://acme/sec-reviewer@1 }
+  ux:       { agent: file:./agents/ux.yaml, overrides: { prompt_append: "Focus on onboarding." } }
+  research:
+    remote:
+      protocol: a2a
+      card: https://agents.acme.io/research/.well-known/agent-card.json
+      auth: { bearer: "${secret:RESEARCH_TOKEN}" }
+  chair:    { agent: agent://acme/chair@1, role: chair }
+committee:                           # owned by the committee@1 pattern
+  rounds: 2
+  visibility: blind-until-reveal
+  vote: { method: majority, options: [approve, changes, reject] }
+  tie_break: chair
+outcome: { by: vote, report_by: chair }
+limits: { max_rounds: 4, timeout: 15m }
+hooks:  { on_round_end: [{ handler: audit-log }] }
+guards: { before_message: [{ handler: redact-pii }] }
+```
+
+| Key | Type | Required | Section |
+| --- | --- | --- | --- |
+| `spec` | the string `crew/v1` | yes | §14 |
+| `name` | string, `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$` | yes | |
+| `version` | semantic version 2.0.0 string | no | |
+| `description` | string | no | |
+| `pattern` | pattern reference | yes | §6 |
+| `members` | mapping of member name to member, at least one | yes | §4 |
+| `outcome` | mapping | no | §9 |
+| `limits` | mapping | no | §10 |
+| `hooks` | mapping | no | §11 |
+| `guards` | mapping | no | §11 |
+
+**Unknown keys are errors.** A top-level key that is not in the table above MUST be rejected unless it is the block the crew's pattern owns (§6.2). The block is validated against the pattern's schema.
+
+## 4. Members
+
+`members` maps a member name to a member. A member name MUST match `^[a-z][a-z0-9_-]{0,63}$` and MUST NOT be `coordinator` or `user`, which name the other parties of a message. It is also the name a lead delegates through (§7.1), so it stays short.
+
+Each member is exactly one of:
+
+- **A local member**: `agent:` is a reference to an `agent/v1` file: `agent://<registry>/<name>[@<version>]` or a `file:` reference. The runtime loads, validates and runs it like any agent file, on a harness the host chooses.
+- **A remote member**: `remote:` says how to reach an agent someone else runs (§5).
+
+Setting both, or neither, is an error. A member MAY also have:
+
+| Key | Meaning |
+| --- | --- |
+| `role` | The member's role, for the pattern, e.g. `chair` in a committee. `^[a-z][a-z0-9_-]*$`. |
+| `description` | What the member is for, as the lead and other members see it. Defaults to the agent file's `description`, or for a remote A2A member the agent card's, else the member name. |
+| `params` | Values for the local member agent's `params` (`agent/v1` §5.1). |
+| `overrides.prompt_append` | Text added, after a blank line, to the local member's prompt for this crew. |
+| `overrides.visibility` | How much of the crew transcript the member is shown: `transcript` (default: every message it may see), `own` (only messages to or from it) or `none` (only the message it is answering). |
+
+**A remote agent is never changed.** Its prompt, tools, model and guards belong to its owner. A remote member MUST NOT have `params` or `overrides.prompt_append`; only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
+
+A local member's agent file is a complete, independent agent. Its own hooks and guards (`agent/v1` §7) run as they would anywhere: its session events when its session starts and ends, its turn events around every message it answers, and its tool events inside the harness.
+
+## 5. Remote agents
+
+A remote agent is reached over one of three protocols. The same `remote:` block is used by a remote member and, without a crew, by an `agent/v1` tool of `type: agent` (`agent/v1` §6.1).
+
+| `protocol` | Keys | What the runtime does |
+| --- | --- | --- |
+| `a2a` | `card` (REQUIRED, the agent card URL) | Fetches the [A2A](https://a2a-protocol.org) agent card when the crew is loaded, then sends each message with JSON-RPC `message/send` to the card's `url`, keeping the A2A `contextId` for the length of one run. When the card advertises `capabilities.streaming`, the runtime MAY use `message/stream`. |
+| `mcp` | `url` (REQUIRED, a Streamable HTTP MCP endpoint), `tool` (REQUIRED) | Connects when the crew is loaded and calls the one MCP tool per message, putting the message in the tool's only required string argument, or else in the first of `prompt`, `input`, `task`, `query`, `question`, `message` and `text` it has. A tool with no such argument is a load-time error. |
+| `http` | `url` (REQUIRED) | POSTs `{ "input": <message>, "context_id": <id or null> }` as JSON per message and reads `{ "output": <text>, "context_id"?: <id> }`, or the body as text when the response is not JSON. |
+
+All three also take `auth.bearer` (sent as `Authorization: Bearer <value>`), `headers` (a string map) and `timeout` (a duration such as `30s`, applied to each call).
+
+- Credentials MUST be secret placeholders (§13). `auth.bearer` MUST consist only of `${secret:NAME}` placeholders.
+- What the remote side supports is read from the remote side where the protocol says so: for A2A, the agent card's `capabilities.streaming` and `defaultOutputModes`. A remote member is never assumed to support more than it says. None of the three protocols here has a way to advertise concurrent sessions over one connection, so a remote member's `parallel_sessions` (§12) is always `false`.
+- The runtime's guards apply only at the boundary: what the coordinator sends to the remote agent (`before_message`), what it accepts back (`after_message`), the limits and the timeout. Nothing in a crew file reaches inside a remote agent.
+- A remote endpoint is a service, not a part: it has no version or content hash, and it is not recorded in the lock file (§12).
+
+## 6. Patterns
+
+### 6.1 Referencing a pattern
+
+`pattern` is a reference (`agent/v1` §9) of kind `pattern`, a bare reference resolved against the runtime's default registry (`committee@1`), or a `file:` reference. The pattern part is a manifest (§6.2). A pattern that does not resolve makes the crew file invalid.
+
+This repository's sample registry holds the two standard patterns, [`orchestrator@1`](registry/pattern/agentspec/orchestrator/1.0.0/pattern.yaml) and [`committee@1`](registry/pattern/agentspec/committee/1.0.0/pattern.yaml) (§7).
+
+### 6.2 Pattern manifests
+
+A pattern part is a manifest document (`pattern.yaml`, `pattern.yml` or `pattern.json` in a directory part, or the file itself) conforming to [`schema/pattern.schema.json`](schema/pattern.schema.json):
+
+```yaml
+spec: pattern/v1
+id: committee                     # MUST equal the reference's name
+version: 1.0.0                    # MUST equal the resolved version
+description: A virtual committee that discusses, then votes.
+block: committee                  # the top-level crew key this pattern owns
+required: false                   # whether a crew must have the block
+schema: { type: object }          # JSON Schema (draft 2020-12) of the block
+member_fields: [voters]           # block fields whose values must name members
+requires: []                      # capabilities every member must have (§12)
+outcomes: [vote, last, judge]     # outcome.by values supported; the first is the default
+events: []                        # crew events this pattern adds (§11)
+```
+
+Rules:
+
+- `block` MUST match `^[a-z][a-z0-9_]*$` and MUST NOT be a core key (§3). The crew's block of that key is validated against `schema`; a required block that is missing is an error.
+- Each value of a field listed in `member_fields` (a string, or a list of strings) MUST name a member of the crew.
+- `outcome.by` (§9) MUST be one of `outcomes`.
+- `requires` lists capabilities (§12) that every member must have, whatever the block says.
+- Event names MUST match `^[a-z][a-z0-9_]*$`. A pattern that adds an event documents when it fires and what a `deny` means.
+
+### 6.3 Pattern runners
+
+A manifest describes a pattern; a **runner** implements it. A runtime registers a runner for a pattern's `id` and major version. Loading a crew whose pattern has no registered runner MUST fail. A runner uses only what the coordinator gives it: member sessions, messages through the coordinator (§8) and crew events (§11). It never drives a harness directly, so a new pattern needs no change to the core or to any adapter.
+
+A runner MAY use a harness's native feature (for example a harness's own sub-agents for `orchestrator@1`) when every member it applies to supports it, and coordinates the members itself otherwise. Either way the observable behaviour is the same: the same messages, the same events, the same guards.
+
+## 7. The standard patterns
+
+### 7.1 `orchestrator@1`
+
+One member, the **lead**, plans the work and delegates tasks to the others.
+
+| Key | Meaning |
+| --- | --- |
+| `lead` | REQUIRED. The member that plans and delegates. It MUST be a local member. |
+| `delegates` | The members the lead may delegate to. Default: every other member. The lead cannot delegate to itself. |
+| `mode` | `auto` (default), `native` or `coordinated`. |
+| `max_delegations` | Delegations allowed in one run. Further delegations are refused and the lead is told why. |
+
+The user's input is the first message, from `user` to the lead. The lead answers it; that answer is the outcome `lead` (the default). The lead delegates through one tool per delegate, named after the delegate and taking `prompt`, the task. Each delegation is a message from the lead to the delegate through the coordinator, and the delegate's answer is the tool's result. A delegate sees only the task the lead wrote.
+
+- **Native**: when the lead's harness has native sub-agents and a local delegate runs on the same harness and uses no MCP servers or skills, the delegate runs as one of the harness's own sub-agents (Deep Agents' `task` tool, the Claude Agent SDK's `agents`). The harness's delegation is still reported under the delegate's name and still passes through the coordinator, so the lead's tool guards, the crew's message guards and the delegate's own turn events run exactly as on the coordinated path.
+- **Coordinated**: every other delegate, including every remote member, is a tool the coordinator gives the lead.
+
+`mode: auto` is native wherever it can be. `mode: native` requires it: a local delegate that cannot run natively makes the crew fail at load time. `mode: coordinated` never uses native sub-agents.
+
+### 7.2 `committee@1`
+
+A virtual committee: voters discuss a question in rounds, then vote.
+
+| Key | Meaning |
+| --- | --- |
+| `rounds` | Discussion rounds before the vote. Default 1. It MUST NOT exceed `limits.max_rounds`. |
+| `visibility` | `open` (default): voters speak in turn, and each is shown what the others said earlier in the round. `blind-until-reveal`: within a round no voter is shown another's position; positions are revealed when the round ends. |
+| `voters` | The members who take part and vote. Default: every member except the chair. |
+| `vote` | `options` (REQUIRED, two or more) and `method`: `majority` (default; more than half of the votes), `plurality` (most votes) or `unanimous`. |
+| `tie_break` | `chair` (the member whose `role` is `chair` picks among the leading options) or `none` (default). |
+| `parallel` | Ask the voters of a round at the same time. Every voter MUST then have `parallel_sessions` (§12). |
+
+Each round the coordinator sends each voter the input and the positions its visibility allows, and records the voter's answer as its position; `on_round_end` fires after each round. Then `before_vote` fires and each voter is asked for one of the options; a reply that names none is an abstention. The method decides; when it decides nothing, `tie_break: chair` asks the chair. A committee has at most one chair, and `tie_break: chair` needs one. `outcome.by: vote` (the default) needs `vote`.
+
+## 8. Messages
+
+Every message between crew parties is an envelope that passes through the coordinator:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Unique within the run. |
+| `from`, `to` | A member name, `coordinator` or `user`. |
+| `visibility` | `crew` (members may be shown it in their transcript) or `private` (only its sender and recipient). |
+| `round` | The pattern's round, when it has rounds. |
+| `content` | The text. |
+| `attachments` | Files sent with the message: name, media type and content. |
+| `reply_to` | The message this one answers. |
+
+For each message the coordinator, in order: enforces the limits (§10); runs `before_message`; records the message in the run's transcript; starts the recipient's session if it has none yet; delivers the message and waits for the answer; runs `after_message` on the answer; records the answer. A member's own guards (its `before_turn` and `before_response`) can also refuse a message or withhold an answer. Whoever sent a message that was refused or whose answer was withheld is told so, with the reason.
+
+`crew/v1` defines coordinated messaging only: members never address each other directly, so every message is guarded, recorded and bounded. A pattern in which members message each other freely is a pattern like any other, built on the same coordinator.
+
+## 9. Outcome
+
+`outcome.by` says how the crew's result is produced; the default is the first of the pattern's `outcomes`.
+
+| `by` | The result |
+| --- | --- |
+| `lead` | The lead's answer to the user's input. |
+| `vote` | The winning option, or no decision. |
+| `last` | The last answer any member gave. |
+| `judge:<member>` | The coordinator sends the named member the input and the transcript and asks it for the crew's answer. |
+
+`outcome.report_by` names a member who then writes the final text from the input, the result so far, any decision and the transcript. Every member name in `outcome` MUST name a member.
+
+A run's result has a status (`ok`, or `no-decision` when a vote decided nothing or was stopped), the text, the decision and votes when there was a vote, the transcript and the cost members reported.
+
+## 10. Limits
+
+| Key | Effect |
+| --- | --- |
+| `max_rounds` | Upper bound on a pattern's rounds; a crew that asks for more fails at load time. |
+| `max_messages` | Messages allowed in one run. Further messages are refused. |
+| `timeout` | A duration for one run. A run past it stops, every session it started is ended, and the run fails. |
+| `budget_usd` | Spend allowed in one run. Further messages are refused once the members' reported cost reaches it. Every member MUST have `cost_reporting` (§12). |
+
+## 11. Hooks and guards
+
+Crew hooks and guards work like `agent/v1` §7: hooks observe, guards return `allow`, `deny` or `ask`; guards run in written order, the first `deny` is final, one `ask` is resolved for all asking guards, a guard that fails denies, and hooks see the final verdict. Their entries are handler entries (`handler`, `with`, `match`); handler names are checked against the runtime's catalogue like any other.
+
+| Event | When | Effect of a guard's `deny` |
+| --- | --- | --- |
+| `on_crew_start` | A run is about to start. | The run does not start. |
+| `before_message` | A message is about to be delivered. | It is not delivered; the sender is told it was denied. |
+| `after_message` | A member has answered a message. | The answer is withheld from the sender and the transcript. |
+| `on_round_end` | A pattern's round has ended. | No further rounds run. |
+| `before_vote` | A vote is about to be taken. | No vote is taken; there is no decision. |
+| `on_crew_end` | The run has ended. | Recorded only. |
+
+Patterns MAY add events (§6.2). An event name that is neither in this table nor added by the crew's pattern MUST be rejected.
+
+`match` narrows an entry to messages by party: `from` and `to`, each a glob or a sequence of globs as in `agent/v1` §7.3. `before_message` matches the message; `after_message` matches the answer, whose `from` is the member that answered. An entry whose `match` names something its event does not involve does not run.
+
+## 12. Capabilities
+
+A harness adapter declares what it can do for a crew, and a remote member's capabilities are read from the remote side (§5):
+
+| Capability | Meaning |
+| --- | --- |
+| `native_subagents` | Runs crew delegates as the harness's own sub-agents. |
+| `parallel_sessions` | Runs several sessions at once. |
+| `structured_output` | Returns output that follows a JSON Schema. |
+| `streaming` | Streams an answer as it is produced. |
+| `cost_reporting` | Reports what each turn cost. |
+
+**Unsupported means refused, at load time.** When a crew needs a capability a member lacks (because the pattern's manifest `requires` it, because the block asks for it, such as `committee.parallel` or `orchestrator.mode: native`, or because of `limits.budget_usd`), the runtime MUST refuse to load the crew, naming each member and capability. It MUST NOT degrade silently, for example by running a parallel committee one voter at a time.
+
+## 13. References, lock and secrets
+
+The reference syntax, versions, integrity pins and `file:` containment are those of `agent/v1` §9, with two more kinds:
+
+| Field | Accepted references |
+| --- | --- |
+| `pattern` | `pattern://`, bare, `file:` |
+| `members.<name>.agent` | `agent://`, `file:` |
+
+An `agent://` part is a directory holding `config.yaml`, an agent file, and, when it has references of its own, its `config.lock`. A local member's agent file is an agent file in its own right, validated and locked separately, as `agent/v1` §12 says of sub-agents.
+
+Resolving a crew file writes `crew.lock` next to `crew.yaml`, in the format of `agent/v1` §12.3 with `"spec": "crew/v1"`. It records the pattern and every local member's agent reference; remote endpoints are not recorded (§5).
+
+Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the whole file, and to remote agents' `headers` as they do to MCP `headers`; `auth.bearer` MUST consist only of placeholders.
+
+## 14. Versioning
+
+`spec: crew/v1` names the schema and its major version; changes within `crew/v1` are additive only, as in `agent/v1` §11. Pattern manifests (`pattern/v1`) are versioned the same way. A pattern's own major version (`committee@1`) is independent: a change to what a pattern's block means or how its runner behaves requires a new major version of the pattern.
+
+`crew/v1` added one thing to `agent/v1`, as an additive minor change: a `type: agent` tool may name a remote agent with `remote:` (§5) instead of a sub-agent file with `ref:`.
+
+## 15. Validation
+
+A conforming validator MUST check, for one crew file:
+
+1. YAML well-formedness and duplicate keys (§2).
+2. The crew JSON Schema (`crew.schema.json`).
+3. Reference syntax, kind-per-field and `file:` containment and existence (§13).
+4. Exactly one of `agent` and `remote` per member, reserved member names, and no `params` or `prompt_append` on a remote member (§4).
+5. The pattern resolves to a valid manifest; its block against its schema; unknown top-level keys (§3, §6.2).
+6. Member names in the pattern's `member_fields` and in `outcome`, and `outcome.by` against the pattern's `outcomes` (§6.2, §9).
+7. Event names against the crew events plus the pattern's events (§11).
+8. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas.
+9. Secrets (§13).
+
+The reference validator reports the codes of `agent/v1` §12.1 and these:
+
+| Code | Meaning |
+| --- | --- |
+| `pattern-unresolved` | The pattern reference did not resolve. |
+| `pattern-invalid` | Bad pattern manifest, id or version mismatch, a block that claims a core key, or a block schema that does not compile. |
+| `pattern-block` | The block fails the pattern's schema, a required block is missing, or `outcome.by` is not one the pattern supports. |
+| `unknown-member` | A member name in the pattern's block or in `outcome` that the crew does not define. |
+| `member-override` | `params` or `overrides.prompt_append` on a remote member. |
+
+A runtime additionally refuses, when it loads a crew: a pattern with no registered runner, a member it cannot bind (an unknown handler, a missing tool implementation or secret, a part the member's harness cannot carry), a remote member it cannot reach, a missing capability (§12), and a block the runner cannot run (for example `tie_break: chair` without a chair).
+
+## 16. Security considerations
+
+- **Coordinated by default.** Every message passes the coordinator, so every message is guarded, recorded and bounded by the limits.
+- **Remote agents at arm's length.** A crew file cannot change a remote agent; what crosses the boundary is guarded on our side, and credentials come from the runtime's secret store.
+- **Fail closed.** Unknown keys, members, events, handlers and patterns are errors; missing capabilities fail at load time; guard failures deny.
+- **Supply chain.** Patterns and registry agents are pinned by version and hash in the lock file.
+
+## Appendix A. Why a separate specification
+
+Teams of agents could have been described inside `agent/v1`, by giving an agent interaction fields. That would tie every agent to the crews it is used in, and an agent file would no longer read, run and test on its own. Keeping the interaction in its own layer means:
+
+- an agent file is the same everywhere, and a crew references it;
+- a remote agent, whose internals are not ours to describe, takes part on the same terms as a local one;
+- new kinds of interaction are new patterns, versioned and validated like any other part, not changes to either specification.
+
+`crew/v1` coordinates every message (§8). Free peer-to-peer messaging between members was left out of the core: it is harder to guard, to replay and to bound, and it can be offered later as a pattern.
