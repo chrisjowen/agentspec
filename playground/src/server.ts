@@ -77,7 +77,7 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
       capUsd: ledger.capUsd,
       models: MODELS,
       harnesses: HARNESSES,
-      limits: { messageChars: LIMITS.messageChars, files: LIMITS.files, fileBytes: LIMITS.fileBytes, turnsPerSession: LIMITS.turnsPerSession, crew: LIMITS.crew },
+      limits: { messageChars: LIMITS.messageChars, files: LIMITS.files, fileBytes: LIMITS.fileBytes, turnsPerSession: LIMITS.turnsPerSession, searchesPerTurn: LIMITS.searchesPerTurn, crew: LIMITS.crew },
     });
   }
   if (method === 'POST' && path === `${PREFIX}/check`) {

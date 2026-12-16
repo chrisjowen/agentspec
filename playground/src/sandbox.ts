@@ -12,6 +12,8 @@ export const LIMITS = {
   totalBytes: 64 * 1024,
   messageChars: 4000,
   turnsPerSession: 30,
+  /** Real web searches (OpenRouter's web plugin) per turn, across the whole crew. */
+  searchesPerTurn: 6,
   /** Crew limits are clamped to these, whatever the file says. */
   crew: { maxMessages: 16, maxRounds: 3, timeoutMs: 4 * 60_000 },
 } as const;

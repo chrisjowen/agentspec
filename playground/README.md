@@ -27,9 +27,13 @@ npx moon run site:dev                                                    # the p
    and cost; the guards' `ask`s, which wait up to two minutes for the visitor's answer; and the
    reply.
 
-Function tools get stand-ins: canned results for the examples' `lookup_order`, `refund_order`
-and `search_web`, and a labelled mock for any tool a visitor invents. Nothing touches the disk
-or the network.
+Function tools named `search_web` (or `web_search`) are a real web search: OpenRouter's web
+plugin with the Exa engine, called through the metering proxy with the session's token, so it
+uses the same key, shows in the trace with its cost and counts against the daily cap. It
+returns up to five sources (title, URL, text) and runs at most 6 times a turn. It runs on the
+server, so it works the same on all three harnesses. The support desk's `lookup_order` and
+`refund_order` get canned results, and any other tool a visitor invents gets a labelled mock;
+none of these touches the disk or the network.
 
 ## The key and the money
 
@@ -41,8 +45,8 @@ OpenRouter model's base URL, Deep Agents through `ChatOpenAI`'s `baseURL`. The p
 - sends only the models in `src/models.ts`; a request for any other model goes to the
   session's own,
 - caps each call's output at 8192 tokens,
-- prices each call (OpenRouter's reported cost, else the token counts) and adds it to the
-  daily ledger, and
+- prices each call (OpenRouter's reported cost, which includes any web search, else the token
+  counts) and adds it to the daily ledger, and
 - refuses every call once the UTC day's spend reaches `DAILY_CAP_USD` (10 in production). The
   page then says the playground is paused until 00:00 UTC.
 

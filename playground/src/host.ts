@@ -35,19 +35,57 @@ export function playgroundHandlers(catalogPath: string, costOf: () => number): H
     .hook('redact-pii', () => {}, info('redact-pii'));
 }
 
-/** Canned results for the presets' tools, so the examples behave the same on every run. */
+/** Canned results for the support desk's order tools, so that example behaves the same on every run. */
 const FAKES: Record<string, ToolImplementation> = {
   lookup_order: (args) => ({ order_id: args.order_id, status: 'delivered', shipped_on: '2026-12-02', delivered_on: '2026-12-05', items: ['Trail jacket (M)'], total: '129.00 USD' }),
   refund_order: (args, context) => ({ refunded: true, order_id: args.order_id, amount: '129.00 USD', store: context.params.store ?? 'the shop', arrives_in: '3–5 working days' }),
-  search_web: (args) => ({
-    note: "Sample results from the playground's stand-in search, not the live web. Use them as this demo's sources.",
-    results: [
-      { title: `${String(args.q)}: the year in review`, url: 'https://example.com/review-2026', snippet: 'Prices fell about 8% over the year as component costs dropped and two new makers entered the market.' },
-      { title: `What drove ${String(args.q)}`, url: 'https://example.org/analysis', snippet: 'Analysts credit cheaper parts (down 12%) and longer supply contracts; premium models held their prices.' },
-      { title: 'Market data, Q4 update', url: 'https://example.net/q4', snippet: 'Average selling price 41.20 USD in Q4, against 44.80 USD a year earlier.' },
-    ],
-  }),
 };
+
+/** The tool names the playground answers with a real web search. */
+export const SEARCH_TOOLS = new Set(['search_web', 'web_search']);
+
+/** One source a web search found. */
+export interface SearchResult {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+/**
+ * A real web search: OpenRouter's web plugin (the Exa engine), asked through the metering
+ * proxy with the session's token, so it uses the playground's key, is metered to the session
+ * and counts against the daily cap. Only the sources are used; the model's own text is not.
+ */
+export function webSearch(proxy: string, token: string, model: string, options: { allow?: () => string | undefined; fetch?: typeof fetch | undefined } = {}): ToolImplementation {
+  const fetcher = options.fetch ?? fetch;
+  return async (args, context) => {
+    const query = String(args.q ?? args.query ?? '').trim().slice(0, 300);
+    if (!query) return { error: 'give a search query in q' };
+    const refused = options.allow?.();
+    if (refused) return { error: refused };
+    const res = await fetcher(`${proxy}/openai/chat/completions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(context.signal ? { signal: context.signal } : {}),
+      body: JSON.stringify({
+        model,
+        max_tokens: 16,
+        reasoning: { enabled: false },
+        plugins: [{ id: 'web', engine: 'exa', max_results: 5 }],
+        messages: [{ role: 'user', content: `Search the web for: ${query}` }],
+      }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: { message?: string }; choices?: { message?: { annotations?: unknown[] } }[] };
+    if (!res.ok) return { error: `web search failed: ${body.error?.message ?? res.status}` };
+    const results: SearchResult[] = [];
+    for (const a of body.choices?.[0]?.message?.annotations ?? []) {
+      const c = (a as { type?: string; url_citation?: { url?: string; title?: string; content?: string } }).url_citation;
+      if ((a as { type?: string }).type !== 'url_citation' || !c?.url || results.some((r) => r.url === c.url)) continue;
+      results.push({ title: c.title ?? c.url, url: c.url, snippet: (c.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 700) });
+    }
+    return { query, engine: 'OpenRouter web search (Exa)', results };
+  };
+}
 
 /** Every function tool the agent (and its sub-agents) declares. */
 function functionTools(agent: ResolvedAgent, out: Map<string, string>): Map<string, string> {
@@ -59,16 +97,17 @@ function functionTools(agent: ResolvedAgent, out: Map<string, string>): Map<stri
 }
 
 /**
- * Implementations for every function tool the agents declare: the presets' fakes, and a
- * labelled mock for any tool a visitor invents. Nothing touches the network or the disk.
+ * Implementations for every function tool the agents declare: a real web search for
+ * `search_web` (and `web_search`), the presets' canned order tools, and a labelled mock for
+ * any tool a visitor invents. Only the web search leaves the process, through the proxy.
  */
-export function playgroundTools(agents: ResolvedAgent[]): Record<string, ToolImplementation> {
+export function playgroundTools(agents: ResolvedAgent[], search: ToolImplementation): Record<string, ToolImplementation> {
   const names = new Map<string, string>();
   for (const agent of agents) functionTools(agent, names);
   const tools: Record<string, ToolImplementation> = {};
   for (const name of names.keys()) {
     tools[name] =
-      FAKES[name] ??
+      (SEARCH_TOOLS.has(name) ? search : FAKES[name]) ??
       ((args) => ({ mock: true, tool: name, args, note: 'The playground has no real implementation of this tool; this is a stand-in result.' }));
   }
   return tools;

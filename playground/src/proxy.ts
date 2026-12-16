@@ -10,6 +10,8 @@ export interface Usage {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** True for a call that ran OpenRouter's web search (the `web` plugin). */
+  search?: boolean;
 }
 
 /** A playground session's harnesses, as the proxy knows them: by the token they present. */
@@ -38,6 +40,9 @@ const ROUTES: Record<string, { upstream: string; api: 'anthropic' | 'openai'; me
   '/anthropic/v1/messages/count_tokens': { upstream: '/v1/messages/count_tokens', api: 'anthropic', metered: false },
   '/openai/chat/completions': { upstream: '/v1/chat/completions', api: 'openai', metered: true },
 };
+
+/** The most one web search (five results) costs on OpenRouter, for when it reports no cost. */
+const WEB_SEARCH_MAX_USD = 0.02;
 
 const FORWARDED_HEADERS = ['content-type', 'accept', 'anthropic-version', 'anthropic-beta'];
 
@@ -170,6 +175,7 @@ export class MeteringProxy {
       return this.#fail(res, 402, "the playground's daily spend cap is reached; it reopens at 00:00 UTC");
     }
     const model = findModel(String(body.model ?? '')) ?? client.model;
+    const search = Array.isArray(body.plugins) && body.plugins.some((p) => (p as { id?: unknown })?.id === 'web');
     body.model = model.id;
     if (route.metered) this.#clamp(body, route.api);
 
@@ -211,9 +217,10 @@ export class MeteringProxy {
         // Unparseable: priced from nothing, so recorded as free below unless tokens were seen.
       }
     }
-    const costUsd = meter.reportedCost ?? priceOf(model, meter.inputTokens, meter.outputTokens);
+    // OpenRouter's reported cost includes any web search; without it, assume the most a search costs.
+    const costUsd = meter.reportedCost ?? priceOf(model, meter.inputTokens, meter.outputTokens) + (search ? WEB_SEARCH_MAX_USD : 0);
     this.#options.ledger.record(costUsd);
-    client.onUsage({ model: model.id, inputTokens: meter.inputTokens, outputTokens: meter.outputTokens, costUsd });
+    client.onUsage({ model: model.id, inputTokens: meter.inputTokens, outputTokens: meter.outputTokens, costUsd, ...(search ? { search } : {}) });
   }
 
   /** Cap the call's output, and keep any thinking budget inside it. */

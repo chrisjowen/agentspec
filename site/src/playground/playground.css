@@ -360,3 +360,7 @@ details.unused summary { cursor: pointer; font-size: .8rem; color: var(--accent)
 .fact[data-hot] b { color: var(--emulated); }
 .clamped { font-size: .74rem; color: var(--g4); padding: 0 .75rem .5rem; }
 @media (max-width: 759px) { .thinking { margin-left: 0; } .notice { margin: 0 1rem .75rem; } }
+.toolline .sources { flex-basis: 100%; margin: .3rem 0 0; padding-left: 1.2rem; font-family: var(--font); font-size: .76rem; display: grid; gap: .15rem; }
+.toolline .sources a { color: var(--accent); text-decoration: none; }
+.toolline .sources a:hover { text-decoration: underline; }
+.toolline .sources span { color: var(--g4); }

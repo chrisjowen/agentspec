@@ -23,9 +23,9 @@ import {
 } from '@agentspec/adapter';
 import { parseYaml, type RegistryResolver } from 'agentspec';
 import type { AdapterFactory, HarnessId } from './harness.ts';
-import { playgroundHandlers, playgroundTools } from './host.ts';
+import { playgroundHandlers, playgroundTools, webSearch } from './host.ts';
 import type { Ledger } from './ledger.ts';
-import { chooseModel, type PlaygroundModel } from './models.ts';
+import { chooseModel, DEFAULT_MODEL, type PlaygroundModel } from './models.ts';
 import type { MeteringProxy, Usage } from './proxy.ts';
 import { checkFiles, clampCrew, LIMITS, RequestError, sandboxed, sandboxIssues, writeFiles } from './sandbox.ts';
 
@@ -66,7 +66,7 @@ export interface RunRequest {
 export type StreamEvent =
   | { type: 'event'; at: number; agent: string; session: string; name: string; tool?: string; mcp?: string; from?: string; to?: string; data: unknown; guards: PolicyTrace['guards']; approval?: PolicyTrace['approval']; decision: PolicyTrace['decision']; hooks: PolicyTrace['hooks'] }
   | { type: 'ask'; at: number; id: string; agent: string; name: string; tool?: string; data: unknown; handlers: string[]; reasons: string[] }
-  | { type: 'model'; at: number; model: string; inputTokens: number; outputTokens: number; costUsd: number; sessionUsd: number }
+  | { type: 'model'; at: number; model: string; inputTokens: number; outputTokens: number; costUsd: number; search?: boolean; sessionUsd: number }
   | { type: 'sandbox'; at: number; tool: string; reason: string }
   | { type: 'reply'; at: number; status: string; text: string; reason?: string; decision?: string; votes?: Record<string, string | null>; ended?: boolean }
   | { type: 'error'; at: number; message: string }
@@ -86,6 +86,8 @@ export interface ServiceOptions {
   idleMs?: number;
   /** How long an `ask` waits for the visitor before it declines. */
   askTimeoutMs?: number;
+  /** For the web search tool's calls to the proxy (tests swap it). */
+  fetch?: typeof fetch;
   now?: () => number;
 }
 
@@ -257,6 +259,11 @@ export class Playground {
       const inner = this.#options.adapters(request.harness, { proxy: this.#options.proxy.base, token, model, workDir });
       return sandboxed(inner, (info, reason) => live?.session.emit({ type: 'sandbox', at: Date.now(), tool: info.harnessName, reason }));
     };
+    // The web search runs on the cheapest model; only its sources are used.
+    const search = webSearch(this.#options.proxy.base, live?.session.token(DEFAULT_MODEL) ?? 'check-only', DEFAULT_MODEL.id, {
+      allow: () => live?.session.searchAllowed(),
+      fetch: this.#options.fetch,
+    });
     const handlers: HandlerRegistry = playgroundHandlers(this.#options.handlersPath, () => live?.session.spentUsd ?? 0);
     const common = {
       handlers,
@@ -266,7 +273,7 @@ export class Playground {
     };
     try {
       if (loaded.kind === 'agent') {
-        const agent = await createAgent(loaded.agent, { ...common, adapter: adapterFor(loaded.agent.name), tools: playgroundTools([loaded.agent]) });
+        const agent = await createAgent(loaded.agent, { ...common, adapter: adapterFor(loaded.agent.name), tools: playgroundTools([loaded.agent], search) });
         return { check: { ok: true, kind, problems: [], bindings, clamped }, agent };
       }
       const members = loaded.crew.members.flatMap((m) => (m.kind === 'local' ? [m] : []));
@@ -275,7 +282,7 @@ export class Playground {
         ...common,
         adapter: adapters[members[0]!.name]!,
         adapters,
-        tools: playgroundTools(members.map((m) => m.agent)),
+        tools: playgroundTools(members.map((m) => m.agent), search),
         registry: this.#options.registry,
       });
       return { check: { ok: true, kind, problems: [], bindings, clamped }, crew };
@@ -336,6 +343,7 @@ export class PlaygroundSession {
   #agentSession: AgentSession | undefined;
   #emit: ((event: StreamEvent) => void) | undefined;
   #turns = 0;
+  #searches = 0;
   #closed = false;
   busy = false;
   lastUsed: number;
@@ -377,6 +385,13 @@ export class PlaygroundSession {
 
   emit(event: StreamEvent): void {
     this.#emit?.(event);
+  }
+
+  /** Counts a web search, or says why the turn has had its share. */
+  searchAllowed(): string | undefined {
+    if (this.#searches >= LIMITS.searchesPerTurn) return `the playground allows ${LIMITS.searchesPerTurn} web searches per turn; answer from what you have found`;
+    this.#searches++;
+    return undefined;
   }
 
   /** Reports every evaluated event to the current turn's stream. */
@@ -437,6 +452,7 @@ export class PlaygroundSession {
     if (!this.#options.ledger.open) throw new RequestError("the playground has spent today's budget; it reopens at 00:00 UTC", 402);
     this.busy = true;
     this.#turns++;
+    this.#searches = 0;
     this.#emit = emit;
     try {
       if (this.#kind === 'crew') {

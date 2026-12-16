@@ -154,10 +154,10 @@ const PRESETS: Record<string, PresetMeta> = {
     main: 'crew.yaml',
     avatar: 'RC',
     color: 'var(--m2)',
-    blurb: 'Ask a research question. The lead delegates to the researcher (whose search_web is a canned stand-in) and the writer.',
+    blurb: 'Ask a research question. The lead delegates to the researcher, whose search_web is a real web search (OpenRouter, up to 6 a turn), and the writer.',
     suggestions: [
       ['Is Rust or Go the better pick for a small CLI tool?', 'lead → researcher → writer → lead'],
-      ['What should a team weigh before adopting passkeys?', 'research tasks, then a cited brief'],
+      ['What changed in passkey adoption this year?', 'real web searches, then a cited brief'],
       ['Brief me on passkeys and email it to sam@example.com', 'redact-pii denies the message'],
     ],
   },
@@ -754,8 +754,11 @@ function describe(e: Json): string {
       return `${e.agent}: turn ended`;
     case 'before_tool_call':
       return `${e.agent} calls ${e.tool}${e.mcp ? ` (mcp ${e.mcp})` : ''} ${short(d.args, 90)}`;
-    case 'after_tool_call':
+    case 'after_tool_call': {
+      const found = searchResults(e);
+      if (found) return `${found.length} source${found.length === 1 ? '' : 's'}: ${found.map((r) => hostOf(r.url)).join(', ')}`;
       return `${e.tool} → ${short(d.result, 100)}`;
+    }
     case 'before_message':
       return `${e.from} → ${e.to}: ${short(d.message?.content, 90)}`;
     case 'after_message':
@@ -772,6 +775,25 @@ function describe(e: Json): string {
       return short(d, 100);
   }
 }
+
+/** The sources a web search tool returned, if this event is one's result. */
+function searchResults(e: Json): { title: string; url: string }[] | undefined {
+  if (e.name !== 'after_tool_call' || !['search_web', 'web_search'].includes(e.tool)) return undefined;
+  try {
+    const result = JSON.parse(String(e.data?.result ?? '')) as Json;
+    return Array.isArray(result.results) ? (result.results as { title: string; url: string }[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
 
 /* ===================================================================== chat */
 
@@ -820,6 +842,7 @@ function thinking(text: string | undefined): void {
 
 interface ToolView {
   done(text: string, color?: string): void;
+  sources(results: { title: string; url: string }[]): void;
 }
 
 function toolLine(parent: HTMLElement, who: string | undefined, tool: string, args: unknown): ToolView {
@@ -834,6 +857,12 @@ function toolLine(parent: HTMLElement, who: string | undefined, tool: string, ar
       const s = el.querySelector('.st') as HTMLElement;
       s.textContent = text;
       s.style.color = color ?? 'var(--native)';
+    },
+    sources: (results) => {
+      const safe = results.filter((r) => /^https?:\/\//.test(r.url));
+      if (!safe.length) return;
+      el.insertAdjacentHTML('beforeend', `<ol class="sources">${safe.map((r) => `<li><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer nofollow">${esc(short(r.title, 90))}</a> <span>${esc(hostOf(r.url))}</span></li>`).join('')}</ol>`);
+      scrollLog();
     },
   };
 }
@@ -970,7 +999,11 @@ function onEvent(e: Json): void {
     case 'model': {
       S.sessionUsd = e.sessionUsd;
       S.tokens += e.inputTokens + e.outputTokens;
-      trace({ kind: 'model', name: 'model call', what: `${e.model} · ${e.inputTokens.toLocaleString()} in / ${e.outputTokens.toLocaleString()} out · ${usd(e.costUsd, 5)}`, data: e });
+      trace(
+        e.search
+          ? { kind: 'model', name: 'web search', what: `OpenRouter web search (Exa) · ${usd(e.costUsd, 5)}`, data: e }
+          : { kind: 'model', name: 'model call', what: `${e.model} · ${e.inputTokens.toLocaleString()} in / ${e.outputTokens.toLocaleString()} out · ${usd(e.costUsd, 5)}`, data: e },
+      );
       renderStatus();
       break;
     }
@@ -1001,7 +1034,10 @@ function onChatEvent(e: Json, crew: boolean): void {
     else S.tools.set(key, view);
   }
   if (e.name === 'after_tool_call') {
-    S.tools.get(key)?.done(e.decision.verdict === 'deny' ? 'result withheld' : d.isError ? 'error' : 'done', e.decision.verdict === 'deny' || d.isError ? 'var(--unsupported)' : undefined);
+    const view = S.tools.get(key);
+    view?.done(e.decision.verdict === 'deny' ? 'result withheld' : d.isError ? 'error' : 'done', e.decision.verdict === 'deny' || d.isError ? 'var(--unsupported)' : undefined);
+    const found = e.decision.verdict === 'deny' ? undefined : searchResults(e);
+    if (found) view?.sources(found);
     S.tools.delete(key);
   }
   if (!crew) return;
