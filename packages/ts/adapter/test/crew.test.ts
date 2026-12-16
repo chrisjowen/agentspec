@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { DirectoryRegistry } from 'agentspec';
+import { stringify } from 'yaml';
+import { CONFORMANCE_DIR, ScriptedModel, startFakeRemote, type FakeRemote } from '../src/conformance/index.ts';
+import { loadCrew } from '../src/crew/load.ts';
+import { parseVote, tally } from '../src/crew/patterns.ts';
+import { createCrew, type CrewEvent } from '../src/crew/runtime.ts';
+import { CrewLimitError, UnsupportedFeatureError } from '../src/errors.ts';
+import { HandlerRegistry } from '../src/handlers.ts';
+import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient } from '../src/remote.ts';
+import { createAgent } from '../src/runtime.ts';
+import { referenceAdapter } from './reference-adapter.ts';
+
+const registry = new DirectoryRegistry(join(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'agentspec' });
+
+function crewDir(crew: Record<string, unknown>, files: Record<string, string> = {}): string {
+  const dir = mkdtempSync(join(tmpdir(), 'agentspec-crew-test-'));
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  }
+  writeFileSync(join(dir, 'crew.yaml'), stringify(crew));
+  return join(dir, 'crew.yaml');
+}
+
+const agentFile = (name: string) => `spec: agent/v1\nname: ${name}\nprompt: You are ${name}.\n`;
+
+describe('remote agents', () => {
+  let remote: FakeRemote;
+  before(async () => {
+    remote = await startFakeRemote();
+  });
+  after(() => remote.stop());
+
+  it('reads the A2A card and its capabilities, and keeps the conversation', async () => {
+    const connection = await connectRemote({ protocol: 'a2a', card: `${remote.url}/.well-known/agent-card.json`, bearer: 'tok', headers: {} });
+    assert.equal(connection.name, 'fake-research');
+    assert.equal(connection.capabilities.streaming, true);
+    const first = await connection.send('Widgets?');
+    assert.match(first.text, /^Remote findings on "Widgets\?"/);
+    assert.ok(first.contextId);
+    await connection.send('And gadgets?', { contextId: first.contextId });
+    const received = await remote.received();
+    assert.deepEqual(received.slice(-2).map((r) => [r.method, r.auth, r.contextId]), [
+      ['message/send', 'Bearer tok', first.contextId],
+      ['message/send', 'Bearer tok', first.contextId],
+    ]);
+  });
+
+  it('streams an A2A reply in chunks', async () => {
+    const connection = await connectRemote({ protocol: 'a2a', card: `${remote.url}/.well-known/agent-card.json`, headers: {} });
+    const deltas: string[] = [];
+    let final = '';
+    for await (const event of connection.stream('Stream it')) {
+      if (event.type === 'delta') deltas.push(event.text);
+      else final = event.reply.text;
+    }
+    assert.equal(deltas.length, 2);
+    assert.equal(deltas.join(''), final);
+    assert.match(final, /Stream it/);
+  });
+
+  it('fails at connect time when the card cannot be read', async () => {
+    await assert.rejects(connectRemote({ protocol: 'a2a', card: `${remote.url}/nope.json`, headers: {} }), RemoteAgentError);
+  });
+
+  it('posts JSON to a plain HTTP agent', async () => {
+    const connection = await connectRemote({ protocol: 'http', url: `${remote.url}/http`, headers: { 'X-Team': 'a' } });
+    const reply = await connection.send('Plain HTTP');
+    assert.match(reply.text, /Plain HTTP/);
+    assert.ok(reply.contextId);
+  });
+
+  it('calls one MCP tool with the task in its argument', async () => {
+    const calls: unknown[] = [];
+    const client: McpToolClient = {
+      listTools: async () => [{ name: 'research', description: 'Researches.', inputSchema: { type: 'object', properties: { topic: { type: 'string' }, depth: { type: 'integer' } }, required: ['topic'] } }],
+      callTool: async (name, args) => {
+        calls.push([name, args]);
+        return { text: 'researched', isError: false };
+      },
+      close: async () => {},
+    };
+    const connection = await connectRemote({ protocol: 'mcp', url: 'https://mcp.example.com', tool: 'research', headers: {} }, { mcp: async () => client });
+    assert.equal(connection.description, 'Researches.');
+    assert.equal((await connection.send('widgets')).text, 'researched');
+    assert.deepEqual(calls, [['research', { topic: 'widgets' }]]);
+    await assert.rejects(connectRemote({ protocol: 'mcp', url: 'https://mcp.example.com', tool: 'other', headers: {} }, { mcp: async () => client }), /has no tool "other"/);
+  });
+
+  it('picks the argument an MCP tool takes its task in', () => {
+    assert.equal(taskArgument({ properties: { q: { type: 'string' } }, required: ['q'] }), 'q');
+    assert.equal(taskArgument({ properties: { prompt: { type: 'string' }, n: { type: 'integer' } } }), 'prompt');
+    assert.equal(taskArgument({ properties: { a: { type: 'string' }, b: { type: 'string' } }, required: ['a', 'b'] }), undefined);
+  });
+
+  it('binds a remote agent tool in an agent/v1 file, refusing a missing secret at load time', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentspec-remote-tool-'));
+    writeFileSync(
+      join(dir, 'config.yaml'),
+      stringify({
+        spec: 'agent/v1',
+        name: 'remote-tool',
+        prompt: 'x',
+        tools: { research: { type: 'agent', description: 'Research.', remote: { protocol: 'a2a', card: `${remote.url}/.well-known/agent-card.json`, auth: { bearer: '${secret:NOPE}' } } } },
+      }),
+    );
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), secrets: () => undefined }), /secret NOPE/);
+  });
+});
+
+describe('crew votes', () => {
+  it('reads the first option named in a reply, first line first', () => {
+    assert.equal(parseVote('Approve.\nI would not reject it.', ['approve', 'reject']), 'approve');
+    assert.equal(parseVote('My vote: reject', ['approve', 'reject']), 'reject');
+    assert.equal(parseVote('I abstain.', ['approve', 'reject']), undefined);
+    assert.equal(parseVote('needs-changes', ['changes', 'needs-changes']), 'needs-changes');
+  });
+
+  it('tallies by method', () => {
+    const options = ['approve', 'changes', 'reject'];
+    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: 'reject' }, 'majority', options), { winner: 'approve', leading: ['approve'] });
+    assert.deepEqual(tally({ a: 'approve', b: 'changes', c: 'reject', d: null }, 'majority', options), { leading: ['approve', 'changes', 'reject'] });
+    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: 'reject', d: 'changes', e: 'reject', f: 'approve' }, 'majority', options), { leading: ['approve'] });
+    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: 'reject', d: 'changes', e: 'reject', f: 'approve' }, 'plurality', options), { winner: 'approve', leading: ['approve'] });
+    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: null }, 'unanimous', options), { leading: ['approve'] });
+  });
+});
+
+describe('crews', () => {
+  const orchestrator = (extra: Record<string, unknown> = {}) =>
+    crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead' },
+        ...extra,
+      },
+      { 'lead.yaml': agentFile('lead'), 'helper.yaml': agentFile('helper') },
+    );
+
+  it('loads members from the registry by agent:// reference', async () => {
+    const crew = await loadCrew(
+      crewDir({ spec: 'crew/v1', name: 'c', pattern: 'committee@1', members: { s: { agent: 'agent://agentspec/security-reviewer@1' } } }),
+      { registry },
+    );
+    const member = crew.members[0]!;
+    assert.equal(member.kind, 'local');
+    assert.equal(member.kind === 'local' && member.agent.name, 'security-reviewer');
+    assert.equal(member.description, 'Reviews designs for security and privacy risks.');
+    assert.equal(crew.outcome.by, 'vote');
+  });
+
+  it('refuses a pattern no runner is registered for', async () => {
+    const path = crewDir({ spec: 'crew/v1', name: 'c', pattern: 'file:./debate', members: { a: { agent: 'file:./a.yaml' } } }, {
+      'a.yaml': agentFile('a'),
+      'debate/pattern.yaml': 'spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n',
+    });
+    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1/);
+  });
+
+  it('refuses at load time a capability a member lacks, naming it', async () => {
+    const path = crewDir(
+      { spec: 'crew/v1', name: 'c', pattern: 'committee@1', members: { a: { agent: 'file:./a.yaml' }, b: { agent: 'file:./b.yaml' } }, committee: { parallel: true }, outcome: { by: 'last' } },
+      { 'a.yaml': agentFile('a'), 'b.yaml': agentFile('b') },
+    );
+    const serial = { ...referenceAdapter(new ScriptedModel()), id: 'serial', crew: { native_subagents: false, parallel_sessions: false, structured_output: false, streaming: false, cost_reporting: false } };
+    const error = await createCrew(path, { adapter: serial, registry }).catch((e: unknown) => e);
+    assert.ok(error instanceof UnsupportedFeatureError, String(error));
+    assert.deepEqual(error.issues.map((i) => i.part), ['crew.parallel_sessions', 'crew.parallel_sessions']);
+    assert.match(error.message, /member "a" \(serial\) lacks parallel_sessions/);
+  });
+
+  it('streams remote replies to onEvent and records every message', async () => {
+    const remote = await startFakeRemote();
+    try {
+      const path = crewDir(
+        {
+          spec: 'crew/v1',
+          name: 'test-crew',
+          pattern: 'orchestrator@1',
+          members: { lead: { agent: 'file:./lead.yaml' }, research: { remote: { protocol: 'a2a', card: `${remote.url}/.well-known/agent-card.json` } } },
+          orchestrator: { lead: 'lead' },
+        },
+        { 'lead.yaml': agentFile('lead') },
+      );
+      const model = new ScriptedModel();
+      model.push([{ tool_calls: [{ name: 'research', args: { prompt: 'Look it up' } }] }, { text: 'Done.' }]);
+      const crew = await createCrew(path, { adapter: referenceAdapter(model), registry });
+      assert.equal(crew.members.find((m) => m.name === 'research')?.description, 'Deep research on a topic (a conformance fixture).');
+      const events: CrewEvent[] = [];
+      const result = await crew.run('Go', { onEvent: (e) => events.push(e) });
+      await crew.close();
+      assert.equal(result.text, 'Done.');
+      assert.equal(events.filter((e) => e.type === 'delta').length, 2);
+      assert.deepEqual(
+        events.filter((e) => e.type === 'message').map((e) => (e.type === 'message' ? `${e.message.from}->${e.message.to}` : '')),
+        ['user->lead', 'lead->research', 'research->lead', 'lead->user'],
+      );
+    } finally {
+      remote.stop();
+    }
+  });
+
+  it('denies messages over the message limit', async () => {
+    const model = new ScriptedModel();
+    // The user's message to the lead is the one message allowed.
+    model.push([{ tool_calls: [{ name: 'helper', args: { prompt: 'one' } }] }, { text: 'Gave up.' }]);
+    const crew = await createCrew(orchestrator({ limits: { max_messages: 1 } }), { adapter: referenceAdapter(model), registry });
+    const result = await crew.run('Go');
+    assert.equal(result.text, 'Gave up.');
+    assert.ok(model.seen.some((s) => s.includes("[helper: message denied: the crew's message limit (1) is reached]")), model.seen.join('\n'));
+  });
+
+  it('stops a run at its timeout and still ends every session', async () => {
+    const model = new ScriptedModel();
+    const records: string[] = [];
+    const slow = referenceAdapter(model);
+    const adapter = {
+      ...slow,
+      async createSession(plan: Parameters<typeof slow.createSession>[0]) {
+        const session = await slow.createSession(plan);
+        return { ...session, send: () => new Promise<never>(() => {}) };
+      },
+    };
+    const path = crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead' },
+        limits: { timeout: '50ms' },
+        hooks: { on_crew_end: [{ handler: 'record' }] },
+      },
+      { 'lead.yaml': `${agentFile('lead')}hooks:\n  on_session_end: [{ handler: record }]\n`, 'helper.yaml': agentFile('helper') },
+    );
+    const handlers = new HandlerRegistry().hook('record', (e) => {
+      records.push(`${e.session.agent}:${e.name}`);
+    });
+    const crew = await createCrew(path, { adapter, registry, handlers });
+    await assert.rejects(crew.run('Go'), CrewLimitError);
+    assert.deepEqual(records, ['lead:on_session_end', 'test-crew:on_crew_end']);
+  });
+});

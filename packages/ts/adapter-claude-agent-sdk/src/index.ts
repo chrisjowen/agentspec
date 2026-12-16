@@ -9,16 +9,20 @@ import {
   selectModel,
   type BoundTool,
   type CapabilityMatrix,
+  type CrewCapabilities,
   type HarnessAdapter,
   type HarnessSession,
   type ModelOption,
   type ModelPreferences,
   type ResolvedAgent,
   type SessionPlan,
+  type SubAgentPlan,
+  type ToolCallGate,
   type ToolCallInfo,
 } from '@agentspec/adapter';
 import {
   query,
+  type AgentDefinition,
   type HookCallback,
   type McpServerConfig,
   type Options,
@@ -73,6 +77,7 @@ export const capabilities: CapabilityMatrix = {
   'tools.function': { support: 'native', note: `Served by an in-process SDK MCP server (\`${TOOLS_SERVER}\`) with the exact JSON Schema.` },
   'tools.toolset': { support: 'native', note: 'Expanded by the core into function tools.' },
   'tools.agent': { support: 'emulated', note: 'A tool that runs the sub-agent in its own SDK session (not an `agents` definition, so guards match the tool name).' },
+  'tools.remote': { support: 'emulated', note: `A tool on the \`${TOOLS_SERVER}\` server that the core binds to the remote agent (A2A, MCP or HTTP).` },
   'mcp.local': { support: 'native', note: 'Passed in `mcpServers` (stdio).' },
   'mcp.remote': { support: 'native', note: 'Passed in `mcpServers` (http).' },
   'mcp.registered': { support: 'native', note: 'Resolved by the core to a local or remote server.' },
@@ -86,6 +91,26 @@ export const capabilities: CapabilityMatrix = {
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the PreToolUse callback.' },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
 };
+
+/**
+ * What the Claude Agent SDK does for a crew: delegates run as `agents` sub-agents of the
+ * lead (through Claude Code's Agent tool), and each turn reports its cost.
+ */
+export const crewCapabilities: CrewCapabilities = {
+  native_subagents: true,
+  parallel_sessions: true,
+  structured_output: false,
+  streaming: false,
+  cost_reporting: true,
+};
+
+/** Claude Code's tool for running a sub-agent (`Task` in older releases). */
+export const AGENT_TOOLS = ['Agent', 'Task'];
+
+/** The name a crew delegate's tool gets on the in-process server: `<delegate>__<tool>`. */
+export function delegateToolName(delegate: string, toolName: string): string {
+  return `${delegate}__${toolName}`;
+}
 
 /** Claude Code's name for an MCP tool. */
 export function mcpToolName(server: string, toolName: string): string {
@@ -151,6 +176,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
 export class ClaudeAgentSdkAdapter implements HarnessAdapter {
   readonly id = HARNESS;
   readonly capabilities = capabilities;
+  readonly crew = crewCapabilities;
   readonly #options: ClaudeAgentSdkAdapterOptions;
 
   constructor(options: ClaudeAgentSdkAdapterOptions = {}) {
@@ -174,37 +200,61 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     if (choice.substituted) (this.#options.onNotice ?? console.warn)(`[${HARNESS}] agent ${plan.agent.name}: model preferences replaced by the host's model override`);
 
     const allowLists = new Map(plan.mcp.map((s) => [s.name, s.tools]));
-    const describe = (name: string, args: Record<string, unknown>): ToolCallInfo => {
+    const subagents = new Map(plan.subagents.map((s) => [s.name, s]));
+    /**
+     * Which session a tool call belongs to and how guards name it. A crew delegate's tools
+     * are `<delegate>__<tool>` on the in-process server and are gated by the delegate's
+     * own guards; an Agent call to a delegate is reported under the delegate's name.
+     */
+    const describe = (name: string, args: Record<string, unknown>): { info: ToolCallInfo; gate: ToolCallGate; owner?: string; sub?: SubAgentPlan } => {
       const match = /^mcp__(.+?)__(.+)$/.exec(name);
-      if (match && match[1] === TOOLS_SERVER) return { harnessName: name, tool: match[2]!, args };
-      if (match) return { harnessName: name, tool: match[2]!, mcp: match[1]!, args };
-      return { harnessName: name, tool: name, args };
+      if (match && match[1] === TOOLS_SERVER) {
+        const owned = /^(.+?)__(.+)$/.exec(match[2]!);
+        const owner = owned ? subagents.get(owned[1]!) : undefined;
+        if (owner) return { info: { harnessName: name, tool: owned![2]!, args }, gate: owner.plan.gate, owner: owner.name };
+        return { info: { harnessName: name, tool: match[2]!, args }, gate: plan.gate };
+      }
+      if (match) return { info: { harnessName: name, tool: match[2]!, mcp: match[1]!, args }, gate: plan.gate };
+      const sub = AGENT_TOOLS.includes(name) ? subagents.get(String(args.subagent_type)) : undefined;
+      if (sub) return { info: { harnessName: name, tool: sub.name, args }, gate: plan.gate, sub };
+      return { info: { harnessName: name, tool: name, args }, gate: plan.gate };
     };
+    const deny = (reason: string) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse' as const, permissionDecision: 'deny' as const, permissionDecisionReason: reason } });
 
     const pre: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PreToolUse') return {};
-      const info = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+      const { info, gate, owner, sub } = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+      // A delegate's tools are for that delegate only.
+      const caller = (input as { agent_type?: string }).agent_type;
+      if (owner !== undefined && caller !== owner) return deny(`${info.tool} belongs to ${owner}; only that sub-agent may call it`);
       const allowList = info.mcp !== undefined ? allowLists.get(info.mcp) : undefined;
       const decision =
         allowList && !allowList.includes(info.tool)
           ? { allowed: false, reason: `"${info.tool}" is not in the agent's allow-list for mcp server "${info.mcp}"` }
-          : await plan.gate.before(info);
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: decision.allowed ? 'allow' : 'deny',
-          ...(decision.allowed ? {} : { permissionDecisionReason: deniedMessage('before_tool_call', decision.reason) }),
-        },
-      };
+          : await gate.before(info);
+      if (!decision.allowed) return deny(deniedMessage('before_tool_call', decision.reason));
+      if (sub) {
+        const delegation = await sub.delegation.before(String(info.args.prompt ?? ''));
+        if (!delegation.allowed) return deny(delegation.reason ?? 'denied');
+      }
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } };
     };
     const post: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PostToolUse') return {};
-      const info = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+      const { info, gate, sub } = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
       const response = input.tool_response as { content?: unknown; isError?: boolean } | null | undefined;
-      const isError = response?.isError === true;
-      const decision = await plan.gate.after(info, textOf(response?.content ?? input.tool_response), isError);
-      if (decision.allowed) return {};
-      const replacement = deniedMessage('after_tool_call', decision.reason);
+      let isError = response?.isError === true;
+      let text = textOf(response?.content ?? input.tool_response);
+      let replaced = false;
+      if (sub) {
+        const after = await sub.delegation.after(String(info.args.prompt ?? ''), text);
+        replaced = after.text !== text;
+        text = after.text;
+        isError = isError || !after.allowed;
+      }
+      const decision = await gate.after(info, text, isError);
+      if (decision.allowed && !replaced) return {};
+      const replacement = decision.allowed ? text : deniedMessage('after_tool_call', decision.reason);
       return {
         hookSpecificOutput: {
           hookEventName: 'PostToolUse',
@@ -214,8 +264,9 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     };
     const postFailure: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PostToolUseFailure') return {};
-      const info = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
-      const decision = await plan.gate.after(info, input.error, true);
+      const { info, gate, sub } = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+      if (sub) await sub.delegation.after(String(info.args.prompt ?? ''), input.error);
+      const decision = await gate.after(info, input.error, true);
       if (decision.allowed) return {};
       return {
         hookSpecificOutput: {
@@ -225,8 +276,24 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
       } as never;
     };
 
+    // The delegates' tools share the in-process server, named for their delegate.
+    const served = [
+      ...plan.tools,
+      ...plan.subagents.flatMap((s) => s.plan.tools.map((t) => ({ ...t, name: delegateToolName(s.name, t.name) }))),
+    ];
+    const agents: Record<string, AgentDefinition> = {};
+    for (const sub of plan.subagents) {
+      const subChoice = this.#choose(sub.plan.model);
+      agents[sub.name] = {
+        description: sub.description,
+        prompt: sub.plan.prompt,
+        tools: sub.plan.tools.map((t) => mcpToolName(TOOLS_SERVER, delegateToolName(sub.name, t.name))),
+        model: subChoice.substituted ? 'inherit' : subChoice.model,
+      };
+    }
+
     const mcpServers: Record<string, McpServerConfig> = {};
-    if (plan.tools.length > 0) mcpServers[TOOLS_SERVER] = { type: 'sdk', name: TOOLS_SERVER, instance: toolsServer(plan.tools) as never };
+    if (served.length > 0) mcpServers[TOOLS_SERVER] = { type: 'sdk', name: TOOLS_SERVER, instance: toolsServer(served) as never };
     for (const server of plan.mcp) {
       mcpServers[server.name] =
         server.transport === 'stdio'
@@ -247,7 +314,8 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
       systemPrompt: plan.prompt,
       model: choice.model,
       ...(plan.model?.reasoning ? { effort: plan.model.reasoning } : {}),
-      tools: this.#options.builtinTools ?? [],
+      tools: [...(this.#options.builtinTools ?? []), ...(plan.subagents.length > 0 ? ['Agent'] : [])],
+      ...(plan.subagents.length > 0 ? { agents } : {}),
       mcpServers,
       hooks: { PreToolUse: [{ hooks: [pre] }], PostToolUse: [{ hooks: [post] }], PostToolUseFailure: [{ hooks: [postFailure] }] },
       // Anything a hook did not allow fails closed.
@@ -285,7 +353,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
           if (next.done) throw new Error(`${HARNESS}: Claude Code ended the session before answering`);
           const message = next.value;
           if (message.type !== 'result') continue;
-          if (message.subtype === 'success') return { text: message.result };
+          if (message.subtype === 'success') return { text: message.result, costUsd: message.total_cost_usd };
           throw new Error(`${HARNESS}: ${message.subtype}: ${(message.errors ?? []).join('; ')}`);
         }
       },

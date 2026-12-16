@@ -17,8 +17,8 @@ tasks:
     inputs: ['src/**/*', 'tsconfig*.json', '/tsconfig.base.json']
     outputs: ['dist']
   example:
-    command: node --conditions=agentspec-source examples/support-desk.ts
-    inputs: ['src/**/*', 'examples/**/*', '/examples/support-desk/**/*', '/registry/**/*']
+    script: node --conditions=agentspec-source examples/support-desk.ts && node --conditions=agentspec-source examples/research-crew.ts
+    inputs: ['src/**/*', 'examples/**/*', '/examples/support-desk/**/*', '/examples/research-crew/**/*', '/registry/**/*']
   check:
     command: noop
     deps: ['~:typecheck', '~:test', '~:build', '~:example']

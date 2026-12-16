@@ -8,8 +8,11 @@
  * - `spec: agent/v1` documents are validated as written.
  * - Fragments whose top-level keys are all core keys (`tools:`, `guards:` ...) are
  *   validated inside a minimal agent (`spec`, `name` and `prompt` added when missing).
+ * - `spec: crew/v1` documents are validated as written (use `base=` for their `file:` members).
  * - `spec: extension/v1` manifests are served from an in-memory `docs` registry, so a
  *   page can declare `ext://docs/<id>@1` and validate an agent that uses it.
+ * - `spec: pattern/v1` manifests are served the same way as `pattern://docs/<id>`, and
+ *   checked by validating a minimal crew that uses them.
  * - `spec: handlers/v1` catalogues must parse.
  * - Tool set, guard set and MCP server parts are checked as the `tools`, `guards` or
  *   `mcp` entry they expand into.
@@ -31,6 +34,7 @@ import {
   parseHandlerCatalog,
   parseYaml,
   validateAgent,
+  validateDocument,
   type HandlerCatalog,
   type RegistryResolver,
 } from 'agentspec';
@@ -38,7 +42,7 @@ import {
 const SITE = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = join(SITE, '..');
 const DOCS = join(SITE, 'src/content/docs');
-const GENERATED = new Set(['reference/fields.md', 'reference/specification.md']);
+const GENERATED = new Set(['reference/fields.md', 'reference/specification.md', 'reference/crew-specification.md']);
 const CORE: ReadonlySet<string> = new Set(CORE_KEYS);
 
 type Json = Record<string, unknown>;
@@ -118,9 +122,10 @@ for (const pageBlocks of pages) {
   const parsedBlocks = pageBlocks.map((block) => ({ block, parsed: parseYaml(block.text) }));
   for (const { block, parsed } of parsedBlocks) {
     const doc = parsed.value;
-    if (block.meta.check === 'skip' || !isObject(doc) || doc.spec !== 'extension/v1') continue;
+    if (block.meta.check === 'skip' || !isObject(doc) || (doc.spec !== 'extension/v1' && doc.spec !== 'pattern/v1')) continue;
     if (typeof doc.id === 'string' && typeof doc.version === 'string') {
-      registry.memory.entries[`ext://docs/${doc.id}`] = { [doc.version]: { 'extension.yaml': block.text } };
+      if (doc.spec === 'extension/v1') registry.memory.entries[`ext://docs/${doc.id}`] = { [doc.version]: { 'extension.yaml': block.text } };
+      else registry.memory.entries[`pattern://docs/${doc.id}`] = { [doc.version]: { 'pattern.yaml': block.text } };
     }
   }
 
@@ -148,7 +153,22 @@ for (const pageBlocks of pages) {
     }
 
     let agent: Json;
-    if (doc.spec === 'extension/v1') {
+    if (doc.spec === 'crew/v1' || doc.spec === 'pattern/v1') {
+      // A pattern manifest is proved by a minimal crew that uses it.
+      const crew: Json =
+        doc.spec === 'crew/v1'
+          ? doc
+          : { spec: 'crew/v1', name: 'docs-example', pattern: `pattern://docs/${String(doc.id)}@${String(doc.version)}`, members: { a: { remote: { protocol: 'http', url: 'https://agents.example.com/a' } } } };
+      if (doc.spec === 'pattern/v1' && doc.required === true) crew[String(doc.block)] = {};
+      const baseDir = block.meta.base ? join(ROOT, block.meta.base) : empty;
+      const result = await validateDocument(crew, { baseDir, registry, handlers });
+      const codes = [...new Set(result.diagnostics.map((d) => d.code))].sort();
+      if (codes.join() !== expected.join()) {
+        const detail = result.diagnostics.map((d) => `  [${d.code}] ${d.pointer || '/'}: ${d.message}`).join('\n');
+        failures.push(expected.length > 0 ? `${where(block)}: expected [${expected.join(', ')}], got [${codes.join(', ')}]\n${detail}` : `${where(block)}: invalid\n${detail}`);
+      }
+      continue;
+    } else if (doc.spec === 'extension/v1') {
       // Prove the manifest loads by declaring it from a minimal agent.
       agent = { spec: 'agent/v1', name: 'docs-example', prompt: 'x', extensions: [`ext://docs/${String(doc.id)}@${String(doc.version)}`] };
     } else if (doc.spec === 'toolset/v1' || doc.spec === 'guardset/v1' || doc.spec === 'mcp/v1') {

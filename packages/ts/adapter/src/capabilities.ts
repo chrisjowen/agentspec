@@ -1,3 +1,5 @@
+import { CREW_CAPABILITIES } from 'agentspec';
+import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import type { ResolvedAgent } from './types.ts';
 
@@ -20,6 +22,7 @@ export const CAPABILITY_PARTS = [
   'tools.function',
   'tools.toolset',
   'tools.agent',
+  'tools.remote',
   'mcp.local',
   'mcp.remote',
   'mcp.registered',
@@ -47,6 +50,7 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'tools.function': 'function tools',
   'tools.toolset': 'tool sets (`use:`)',
   'tools.agent': 'agent tools (sub-agents)',
+  'tools.remote': 'remote agent tools (`remote:`)',
   'mcp.local': 'MCP, local (stdio)',
   'mcp.remote': 'MCP, remote (HTTP)',
   'mcp.registered': 'MCP, registered (`mcp://`)',
@@ -67,6 +71,20 @@ export function capabilityTable(matrix: CapabilityMatrix): string {
   return ['| Part | Support | How |', '| --- | --- | --- |', ...rows].join('\n');
 }
 
+const CREW_LABELS: Record<keyof CrewCapabilities, string> = {
+  native_subagents: 'Runs crew delegates as the harness\'s own sub-agents (orchestrator@1).',
+  parallel_sessions: 'Runs several sessions at once (committee@1 `parallel`).',
+  structured_output: 'Returns output that follows a JSON Schema.',
+  streaming: 'Streams a reply as it is produced.',
+  cost_reporting: 'Reports what each turn cost (crew `limits.budget_usd`).',
+};
+
+/** The crew capability flags as a Markdown table, as each adapter's README shows it. */
+export function crewCapabilityTable(crew: CrewCapabilities): string {
+  const rows = CREW_CAPABILITIES.map((c) => `| \`${c}\` | ${crew[c] ? 'yes' : 'no'} | ${CREW_LABELS[c]} |`);
+  return ['| Capability | Supported | Meaning |', '| --- | --- | --- |', ...rows].join('\n');
+}
+
 const SESSION_EVENTS = new Set(['on_session_start', 'on_session_end']);
 const TURN_EVENTS = new Set(['before_turn', 'after_turn']);
 const TOOL_EVENTS = new Set(['before_tool_call', 'after_tool_call']);
@@ -82,6 +100,7 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   if (Object.keys(agent.params).length > 0) used.push({ part: 'params', pointer: '/params' });
   for (const tool of agent.tools) {
     if (tool.kind === 'agent') used.push({ part: 'tools.agent', pointer: tool.source });
+    else if (tool.kind === 'remote') used.push({ part: 'tools.remote', pointer: tool.source });
     else if (tool.source.startsWith('/')) used.push({ part: 'tools.function', pointer: tool.source });
     else used.push({ part: 'tools.toolset', pointer: `/tools (${tool.source})` });
   }

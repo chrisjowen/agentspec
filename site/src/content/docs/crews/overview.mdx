@@ -1,0 +1,80 @@
+---
+title: Crews
+sidebar:
+  label: Overview
+description: crew/v1 describes a team of agents in one file, layered on agent/v1. Members are local agent files or remote agents; a versioned pattern such as orchestrator@1 or committee@1 says how they interact.
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+An `agent/v1` file describes one agent. A **crew** is a team of agents, and `crew/v1` is a separate file, `crew.yaml`, that says how they work together: who takes part, which interaction **pattern** coordinates them, who sees what, which guards run on the messages between them, and how the crew's result is produced.
+
+The agents themselves do not change. A crew references agent files, and the same agent can lead one crew, sit on a committee in another, and still run on its own. Agents someone else runs, such as a research agent registered on another platform, join a crew as **remote members** on the same terms as local ones.
+
+## One file per crew
+
+```yaml base=examples/design-review
+# yaml-language-server: $schema=../../schema/crew.schema.json
+spec: crew/v1
+name: design-review
+description: Reviews a design proposal and decides whether it ships.
+
+pattern: committee@1                 # the interaction, by reference
+
+members:
+  security: { agent: agent://agentspec/security-reviewer@1 }   # from a registry
+  ux:
+    agent: file:./agents/ux.yaml                               # a local agent file
+    overrides: { prompt_append: Focus on onboarding. }
+  product: { agent: file:./agents/product.yaml }
+  chair: { agent: file:./agents/chair.yaml, role: chair }
+
+committee:                           # the block committee@1 owns
+  rounds: 2
+  visibility: blind-until-reveal
+  vote: { method: majority, options: [approve, changes, reject] }
+  tie_break: chair
+
+outcome: { by: vote, report_by: chair }
+limits: { max_rounds: 4, timeout: 15m }
+
+hooks:
+  on_round_end: [{ handler: audit-log }]
+guards:
+  before_message: [{ handler: redact-pii }]
+```
+
+- **`members`** are local agent files (`agent:`, a `file:` or `agent://` reference) or remote agents (`remote:`, over A2A, MCP or plain HTTP). See [Members and remote agents](/crews/members/).
+- **`pattern`** names the interaction by reference, like an extension. The pattern's manifest owns one top-level block (`committee:` above) and validates it with its own JSON Schema. Two patterns ship: [`orchestrator@1` and `committee@1`](/crews/patterns/).
+- **`outcome`**, **`limits`**, **`hooks`** and **`guards`** say how the result is produced, what bounds a run, and what runs on each message. See [Messages, guards and outcomes](/crews/messages/).
+
+## Coordinated messaging
+
+Every message between members passes through the **coordinator**, the part of the runtime that runs the crew. For each message it enforces the limits, runs the crew's `before_message` guards, records the message in the run's transcript, delivers it, and runs `after_message` on the answer. Members never address each other directly, so every message is guarded, recorded and bounded.
+
+A pattern decides who is sent what, and when. The coordinator's guarantees hold for every pattern, including patterns you write yourself.
+
+## Why a separate spec
+
+Putting interaction fields into `agent/v1` would tie each agent to the crews it is used in, and an agent file would no longer stand on its own. With a separate layer:
+
+- an agent file reads, runs and tests the same everywhere;
+- a remote agent, whose internals are its owner's, takes part on the same terms as a local one;
+- a new kind of interaction is a new versioned pattern, not a change to either spec.
+
+## Validate and lock
+
+The same CLI checks crew files, and locks their pattern and member references into `crew.lock`:
+
+```sh
+npx agentspec validate examples/design-review/crew.yaml \
+  --registry registry --default-registry agentspec --handlers examples/handlers.yaml
+npx agentspec lock examples/design-review/crew.yaml --registry registry --default-registry agentspec
+```
+
+<CardGrid>
+  <LinkCard title="Members and remote agents" href="/crews/members/" />
+  <LinkCard title="Patterns" href="/crews/patterns/" />
+  <LinkCard title="Messages, guards and outcomes" href="/crews/messages/" />
+  <LinkCard title="Running a crew on a harness" href="/crews/harnesses/" />
+</CardGrid>

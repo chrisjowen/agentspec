@@ -1,0 +1,38 @@
+description: A before_vote deny means no vote and no decision.
+files:
+  agents/a.yaml: |
+    spec: agent/v1
+    name: reviewer-a
+    prompt: You are reviewer A.
+  agents/b.yaml: |
+    spec: agent/v1
+    name: reviewer-b
+    prompt: You are reviewer B.
+  agents/c.yaml: |
+    spec: agent/v1
+    name: reviewer-c
+    prompt: You are reviewer C.
+  agents/chair.yaml: |
+    spec: agent/v1
+    name: chair
+    prompt: You are the chair.
+crew:
+  spec: crew/v1
+  name: conformance-committee
+  pattern: committee@1
+  members:
+    a: { agent: file:./agents/a.yaml }
+    b: { agent: file:./agents/b.yaml }
+  committee:
+    rounds: 1
+    vote: { method: majority, options: [approve, changes, reject] }
+  outcome: { by: vote }
+  guards:
+    before_vote: [{ handler: deny-on, with: { reason: no quorum } }]
+input: Ship it?
+model:
+  - text: Yes.
+  - text: No.
+expect:
+  status: no-decision
+  text: No decision.

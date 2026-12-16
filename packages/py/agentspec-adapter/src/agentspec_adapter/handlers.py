@@ -26,6 +26,7 @@ GuardResult: TypeAlias = Verdict | GuardDecision
 @dataclass(slots=True)
 class SessionInfo:
     id: str
+    #: The agent's name, or the crew's for crew events.
     agent: str
     params: dict[str, Any]
 
@@ -47,6 +48,9 @@ class PolicyEvent:
     skill: str | None = None
     #: For hooks: the final verdict of the event's guards.
     verdict: Literal["allow", "deny"] | None = None
+    #: For crew message events: the sender (`from`) and the recipient.
+    from_: str | None = None
+    to: str | None = None
 
 
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]

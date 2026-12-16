@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
+import re
 import shutil
 import tempfile
 import time
@@ -13,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from claude_agent_sdk import (
+    AgentDefinition,
     ClaudeAgentOptions,
     ClaudeSDKClient,
     HookMatcher,
@@ -28,11 +31,15 @@ from agentspec_adapter import (
     BoundTool,
     Capability,
     CapabilityMatrix,
+    CrewCapabilities,
+    HarnessTurn,
     McpServerSpec,
     ModelOption,
     ModelPreferences,
     ResolvedAgent,
     SessionPlan,
+    SubAgentPlan,
+    ToolCallGate,
     ToolCallInfo,
     assert_supported,
     denied_message,
@@ -61,6 +68,7 @@ CAPABILITIES: CapabilityMatrix = {
     "tools.function": Capability("native", f"Served by an in-process SDK MCP server (`{TOOLS_SERVER}`) with the JSON Schema as `input_schema`."),
     "tools.toolset": Capability("native", "Expanded by the core into function tools."),
     "tools.agent": Capability("emulated", "A tool that runs the sub-agent in its own SDK session (not an `agents` definition, so guards match the tool name)."),
+    "tools.remote": Capability("emulated", f"A tool on the `{TOOLS_SERVER}` server that the core binds to the remote agent (A2A, MCP or HTTP)."),
     "mcp.local": Capability("native", "Passed in `mcp_servers` (stdio)."),
     "mcp.remote": Capability("native", "Passed in `mcp_servers` (http)."),
     "mcp.registered": Capability("native", "Resolved by the core to a local or remote server."),
@@ -77,6 +85,25 @@ CAPABILITIES: CapabilityMatrix = {
     "guards.ask": Capability("emulated", "Resolved by the host approver inside the PreToolUse callback."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
 }
+
+
+#: What the Claude Agent SDK does for a crew: delegates run as `agents` sub-agents of the lead
+#: (through Claude Code's Agent tool), and each turn reports its cost.
+CREW_CAPABILITIES: CrewCapabilities = {
+    "native_subagents": True,
+    "parallel_sessions": True,
+    "structured_output": False,
+    "streaming": False,
+    "cost_reporting": True,
+}
+
+#: Claude Code's tool for running a sub-agent (`Task` in older releases).
+AGENT_TOOLS = ("Agent", "Task")
+
+
+def delegate_tool_name(delegate: str, tool: str) -> str:
+    """The name a crew delegate's tool gets on the in-process server: `<delegate>__<tool>`."""
+    return f"{delegate}__{tool}"
 
 
 def mcp_tool_name(server: str, tool: str) -> str:
@@ -109,12 +136,12 @@ class ClaudeSession:
         self._client = client
         self._cleanup = cleanup
 
-    async def send(self, text: str) -> str:
+    async def send(self, text: str) -> HarnessTurn:
         await self._client.query(text)
         async for message in self._client.receive_response():
             if isinstance(message, ResultMessage):
                 if message.subtype == "success" and not message.is_error:
-                    return message.result or ""
+                    return HarnessTurn(message.result or "", message.total_cost_usd)
                 raise RuntimeError(f"{HARNESS}: {message.subtype}: {'; '.join(message.errors or [])}")
         raise RuntimeError(f"{HARNESS}: Claude Code ended the session before answering")
 
@@ -130,6 +157,7 @@ class ClaudeAgentSdkAdapter:
 
     id = HARNESS
     capabilities = CAPABILITIES
+    crew = CREW_CAPABILITIES
 
     def __init__(
         self,
@@ -180,34 +208,65 @@ class ClaudeAgentSdkAdapter:
                 warnings.warn(notice, stacklevel=2)
 
         allow_lists = {s.name: s.tools for s in plan.mcp}
+        subagents = {s.name: s for s in plan.subagents}
 
-        def describe(name: str, args: dict[str, Any]) -> ToolCallInfo:
-            if name.startswith("mcp__"):
-                server, _, tool = name[len("mcp__") :].partition("__")
-                return ToolCallInfo(name, tool, args, None if server == TOOLS_SERVER else server)
-            return ToolCallInfo(name, name, args)
+        def describe(name: str, args: dict[str, Any]) -> tuple[ToolCallInfo, ToolCallGate, str | None, SubAgentPlan | None]:
+            """Which session a tool call belongs to and how guards name it: (info, gate, owning delegate, delegated sub-agent).
+
+            A crew delegate's tools are `<delegate>__<tool>` on the in-process server and are gated by
+            the delegate's own guards; an Agent call to a delegate is reported under the delegate's name.
+            """
+            match = re.fullmatch(r"mcp__(.+?)__(.+)", name, flags=re.S)
+            if match and match[1] == TOOLS_SERVER:
+                owned = re.fullmatch(r"(.+?)__(.+)", match[2], flags=re.S)
+                owner = subagents.get(owned[1]) if owned else None
+                if owned and owner is not None:
+                    return ToolCallInfo(name, owned[2], args), owner.plan.gate, owner.name, None
+                return ToolCallInfo(name, match[2], args), plan.gate, None, None
+            if match:
+                return ToolCallInfo(name, match[2], args, match[1]), plan.gate, None, None
+            sub = subagents.get(str(args.get("subagent_type"))) if name in AGENT_TOOLS else None
+            if sub is not None:
+                return ToolCallInfo(name, sub.name, args), plan.gate, None, sub
+            return ToolCallInfo(name, name, args), plan.gate, None, None
+
+        def deny(reason: str) -> dict[str, Any]:
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
         async def pre(data: dict[str, Any], _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
-            info = describe(data["tool_name"], data.get("tool_input") or {})
+            info, gate, owner, sub = describe(data["tool_name"], data.get("tool_input") or {})
+            # A delegate's tools are for that delegate only.
+            if owner is not None and data.get("agent_type") != owner:
+                return deny(f"{info.tool} belongs to {owner}; only that sub-agent may call it")
             allow_list = allow_lists.get(info.mcp) if info.mcp is not None else None
             if allow_list is not None and info.tool not in allow_list:
                 allowed, reason = False, f'"{info.tool}" is not in the agent\'s allow-list for mcp server "{info.mcp}"'
             else:
-                decision = await plan.gate.before(info)
+                decision = await gate.before(info)
                 allowed, reason = decision.allowed, decision.reason
-            output: dict[str, Any] = {"hookEventName": "PreToolUse", "permissionDecision": "allow" if allowed else "deny"}
             if not allowed:
-                output["permissionDecisionReason"] = denied_message("before_tool_call", reason)
-            return {"hookSpecificOutput": output}
+                return deny(denied_message("before_tool_call", reason))
+            if sub is not None:
+                delegation = await sub.delegation.before(str(info.args.get("prompt", "")))
+                if not delegation.allowed:
+                    return deny(delegation.reason or "denied")
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
         async def post(data: dict[str, Any], _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
-            info = describe(data["tool_name"], data.get("tool_input") or {})
+            info, gate, _owner, sub = describe(data["tool_name"], data.get("tool_input") or {})
             tool_response = data.get("tool_response")
             is_error = isinstance(tool_response, dict) and tool_response.get("isError") is True
-            decision = await plan.gate.after(info, _text_of(tool_response), is_error)
-            if decision.allowed:
+            text = _text_of(tool_response)
+            replaced = False
+            if sub is not None:
+                delegated = await sub.delegation.after(str(info.args.get("prompt", "")), text)
+                replaced = delegated.text != text
+                text = delegated.text
+                is_error = is_error or not delegated.allowed
+            decision = await gate.after(info, text, is_error)
+            if decision.allowed and not replaced:
                 return {}
-            replacement = denied_message("after_tool_call", decision.reason)
+            replacement = text if decision.allowed else denied_message("after_tool_call", decision.reason)
             output: dict[str, Any] = {"hookEventName": "PostToolUse"}
             if data["tool_name"].startswith("mcp__"):
                 output["updatedMCPToolOutput"] = {"content": [{"type": "text", "text": replacement}]}
@@ -216,8 +275,10 @@ class ClaudeAgentSdkAdapter:
             return {"hookSpecificOutput": output}
 
         async def post_failure(data: dict[str, Any], _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
-            info = describe(data["tool_name"], data.get("tool_input") or {})
-            decision = await plan.gate.after(info, data.get("error") or "", True)
+            info, gate, _owner, sub = describe(data["tool_name"], data.get("tool_input") or {})
+            if sub is not None:
+                await sub.delegation.after(str(info.args.get("prompt", "")), data.get("error") or "")
+            decision = await gate.after(info, data.get("error") or "", True)
             if decision.allowed:
                 return {}
             output = {"hookEventName": "PostToolUseFailure", "additionalContext": denied_message("after_tool_call", decision.reason)}
@@ -227,9 +288,21 @@ class ClaudeAgentSdkAdapter:
             # Anything a hook did not allow fails closed.
             return PermissionResultDeny(message=f"{tool_name} was not allowed by the agent's guards")
 
+        # The delegates' tools share the in-process server, named for their delegate.
+        served = [*plan.tools, *(dataclasses.replace(t, name=delegate_tool_name(s.name, t.name)) for s in plan.subagents for t in s.plan.tools)]
+        agents: dict[str, AgentDefinition] = {}
+        for sub in plan.subagents:
+            sub_choice = self._choose(sub.plan.model)
+            agents[sub.name] = AgentDefinition(
+                description=sub.description,
+                prompt=sub.plan.prompt,
+                tools=[mcp_tool_name(TOOLS_SERVER, delegate_tool_name(sub.name, t.name)) for t in sub.plan.tools],
+                model="inherit" if sub_choice.substituted else sub_choice.model,
+            )
+
         mcp_servers: dict[str, Any] = {}
-        if plan.tools:
-            mcp_servers[TOOLS_SERVER] = create_sdk_mcp_server(TOOLS_SERVER, tools=[_sdk_tool(t) for t in plan.tools])
+        if served:
+            mcp_servers[TOOLS_SERVER] = create_sdk_mcp_server(TOOLS_SERVER, tools=[_sdk_tool(t) for t in served])
         for server in plan.mcp:
             if server.transport == "stdio":
                 mcp_servers[server.name] = {"type": "stdio", "command": server.command, "args": server.args, "env": server.env}
@@ -247,7 +320,7 @@ class ClaudeAgentSdkAdapter:
         fields: dict[str, Any] = {
             "system_prompt": plan.prompt,
             "model": choice.model,
-            "tools": self._builtin_tools,
+            "tools": [*self._builtin_tools, *(["Agent"] if plan.subagents else [])],
             "mcp_servers": mcp_servers,
             "hooks": {
                 "PreToolUse": [HookMatcher(hooks=[pre])],
@@ -258,6 +331,8 @@ class ClaudeAgentSdkAdapter:
             "setting_sources": [],
             "plugins": [{"type": "local", "path": plugin_dir}] if plugin_dir else [],
         }
+        if agents:
+            fields["agents"] = agents
         if plan.model is not None and plan.model.reasoning is not None:
             fields["effort"] = plan.model.reasoning
         if self._cwd is not None:
@@ -300,4 +375,14 @@ class ClaudeAgentSdkAdapter:
             return
 
 
-__all__ = ["CAPABILITIES", "DEFAULT_MODELS", "HARNESS", "TOOLS_SERVER", "ClaudeAgentSdkAdapter", "mcp_tool_name"]
+__all__ = [
+    "AGENT_TOOLS",
+    "CAPABILITIES",
+    "CREW_CAPABILITIES",
+    "DEFAULT_MODELS",
+    "HARNESS",
+    "TOOLS_SERVER",
+    "ClaudeAgentSdkAdapter",
+    "delegate_tool_name",
+    "mcp_tool_name",
+]

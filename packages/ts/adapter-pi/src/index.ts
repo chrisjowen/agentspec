@@ -8,6 +8,7 @@ import {
   materializeSkills,
   selectModel,
   type CapabilityMatrix,
+  type CrewCapabilities,
   type HarnessAdapter,
   type HarnessSession,
   type McpServerSpec,
@@ -81,6 +82,7 @@ export const capabilities: CapabilityMatrix = {
   'tools.function': { support: 'native', note: 'Registered as Pi custom tools with the JSON Schema as parameters.' },
   'tools.toolset': { support: 'native', note: 'Expanded by the core into function tools.' },
   'tools.agent': { support: 'emulated', note: 'A custom tool that runs the sub-agent in its own Pi session (Pi has no built-in sub-agents).' },
+  'tools.remote': { support: 'emulated', note: 'A custom tool the core binds to the remote agent (A2A, MCP or HTTP).' },
   'mcp.local': { support: 'native', note: 'Connected with `@earendil-works/pi-mcp` (stdio); tools are named `mcp__<server>__<tool>`.' },
   'mcp.remote': { support: 'native', note: 'Connected with `@earendil-works/pi-mcp` (Streamable HTTP).' },
   'mcp.registered': { support: 'native', note: 'Resolved by the core to a local or remote server.' },
@@ -93,6 +95,19 @@ export const capabilities: CapabilityMatrix = {
   'events.extension': { support: 'emulated', note: 'Fired by the host with `session.dispatch`.' },
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the `tool_call` handler.' },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+};
+
+/**
+ * What Pi does for a crew. Pi has no sub-agents, so an orchestrator's delegates are
+ * coordinated: each one a custom tool of the lead. Each turn reports its cost from
+ * Pi's session stats.
+ */
+export const crewCapabilities: CrewCapabilities = {
+  native_subagents: false,
+  parallel_sessions: true,
+  structured_output: false,
+  streaming: false,
+  cost_reporting: true,
 };
 
 /** The harness name agent/v1 MCP tools get: `mcp__<server>__<tool>`. */
@@ -117,6 +132,7 @@ async function connectMcp(server: McpServerSpec): Promise<McpClient> {
 export class PiAdapter implements HarnessAdapter {
   readonly id = HARNESS;
   readonly capabilities = capabilities;
+  readonly crew = crewCapabilities;
   readonly #options: PiAdapterOptions;
   #runtime: Promise<ModelRuntime> | undefined;
 
@@ -257,8 +273,9 @@ export class PiAdapter implements HarnessAdapter {
 
       return {
         async send(input: string) {
+          const spent = session.getSessionStats().cost;
           await session.prompt(input);
-          return { text: session.getLastAssistantText() ?? '' };
+          return { text: session.getLastAssistantText() ?? '', costUsd: session.getSessionStats().cost - spent };
         },
         async close() {
           session.dispose();

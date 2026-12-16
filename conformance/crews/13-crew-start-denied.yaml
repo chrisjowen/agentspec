@@ -1,0 +1,43 @@
+description: An on_crew_start deny stops the crew before any member runs.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    description: Plans and delegates.
+    prompt: You are the lead.
+    hooks:
+      before_tool_call: [{ handler: record }]
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    description: Researches one question.
+    prompt: You are the researcher.
+    tools:
+      search:
+        type: function
+        description: Search the web.
+        parameters: { type: object, properties: { q: { type: string } }, required: [q] }
+    hooks:
+      on_session_start: [{ handler: record }]
+      before_tool_call: [{ handler: record }]
+      on_session_end: [{ handler: record }]
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    description: Writes briefs.
+    prompt: You are the writer.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml }
+    writer: { agent: file:./agents/writer.yaml, overrides: { prompt_append: Keep it short. } }
+  orchestrator: { lead: lead }
+  guards:
+    on_crew_start: [{ handler: deny-on, with: { reason: closed today } }]
+input: Anything.
+expect:
+  error: { at: run, type: SessionDeniedError, message_contains: closed today }
+  model_calls: 0

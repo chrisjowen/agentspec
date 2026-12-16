@@ -1,0 +1,40 @@
+description: parallel asks the voters of a round at the same time; it needs parallel sessions on every voter.
+files:
+  agents/a.yaml: |
+    spec: agent/v1
+    name: reviewer-a
+    prompt: You are reviewer A.
+  agents/b.yaml: |
+    spec: agent/v1
+    name: reviewer-b
+    prompt: You are reviewer B.
+  agents/c.yaml: |
+    spec: agent/v1
+    name: reviewer-c
+    prompt: You are reviewer C.
+  agents/chair.yaml: |
+    spec: agent/v1
+    name: chair
+    prompt: You are the chair.
+crew:
+  spec: crew/v1
+  name: conformance-committee
+  pattern: committee@1
+  members:
+    a: { agent: file:./agents/a.yaml }
+    b: { agent: file:./agents/b.yaml }
+  committee:
+    rounds: 1
+    parallel: true
+    vote: { method: unanimous, options: [approve, reject] }
+  outcome: { by: vote }
+input: Ship it?
+model:
+  - text: Looks good.
+  - text: Looks good.
+  - text: approve
+  - text: approve
+expect:
+  status: ok
+  decision: approve
+  votes: { a: approve, b: approve }

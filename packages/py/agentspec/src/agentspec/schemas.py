@@ -1,4 +1,4 @@
-"""The agent/v1, extension/v1 and handlers/v1 JSON Schemas, and JSON Schema validation configured like the TypeScript validator's Ajv.
+"""The agent/v1, crew/v1, extension/v1, handlers/v1 and pattern/v1 JSON Schemas, and JSON Schema validation configured like the TypeScript validator's Ajv.
 
 * Draft 2020-12, all errors collected, `format` not asserted (Ajv `validateFormats: false`).
 * `pattern`, `patternProperties` and the matching inside `additionalProperties` use
@@ -39,6 +39,10 @@ agent_schema: dict[str, Any] = _load_schema("agent.schema.json")
 extension_schema: dict[str, Any] = _load_schema("extension.schema.json")
 #: The handlers/v1 catalogue JSON Schema (schema/handlers.schema.json).
 handlers_schema: dict[str, Any] = _load_schema("handlers.schema.json")
+#: The crew/v1 JSON Schema (schema/crew.schema.json).
+crew_schema: dict[str, Any] = _load_schema("crew.schema.json")
+#: The pattern/v1 manifest JSON Schema (schema/pattern.schema.json).
+pattern_schema: dict[str, Any] = _load_schema("pattern.schema.json")
 
 
 # ---------------------------------------------------------------------------
@@ -264,13 +268,15 @@ def compile_schema(schema: Any) -> Validator:
 
 
 def compile_foreign_schema(schema: Any) -> Validator:
-    """Compile a third-party schema (extension block or handler `with:`). Raises SchemaCompileError."""
+    """Compile a third-party schema (extension block, pattern block or handler `with:`). Raises SchemaCompileError."""
     return compile_schema(schema)
 
 
 agent_validator = compile_schema(agent_schema)
 extension_validator = compile_schema(extension_schema)
 handlers_validator = compile_schema(handlers_schema)
+crew_validator = compile_schema(crew_schema)
+pattern_validator = compile_schema(pattern_schema)
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,127 @@
+---
+title: Patterns
+description: How crew members interact is a versioned pattern, referenced like an extension. orchestrator@1 delegates to sub-agents; committee@1 discusses and votes. New flow types are new patterns, with no change to the spec or the adapters.
+---
+
+A pattern is a kind of interaction. The crew file names it by reference, and the pattern's manifest owns one top-level block of the crew file:
+
+```yaml check=skip
+pattern: committee@1                   # bare: the runtime's default registry
+pattern: pattern://acme/blackboard@2   # from a registry
+pattern: file:./patterns/round-robin   # a local pattern
+```
+
+The reference resolves, is pinned in `crew.lock`, and must have a runner registered in the runtime. Two patterns ship in the sample registry and in every adapter.
+
+## orchestrator@1
+
+One member, the **lead**, plans the work and delegates tasks to the others. The user's input goes to the lead, and the lead's answer is the crew's result (`outcome: { by: lead }`, the default).
+
+```yaml base=examples/research-crew
+spec: crew/v1
+name: research-crew
+pattern: orchestrator@1
+members:
+  lead: { agent: file:./agents/lead.yaml }
+  researcher: { agent: file:./agents/researcher.yaml }
+  writer: { agent: file:./agents/writer.yaml }
+orchestrator:
+  lead: lead
+  delegates: [researcher, writer]   # default: every other member
+  mode: auto                        # auto | native | coordinated
+  max_delegations: 6
+```
+
+The lead delegates through one tool per delegate, named after the delegate and taking `prompt`, the task. Each delegation is a message from the lead to the delegate through the coordinator, and the delegate's answer is the tool's result. How the delegation runs depends on the harness:
+
+- **Native**: on a harness with its own sub-agents (Deep Agents' `task` tool, the Claude Agent SDK's `agents`), a local delegate on the same harness runs as one of the lead's sub-agents. The harness's delegation is still reported under the delegate's name and still passes the coordinator, so the lead's tool guards, the crew's message guards and the delegate's own turn events run exactly as on the coordinated path.
+- **Coordinated**: every other delegate, including remote members and delegates that use MCP servers or skills, is a tool the coordinator gives the lead.
+
+`mode: auto` uses native sub-agents wherever it can. `mode: native` insists on them, and a delegate that cannot run natively fails the crew at load time; there is no silent fallback. `mode: coordinated` never uses them. See [Running a crew on a harness](/crews/harnesses/) for what each harness does.
+
+## committee@1
+
+A virtual committee: voters discuss a question in rounds, then vote.
+
+```yaml base=examples/design-review
+spec: crew/v1
+name: design-review
+pattern: committee@1
+members:
+  security: { agent: agent://agentspec/security-reviewer@1 }
+  ux: { agent: file:./agents/ux.yaml }
+  product: { agent: file:./agents/product.yaml }
+  chair: { agent: file:./agents/chair.yaml, role: chair }
+committee:
+  rounds: 2
+  visibility: blind-until-reveal   # or open (the default)
+  vote:
+    method: majority               # majority | plurality | unanimous
+    options: [approve, changes, reject]
+  tie_break: chair                 # or none (the default)
+  parallel: false                  # true asks a round's voters at the same time
+outcome: { by: vote, report_by: chair }
+```
+
+1. Each round, the coordinator sends every voter the question and the positions it may see, and records each answer as that voter's position. With `open`, voters speak in turn and see what the others said earlier in the round; with `blind-until-reveal`, they see the others' positions only once the round has ended. A member's `overrides.visibility` narrows this further.
+2. `on_round_end` fires after each round. A guard's `deny` there ends the discussion.
+3. `before_vote` fires, then each voter is asked for exactly one of the options. A reply that names none is an abstention.
+4. The method decides. When it decides nothing and `tie_break` is `chair`, the member whose `role` is `chair` picks among the leading options.
+
+`voters` defaults to every member except the chair. `parallel: true` needs `parallel_sessions` on every voter, or the crew fails at load time.
+
+## Writing a pattern
+
+A pattern is two things: a manifest that describes it, and a runner that implements it.
+
+The manifest is a `pattern/v1` document in a registry (or next to the crew, by `file:`):
+
+```yaml
+spec: pattern/v1
+id: round-robin
+version: 1.0.0
+description: Members answer in turn, each seeing the answers before it.
+block: round_robin
+schema:
+  type: object
+  properties:
+    order: { type: array, items: { type: string }, minItems: 1 }
+    laps: { type: integer, minimum: 1 }
+  additionalProperties: false
+member_fields: [order]
+outcomes: [last, judge]
+events:
+  - name: on_lap_end
+    description: A lap has ended. A deny stops the run.
+```
+
+- `block` is the top-level key the pattern owns; the crew's block is validated against `schema`.
+- `member_fields` are block fields whose values must name members; the validator checks them.
+- `requires` lists capabilities every member must have; `outcomes` lists the `outcome.by` values the pattern supports; `events` adds crew events hooks and guards may use.
+
+The runner is code the host registers for the pattern's id and major version. It works only through the coordinator, sending messages, starting sessions and firing events, so it runs the same on every harness and needs no change to any adapter:
+
+```ts
+import { createCrew, PatternRegistry, standardPatterns, type PatternRunner } from '@agentspec/adapter';
+
+const roundRobin: PatternRunner = {
+  id: 'round-robin',
+  major: 1,
+  async run(crew) {
+    const { order, laps = 1 } = crew.block as { order: string[]; laps?: number };
+    let last = crew.input;
+    for (let lap = 1; lap <= laps; lap++) {
+      for (const member of order) {
+        const reply = await crew.send({ from: 'coordinator', to: member, content: `${crew.input}\n\nSo far: ${last}`, round: lap });
+        if (reply.status === 'ok') last = reply.text;
+      }
+      if ((await crew.emit('on_lap_end', { lap })).verdict === 'deny') break;
+    }
+    return { status: 'ok', answer: last };
+  },
+};
+
+const crew = await createCrew('crew.yaml', { adapter, patterns: standardPatterns().register(roundRobin) });
+```
+
+A runner can also check a crew when it is loaded (`check`), returning capability requirements and problems, so a crew that cannot run fails before any member starts. A crew whose pattern has no registered runner fails to load.

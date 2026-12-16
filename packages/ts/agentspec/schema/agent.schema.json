@@ -147,7 +147,7 @@
       "$ref": "https://json-schema.org/draft/2020-12/schema"
     },
     "tools": {
-      "description": "Named tools. A function tool is implemented by the runtime or client, an agent tool is a sub-agent defined by reference, and a use entry pulls in a tool set whole.",
+      "description": "Named tools. A function tool is implemented by the runtime or client, an agent tool is a sub-agent defined by reference (ref) or a remote agent reached over a protocol (remote), and a use entry pulls in a tool set whole.",
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/identifier" },
       "additionalProperties": { "$ref": "#/$defs/tool" }
@@ -182,17 +182,94 @@
           {
             "if": { "required": ["type"], "properties": { "type": { "const": "agent" } } },
             "then": {
-              "required": ["ref"],
               "properties": {
                 "type": true,
                 "description": { "type": "string" },
-                "ref": { "$ref": "#/$defs/fileRef" }
+                "ref": { "$ref": "#/$defs/fileRef" },
+                "remote": { "$ref": "#/$defs/remoteAgent" }
               },
-              "additionalProperties": false
+              "additionalProperties": false,
+              "if": { "required": ["remote"] },
+              "then": {
+                "required": ["description"],
+                "properties": { "description": { "minLength": 1 } }
+              },
+              "else": { "required": ["ref"] }
             }
           }
         ]
       }
+    },
+    "remoteAgent": {
+      "description": "An agent someone else runs, reached over a protocol: a2a (an agent card), mcp (one tool of an MCP server) or http (JSON request and response). Credentials appear only as ${secret:NAME} placeholders.",
+      "type": "object",
+      "required": ["protocol"],
+      "properties": {
+        "protocol": { "enum": ["a2a", "mcp", "http"] }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["protocol"], "properties": { "protocol": { "const": "a2a" } } },
+          "then": {
+            "required": ["card"],
+            "properties": {
+              "protocol": true,
+              "card": { "description": "URL of the agent card, e.g. https://agents.example.com/.well-known/agent-card.json.", "$ref": "#/$defs/httpUrl" },
+              "auth": { "$ref": "#/$defs/remoteAuth" },
+              "headers": { "$ref": "#/$defs/secretMap" },
+              "timeout": { "$ref": "#/$defs/duration" }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": { "required": ["protocol"], "properties": { "protocol": { "const": "mcp" } } },
+          "then": {
+            "required": ["url", "tool"],
+            "properties": {
+              "protocol": true,
+              "url": { "description": "Streamable HTTP endpoint of the MCP server.", "$ref": "#/$defs/httpUrl" },
+              "tool": { "description": "The server's tool that runs the agent.", "type": "string", "minLength": 1 },
+              "auth": { "$ref": "#/$defs/remoteAuth" },
+              "headers": { "$ref": "#/$defs/secretMap" },
+              "timeout": { "$ref": "#/$defs/duration" }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": { "required": ["protocol"], "properties": { "protocol": { "const": "http" } } },
+          "then": {
+            "required": ["url"],
+            "properties": {
+              "protocol": true,
+              "url": { "description": "Endpoint that takes a JSON POST of { input, context_id } and answers { output } or plain text.", "$ref": "#/$defs/httpUrl" },
+              "auth": { "$ref": "#/$defs/remoteAuth" },
+              "headers": { "$ref": "#/$defs/secretMap" },
+              "timeout": { "$ref": "#/$defs/duration" }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "remoteAuth": {
+      "description": "How to authenticate to the remote agent. bearer is sent as Authorization: Bearer <value> and must be a ${secret:NAME} placeholder.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "bearer": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "httpUrl": {
+      "type": "string",
+      "pattern": "^https?://[^\\s]+$"
+    },
+    "duration": {
+      "description": "A duration such as 500ms, 30s, 15m or 2h.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
     },
     "secretMap": {
       "description": "String values. Secrets appear only as ${secret:NAME} placeholders.",

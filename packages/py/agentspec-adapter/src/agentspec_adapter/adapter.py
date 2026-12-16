@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any, Protocol, TypeAlias
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from .capabilities import CapabilityMatrix
 from .policy import Policy
 from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec
+
+if TYPE_CHECKING:
+    from .crew.types import CrewCapabilities
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +34,7 @@ class BoundTool:
     name: str
     description: str
     parameters: JsonSchema
+    #: `function`, or `agent` for sub-agents, remote agents and a crew lead's delegates.
     kind: str
     invoke: Callable[[dict[str, Any]], Awaitable[str]]
 
@@ -64,6 +68,32 @@ class ToolCallGate(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class DelegationResult:
+    """What a crew delegation answered, as the lead must be shown it."""
+
+    allowed: bool
+    #: The answer, or why it was withheld.
+    text: str
+    reason: str | None = None
+
+
+class DelegationGate(Protocol):
+    """A crew delegation the harness runs with its own sub-agent feature.
+
+    The adapter reports each delegation here, from the same interception point it gates tool
+    calls at, so the crew's message guards and the delegate's own turn events still run.
+    """
+
+    async def before(self, task: str) -> GateDecision:
+        """Before the sub-agent runs. On deny it must not run and the lead is told `reason`."""
+        ...
+
+    async def after(self, task: str, result: str) -> DelegationResult:
+        """After it answered. `text` is what the lead must be shown."""
+        ...
+
+
 @dataclass(slots=True)
 class SessionPlan:
     """Everything an adapter needs to start one harness session, with all host bindings applied."""
@@ -82,13 +112,37 @@ class SessionPlan:
     skills: list[SkillSpec]
     gate: ToolCallGate
     policy: Policy
+    #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
+    #: `crew["native_subagents"]` and a crew's pattern asked for them.
+    subagents: list[SubAgentPlan] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class SubAgentPlan:
+    """A crew delegate the lead's harness runs as a native sub-agent."""
+
+    #: The member's name: the sub-agent's name in the harness and the tool name the lead's guards match.
+    name: str
+    description: str
+    #: The delegate's own plan: its prompt, model, tools (bound, gated by its own guards) and skills.
+    plan: SessionPlan
+    delegation: DelegationGate
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessTurn:
+    """What a harness returns for one user turn, when it has more to say than the text."""
+
+    text: str
+    #: What the turn cost, for adapters that declare `crew["cost_reporting"]`.
+    cost_usd: float | None = None
 
 
 class HarnessSession(Protocol):
     """One running harness session."""
 
-    async def send(self, text: str) -> str:
-        """Process one user turn; return the response text."""
+    async def send(self, text: str) -> str | HarnessTurn:
+        """Process one user turn; return the response text, or a HarnessTurn with its cost."""
         ...
 
     async def close(self) -> None: ...
@@ -106,6 +160,8 @@ class HarnessAdapter(Protocol):
     id: str
     #: What this harness carries natively, emulates or cannot carry.
     capabilities: CapabilityMatrix
+    #: What this harness can do for a crew (crew/v1). Optional: an adapter without it has no crew capabilities.
+    crew: CrewCapabilities
 
     def prepare(self, agent: ResolvedAgent) -> None:
         """Check the agent before any session starts (UnsupportedFeatureError, BindingError)."""

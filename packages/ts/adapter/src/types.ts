@@ -33,7 +33,32 @@ export interface AgentToolSpec {
   source: string;
 }
 
-export type ToolSpec = FunctionToolSpec | AgentToolSpec;
+/** How to reach an agent someone else runs. Strings may still hold `${secret:NAME}` placeholders until a session fills them. */
+export interface RemoteSpec {
+  protocol: 'a2a' | 'mcp' | 'http';
+  /** a2a: the agent card's URL. */
+  card?: string;
+  /** mcp: the Streamable HTTP endpoint; http: the endpoint. */
+  url?: string;
+  /** mcp: the server's tool that runs the agent. */
+  tool?: string;
+  /** Sent as `Authorization: Bearer <bearer>`. */
+  bearer?: string;
+  headers: Record<string, string>;
+  /** Per-call timeout in milliseconds. */
+  timeoutMs?: number;
+}
+
+/** A `type: agent` tool with `remote:`: an agent someone else runs, called as a tool. */
+export interface RemoteAgentToolSpec {
+  kind: 'remote';
+  name: string;
+  description: string;
+  remote: RemoteSpec;
+  source: string;
+}
+
+export type ToolSpec = FunctionToolSpec | AgentToolSpec | RemoteAgentToolSpec;
 
 interface McpServerBase {
   /** The server's key under `mcp`. */
@@ -71,11 +96,13 @@ export interface SkillSpec {
   files: ReadonlyMap<string, Uint8Array>;
 }
 
-/** `match:` with every value normalised to a list of globs. */
+/** `match:` with every value normalised to a list of globs. `from` and `to` are crew/v1's. */
 export interface Match {
   tool?: string[];
   mcp?: string[];
   skill?: string[];
+  from?: string[];
+  to?: string[];
 }
 
 /** A hook or guard entry, with guard sets already expanded in place. */

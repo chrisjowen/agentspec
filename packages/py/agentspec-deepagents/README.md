@@ -39,6 +39,7 @@ connect through `langchain-mcp-adapters`.
 | function tools | native | `StructuredTool`s with the JSON Schema as `args_schema` and the host implementation. |
 | tool sets (`use:`) | native | Expanded by the core into function tools. |
 | agent tools (sub-agents) | emulated | A tool that runs the sub-agent as its own deep agent session (not the `task` tool, so guards match the tool name). |
+| remote agent tools (`remote:`) | emulated | A LangChain tool the core binds to the remote agent (A2A, MCP or HTTP). |
 | MCP, local (stdio) | native | Connected through `langchain-mcp-adapters` (stdio). |
 | MCP, remote (HTTP) | native | Connected through `langchain-mcp-adapters` (Streamable HTTP). |
 | MCP, registered (`mcp://`) | native | Resolved by the core to a local or remote server. |
@@ -53,9 +54,23 @@ connect through `langchain-mcp-adapters`.
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 <!-- capabilities:end -->
 
+## Crews
+
+In an `orchestrator@1` crew, the lead's local delegates on the same adapter run as deepagents sub-agents through its `task` tool, each with its own prompt, model, tools and guard middleware. A `task` call is reported to the lead's guards under the delegate's name, and the crew's message guards and the delegate's own turn events run around it, exactly as on the coordinated path. Remote delegates, and delegates with MCP servers or skills, become coordinated tools instead (`mode: native` refuses them at load time).
+
+<!-- crew-capabilities:start -->
+| Capability | Supported | Meaning |
+| --- | --- | --- |
+| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |
+| `parallel_sessions` | yes | Runs several sessions at once (committee@1 `parallel`). |
+| `structured_output` | no | Returns output that follows a JSON Schema. |
+| `streaming` | no | Streams a reply as it is produced. |
+| `cost_reporting` | no | Reports what each turn cost (crew `limits.budget_usd`). |
+<!-- crew-capabilities:end -->
+
 ## Tests and example
 
-- `tests/test_conformance.py` runs the shared conformance suite with `ScriptedChatModel`
+- `tests/test_conformance.py` runs the shared conformance suites (agents and crews) with `ScriptedChatModel`
   (`agentspec_deepagents.testing`), a chat model that answers from the scenario's script.
 - `tests/test_live.py` runs one tool call through a real model on OpenRouter, and is skipped
   unless `OPENROUTER_API_KEY` is set.

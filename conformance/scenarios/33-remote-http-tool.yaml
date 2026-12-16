@@ -1,0 +1,19 @@
+description: A remote agent tool over plain HTTP posts the task as JSON and gives the model the output.
+remote: true
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Ask the remote agent.
+  tools:
+    remote_helper:
+      type: agent
+      description: A helper someone else runs.
+      remote: { protocol: http, url: '@@A2A@@/http', headers: { X-Team: conformance } }
+turns:
+  - input: ask it
+    model:
+      - tool_calls: [{ name: remote_helper, args: { prompt: Summarise the plan } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  model_saw: ['Remote findings on "Summarise the plan": the market grew 12% in 2026.']

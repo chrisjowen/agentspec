@@ -2,7 +2,9 @@
 
 `agent/v1` is a generic, extensible `config.yaml` format for defining an agent: its prompt, model preferences, typed parameters, tools, MCP servers, skills, hooks, guards and extensions. Anything external (skills, prompts, extensions, tool sets, guard sets and MCP definitions) is pulled in by reference, such as `skills://skillhub/code-review@1.4`, and pinned in a lock file.
 
-The specification itself is not a runtime: it has no gateway and no session model. This repository defines the format and checks files against it. It also ships harness adapters that run an `agent/v1` agent on an existing agent harness: LangChain Deep Agents (TypeScript and Python), the Claude Agent SDK (TypeScript and Python) and the Pi coding agent.
+`crew/v1` is a separate layer for teams of agents: a `crew.yaml` that references agent files (or remote agents other people run, over A2A, MCP or HTTP) and names the interaction pattern that coordinates them, such as `orchestrator@1` (a lead delegating to sub-agents) or `committee@1` (a committee that discusses and votes). Agent files never change to join a crew.
+
+The specification itself is not a runtime: it has no gateway and no session model. This repository defines the formats and checks files against them. It also ships harness adapters that run an `agent/v1` agent, or a `crew/v1` crew, on an existing agent harness: LangChain Deep Agents (TypeScript and Python), the Claude Agent SDK (TypeScript and Python) and the Pi coding agent.
 
 ```yaml
 # yaml-language-server: $schema=../../schema/agent.schema.json
@@ -26,18 +28,19 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 
 | Path | What it is |
 | --- | --- |
-| [`SPEC.md`](SPEC.md) | The normative specification, with what we borrowed from Omnigent (and why) in Appendix A. |
-| [`schema/`](schema) | JSON Schemas for `agent/v1` (the source of truth for the document's shape), extension manifests (`extension/v1`) and handler catalogues (`handlers/v1`). The validator packages ship byte-identical copies; their tests fail if the copies drift. |
+| [`SPEC.md`](SPEC.md) | The normative `agent/v1` specification, with what we borrowed from Omnigent (and why) in Appendix A. |
+| [`CREW_SPEC.md`](CREW_SPEC.md) | The normative `crew/v1` specification: members, remote agents, patterns, messages, outcomes, limits and crew capabilities. |
+| [`schema/`](schema) | JSON Schemas for `agent/v1` (the source of truth for the document's shape), `crew/v1`, pattern manifests (`pattern/v1`), extension manifests (`extension/v1`) and handler catalogues (`handlers/v1`). The validator packages ship byte-identical copies; their tests fail if the copies drift. |
 | [`packages/ts/agentspec`](packages/ts/agentspec) | The reference validator and lock-file resolver: a TypeScript library and the `agentspec` CLI. |
 | [`packages/py/agentspec`](packages/py/agentspec) | The same validator and resolver in Python, with the same diagnostics and byte-identical lock files. |
-| [`packages/ts/adapter`](packages/ts/adapter), [`packages/py/agentspec-adapter`](packages/py/agentspec-adapter) | The harness adapter core: load, validate and resolve an agent, bind tools, handlers, secrets and params, and run it through a `HarnessAdapter` strategy. |
+| [`packages/ts/adapter`](packages/ts/adapter), [`packages/py/agentspec-adapter`](packages/py/agentspec-adapter) | The harness adapter core: load, validate and resolve an agent, bind tools, handlers, secrets and params, and run it through a `HarnessAdapter` strategy. It also runs crews: the coordinator, the pattern runners (`orchestrator@1`, `committee@1`) and the remote adapter (A2A, MCP, HTTP). |
 | [`packages/ts/adapter-deepagents`](packages/ts/adapter-deepagents), [`packages/py/agentspec-deepagents`](packages/py/agentspec-deepagents) | Adapters for LangChain Deep Agents. |
 | [`packages/ts/adapter-claude-agent-sdk`](packages/ts/adapter-claude-agent-sdk), [`packages/py/agentspec-claude-agent-sdk`](packages/py/agentspec-claude-agent-sdk) | Adapters for the Claude Agent SDK. |
 | [`packages/ts/adapter-pi`](packages/ts/adapter-pi) | The adapter for the Pi coding agent. |
-| [`conformance/`](conformance) | The adapter conformance scenarios that every adapter, in both languages, runs against a fake model, plus the stdio MCP server they use. |
-| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions and the parts the examples use. |
+| [`conformance/`](conformance) | The adapter conformance scenarios, for agents and for crews, that every adapter in both languages runs against a fake model, plus the stdio MCP server and the fake A2A agent they use. |
+| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1` and `emoji@1` extensions, the standard patterns `orchestrator@1` and `committee@1`, and the parts the examples use. |
 | [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification page and capability matrices are generated from `schema/`, `SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
-| [`examples/`](examples) | Five agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, and `support-desk`, which every adapter's example runs) and a sample handler catalogue. |
+| [`examples/`](examples) | Six agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs, and `remote-tool`, which calls a remote agent as a tool), three crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members) and a sample handler catalogue. |
 
 ## The rules in brief
 
@@ -47,6 +50,28 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 - **Model preferences only.** No providers, endpoints or credentials.
 - **Secrets by name.** `${secret:NAME}` placeholders only; literal credentials are rejected.
 - **Reproducible.** `config.lock` records the exact version and content hash of every reference.
+
+## A crew of agents
+
+```yaml
+# yaml-language-server: $schema=../../schema/crew.schema.json
+spec: crew/v1
+name: market-brief
+pattern: orchestrator@1
+members:
+  analyst: { agent: file:./agents/analyst.yaml }
+  research:                                   # someone else's agent, over A2A
+    description: Deep research on a topic; returns a cited brief.
+    remote:
+      protocol: a2a
+      card: https://agents.example.com/research/.well-known/agent-card.json
+      auth: { bearer: "${secret:RESEARCH_AGENT_TOKEN}" }
+orchestrator: { lead: analyst }
+guards:
+  before_message: [{ handler: redact-pii, match: { to: research } }]
+```
+
+Every message between members passes through a coordinator that runs the crew's guards, records the transcript and enforces the limits. On Deep Agents and the Claude Agent SDK the orchestrator's local delegates run as the harness's own sub-agents; on Pi, and for remote members, they are coordinated tools. A capability a crew needs and a member lacks is a load-time error, never a silent fallback. See [`CREW_SPEC.md`](CREW_SPEC.md).
 
 ## Running an agent on a harness
 
@@ -61,6 +86,8 @@ const agent = await createAgent('examples/support-desk/config.yaml', {
   approve: async ({ event }) => confirm(`Allow ${event.tool}?`),
 });
 const result = await agent.run('Where is order A-1001?');
+
+// A crew runs the same way: createCrew(path, { adapter, registry, handlers, memberTools }).run(input)
 ```
 
 The adapter core loads the file, validates it, resolves every reference and holds it to the lock. It requires a binding for every tool, handler and secret, and runs the hook and guard events. Each adapter maps the rest onto its harness. A part a harness cannot carry is an `UnsupportedFeatureError` before any session starts, never silently dropped. Each adapter's README has a capability matrix that marks every part of `agent/v1` as native, emulated or unsupported. See [`packages/ts/adapter`](packages/ts/adapter) for the design and for how to write an adapter for another harness.
@@ -73,12 +100,12 @@ Requires Node.js 22.18 or later. The Python port runs the same commands as `uv r
 npm install
 npx moon run agentspec:build
 
-# Validate one or more agent files
-npx agentspec validate examples/*/config.yaml \
+# Validate one or more agent or crew files
+npx agentspec validate examples/*/config.yaml examples/*/crew.yaml \
   --registry registry --default-registry agentspec \
   --handlers examples/handlers.yaml
 
-# Resolve references into config.lock (next to config.yaml)
+# Resolve references into config.lock (next to config.yaml), or crew.lock for a crew
 npx agentspec lock examples/reviewer/config.yaml --registry registry
 
 # Fail if config.lock is missing or stale (for CI)
@@ -93,7 +120,7 @@ npx agentspec lock examples/reviewer/config.yaml --registry registry --check
 | `--json` | Machine-readable output (`validate`). |
 | `--check` / `--update` | Check the lock is current, or re-resolve to the newest matching versions (`lock`). |
 
-Exit status is 0 when valid, 1 when invalid and 2 for usage or input errors. Problems are reported as `file:line:column: error [code] /json/pointer: message`; SPEC.md §12.1 lists the codes.
+Exit status is 0 when valid, 1 when invalid and 2 for usage or input errors. Problems are reported as `file:line:column: error [code] /json/pointer: message`; SPEC.md §12.1 and CREW_SPEC.md §15 list the codes.
 
 ### As a library
 
@@ -119,4 +146,4 @@ npx moon run adapter-pi:test        # one task of one package
 npx moon run site:dev               # the docs site, with live reload
 ```
 
-TypeScript tests run on Node's built-in test runner directly against the sources (packages resolve each other's `src/` through the `agentspec-source` export condition). Python tests run with pytest. All tests use fake model backends. The optional live tests run one tool call through a real model on OpenRouter, and are skipped unless `OPENROUTER_API_KEY` is set (for example `wh-vault run --only OPENROUTER_API_KEY -- npx moon run :test`). CI runs `moon run :check` on Node 22 and 24.
+TypeScript tests run on Node's built-in test runner directly against the sources (packages resolve each other's `src/` through the `agentspec-source` export condition). Python tests run with pytest. All tests use fake model backends, and the crew scenarios use a fake A2A agent. The optional live tests run one tool call, and a small crew, through a real model on OpenRouter, and are skipped unless `OPENROUTER_API_KEY` is set (for example `wh-vault run --only OPENROUTER_API_KEY -- npx moon run :test`). CI runs `moon run :check` on Node 22 and 24.

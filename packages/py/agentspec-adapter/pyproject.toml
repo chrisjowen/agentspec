@@ -1,13 +1,15 @@
 [project]
 name = "agentspec-adapter"
 version = "0.1.0"
-description = "Harness adapter core for agent/v1: load, validate and resolve an agent, bind tools and handlers, and run it on any harness through a HarnessAdapter strategy"
+description = "Harness adapter core for agent/v1 and crew/v1: load, validate and resolve an agent or a crew, bind tools and handlers, and run it on any harness through a HarnessAdapter strategy"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "UNLICENSED" }
 dependencies = [
   "agentspec",
+  "httpx>=0.28",
   "jsonschema>=4.23",
+  "mcp>=1.20",
 ]
 
 [dependency-groups]

@@ -27,6 +27,7 @@ import type {
   McpServerSpec,
   ModelPreferences,
   Reasoning,
+  RemoteSpec,
   ResolvedAgent,
   SkillSpec,
   ToolSpec,
@@ -296,6 +297,8 @@ async function resolveTools(
       }
     } else if (entry.type === 'function') {
       add(functionTool(name, entry, pointer), pointer);
+    } else if (entry.type === 'agent' && isObject(entry.remote)) {
+      add({ kind: 'remote', name, description: String(entry.description), remote: remoteSpec(entry.remote), source: pointer }, pointer);
     } else if (entry.type === 'agent' && typeof entry.ref === 'string') {
       const part = await fetchPart(state, entry.ref, `${pointer}/ref`, { fileOnly: true });
       if (!part || part.ref.scheme !== 'file' || state.baseDir === undefined) continue;
@@ -320,6 +323,25 @@ function functionTool(name: string, entry: Json, source: string): ToolSpec {
     parameters: isObject(entry.parameters) ? entry.parameters : { type: 'object', properties: {} },
     source,
   };
+}
+
+/** `30s` → 30000; `500ms`, `15m` and `2h` likewise. */
+export function parseDuration(value: string): number {
+  const match = /^([1-9][0-9]*)(ms|s|m|h)$/.exec(value);
+  if (!match) return Number.NaN;
+  const unit = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }[match[2] as 'ms' | 's' | 'm' | 'h'];
+  return Number(match[1]) * unit;
+}
+
+/** A validated `remote:` block as a {@link RemoteSpec}. */
+export function remoteSpec(remote: Json): RemoteSpec {
+  const spec: RemoteSpec = { protocol: remote.protocol as RemoteSpec['protocol'], headers: stringMap(remote.headers) };
+  if (typeof remote.card === 'string') spec.card = remote.card;
+  if (typeof remote.url === 'string') spec.url = remote.url;
+  if (typeof remote.tool === 'string') spec.tool = remote.tool;
+  if (isObject(remote.auth) && typeof remote.auth.bearer === 'string') spec.bearer = remote.auth.bearer;
+  if (typeof remote.timeout === 'string') spec.timeoutMs = parseDuration(remote.timeout);
+  return spec;
 }
 
 function stringMap(value: unknown): Record<string, string> {
@@ -401,7 +423,7 @@ async function resolveSkills(state: ResolveState, skills: unknown): Promise<Skil
 function normaliseMatch(match: unknown): Match | undefined {
   if (!isObject(match)) return undefined;
   const out: Match = {};
-  for (const key of ['tool', 'mcp', 'skill'] as const) {
+  for (const key of ['tool', 'mcp', 'skill', 'from', 'to'] as const) {
     const value = match[key];
     if (typeof value === 'string') out[key] = [value];
     else if (Array.isArray(value)) out[key] = value.map(String);
@@ -409,7 +431,7 @@ function normaliseMatch(match: unknown): Match | undefined {
   return out;
 }
 
-function handlerEntry(entry: Json, source: string): HandlerEntry {
+export function handlerEntry(entry: Json, source: string): HandlerEntry {
   const out: HandlerEntry = { handler: String(entry.handler), with: isObject(entry.with) ? entry.with : {}, source };
   const match = normaliseMatch(entry.match);
   if (match) out.match = match;

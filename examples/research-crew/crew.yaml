@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# An orchestrator crew: the lead plans and delegates to a researcher and a writer.
+# On Deep Agents and the Claude Agent SDK the delegates run as native sub-agents;
+# on Pi the coordinator gives the lead one tool per delegate.
+spec: crew/v1
+name: research-crew
+version: 1.0.0
+description: Answers a question with a short, cited brief.
+
+pattern: orchestrator@1
+
+members:
+  lead:
+    agent: file:./agents/lead.yaml
+  researcher:
+    agent: file:./agents/researcher.yaml
+    description: Finds and summarises sources on one narrow question.
+  writer:
+    agent: file:./agents/writer.yaml
+    overrides:
+      prompt_append: Keep the brief under 200 words.
+
+orchestrator:
+  lead: lead
+  delegates: [researcher, writer]
+  mode: auto
+  max_delegations: 6
+
+outcome: { by: lead }
+limits: { max_messages: 12, timeout: 10m }
+
+hooks:
+  after_message:
+    - handler: audit-log
+      with: { level: info }
+guards:
+  before_message:
+    - handler: redact-pii

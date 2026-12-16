@@ -1,0 +1,184 @@
+"""The harness-neutral shape of a crew after loading, and what patterns see of its members."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol, TypedDict
+
+from agentspec import Lock, OutcomeKind, PatternInfo
+
+from ..types import HandlerEntry, RemoteSpec, ResolvedAgent
+
+
+class CrewCapabilities(TypedDict):
+    """What a member's harness (or remote agent) can do for a crew.
+
+    Patterns read these to choose a native path or to refuse a crew at load time; nothing
+    degrades silently.
+    """
+
+    native_subagents: bool
+    parallel_sessions: bool
+    structured_output: bool
+    streaming: bool
+    cost_reporting: bool
+
+
+#: No crew capabilities at all.
+NO_CREW_CAPABILITIES: CrewCapabilities = {
+    "native_subagents": False,
+    "parallel_sessions": False,
+    "structured_output": False,
+    "streaming": False,
+    "cost_reporting": False,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Attachment:
+    """Something attached to a message: a name, a media type and the content (text, or base64 for binary data)."""
+
+    name: str
+    media_type: str
+    content: str
+
+
+@dataclass(slots=True)
+class Envelope:
+    """One message between crew parties.
+
+    Every message passes through the coordinator, which runs the crew's guards and hooks on
+    it, records it in the transcript and enforces the limits.
+    """
+
+    id: str
+    #: A member name, `coordinator` or `user`.
+    from_: str
+    #: A member name, `coordinator` or `user`.
+    to: str
+    content: str
+    #: `crew`: members may be shown it in their transcript. `private`: only its sender and recipient.
+    visibility: Literal["crew", "private"] = "crew"
+    #: The pattern's round, when it has rounds.
+    round: int | None = None
+    attachments: list[Attachment] = field(default_factory=list)
+    #: The message this one answers.
+    reply_to: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MemberReply:
+    """A member's answer to one message: `ok` with its text, or `denied`/`withheld` with a reason
+    when the crew's or the member's own guards stopped the message or its answer."""
+
+    status: Literal["ok", "denied", "withheld"]
+    text: str = ""
+    reason: str | None = None
+    cost_usd: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEvent:
+    """What a member session streams while it answers: a `delta` of text, then the `reply`."""
+
+    type: Literal["delta", "reply"]
+    text: str = ""
+    reply: MemberReply | None = None
+
+
+class MemberSession(Protocol):
+    """The session handle: one running conversation with a member, local (an agent on a harness)
+    or remote (an A2A, MCP or HTTP agent). Patterns see only this."""
+
+    member: str
+
+    async def send(self, message: Envelope) -> MemberReply:
+        """Deliver one message and wait for the answer."""
+        ...
+
+    def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
+        """Deliver one message and stream the answer. Without streaming this yields only the final reply."""
+        ...
+
+    async def stop(self) -> None:
+        """End the session."""
+        ...
+
+
+@dataclass(slots=True)
+class MemberOverrides:
+    """The crew-side settings of a member."""
+
+    visibility: Literal["transcript", "own", "none"] = "transcript"
+    prompt_append: str | None = None
+
+
+@dataclass(slots=True)
+class LocalMemberSpec:
+    """A member that is an agent/v1 file, run on a harness adapter."""
+
+    name: str
+    #: What the member is for, as the lead and the other members see it.
+    description: str
+    overrides: MemberOverrides
+    #: The `agent:` reference as written.
+    ref: str
+    agent: ResolvedAgent
+    params: dict[str, Any] = field(default_factory=dict)
+    role: str | None = None
+    kind: Literal["local"] = "local"
+
+
+@dataclass(slots=True)
+class RemoteMemberSpec:
+    """A member someone else runs."""
+
+    name: str
+    description: str
+    overrides: MemberOverrides
+    remote: RemoteSpec
+    role: str | None = None
+    kind: Literal["remote"] = "remote"
+
+
+MemberSpec = LocalMemberSpec | RemoteMemberSpec
+
+
+@dataclass(slots=True)
+class OutcomeSpec:
+    by: OutcomeKind
+    #: For `judge:<member>`.
+    judge: str | None = None
+    report_by: str | None = None
+
+
+@dataclass(slots=True)
+class LimitsSpec:
+    max_rounds: int | None = None
+    max_messages: int | None = None
+    timeout_ms: int | None = None
+    budget_usd: float | None = None
+
+
+@dataclass(slots=True)
+class ResolvedCrew:
+    """A crew/v1 file after validation and resolution: the pattern's manifest read, every local
+    member loaded and held to its lock."""
+
+    name: str
+    pattern: PatternInfo
+    #: The pattern's block (None when the crew has none).
+    block: Any
+    #: In declaration order.
+    members: list[MemberSpec]
+    outcome: OutcomeSpec
+    limits: LimitsSpec
+    hooks: dict[str, list[HandlerEntry]]
+    guards: dict[str, list[HandlerEntry]]
+    #: The crew events hooks and guards may use: the core ones plus the pattern's.
+    events: list[str]
+    path: str | None = None
+    version: str | None = None
+    description: str | None = None
+    lock: Lock | None = None

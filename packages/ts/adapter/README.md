@@ -72,6 +72,33 @@ applied. A param without a `default` is required. Params reach tool
 implementations and handlers through their context. agent/v1 defines no template
 syntax, so the prompt is unchanged unless you pass `renderPrompt`.
 
+## Crews
+
+`createCrew` loads a `crew/v1` file ([`CREW_SPEC.md`](../../../CREW_SPEC.md)) and runs it on the same adapters:
+
+```ts
+import { createCrew } from '@agentspec/adapter';
+
+const crew = await createCrew('examples/research-crew/crew.yaml', {
+  adapter: new DeepAgentsAdapter(),
+  registry, // resolves orchestrator@1 / committee@1 and agent:// members
+  handlers,
+  memberTools: { researcher: { search_web: ({ q }) => search(q) } },
+});
+const result = await crew.run('What changed in 2026?', { onEvent: (e) => console.log(e) });
+await crew.close();
+```
+
+What the core adds for crews:
+
+- **Loading and binding.** `loadCrew` validates the crew, resolves its pattern manifest and loads each local member's agent file (`file:` or `agent://`), all held to `crew.lock`. `createCrew` binds every local member like `createAgent` does, connects to every remote member (`connectRemote`: A2A, MCP or HTTP), finds the pattern's runner, and checks capabilities, throwing `UnsupportedFeatureError` before anything runs.
+- **The session handle.** A `MemberSession` (`send`, `stream`, `stop`) wraps a local agent session or a remote connection, so patterns treat both alike. Messages are `Envelope`s.
+- **The coordinator.** `CrewContext.send` runs `before_message`, records the transcript, starts sessions on first use, enforces `max_messages`, `budget_usd` and the timeout, and runs `after_message`.
+- **Pattern runners.** A `PatternRunner` (`id`, `major`, optional `check`, `run`) uses only the context. `orchestrator` and `committee` are the standard ones (`standardPatterns()`); register your own in a `PatternRegistry`.
+- **Native sub-agents.** For an orchestrator, `CrewContext.nativeSubagent` turns a local delegate into a `SubAgentPlan` on the lead's `SessionPlan.subagents`: the delegate's own plan plus a `DelegationGate` the adapter calls around the harness's sub-agent, so the crew's guards and the delegate's turn events still run. Adapters that declare `crew.native_subagents` map these onto their harness; everything else gets a delegate tool (`CrewContext.delegateTool`).
+
+An adapter declares `crew: CrewCapabilities` (`native_subagents`, `parallel_sessions`, `structured_output`, `streaming`, `cost_reporting`), and `crewCapabilityTable(crew)` renders it for its README. A `type: agent` tool with `remote:` is bound by the core to a fresh remote connection per call.
+
 ## Writing an adapter
 
 ```ts
@@ -80,12 +107,14 @@ import { assertSupported, deniedMessage, type HarnessAdapter } from '@agentspec/
 export const myHarness: HarnessAdapter = {
   id: 'my-harness',
   capabilities, // a CapabilityMatrix: native | emulated | unsupported for every part
+  crew: { native_subagents: false, parallel_sessions: true, structured_output: false, streaming: false, cost_reporting: false },
   prepare(agent) {
     assertSupported('my-harness', agent, capabilities);
   },
   async createSession(plan) {
     // plan.prompt, plan.model, plan.tools (bound), plan.mcp (secrets filled), plan.skills,
-    // plan.gate (report tool calls), plan.params, plan.sessionId
+    // plan.gate (report tool calls), plan.params, plan.sessionId, and plan.subagents
+    // (crew delegates, only when crew.native_subagents is true)
     return { send: async (input) => ({ text: '...' }), close: async () => {} };
   },
 };
@@ -110,8 +139,11 @@ runConformance({ name: 'my-harness', adapter: (script) => myHarnessWithFakeModel
 
 If an adapter marks a part `unsupported`, every scenario that uses that part must
 fail at load time with `UnsupportedFeatureError`, and the suite checks this.
-`liveSmoke(adapter)` runs one tool call through a real model for the optional live
-tests.
+`runCrewConformance` does the same for the crew scenarios in
+[`conformance/crews`](../../../conformance/crews), with every local member on the
+adapter under test and a fake A2A agent for remote members. `liveSmoke(adapter)` runs
+one tool call, and `liveCrewSmoke(adapter)` a two-voter committee, through a real model
+for the optional live tests.
 
 The `reference` adapter in [`test/reference-adapter.ts`](test/reference-adapter.ts)
 is the smallest possible strategy. It has no MCP client, so the MCP scenarios check

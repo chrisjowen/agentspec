@@ -1,0 +1,77 @@
+---
+title: Messages, guards and outcomes
+description: Every crew message is an envelope through the coordinator, guarded and recorded. Crew events, guards matched by sender and recipient, outcomes, and limits.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+## Messages
+
+Every message between crew parties (the members, `coordinator` and `user`) is an envelope: who it is from and to, whether other members may be shown it (`visibility: crew` or `private`), the pattern's `round`, the `content`, any `attachments`, and which message it answers.
+
+For each message the coordinator:
+
+1. enforces the limits;
+2. runs the crew's `before_message` guards and hooks;
+3. records the message in the run's transcript;
+4. starts the recipient's session if it has none yet, and delivers the message;
+5. runs `after_message` on the answer, and records it.
+
+The recipient's own guards run too: its `before_turn` can refuse the message and its `before_response` can withhold the answer. Whoever sent a refused message, or one whose answer was withheld, is told so with the reason; a lead sees it as the result of its delegate tool.
+
+## Crew events, hooks and guards
+
+Crew `hooks` and `guards` work like an agent's: hooks observe, guards return `allow`, `deny` or `ask`, the first `deny` is final, and a guard that fails denies. They name handlers the runtime registers, checked against its catalogue.
+
+<SpecTable table="crewEvents" />
+
+A pattern can add events of its own. `match` narrows an entry to messages by party, with globs:
+
+```yaml base=examples/mixed-crew
+spec: crew/v1
+name: market-brief
+pattern: orchestrator@1
+members:
+  analyst: { agent: file:./agents/analyst.yaml }
+  research:
+    remote: { protocol: a2a, card: https://agents.example.com/research/.well-known/agent-card.json }
+orchestrator: { lead: analyst }
+guards:
+  before_message:
+    - handler: redact-pii
+      match: { to: research }          # only what leaves for the remote agent
+hooks:
+  after_message:
+    - handler: audit-log
+      match: { from: research }        # answers coming back from it
+```
+
+`before_message` matches the message; `after_message` matches the answer, whose `from` is the member that answered.
+
+## Outcome
+
+`outcome.by` says how the crew's result is produced. The default is the pattern's first supported outcome: `lead` for `orchestrator@1`, `vote` for `committee@1`.
+
+| `by` | The result |
+| --- | --- |
+| `lead` | The lead's answer to the user's input. |
+| `vote` | The winning option, or no decision. |
+| `last` | The last answer any member gave. |
+| `judge:<member>` | That member reads the input and the transcript and gives the crew's answer. |
+
+`report_by: <member>` then has a member write the final text from the input, the result so far, any decision and the transcript. A run's result carries a status (`ok`, or `no-decision`), the text, the decision and votes when there was a vote, the transcript and the cost members reported.
+
+## Limits
+
+| Key | Effect |
+| --- | --- |
+| `max_rounds` | Upper bound on a pattern's rounds; a crew that asks for more fails at load time. |
+| `max_messages` | Messages allowed in one run; further messages are refused. |
+| `timeout` | A duration for one run, such as `15m`. A run past it stops, every session it started is ended, and the run fails with `CrewLimitError`. |
+| `budget_usd` | Spend allowed in one run; further messages are refused once it is reached. Every member must report cost, or the crew fails at load time. |
+
+## Validation codes
+
+On top of the `agent/v1` codes, the validator reports these for crew files:
+
+<SpecTable table="crewCodes" />

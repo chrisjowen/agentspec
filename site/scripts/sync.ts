@@ -4,7 +4,8 @@
  *
  * - src/content/docs/reference/fields.md   field reference, from schema/*.schema.json
  * - src/content/docs/reference/specification.md   SPEC.md, verbatim apart from links
- * - src/generated/data.json   capability matrices (adapter READMEs) and SPEC.md tables
+ * - src/content/docs/reference/crew-specification.md   CREW_SPEC.md, verbatim apart from links
+ * - src/generated/data.json   capability matrices and crew capabilities (adapter READMEs), SPEC.md and CREW_SPEC.md tables
  *
  * Every output is gitignored and rebuilt by `moon run site:sync` before dev and build.
  * The script fails when a source is missing a part the site depends on.
@@ -92,6 +93,7 @@ const ADAPTERS = [
 ] as const;
 
 const SUPPORT = new Set(['native', 'emulated', 'unsupported']);
+const CREW_CAPABILITIES = ['native_subagents', 'parallel_sessions', 'structured_output', 'streaming', 'cost_reporting'];
 
 function capabilities() {
   let parts: string[] | undefined;
@@ -108,17 +110,23 @@ function capabilities() {
     const names = rows.map((r) => r.part);
     if (parts && names.join('\n') !== parts.join('\n')) fail(`${adapter.dir}/README.md: matrix rows differ from ${ADAPTERS[0].dir}`);
     parts ??= names;
-    return { ...adapter, rows };
+    const crewBlock = /<!-- crew-capabilities:start -->\n([\s\S]*?)<!-- crew-capabilities:end -->/.exec(readme)?.[1];
+    if (!crewBlock) fail(`${adapter.dir}/README.md has no crew-capabilities:start/end block`);
+    const [, ...crewBody] = parseTable(crewBlock.split('\n'), 0);
+    const crew = crewBody.map(([capability = '', supported = '', meaning = '']) => ({ capability: capability.replace(/`/g, ''), supported: supported === 'yes', meaning }));
+    if (crew.map((c) => c.capability).join() !== CREW_CAPABILITIES.join()) fail(`${adapter.dir}/README.md: crew capabilities ${crew.map((c) => c.capability).join()} are not ${CREW_CAPABILITIES.join()}`);
+    return { ...adapter, rows, crew };
   });
 }
 
 // ---------------------------------------------------------------- SPEC.md
 
 const spec = read('SPEC.md');
+const crewSpec = read('CREW_SPEC.md');
 
 function rowsToObjects(rows: string[][]) {
   const [header, ...body] = rows;
-  return body.map((cells) => Object.fromEntries(header!.map((h, i) => [h.toLowerCase().replace(/[^a-z]+/g, '_').replace(/_$/, ''), cells[i] ?? ''])));
+  return body.map((cells) => Object.fromEntries(header!.map((h, i) => [h.toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, ''), cells[i] ?? ''])));
 }
 
 const repoLink = (path: string) => `${REPO_URL}/${path}`;
@@ -127,6 +135,8 @@ const repoLink = (path: string) => `${REPO_URL}/${path}`;
 function rewriteLinks(markdown: string): string {
   return markdown.replace(/\]\((?!https?:|#)([^)]+)\)/g, (_m, target: string) => {
     if (target.startsWith('schema/')) return `](/reference/fields/)`;
+    if (target === 'SPEC.md') return '](/reference/specification/)';
+    if (target === 'CREW_SPEC.md') return '](/reference/crew-specification/)';
     return `](${repoLink(target)})`;
   });
 }
@@ -144,6 +154,24 @@ tableOfContents:
 
 :::note[Generated page]
 This is [SPEC.md](${repoLink('SPEC.md')}), copied verbatim when the site is built. The other docs pages explain it; where they differ, this text wins.
+:::
+
+${rewriteLinks(body)}`;
+}
+
+function crewSpecificationPage(): string {
+  const body = crewSpec
+    .replace(/^# .*\n+/, '')
+    .replace(/^Status: .*\n+/m, '');
+  return `---
+title: Crew specification
+description: The full normative text of crew/v1, copied from CREW_SPEC.md at build time.
+tableOfContents:
+  maxHeadingLevel: 3
+---
+
+:::note[Generated page]
+This is [CREW_SPEC.md](${repoLink('CREW_SPEC.md')}), copied verbatim when the site is built. The [Crews](/crews/overview/) pages explain it; where they differ, this text wins.
 :::
 
 ${rewriteLinks(body)}`;
@@ -315,7 +343,7 @@ function schemaSection(title: string, file: string, intro: string): string {
 function fieldsPage(): string {
   return `---
 title: Field reference
-description: Every key agent/v1 accepts, generated from the JSON Schemas at build time.
+description: Every key agent/v1 and crew/v1 accept, generated from the JSON Schemas at build time.
 tableOfContents:
   maxHeadingLevel: 3
 ---
@@ -327,6 +355,8 @@ This page is generated from the JSON Schemas in [\`schema/\`](${repoLink('schema
 ${schemaSection('agent/v1', 'schema/agent.schema.json', 'The agent file itself (`config.yaml`).')}
 ${schemaSection('extension/v1', 'schema/extension.schema.json', 'An extension manifest (`extension.yaml`). See [Extensions](/spec/extensions/).')}
 ${schemaSection('handlers/v1', 'schema/handlers.schema.json', 'A runtime’s handler catalogue, passed to the validator with `--handlers`. See [Validation](/spec/validation/).')}
+${schemaSection('crew/v1', 'schema/crew.schema.json', 'A crew file (`crew.yaml`). See [Crews](/crews/overview/).')}
+${schemaSection('pattern/v1', 'schema/pattern.schema.json', 'An interaction pattern manifest (`pattern.yaml`). See [Patterns](/crews/patterns/).')}
 `;
 }
 
@@ -338,8 +368,19 @@ const events = rowsToObjects(tableUnderHeading(spec, '### 7.1 Events'));
 const eventNames = events.map((e) => e.event?.replace(/`/g, ''));
 if (eventNames.join() !== hookEvents.join()) fail(`SPEC.md §7.1 events (${eventNames.join()}) differ from the schema (${hookEvents.join()})`);
 
+const crewSchema = readJson('schema/crew.schema.json');
+const crewHookEvents = Object.keys((crewSchema.$defs as Json & { hooks: { properties: Json } }).hooks.properties);
+const crewEvents = rowsToObjects(tableUnderHeading(crewSpec, '## 11. Hooks and guards'));
+if (crewEvents.map((e) => e.event?.replace(/`/g, '')).join() !== crewHookEvents.join()) {
+  fail(`CREW_SPEC.md §11 events differ from the crew schema (${crewHookEvents.join()})`);
+}
+
 const data = {
   adapters: capabilities(),
+  crewEvents,
+  crewCodes: rowsToObjects(tableUnderHeading(crewSpec, '## 15. Validation')),
+  crewCapabilities: rowsToObjects(tableUnderHeading(crewSpec, '## 12. Capabilities')),
+  remoteProtocols: rowsToObjects(tableUnderHeading(crewSpec, '## 5. Remote agents')),
   events,
   diagnostics: rowsToObjects(tableUnderHeading(spec, '### 12.1 What a validator checks')),
   topLevel: rowsToObjects(tableUnderHeading(spec, '## 3. Top level')),
@@ -353,3 +394,4 @@ const data = {
 write('src/generated/data.json', `${JSON.stringify(data, null, 2)}\n`);
 write('src/content/docs/reference/fields.md', fieldsPage());
 write('src/content/docs/reference/specification.md', specificationPage());
+write('src/content/docs/reference/crew-specification.md', crewSpecificationPage());

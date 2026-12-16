@@ -36,6 +36,8 @@ from .types import (
     Match,
     McpServerSpec,
     ModelPreferences,
+    RemoteAgentToolSpec,
+    RemoteSpec,
     ResolvedAgent,
     SkillSpec,
     ToolSpec,
@@ -302,6 +304,8 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
                 add(_function_tool(set_name, set_tool, raw), f"{pointer}/use")
         elif entry.get("type") == "function":
             add(_function_tool(name, entry, pointer), pointer)
+        elif entry.get("type") == "agent" and isinstance(entry.get("remote"), dict):
+            add(RemoteAgentToolSpec(name=name, description=str(entry.get("description")), remote=remote_spec(entry["remote"]), source=pointer), pointer)
         elif entry.get("type") == "agent" and isinstance(entry.get("ref"), str):
             part = _fetch(state, entry["ref"], f"{pointer}/ref", file_only=True)
             if part is None or part[0].scheme != "file" or state.base_dir is None:
@@ -314,6 +318,28 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
                 continue
             add(AgentToolSpec(name=name, description=str(entry.get("description")), agent=agent, source=pointer), pointer)
     return out
+
+
+def parse_duration(value: str) -> int:
+    """`30s` → 30000 (milliseconds); `500ms`, `15m` and `2h` likewise."""
+    match = re.fullmatch(r"([1-9][0-9]*)(ms|s|m|h)", value)
+    if not match:
+        raise ValueError(f"invalid duration {value!r}")
+    return int(match.group(1)) * {"ms": 1, "s": 1_000, "m": 60_000, "h": 3_600_000}[match.group(2)]
+
+
+def remote_spec(remote: dict[str, Any]) -> RemoteSpec:
+    """A validated `remote:` block as a RemoteSpec."""
+    auth = remote.get("auth")
+    return RemoteSpec(
+        protocol=remote.get("protocol"),  # type: ignore[arg-type]  # checked by the schema
+        headers=_string_map(remote.get("headers")),
+        card=remote["card"] if isinstance(remote.get("card"), str) else None,
+        url=remote["url"] if isinstance(remote.get("url"), str) else None,
+        tool=remote["tool"] if isinstance(remote.get("tool"), str) else None,
+        bearer=auth["bearer"] if isinstance(auth, dict) and isinstance(auth.get("bearer"), str) else None,
+        timeout_ms=parse_duration(remote["timeout"]) if isinstance(remote.get("timeout"), str) else None,
+    )
 
 
 def _string_map(value: Any) -> dict[str, str]:
@@ -406,16 +432,17 @@ def _normalise_match(match: Any) -> Match | None:
     if not isinstance(match, dict):
         return None
     out = Match()
-    for key in ("tool", "mcp", "skill"):
+    for key, attr in (("tool", "tool"), ("mcp", "mcp"), ("skill", "skill"), ("from", "from_"), ("to", "to")):
         value = match.get(key)
         if isinstance(value, str):
-            setattr(out, key, [value])
+            setattr(out, attr, [value])
         elif isinstance(value, list):
-            setattr(out, key, [str(v) for v in value])
+            setattr(out, attr, [str(v) for v in value])
     return out
 
 
-def _handler_entry(entry: dict[str, Any], source: str) -> HandlerEntry:
+def handler_entry(entry: dict[str, Any], source: str) -> HandlerEntry:
+    """A hook or guard entry as written (not a guard set reference)."""
     config = entry.get("with")
     return HandlerEntry(
         handler=str(entry.get("handler")),
@@ -438,7 +465,7 @@ def _resolve_handlers(state: _State, section: Any, kind: str) -> dict[str, list[
                 continue
             pointer = f"/{kind}/{event}/{i}"
             if not isinstance(entry.get("use"), str):
-                items.append(_handler_entry(entry, pointer))
+                items.append(handler_entry(entry, pointer))
                 continue
             raw = entry["use"]
             part = _fetch(state, raw, f"{pointer}/use", kind="guardsets")
@@ -457,6 +484,6 @@ def _resolve_handlers(state: _State, section: Any, kind: str) -> dict[str, list[
             # Checked under a core event so extension events validate too; only entry shape and handlers matter here.
             if not _check_fragment(state, {"guards": {"before_turn": set_entries}}, raw, f"{pointer}/use"):
                 continue
-            items.extend(_handler_entry(e, raw) for e in set_entries)
+            items.extend(handler_entry(e, raw) for e in set_entries)
         out[event] = items
     return out

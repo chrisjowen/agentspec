@@ -45,7 +45,36 @@ class AgentToolSpec:
     kind: Literal["agent"] = "agent"
 
 
-ToolSpec: TypeAlias = FunctionToolSpec | AgentToolSpec
+@dataclass(slots=True)
+class RemoteSpec:
+    """How to reach an agent someone else runs. Strings may still hold `${secret:NAME}` placeholders until a session fills them."""
+
+    protocol: Literal["a2a", "mcp", "http"]
+    headers: dict[str, str] = field(default_factory=dict)
+    #: a2a: the agent card's URL.
+    card: str | None = None
+    #: mcp: the Streamable HTTP endpoint; http: the endpoint.
+    url: str | None = None
+    #: mcp: the server's tool that runs the agent.
+    tool: str | None = None
+    #: Sent as `Authorization: Bearer <bearer>`.
+    bearer: str | None = None
+    #: Per-call timeout in milliseconds.
+    timeout_ms: int | None = None
+
+
+@dataclass(slots=True)
+class RemoteAgentToolSpec:
+    """A `type: agent` tool with `remote:`: an agent someone else runs, called as a tool."""
+
+    name: str
+    description: str
+    remote: RemoteSpec
+    source: str
+    kind: Literal["remote"] = "remote"
+
+
+ToolSpec: TypeAlias = FunctionToolSpec | AgentToolSpec | RemoteAgentToolSpec
 
 
 @dataclass(slots=True)
@@ -81,11 +110,13 @@ class SkillSpec:
 
 @dataclass(slots=True)
 class Match:
-    """`match:` with every value normalised to a list of globs."""
+    """`match:` with every value normalised to a list of globs. `from_` (`from:`) and `to` are crew/v1's."""
 
     tool: list[str] | None = None
     mcp: list[str] | None = None
     skill: list[str] | None = None
+    from_: list[str] | None = None
+    to: list[str] | None = None
 
 
 @dataclass(slots=True)

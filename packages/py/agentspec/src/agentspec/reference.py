@@ -10,9 +10,9 @@ from typing import Literal, TypeAlias, get_args
 
 from ._jsregex import JS_WHITESPACE_CLASS
 
-RegistryKind: TypeAlias = Literal["skills", "prompts", "ext", "guardsets", "toolsets", "mcp"]
+RegistryKind: TypeAlias = Literal["skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "agent", "pattern"]
 
-#: Registry reference kinds defined by agent/v1.
+#: Registry reference kinds: those of agent/v1, plus `agent` and `pattern`, which crew/v1 uses.
 REGISTRY_KINDS: tuple[RegistryKind, ...] = get_args(RegistryKind)
 
 ReferenceErrorCode: TypeAlias = Literal["invalid-reference", "reference-kind", "file-escape"]
@@ -56,7 +56,7 @@ class ReferenceParseError(ValueError):
 class ParseReferenceOptions:
     #: The registry kind the field expects. A registry reference of any other kind is rejected.
     kind: RegistryKind | None = None
-    #: Accept a bare `<name>[@<version>]` (only `extensions` does in agent/v1).
+    #: Accept a bare `<name>[@<version>]` (only `extensions` in agent/v1 and `pattern` in crew/v1 do).
     allow_bare: bool = False
     #: Accept only `file:` references.
     file_only: bool = False
@@ -101,7 +101,7 @@ def parse_reference(
         if ref_kind not in REGISTRY_KINDS:
             kinds = ", ".join(f"{k}://" for k in REGISTRY_KINDS)
             raise ReferenceParseError(
-                "invalid-reference", f'unknown reference kind "{ref_kind}://" (agent/v1 kinds: {kinds})'
+                "invalid-reference", f'unknown reference kind "{ref_kind}://" (known kinds: {kinds})'
             )
         if kind and ref_kind != kind:
             raise ReferenceParseError("reference-kind", f"expected a {kind}:// reference, got {ref_kind}://")

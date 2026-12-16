@@ -45,11 +45,51 @@ _TOKEN_PATTERNS = [
 ]
 
 
+def _spec_of(doc: Any) -> str:
+    """The document's spec with its article, for messages: "an agent/v1" or "a crew/v1"."""
+    return "a crew/v1" if is_object(doc) and doc.get("spec") == "crew/v1" else "an agent/v1"
+
+
+def _remote_agents(doc: Any) -> list[tuple[list[str | int], dict[str, Any]]]:
+    """Every remote agent in an agent document (`tools.<name>.remote`) or a crew document (`members.<name>.remote`)."""
+    out: list[tuple[list[str | int], dict[str, Any]]] = []
+    if not is_object(doc):
+        return out
+    section = "members" if doc.get("spec") == "crew/v1" else "tools"
+    entries = doc.get(section)
+    if not is_object(entries):
+        return out
+    for name, entry in entries.items():
+        if is_object(entry) and is_object(entry.get("remote")):
+            out.append(([section, name, "remote"], entry["remote"]))
+    return out
+
+
+def _credential_maps(doc: Any) -> list[tuple[list[str | int], str, dict[str, Any]]]:
+    """The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, and remote agents' `headers`."""
+    out: list[tuple[list[str | int], str, dict[str, Any]]] = []
+    if not is_object(doc):
+        return out
+    if doc.get("spec") != "crew/v1" and is_object(doc.get("mcp")):
+        for server, definition in doc["mcp"].items():
+            if not is_object(definition):
+                continue
+            for section in ("headers", "env"):
+                values = definition.get(section)
+                if is_object(values):
+                    out.append((["mcp", server], section, values))
+    for path, remote in _remote_agents(doc):
+        if is_object(remote.get("headers")):
+            out.append((path, "headers", remote["headers"]))
+    return out
+
+
 def find_secrets(doc: Any) -> list[SecretFinding]:
     """Find literal secrets and malformed `${secret:...}` placeholders.
 
     Every string in the document is checked for well-known credential shapes; the
-    values of MCP `headers` and `env` maps must also keep credentials in placeholders.
+    values of MCP `headers` and `env` maps and of remote agents' `headers` must also keep
+    credentials in placeholders, and a remote agent's `auth.bearer` must be placeholders only.
     """
     findings: list[SecretFinding] = []
 
@@ -74,41 +114,51 @@ def find_secrets(doc: Any) -> list[SecretFinding]:
 
     _visit_strings(doc, [], visit)
 
-    if is_object(doc) and is_object(doc.get("mcp")):
-        for server, definition in doc["mcp"].items():
-            if not is_object(definition):
+    for path, section, values in _credential_maps(doc):
+        for key, value in values.items():
+            if not isinstance(value, str):
                 continue
-            for section in ("headers", "env"):
-                values = definition.get(section)
-                if not is_object(values):
-                    continue
-                for key, value in values.items():
-                    if not isinstance(value, str):
-                        continue
-                    ptr = pointer(["mcp", server, section, key])
-                    unresolved = _UNRESOLVED.search(value)
-                    if unresolved:
-                        findings.append(
-                            SecretFinding(
-                                "invalid-secret-placeholder",
-                                ptr,
-                                f'"{unresolved.group(0)}" is not an agent/v1 placeholder; secrets are written ${{secret:NAME}}',
-                            )
-                        )
-                        continue
-                    literal = js_trim(_AUTH_SCHEMES.sub("", _PLACEHOLDER.sub("", value)))
-                    if (
-                        _SENSITIVE_KEY.search(str(key))
-                        and literal != ""
-                        and not any(f.pointer == ptr for f in findings)
-                    ):
-                        findings.append(
-                            SecretFinding(
-                                "literal-secret",
-                                ptr,
-                                f'{section} value for "{key}" holds a literal credential; use ${{secret:NAME}}',
-                            )
-                        )
+            ptr = pointer([*path, section, key])
+            unresolved = _UNRESOLVED.search(value)
+            if unresolved:
+                findings.append(
+                    SecretFinding(
+                        "invalid-secret-placeholder",
+                        ptr,
+                        f'"{unresolved.group(0)}" is not {_spec_of(doc)} placeholder; secrets are written ${{secret:NAME}}',
+                    )
+                )
+                continue
+            literal = js_trim(_AUTH_SCHEMES.sub("", _PLACEHOLDER.sub("", value)))
+            if _SENSITIVE_KEY.search(str(key)) and literal != "" and not any(f.pointer == ptr for f in findings):
+                findings.append(
+                    SecretFinding(
+                        "literal-secret",
+                        ptr,
+                        f'{section} value for "{key}" holds a literal credential; use ${{secret:NAME}}',
+                    )
+                )
+
+    # A remote agent's bearer token is a credential through and through: placeholders only.
+    for path, remote in _remote_agents(doc):
+        auth = remote.get("auth")
+        if not is_object(auth) or not isinstance(auth.get("bearer"), str):
+            continue
+        bearer: str = auth["bearer"]
+        ptr = pointer([*path, "auth", "bearer"])
+        unresolved = _UNRESOLVED.search(bearer)
+        if unresolved:
+            findings.append(
+                SecretFinding(
+                    "invalid-secret-placeholder",
+                    ptr,
+                    f'"{unresolved.group(0)}" is not {_spec_of(doc)} placeholder; secrets are written ${{secret:NAME}}',
+                )
+            )
+        elif js_trim(_PLACEHOLDER.sub("", bearer)) != "" and not any(f.pointer == ptr for f in findings):
+            findings.append(
+                SecretFinding("literal-secret", ptr, "auth.bearer holds a literal credential; use ${secret:NAME}")
+            )
     return findings
 
 

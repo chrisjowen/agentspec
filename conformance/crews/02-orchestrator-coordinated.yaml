@@ -1,0 +1,77 @@
+description: The same crew in mode coordinated gives the lead one tool per delegate, with the same messages, events and records.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    description: Plans and delegates.
+    prompt: You are the lead.
+    hooks:
+      before_tool_call: [{ handler: record }]
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    description: Researches one question.
+    prompt: You are the researcher.
+    tools:
+      search:
+        type: function
+        description: Search the web.
+        parameters: { type: object, properties: { q: { type: string } }, required: [q] }
+    hooks:
+      on_session_start: [{ handler: record }]
+      before_tool_call: [{ handler: record }]
+      on_session_end: [{ handler: record }]
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    description: Writes briefs.
+    prompt: You are the writer.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml }
+    writer: { agent: file:./agents/writer.yaml, overrides: { prompt_append: Keep it short. } }
+  orchestrator: { lead: lead, mode: coordinated }
+  hooks:
+    on_crew_start: [{ handler: record }]
+    before_message: [{ handler: record }]
+    after_message: [{ handler: record }]
+    on_crew_end: [{ handler: record }]
+input: What changed in 2026?
+model:
+  - tool_calls: [{ name: researcher, args: { prompt: Find what changed in 2026. } }]
+  - tool_calls: [{ name: search, args: { q: 2026 changes } }]
+  - text: Prices fell, per https://example.com/a
+  - tool_calls: [{ name: writer, args: { prompt: 'Write a brief: prices fell.' } }]
+  - text: 'Brief: prices fell.'
+  - text: 'Final: prices fell in 2026.'
+expect:
+  status: ok
+  text: 'Final: prices fell in 2026.'
+  messages:
+    - { from: user, to: lead, contains: What changed in 2026? }
+    - { from: lead, to: researcher, contains: Find what changed in 2026. }
+    - { from: researcher, to: lead, contains: Prices fell }
+    - { from: lead, to: writer, contains: 'Write a brief: prices fell.' }
+    - { from: writer, to: lead, contains: 'Brief: prices fell.' }
+    - { from: lead, to: user, contains: 'Final: prices fell in 2026.' }
+  tool_runs: [{ tool: search, args: { q: 2026 changes } }]
+  records:
+    - 'conformance-crew: on_crew_start=allow'
+    - 'conformance-crew: before_message:user->lead=allow'
+    - 'lead: before_tool_call:researcher=allow'
+    - 'conformance-crew: before_message:lead->researcher=allow'
+    - 'researcher: on_session_start=allow'
+    - 'researcher: before_tool_call:search=allow'
+    - 'conformance-crew: after_message:researcher->lead=allow'
+    - 'lead: before_tool_call:writer=allow'
+    - 'conformance-crew: before_message:lead->writer=allow'
+    - 'conformance-crew: after_message:writer->lead=allow'
+    - 'conformance-crew: after_message:lead->user=allow'
+    - 'researcher: on_session_end=allow'
+    - 'conformance-crew: on_crew_end=allow'
+  model_saw: ['results for 2026 changes', 'Prices fell, per https://example.com/a', 'Brief: prices fell.']
+  system_prompt_contains: [You are the lead., You are the researcher., "You are the writer.\n\nKeep it short."]

@@ -1,9 +1,11 @@
 export type {
   BoundTool,
+  DelegationGate,
   HarnessAdapter,
   HarnessSession,
   HarnessTurn,
   SessionPlan,
+  SubAgentPlan,
   ToolCallGate,
   ToolCallInfo,
   ToolContext,
@@ -13,6 +15,7 @@ export {
   assertSupported,
   CAPABILITY_PARTS,
   capabilityTable,
+  crewCapabilityTable,
   partsUsed,
   unsupportedIssues,
   type Capability,
@@ -23,6 +26,7 @@ export {
 export {
   AgentLoadError,
   BindingError,
+  CrewLimitError,
   ParamsError,
   SessionDeniedError,
   UnsupportedFeatureError,
@@ -39,20 +43,52 @@ export {
   type SessionInfo,
   type Verdict,
 } from './handlers.ts';
-export { loadAgent, loadAgentDocument, lockPathFor, parseContext, skillFrontMatter, type LoadOptions } from './load.ts';
+export { loadAgent, loadAgentDocument, lockPathFor, parseContext, parseDuration, remoteSpec, skillFrontMatter, type LoadOptions } from './load.ts';
 export { selectModel, type ModelChoice, type ModelOption, type SelectModelOptions } from './models.ts';
-export { globMatch, matches, Policy, type ApprovalRequest, type Approver, type Decision, type HookFailure, type PolicyOptions } from './policy.ts';
+export { globMatch, matches, Policy, type ApprovalRequest, type Approver, type Decision, type HookFailure, type PolicyOptions, type PolicySource, type Subject } from './policy.ts';
 export {
   Agent,
   AgentSession,
   createAgent,
   deniedMessage,
+  envSecrets,
+  fillRemoteSecrets,
   toText,
   validateParams,
   type AgentOptions,
+  type CrewSessionOptions,
   type SecretResolver,
   type SessionOptions,
   type TurnResult,
 } from './runtime.ts';
 export { materializeSkills } from './skills.ts';
 export type * from './types.ts';
+export {
+  Crew,
+  CrewContext,
+  createCrew,
+  messageRefused,
+  type CrewEvent,
+  type CrewMember,
+  type CrewOptions,
+  type CrewResult,
+  type CrewRunOptions,
+  type Outgoing,
+} from './crew/runtime.ts';
+export { loadCrew, type LoadCrewOptions } from './crew/load.ts';
+export {
+  committee,
+  nativeBlocker,
+  orchestrator,
+  parseVote,
+  PatternRegistry,
+  standardPatterns,
+  tally,
+  type CapabilityRequirement,
+  type PatternCheck,
+  type PatternOutcome,
+  type PatternRunner,
+} from './crew/patterns.ts';
+export { NO_CREW_CAPABILITIES } from './crew/types.ts';
+export type * from './crew/types.ts';
+export { connectRemote, RemoteAgentError, taskArgument, type CallOptions, type McpToolClient, type RemoteConnection, type RemoteEvent, type RemoteOptions, type RemoteReply } from './remote.ts';

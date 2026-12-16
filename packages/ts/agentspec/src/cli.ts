@@ -6,18 +6,18 @@ import type { Diagnostic } from './diagnostics.ts';
 import { parseHandlerCatalog, type HandlerCatalog } from './handlers.ts';
 import { createLock, parseLock, serializeLock, type Lock } from './lock.ts';
 import { DirectoryRegistry, type RegistryResolver } from './resolver.ts';
-import { validateAgent, validateFile, type ValidationResult } from './validate.ts';
+import { validateDocument, validateFile, type ValidationResult } from './validate.ts';
 import { parseYaml } from './yaml.ts';
 
-const USAGE = `agentspec - validate agent/v1 config files and resolve their references
+const USAGE = `agentspec - validate agent/v1 and crew/v1 files and resolve their references
 
 Usage:
-  agentspec validate <config.yaml>... [options]
-  agentspec lock <config.yaml> [options] [--check | --update]
+  agentspec validate <config.yaml | crew.yaml>... [options]
+  agentspec lock <config.yaml | crew.yaml> [options] [--check | --update]
 
 Options:
   --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
-  --default-registry <name> registry for bare references such as persona@1
+  --default-registry <name> registry for bare references such as persona@1 or committee@1
   --handlers <file>         handlers/v1 catalogue of the runtime's hook/guard handlers
   --json                    print results as JSON (validate)
   --check                   fail if the lock file is missing or out of date (lock)
@@ -67,7 +67,7 @@ function readText(path: string): string {
   }
 }
 
-/** The lock file sits next to its config and shares its name: config.yaml locks into config.lock. */
+/** The lock file sits next to its file and shares its name: config.yaml locks into config.lock, crew.yaml into crew.lock. */
 function lockPathFor(configPath: string): string {
   const absolute = resolve(configPath);
   return join(dirname(absolute), `${basename(absolute, extname(absolute))}.lock`);
@@ -123,7 +123,7 @@ async function runLock(files: string[], options: Options): Promise<number> {
     return 1;
   }
   const baseDir = dirname(resolve(file));
-  const validation = await validateAgent(parsed.value, { baseDir, registry, handlers: handlersFrom(options) });
+  const validation = await validateDocument(parsed.value, { baseDir, registry, handlers: handlersFrom(options) });
   const { lock, diagnostics } = await createLock(parsed.value, { baseDir, registry, previous, update: options.update ?? false });
   const problems = [...validation.diagnostics, ...diagnostics].map((d) => {
     const pos = parsed.locate(d.pointer);

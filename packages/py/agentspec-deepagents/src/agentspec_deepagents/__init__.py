@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from deepagents import create_deep_agent
@@ -16,17 +17,21 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphBubbleUp
+from langgraph.types import Command
 
 from agentspec_adapter import (
     BindingError,
     BoundTool,
     Capability,
     CapabilityMatrix,
+    CrewCapabilities,
     ModelOption,
     ModelPreferences,
     Reasoning,
     ResolvedAgent,
     SessionPlan,
+    SubAgentPlan,
+    ToolCallGate,
     ToolCallInfo,
     assert_supported,
     denied_message,
@@ -56,6 +61,7 @@ CAPABILITIES: CapabilityMatrix = {
     "tools.function": Capability("native", "`StructuredTool`s with the JSON Schema as `args_schema` and the host implementation."),
     "tools.toolset": Capability("native", "Expanded by the core into function tools."),
     "tools.agent": Capability("emulated", "A tool that runs the sub-agent as its own deep agent session (not the `task` tool, so guards match the tool name)."),
+    "tools.remote": Capability("emulated", "A LangChain tool the core binds to the remote agent (A2A, MCP or HTTP)."),
     "mcp.local": Capability("native", "Connected through `langchain-mcp-adapters` (stdio)."),
     "mcp.remote": Capability("native", "Connected through `langchain-mcp-adapters` (Streamable HTTP)."),
     "mcp.registered": Capability("native", "Resolved by the core to a local or remote server."),
@@ -69,6 +75,19 @@ CAPABILITIES: CapabilityMatrix = {
     "guards.ask": Capability("emulated", "Resolved by the host approver inside the middleware (no checkpoint interrupt)."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
 }
+
+
+#: What Deep Agents does for a crew: delegates run as `task` sub-agents of the lead.
+CREW_CAPABILITIES: CrewCapabilities = {
+    "native_subagents": True,
+    "parallel_sessions": True,
+    "structured_output": False,
+    "streaming": False,
+    "cost_reporting": False,
+}
+
+#: The deepagents tool that runs a sub-agent.
+TASK_TOOL = "task"
 
 
 def mcp_tool_name(server: str, tool: str) -> str:
@@ -104,13 +123,41 @@ def _structured_tool(bound: BoundTool) -> StructuredTool:
     return StructuredTool.from_function(coroutine=run, name=bound.name, description=bound.description, args_schema=bound.parameters)
 
 
-class _Guards(AgentMiddleware):
-    """Reports every tool call to the session's guards and hooks."""
+def _langchain_tools(bound: Sequence[BoundTool], names: dict[str, ToolCallInfo]) -> list[BaseTool]:
+    """LangChain tools for bound agent/v1 tools, recording each one's guard name."""
+    tools: list[BaseTool] = []
+    for b in bound:
+        names[b.name] = ToolCallInfo(b.name, b.name, {})
+        tools.append(_structured_tool(b))
+    return tools
 
-    def __init__(self, plan: SessionPlan, names: dict[str, ToolCallInfo]) -> None:
+
+def _tool_message_of(result: Any) -> ToolMessage | None:
+    """The tool message a tool call produced: the message itself, or the one inside a `Command` update (deepagents' `task` returns one)."""
+    if isinstance(result, ToolMessage):
+        return result
+    if isinstance(result, Command) and isinstance(result.update, dict):
+        return next((m for m in result.update.get("messages") or [] if isinstance(m, ToolMessage)), None)
+    return None
+
+
+def _with_tool_message(result: Any, message: ToolMessage) -> Any:
+    """The same result with its tool message replaced."""
+    if not isinstance(result, Command) or not isinstance(result.update, dict):
+        return message
+    messages = [message if isinstance(m, ToolMessage) else m for m in result.update.get("messages") or []]
+    return dataclasses.replace(result, update={**result.update, "messages": messages})
+
+
+class _Guards(AgentMiddleware):
+    """Reports every tool call to a session's guards and hooks. For the lead, a `task` call to a crew
+    delegate is reported under the delegate's name and runs the crew's delegation gate around the sub-agent."""
+
+    def __init__(self, gate: ToolCallGate, names: dict[str, ToolCallInfo], subagents: Sequence[SubAgentPlan] = ()) -> None:
         super().__init__()
-        self._plan = plan
+        self._gate = gate
         self._names = names
+        self._subagents = {s.name: s for s in subagents}
 
     @property
     def name(self) -> str:
@@ -118,23 +165,44 @@ class _Guards(AgentMiddleware):
 
     async def awrap_tool_call(self, request: Any, handler: Callable[[Any], Awaitable[Any]]) -> Any:
         call = request.tool_call
+        args = call.get("args") or {}
+        sub = self._subagents.get(str(args.get("subagent_type"))) if call["name"] == TASK_TOOL else None
         known = self._names.get(call["name"])
-        info = ToolCallInfo(call["name"], known.tool if known else call["name"], call.get("args") or {}, known.mcp if known else None)
-        before = await self._plan.gate.before(info)
+        if sub is not None:
+            info = ToolCallInfo(call["name"], sub.name, args)
+        else:
+            info = ToolCallInfo(call["name"], known.tool if known else call["name"], args, known.mcp if known else None)
+
+        def message(content: str, status: str) -> ToolMessage:
+            return ToolMessage(content=content, tool_call_id=call["id"], name=call["name"], status=status)
+
+        before = await self._gate.before(info)
         if not before.allowed:
-            return ToolMessage(content=denied_message("before_tool_call", before.reason), tool_call_id=call["id"], name=call["name"], status="error")
+            return message(denied_message("before_tool_call", before.reason), "error")
+        task = str(args.get("description", ""))
+        if sub is not None:
+            delegation = await sub.delegation.before(task)
+            if not delegation.allowed:
+                return message(delegation.reason or "denied", "error")
         try:
             result = await handler(request)
         except GraphBubbleUp:
             raise
         except Exception as error:
-            result = ToolMessage(content=str(error), tool_call_id=call["id"], name=call["name"], status="error")
-        if not isinstance(result, ToolMessage):
+            result = message(str(error), "error")
+        reply = _tool_message_of(result)
+        if reply is None:
             return result
-        after = await self._plan.gate.after(info, _content_text(result.content), result.status == "error")
+        if sub is not None:
+            text = _content_text(reply.content)
+            delegated = await sub.delegation.after(task, text)
+            if not delegated.allowed or delegated.text != text:
+                reply = message(delegated.text, "success" if delegated.allowed else "error")
+                result = _with_tool_message(result, reply)
+        after = await self._gate.after(info, _content_text(reply.content), reply.status == "error")
         if after.allowed:
             return result
-        return ToolMessage(content=denied_message("after_tool_call", after.reason), tool_call_id=call["id"], name=call["name"], status="error")
+        return _with_tool_message(result, message(denied_message("after_tool_call", after.reason), "error"))
 
 
 class DeepAgentsSession:
@@ -157,6 +225,7 @@ class DeepAgentsAdapter:
 
     id = HARNESS
     capabilities = CAPABILITIES
+    crew = CREW_CAPABILITIES
 
     def __init__(
         self,
@@ -184,7 +253,7 @@ class DeepAgentsAdapter:
         assert_supported(HARNESS, agent, CAPABILITIES)
         self._choose(agent.model)
 
-    async def create_session(self, plan: SessionPlan) -> DeepAgentsSession:
+    async def _model(self, plan: SessionPlan) -> DeepAgentsModel:
         choice = self._choose(plan.model)
         if choice.substituted:
             notice = f"[{HARNESS}] agent {plan.agent.name}: model preferences replaced by the host's model override"
@@ -193,14 +262,26 @@ class DeepAgentsAdapter:
             else:
                 import warnings
 
-                warnings.warn(notice, stacklevel=2)
-        model = await self._resolve_model(choice.model, plan.model.reasoning if plan.model else None) if isinstance(choice.model, str) else choice.model
+                warnings.warn(notice, stacklevel=3)
+        return await self._resolve_model(choice.model, plan.model.reasoning if plan.model else None) if isinstance(choice.model, str) else choice.model
 
+    async def _subagent(self, sub: SubAgentPlan) -> dict[str, Any]:
+        """A crew delegate as a deepagents sub-agent: its own prompt, model and tools, gated by its own guards."""
         names: dict[str, ToolCallInfo] = {}
-        tools: list[BaseTool] = []
-        for bound in plan.tools:
-            names[bound.name] = ToolCallInfo(bound.name, bound.name, {})
-            tools.append(_structured_tool(bound))
+        return {
+            "name": sub.name,
+            "description": sub.description,
+            "system_prompt": sub.plan.prompt,
+            "tools": _langchain_tools(sub.plan.tools, names),
+            "model": await self._model(sub.plan),
+            "middleware": [_Guards(sub.plan.gate, names)],
+        }
+
+    async def create_session(self, plan: SessionPlan) -> DeepAgentsSession:
+        model = await self._model(plan)
+        names: dict[str, ToolCallInfo] = {}
+        tools = _langchain_tools(plan.tools, names)
+        subagents = [await self._subagent(sub) for sub in plan.subagents]
 
         if plan.mcp:
             from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -238,9 +319,10 @@ class DeepAgentsAdapter:
                 model=model,
                 tools=tools,
                 system_prompt=plan.prompt,
-                middleware=[_Guards(plan, names)],
+                middleware=[_Guards(plan.gate, names, plan.subagents)],
                 checkpointer=InMemorySaver(),
                 name=plan.agent.name,
+                **({"subagents": subagents} if subagents else {}),
                 **extra,
             )
         except Exception:
@@ -255,4 +337,14 @@ class DeepAgentsAdapter:
         return DeepAgentsSession(agent, plan.session_id, cleanup)
 
 
-__all__ = ["CAPABILITIES", "DEFAULT_MODELS", "HARNESS", "DeepAgentsAdapter", "DeepAgentsModel", "default_resolve_model", "mcp_tool_name"]
+__all__ = [
+    "CAPABILITIES",
+    "CREW_CAPABILITIES",
+    "DEFAULT_MODELS",
+    "HARNESS",
+    "TASK_TOOL",
+    "DeepAgentsAdapter",
+    "DeepAgentsModel",
+    "default_resolve_model",
+    "mcp_tool_name",
+]

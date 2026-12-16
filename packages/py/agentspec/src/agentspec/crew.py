@@ -1,0 +1,368 @@
+"""Validate crew/v1 documents."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal, TypeAlias, get_args
+
+from jsonschema.protocols import Validator
+
+from ._jsregex import js_regex
+from .content import content_file
+from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
+from .handlers import HandlerCatalog, handler_with_validator
+from .locations import CREW_EVENTS, CREW_KEYS, crew_reference_sites, handler_sites, is_object, pointer, suggest
+from .lock import Lock, resolve_pinned
+from .reference import FileReference, Reference, ReferenceParseError, RegistryReference
+from .resolver import RegistryResolver, Resolved, ResolveError
+from .schemas import SchemaCompileError, compile_foreign_schema, crew_validator, pattern_validator, validate_issues
+from .secrets import find_secrets
+from .validate import ValidationResult, _decode, _pretty_yaml_error
+from .yaml_load import parse_yaml
+
+CrewCapability: TypeAlias = Literal[
+    "native_subagents", "parallel_sessions", "structured_output", "streaming", "cost_reporting"
+]
+
+#: The crew capabilities a pattern can require of its members.
+CREW_CAPABILITIES: tuple[CrewCapability, ...] = get_args(CrewCapability)
+
+#: The kinds of `outcome.by`; `judge` stands for `judge:<member>`.
+OutcomeKind: TypeAlias = Literal["lead", "vote", "last", "judge"]
+
+
+@dataclass(frozen=True, slots=True)
+class PatternInfo:
+    """A crew's pattern that resolved and loaded: its pattern/v1 manifest, read."""
+
+    ref: str
+    id: str
+    version: str
+    #: The top-level crew key the pattern owns.
+    block: str
+    required: bool
+    #: Block fields whose values name members.
+    member_fields: list[str]
+    requires: list[CrewCapability]
+    #: Supported `outcome.by` kinds; the first is the default.
+    outcomes: list[OutcomeKind]
+    events: list[str]
+    #: JSON Schema of the block.
+    schema: Any
+    description: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        """The JSON shape the TypeScript validator prints (description last, and only when set)."""
+        out: dict[str, Any] = {
+            "ref": self.ref,
+            "id": self.id,
+            "version": self.version,
+            "block": self.block,
+            "required": self.required,
+            "memberFields": self.member_fields,
+            "requires": self.requires,
+            "outcomes": self.outcomes,
+            "events": self.events,
+            "schema": self.schema,
+        }
+        if self.description is not None:
+            out["description"] = self.description
+        return out
+
+
+_CREW_KEYS = frozenset(CREW_KEYS)
+#: Message parties that are not members: the coordinator and the user.
+_RESERVED_MEMBERS = ("coordinator", "user")
+_PATTERN_MANIFESTS = ("pattern.yaml", "pattern.yml", "pattern.json")
+_OUTCOME_BY = js_regex(r"^(lead|vote|last|judge:.+)$")
+
+
+def validate_crew(
+    doc: Any,
+    base_dir: str | os.PathLike[str] | None = None,
+    registry: RegistryResolver | None = None,
+    handlers: HandlerCatalog | None = None,
+    lock: Lock | None = None,
+) -> ValidationResult:
+    """Validate a parsed crew/v1 document (options as for validate_agent)."""
+    diagnostics: list[Diagnostic] = []
+
+    def add(code: DiagnosticCode, ptr: str, message: str) -> None:
+        diagnostics.append(Diagnostic(code, ptr, message))
+
+    def result(pattern: PatternInfo | None = None) -> ValidationResult:
+        ordered = sort_diagnostics(diagnostics)
+        return ValidationResult(
+            valid=len(ordered) == 0,
+            diagnostics=ordered,
+            extensions=[],
+            handlers_checked=handlers is not None,
+            pattern=pattern,
+        )
+
+    if not is_object(doc):
+        add("schema", "", "a crew file must be a mapping")
+        return result()
+
+    # References: syntax, kind, and file: containment.
+    bad_references: set[str] = set()
+    references: list[tuple[str, Reference]] = []
+    for site in crew_reference_sites(doc):
+        if not isinstance(site.raw, str):
+            continue
+        try:
+            references.append((site.pointer, site.parse()))
+        except ReferenceParseError as error:
+            add(error.code, site.pointer, error.message)
+            bad_references.add(site.pointer)
+    if base_dir is not None:
+        for ptr, ref in references:
+            if not isinstance(ref, FileReference) or ptr == "/pattern":
+                continue
+            try:
+                resolve_pinned(ref, base_dir=base_dir, lock=lock, pin_files=True)
+            except ResolveError as error:
+                code: DiagnosticCode = (
+                    "file-escape"
+                    if error.code == "file-escape"
+                    else "integrity-mismatch"
+                    if error.code == "integrity-mismatch"
+                    else "file-not-found"
+                )
+                add(code, ptr, error.message)
+
+    # Core schema.
+    for issue in validate_issues(crew_validator, doc):
+        if issue.pointer in bad_references:
+            continue
+        # Unknown top-level keys are reported below, once the pattern's block is known.
+        if issue.keyword == "additionalProperties" and issue.pointer.rfind("/") == 0:
+            continue
+        add("schema", issue.pointer, issue.message)
+
+    # Members: a local agent file or a remote agent, never both; remote agents are not changed.
+    members: list[str] = list(doc["members"]) if is_object(doc.get("members")) else []
+    if is_object(doc.get("members")):
+        for name, member in doc["members"].items():
+            if name in _RESERVED_MEMBERS:
+                add(
+                    "schema",
+                    pointer(["members", name]),
+                    f'"{name}" is reserved for the {name} side of crew messages; name the member something else',
+                )
+            if not is_object(member):
+                continue
+            if "agent" in member and "remote" in member:
+                add("schema", pointer(["members", name]), "set either agent or remote, not both")
+            elif "remote" in member:
+                if "params" in member:
+                    add(
+                        "member-override",
+                        pointer(["members", name, "params"]),
+                        "a remote member takes no params; its owner configures it",
+                    )
+                if is_object(member.get("overrides")) and "prompt_append" in member["overrides"]:
+                    add(
+                        "member-override",
+                        pointer(["members", name, "overrides", "prompt_append"]),
+                        "overrides never change a remote agent; only visibility applies to a remote member",
+                    )
+
+    # Pattern.
+    pattern: PatternInfo | None = None
+    block_validator: Validator | None = None
+    pattern_ref = next((ref for ptr, ref in references if ptr == "/pattern"), None)
+    if pattern_ref is not None:
+        loaded = _load_pattern(pattern_ref, base_dir, registry, lock)
+        if isinstance(loaded, _PatternFailure):
+            add(loaded.code, "/pattern", loaded.message)
+        elif loaded.block in _CREW_KEYS:
+            add("pattern-invalid", "/pattern", f'{pattern_ref.raw} claims "{loaded.block}", which is a core crew key')
+        else:
+            try:
+                block_validator = compile_foreign_schema(loaded.schema)
+                pattern = loaded
+            except SchemaCompileError as error:
+                add(
+                    "pattern-invalid",
+                    "/pattern",
+                    f'{pattern_ref.raw}: the schema for "{loaded.block}" does not compile: {error}',
+                )
+
+    # Unknown top-level keys.
+    owned = [pattern.block] if pattern is not None else []
+    for key in doc:
+        if key in _CREW_KEYS or key in owned:
+            continue
+        hint = suggest(key, [*CREW_KEYS, *owned])
+        add(
+            "unknown-key",
+            pointer([key]),
+            f'unknown top-level key "{key}"'
+            + (f' (did you mean "{hint}"?)' if hint else "; only the crew's pattern can add a top-level key"),
+        )
+
+    # The pattern's block and the members it names.
+    def check_member(ptr: str, name: Any, what: str) -> None:
+        if not isinstance(name, str) or name in members:
+            return
+        hint = suggest(name, members)
+        add(
+            "unknown-member",
+            ptr,
+            f'{what} "{name}" is not a member of this crew' + (f' (did you mean "{hint}"?)' if hint else ""),
+        )
+
+    if pattern is not None and block_validator is not None:
+        if pattern.block not in doc:
+            if pattern.required:
+                add("pattern-block", "", f'{pattern.ref} needs a "{pattern.block}" block')
+        else:
+            for issue in validate_issues(block_validator, doc[pattern.block]):
+                add(
+                    "pattern-block",
+                    pointer([pattern.block]) + issue.pointer,
+                    f"{issue.message} (schema from {pattern.ref})",
+                )
+        block = doc.get(pattern.block)
+        if is_object(block):
+            for field_name in pattern.member_fields:
+                value = block.get(field_name)
+                if isinstance(value, str):
+                    check_member(pointer([pattern.block, field_name]), value, "member")
+                elif isinstance(value, list):
+                    for i, v in enumerate(value):
+                        check_member(pointer([pattern.block, field_name, i]), v, "member")
+
+    # Outcome.
+    if is_object(doc.get("outcome")):
+        by = doc["outcome"].get("by")
+        if isinstance(by, str) and _OUTCOME_BY.search(by):
+            kind = "judge" if by.startswith("judge:") else by
+            if kind == "judge":
+                check_member("/outcome/by", by[len("judge:") :], "judge")
+            if pattern is not None and kind not in pattern.outcomes:
+                add(
+                    "pattern-block",
+                    "/outcome/by",
+                    f"{pattern.ref} does not support outcome.by {kind} (it supports {', '.join(pattern.outcomes)})",
+                )
+        check_member("/outcome/report_by", doc["outcome"].get("report_by"), "report_by")
+
+    # Events.
+    events: dict[str, None] = dict.fromkeys([*CREW_EVENTS, *(pattern.events if pattern is not None else [])])
+    for section in ("hooks", "guards"):
+        by_event = doc.get(section)
+        if not is_object(by_event):
+            continue
+        for event in by_event:
+            if event in events:
+                continue
+            hint = suggest(event, events)
+            add(
+                "unknown-event",
+                pointer([section, event]),
+                f'unknown crew event "{event}"' + (f' (did you mean "{hint}"?)' if hint else ""),
+            )
+
+    # Handlers.
+    if handlers is not None:
+        _check_handlers(doc, handlers, add)
+
+    # Secrets.
+    for finding in find_secrets(doc):
+        add(finding.code, finding.pointer, finding.message)
+
+    return result(pattern)
+
+
+def _check_handlers(doc: Any, handlers: HandlerCatalog, add: Callable[[DiagnosticCode, str, str], None]) -> None:
+    for entry in handler_sites(doc):
+        handler = handlers.get(entry.handler) if entry.handler in handlers else None
+        kind = "hook" if entry.section == "hooks" else "guard"
+        if handler is None:
+            hint = suggest(entry.handler, handlers.keys())
+            add(
+                "unknown-handler",
+                f"{entry.pointer}/handler",
+                f'unknown handler "{entry.handler}"' + (f' (did you mean "{hint}"?)' if hint else ""),
+            )
+        elif handler.get("kinds") is not None and kind not in handler["kinds"]:
+            add(
+                "handler-kind",
+                f"{entry.pointer}/handler",
+                f'"{entry.handler}" is registered for {" and ".join(handler["kinds"])}s only, not {entry.section}',
+            )
+        else:
+            validator = handler_with_validator(handler)
+            if validator is not None:
+                value = entry.with_ if entry.with_ is not None else {}
+                for issue in validate_issues(validator, value):
+                    add(
+                        "handler-with",
+                        f"{entry.pointer}/with{issue.pointer}",
+                        f'{issue.message} (schema from handler "{entry.handler}")',
+                    )
+
+
+@dataclass(frozen=True, slots=True)
+class _PatternFailure:
+    code: DiagnosticCode
+    message: str
+
+
+def _load_pattern(
+    ref: Reference,
+    base_dir: str | os.PathLike[str] | None,
+    registry: RegistryResolver | None,
+    lock: Lock | None,
+) -> PatternInfo | _PatternFailure:
+    try:
+        resolved: Resolved = resolve_pinned(ref, base_dir=base_dir, registry=registry, lock=lock, pin_files=True)
+    except ResolveError as error:
+        code: DiagnosticCode = (
+            "file-escape"
+            if error.code == "file-escape"
+            else "integrity-mismatch"
+            if error.code == "integrity-mismatch"
+            else "pattern-unresolved"
+        )
+        return _PatternFailure(code, error.message)
+
+    data = next(
+        (d for d in (content_file(resolved.content, name) for name in _PATTERN_MANIFESTS) if d is not None), None
+    )
+    if data is None:
+        return _PatternFailure("pattern-invalid", f"{ref.raw} has no {' or '.join(_PATTERN_MANIFESTS)}")
+    text = _decode(data)
+    parsed = parse_yaml(text)
+    if parsed.diagnostics:
+        detail = _pretty_yaml_error(text, parsed.diagnostics[0])
+        return _PatternFailure("pattern-invalid", f"{ref.raw}: manifest is not valid YAML: {detail}")
+    manifest = parsed.value
+    issues = validate_issues(pattern_validator, manifest)
+    if issues:
+        detail = "; ".join(f"{i.pointer or '/'} {i.message}" for i in issues)
+        return _PatternFailure("pattern-invalid", f"{ref.raw}: invalid pattern manifest: {detail}")
+    if isinstance(ref, RegistryReference) and manifest["id"] != ref.name:
+        return _PatternFailure("pattern-invalid", f'{ref.raw} resolved to pattern "{manifest["id"]}", not "{ref.name}"')
+    if resolved.version is not None and manifest["version"] != resolved.version:
+        return _PatternFailure(
+            "pattern-invalid",
+            f"{ref.raw} resolved to version {resolved.version} but its manifest says {manifest['version']}",
+        )
+    return PatternInfo(
+        ref=ref.raw,
+        id=manifest["id"],
+        version=manifest["version"],
+        block=manifest["block"],
+        required=manifest.get("required", False),
+        member_fields=list(manifest.get("member_fields", [])),
+        requires=list(manifest.get("requires", [])),
+        outcomes=list(manifest.get("outcomes", ["lead", "vote", "last", "judge"])),
+        events=[e["name"] for e in manifest.get("events", [])],
+        schema=manifest["schema"],
+        description=manifest.get("description"),
+    )

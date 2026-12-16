@@ -1,0 +1,34 @@
+description: A delegate's own before_turn guard still runs inside a crew (natively too); the lead is told the message was denied.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    prompt: You are the lead.
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    prompt: You are the researcher.
+    guards:
+      before_turn: [{ handler: deny-on, with: { reason: researcher is off } }]
+    hooks:
+      on_session_start: [{ handler: record }]
+      before_turn: [{ handler: record }]
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml }
+  orchestrator: { lead: lead }
+input: Research something.
+model:
+  - tool_calls: [{ name: researcher, args: { prompt: Look into it. } }]
+  - text: The researcher is away.
+expect:
+  status: ok
+  text: The researcher is away.
+  records:
+    - 'researcher: on_session_start=allow'
+    - 'researcher: before_turn=deny'
+  model_saw: ['[researcher: message denied: researcher is off]']

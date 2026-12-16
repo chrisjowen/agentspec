@@ -1,5 +1,11 @@
-from agentspec_adapter.conformance import conformance_test
+from agentspec_adapter.conformance import ScriptedModel, conformance_test, crew_conformance_test
 from agentspec_deepagents import DeepAgentsAdapter
 from agentspec_deepagents.testing import ScriptedChatModel
 
-test_conformance = conformance_test(lambda script: DeepAgentsAdapter(model=ScriptedChatModel(script), on_notice=lambda _: None))
+
+def adapter(script: ScriptedModel) -> DeepAgentsAdapter:
+    return DeepAgentsAdapter(model=ScriptedChatModel(script), on_notice=lambda _: None)
+
+
+test_conformance = conformance_test(adapter)
+test_crew_conformance = crew_conformance_test(adapter)

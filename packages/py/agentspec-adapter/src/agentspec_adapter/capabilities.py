@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias
+
+from agentspec import CREW_CAPABILITIES
 
 from .errors import UnsupportedFeatureError, UnsupportedIssue
 from .types import ResolvedAgent
+
+if TYPE_CHECKING:
+    from .crew.types import CrewCapabilities
 
 Support: TypeAlias = Literal["native", "emulated", "unsupported"]
 
@@ -28,6 +33,7 @@ CAPABILITY_PARTS = (
     "tools.function",
     "tools.toolset",
     "tools.agent",
+    "tools.remote",
     "mcp.local",
     "mcp.remote",
     "mcp.registered",
@@ -53,6 +59,7 @@ _LABELS = {
     "tools.function": "function tools",
     "tools.toolset": "tool sets (`use:`)",
     "tools.agent": "agent tools (sub-agents)",
+    "tools.remote": "remote agent tools (`remote:`)",
     "mcp.local": "MCP, local (stdio)",
     "mcp.remote": "MCP, remote (HTTP)",
     "mcp.registered": "MCP, registered (`mcp://`)",
@@ -72,6 +79,21 @@ def capability_table(matrix: CapabilityMatrix) -> str:
     """The capability matrix as a Markdown table, as each adapter's README shows it."""
     rows = [f"| {_LABELS[part]} | {matrix[part].support} | {matrix[part].note} |" for part in CAPABILITY_PARTS]
     return "\n".join(["| Part | Support | How |", "| --- | --- | --- |", *rows])
+
+
+_CREW_LABELS = {
+    "native_subagents": "Runs crew delegates as the harness's own sub-agents (orchestrator@1).",
+    "parallel_sessions": "Runs several sessions at once (committee@1 `parallel`).",
+    "structured_output": "Returns output that follows a JSON Schema.",
+    "streaming": "Streams a reply as it is produced.",
+    "cost_reporting": "Reports what each turn cost (crew `limits.budget_usd`).",
+}
+
+
+def crew_capability_table(crew: CrewCapabilities) -> str:
+    """The crew capability flags as a Markdown table, as each adapter's README shows it."""
+    rows = [f"| `{c}` | {'yes' if crew[c] else 'no'} | {_CREW_LABELS[c]} |" for c in CREW_CAPABILITIES]
+    return "\n".join(["| Capability | Supported | Meaning |", "| --- | --- | --- |", *rows])
 
 
 _SESSION = {"on_session_start", "on_session_end"}
@@ -94,6 +116,8 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
     for tool in agent.tools:
         if tool.kind == "agent":
             used.append(("tools.agent", tool.source))
+        elif tool.kind == "remote":
+            used.append(("tools.remote", tool.source))
         elif tool.source.startswith("/"):
             used.append(("tools.function", tool.source))
         else:

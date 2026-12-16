@@ -1,11 +1,11 @@
-"""Validate agent/v1 documents."""
+"""Validate agent/v1 documents (and crew/v1 documents, through validate_document)."""
 
 from __future__ import annotations
 
 import dataclasses
 import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from jsonschema.protocols import Validator
 
@@ -25,6 +25,9 @@ from .schemas import (
 )
 from .secrets import find_secrets
 from .yaml_load import parse_yaml
+
+if TYPE_CHECKING:
+    from .crew import PatternInfo
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,15 +51,20 @@ class ValidationResult:
     extensions: list[ExtensionInfo] = field(default_factory=list)
     #: False when no handler catalogue was supplied, so handler names went unchecked.
     handlers_checked: bool = False
+    #: For a crew/v1 document: the pattern, when it resolved and loaded.
+    pattern: PatternInfo | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The JSON shape the TypeScript validator prints."""
-        return {
+        out: dict[str, Any] = {
             "valid": self.valid,
             "diagnostics": [d.to_json() for d in self.diagnostics],
             "extensions": [e.to_json() for e in self.extensions],
             "handlersChecked": self.handlers_checked,
         }
+        if self.pattern is not None:
+            out["pattern"] = self.pattern.to_json()
+        return out
 
 
 _CORE_KEYS = frozenset(CORE_KEYS)
@@ -139,6 +147,12 @@ def validate_agent(
             pass  # Unknown top-level keys are reported below, once extensions are known.
         else:
             add("schema", issue.pointer, issue.message)
+
+    # Agent tools: a sub-agent by ref or a remote agent, never both.
+    if is_object(doc.get("tools")):
+        for name, tool in doc["tools"].items():
+            if is_object(tool) and tool.get("type") == "agent" and "ref" in tool and "remote" in tool:
+                add("schema", pointer(["tools", name]), "set either ref or remote, not both")
 
     # Extensions.
     extensions: list[ExtensionInfo] = []
@@ -341,19 +355,37 @@ def read_text(path: str | os.PathLike[str]) -> str:
         return f.read().decode("utf-8", errors="replace")
 
 
+def validate_document(
+    doc: Any,
+    base_dir: str | os.PathLike[str] | None = None,
+    registry: RegistryResolver | None = None,
+    handlers: HandlerCatalog | None = None,
+    lock: Lock | None = None,
+) -> ValidationResult:
+    """Validate a parsed agent/v1 or crew/v1 document, by its `spec`."""
+    if is_object(doc) and doc.get("spec") == "crew/v1":
+        from .crew import validate_crew  # crew imports this module
+
+        return validate_crew(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
+    return validate_agent(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
+
+
 def validate_file(
     path: str | os.PathLike[str],
     registry: RegistryResolver | None = None,
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
 ) -> ValidationResult:
-    """Validate an agent file on disk. `file:` references resolve from its directory, and diagnostics carry source positions."""
+    """Validate an agent or crew file on disk (by its `spec`).
+
+    `file:` references resolve from its directory, and diagnostics carry source positions.
+    """
     parsed = parse_yaml(read_text(path))
     if parsed.diagnostics:
         return ValidationResult(
             valid=False, diagnostics=parsed.diagnostics, extensions=[], handlers_checked=handlers is not None
         )
-    result = validate_agent(
+    result = validate_document(
         parsed.value,
         base_dir=os.path.dirname(os.path.abspath(path)),
         registry=registry,

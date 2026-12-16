@@ -1,0 +1,54 @@
+description: When the vote decides nothing, the chair picks among the leading options.
+files:
+  agents/a.yaml: |
+    spec: agent/v1
+    name: reviewer-a
+    prompt: You are reviewer A.
+  agents/b.yaml: |
+    spec: agent/v1
+    name: reviewer-b
+    prompt: You are reviewer B.
+  agents/c.yaml: |
+    spec: agent/v1
+    name: reviewer-c
+    prompt: You are reviewer C.
+  agents/chair.yaml: |
+    spec: agent/v1
+    name: chair
+    prompt: You are the chair.
+crew:
+  spec: crew/v1
+  name: conformance-committee
+  pattern: committee@1
+  members:
+    a: { agent: file:./agents/a.yaml }
+    b: { agent: file:./agents/b.yaml }
+    chair: { agent: file:./agents/chair.yaml, role: chair }
+  committee:
+    rounds: 1
+    vote: { method: majority, options: [approve, reject] }
+    tie_break: chair
+  outcome: { by: vote }
+input: Ship it?
+model:
+  - text: A likes it.
+  - text: B does not.
+  - text: approve
+  - text: reject
+  - text: "reject\nSafety first."
+expect:
+  status: ok
+  decision: reject
+  text: reject
+  votes: { a: approve, b: reject }
+  messages:
+    - { from: coordinator, to: a }
+    - { from: a, to: coordinator }
+    - { from: coordinator, to: b }
+    - { from: b, to: coordinator }
+    - { from: coordinator, to: a }
+    - { from: a, to: coordinator }
+    - { from: coordinator, to: b }
+    - { from: b, to: coordinator }
+    - { from: coordinator, to: chair, contains: 'answer with exactly one of: approve, reject' }
+    - { from: chair, to: coordinator }

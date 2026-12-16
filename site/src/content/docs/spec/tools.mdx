@@ -1,9 +1,9 @@
 ---
 title: Tools
-description: Declare function tools the host implements, sub-agents the model can call as tools, and shared tool sets pulled in by reference.
+description: Declare function tools the host implements, sub-agents and remote agents the model can call as tools, and shared tool sets pulled in by reference.
 ---
 
-`tools` maps a tool name (`^[A-Za-z_][A-Za-z0-9_-]*$`) to an entry. Each entry is exactly one of three forms: a function tool, an agent tool, or a tool set.
+`tools` maps a tool name (`^[A-Za-z_][A-Za-z0-9_-]*$`) to an entry. Each entry is exactly one of three forms: a function tool, an agent tool (a sub-agent file, or a remote agent), or a tool set.
 
 ## Function tools
 
@@ -40,6 +40,24 @@ tools:
 `ref` names another agent file, and in `agent/v1` it must be a `file:` reference (a registry kind for agents is reserved for a later version). The sub-agent is a complete, independent agent: nothing is inherited from the parent, and nothing flows back except the tool call's result. It is validated as an agent file in its own right and has its own lock file; the parent's lock pins its content hash.
 
 The adapters run each agent tool as its own session on the same harness, so guards match the tool's name (`run_tests`) rather than a harness-specific sub-agent mechanism.
+
+## Remote agent tools
+
+An agent tool can instead call an agent someone else runs, with `remote:` in place of `ref:`:
+
+```yaml
+tools:
+  research:
+    type: agent
+    description: Deep research on a topic; returns a cited brief.
+    remote:
+      protocol: a2a
+      card: https://agents.example.com/research/.well-known/agent-card.json
+      auth: { bearer: "${secret:RESEARCH_AGENT_TOKEN}" }
+      timeout: 5m
+```
+
+`remote` reaches the agent over A2A (an agent card), MCP (one tool of a Streamable HTTP server) or plain HTTP, exactly as a [remote crew member](/crews/members/#remote-members) does. `description` is required, since the model sees it. Each call is a fresh conversation with the remote agent; its prompt, tools and guards are its owner's, and this agent's tool guards apply to the call as to any tool. An agent tool has `ref` or `remote`, never both. This was added to `agent/v1` as a minor, additive change together with [crews](/crews/overview/).
 
 ## Tool sets
 

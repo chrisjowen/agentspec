@@ -1,0 +1,59 @@
+description: A crew before_message guard stops a delegation; the lead is told why and the writer never runs.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    description: Plans and delegates.
+    prompt: You are the lead.
+    hooks:
+      before_tool_call: [{ handler: record }]
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    description: Researches one question.
+    prompt: You are the researcher.
+    tools:
+      search:
+        type: function
+        description: Search the web.
+        parameters: { type: object, properties: { q: { type: string } }, required: [q] }
+    hooks:
+      on_session_start: [{ handler: record }]
+      before_tool_call: [{ handler: record }]
+      on_session_end: [{ handler: record }]
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    description: Writes briefs.
+    prompt: You are the writer.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml }
+    writer: { agent: file:./agents/writer.yaml, overrides: { prompt_append: Keep it short. } }
+  orchestrator: { lead: lead }
+  guards:
+    before_message:
+      - handler: deny-on
+        with: { reason: writers are off today }
+        match: { to: writer }
+  hooks:
+    before_message: [{ handler: record }]
+input: Write it up.
+model:
+  - tool_calls: [{ name: writer, args: { prompt: Write it. } }]
+  - text: No brief today.
+expect:
+  status: ok
+  text: No brief today.
+  messages:
+    - { from: user, to: lead }
+    - { from: lead, to: user }
+  records:
+    - 'conformance-crew: before_message:user->lead=allow'
+    - 'lead: before_tool_call:writer=allow'
+    - 'conformance-crew: before_message:lead->writer=deny'
+  model_saw: ['[writer: message denied: writers are off today]']

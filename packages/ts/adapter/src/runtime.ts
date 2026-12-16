@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
+import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
 import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry } from './handlers.ts';
 import { loadAgent } from './load.ts';
 import { Policy, type Approver, type HookFailure } from './policy.ts';
-import type { McpServerSpec, ResolvedAgent } from './types.ts';
+import { connectRemote, type RemoteOptions } from './remote.ts';
+import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
 
 /** Looks up a secret by name. Returns undefined when the secret is not available. */
 export type SecretResolver = (name: string) => string | undefined;
@@ -34,6 +35,8 @@ export interface AgentOptions {
   registry?: RegistryResolver | undefined;
   /** For loading by path: the lock to hold references to (default: the sibling .lock file). */
   lock?: Lock | false | undefined;
+  /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
+  remote?: RemoteOptions | undefined;
 }
 
 export interface SessionOptions {
@@ -41,8 +44,18 @@ export interface SessionOptions {
   sessionId?: string;
 }
 
+/** What a crew adds to a member's session. */
+export interface CrewSessionOptions extends SessionOptions {
+  /** Appended to the prompt (a member's `overrides.prompt_append`). */
+  promptAppend?: string | undefined;
+  /** Extra tools, such as a lead's delegate tools. They pass through the agent's tool guards like its own. */
+  tools?: BoundTool[] | undefined;
+  /** Delegates for the harness to run as native sub-agents. */
+  subagents?: SubAgentPlan[] | undefined;
+}
+
 export type TurnResult =
-  | { status: 'ok'; text: string; ended: boolean }
+  | { status: 'ok'; text: string; ended: boolean; costUsd?: number }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
   /** A `before_response` guard withheld the response. */
@@ -97,6 +110,7 @@ export class Agent {
 
     // Check every secret is available now; sessions fill their own copies, so the definition keeps its placeholders.
     for (const server of definition.mcp) fillSecrets(structuredClone(server), options.secrets ?? envSecrets);
+    for (const tool of definition.tools) if (tool.kind === 'remote') fillRemoteSecrets(tool.remote, options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
     await options.adapter.prepare(definition);
 
     const subAgents = new Map<string, Agent>();
@@ -107,7 +121,20 @@ export class Agent {
   }
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
-  async startSession(options: SessionOptions = {}): Promise<AgentSession> {
+  async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
+    const plan = this.plan(options);
+    const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
+    if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
+    const harness = await this.adapter.createSession(plan);
+    return new AgentSession(plan.sessionId, plan.policy, harness);
+  }
+
+  /**
+   * The session plan a harness would be given, without running any event or opening a
+   * session. A crew uses it to hand a delegate to its lead's harness as a native sub-agent;
+   * the caller then owns the plan's policy events.
+   */
+  plan(options: CrewSessionOptions = {}): SessionPlan {
     const params = validateParams(this.definition, options.params ?? {});
     const sessionId = options.sessionId ?? randomUUID();
     const policy = new Policy(this.definition, { id: sessionId, agent: this.definition.name, params }, {
@@ -115,23 +142,20 @@ export class Agent {
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
     });
-    const start = await policy.evaluate('on_session_start', { params });
-    if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
-
-    const plan: SessionPlan = {
+    const prompt = this.#prompt(params);
+    return {
       agent: this.definition,
       sessionId,
-      prompt: this.#prompt(params),
+      prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
       model: this.definition.model,
       params,
-      tools: this.#tools(sessionId, params),
+      tools: [...this.#tools(sessionId, params), ...(options.tools ?? [])],
       mcp: this.definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
       skills: this.definition.skills,
       gate: gate(policy),
       policy,
+      subagents: options.subagents ?? [],
     };
-    const harness = await this.adapter.createSession(plan);
-    return new AgentSession(sessionId, policy, harness);
   }
 
   /** Run one prompt in a fresh session and close it. */
@@ -167,6 +191,25 @@ export class Agent {
           parameters: tool.parameters,
           kind: 'function',
           invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: this.definition.name, params, signal })),
+        };
+      }
+      if (tool.kind === 'remote') {
+        const spec = fillRemoteSecrets(structuredClone(tool.remote), this.#options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
+        const remoteOptions = this.#options.remote;
+        return {
+          name: tool.name,
+          description: tool.description,
+          kind: 'agent',
+          parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'The task for the remote agent.' } }, required: ['prompt'] },
+          invoke: async (args, signal) => {
+            // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
+            const connection = await connectRemote(spec, remoteOptions);
+            try {
+              return (await connection.send(String(args.prompt ?? ''), { signal })).text;
+            } finally {
+              await connection.close();
+            }
+          },
         };
       }
       const sub = this.#subAgents.get(tool.name)!;
@@ -216,14 +259,14 @@ export class AgentSession {
     const before = await this.policy.evaluate('before_turn', { input });
     if (before.verdict === 'deny') return { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false };
 
-    const { text } = await this.#harness.send(input);
+    const { text, costUsd } = await this.#harness.send(input);
     const response = await this.policy.evaluate('before_response', { input, response: text });
     const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined });
     if (after.verdict === 'deny') this.#ended = true;
     if (response.verdict === 'deny') {
       return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
     }
-    return { status: 'ok', text, ended: this.#ended };
+    return { status: 'ok', text, ended: this.#ended, ...(costUsd !== undefined ? { costUsd } : {}) };
   }
 
   /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */
@@ -268,7 +311,7 @@ export function deniedMessage(event: 'before_tool_call' | 'after_tool_call', rea
     : `Tool result withheld: ${reason ?? 'denied by policy'}`;
 }
 
-const envSecrets: SecretResolver = (name) => process.env[name];
+export const envSecrets: SecretResolver = (name) => process.env[name];
 const PLACEHOLDER = /\$\{secret:([A-Z][A-Z0-9_]*)\}/g;
 
 function fill(value: string, secrets: SecretResolver, where: string): string {
@@ -277,6 +320,16 @@ function fill(value: string, secrets: SecretResolver, where: string): string {
     if (secret === undefined) throw new BindingError(`secret ${name} (used by ${where}) is not available`);
     return secret;
   });
+}
+
+/** Fill a remote agent's `${secret:NAME}` placeholders in place. */
+export function fillRemoteSecrets(remote: RemoteSpec, secrets: SecretResolver, where: string): RemoteSpec {
+  for (const key of ['card', 'url', 'bearer'] as const) {
+    const value = remote[key];
+    if (value !== undefined) remote[key] = fill(value, secrets, where);
+  }
+  for (const key of Object.keys(remote.headers)) remote.headers[key] = fill(remote.headers[key]!, secrets, where);
+  return remote;
 }
 
 function fillSecrets(server: McpServerSpec, secrets: SecretResolver): McpServerSpec {

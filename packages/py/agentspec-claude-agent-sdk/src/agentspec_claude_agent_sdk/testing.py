@@ -2,7 +2,8 @@
 
 It answers the SDK's control protocol (initialize, mcp_status), plays a ScriptedModel as the model,
 runs the SDK's PreToolUse/PostToolUse hook callbacks, calls in-process (`sdk`) MCP tools through the
-SDK and local stdio MCP servers itself, and records what the model saw.
+SDK and local stdio MCP servers itself, runs `agents` sub-agents through the Agent tool (a scripted
+call naming a sub-agent), and records what the model saw.
 """
 
 from __future__ import annotations
@@ -91,6 +92,7 @@ class FakeClaudeCode(Transport):
         self._hooks: dict[str, list[dict[str, Any]]] = {}
         self._sdk_servers: dict[str, list[str]] = {}
         self._external: dict[str, tuple[_StdioMcp, list[str]]] = {}
+        self._agents: dict[str, dict[str, Any]] = {}
         self._session = f"fake-session-{id(self)}"
 
     async def connect(self) -> None:
@@ -170,6 +172,7 @@ class FakeClaudeCode(Transport):
 
     async def _setup(self, body: dict[str, Any]) -> None:
         self._hooks = body.get("hooks") or {}
+        self._agents = body.get("agents") or {}
         for name, config in (self._options.mcp_servers or {}).items():
             if config.get("type") == "sdk":
                 await self._mcp(name, "initialize", _INIT_PARAMS)
@@ -205,54 +208,97 @@ class FakeClaudeCode(Transport):
                 return result.get("content") or [], bool(result.get("isError"))
         return [{"type": "text", "text": f"<tool_use_error>Error: No such tool available: {name}</tool_use_error>"}], True
 
-    def _harness_name(self, name: str, mcp: str | None) -> str:
+    def _all_tools(self) -> list[str]:
+        return [
+            *(f"mcp__{server}__{t}" for server, tools in self._sdk_servers.items() for t in tools),
+            *(f"mcp__{server}__{t}" for server, (_, tools) in self._external.items() for t in tools),
+        ]
+
+    def _harness_name(self, name: str, mcp: str | None, allowed: list[str] | None) -> str:
         if mcp is not None:
             return f"mcp__{mcp}__{name}"
+        if allowed is not None:
+            return next((t for t in allowed if t.endswith(f"__{name}")), name)
+        if name in self._agents and not any(t.endswith(f"__{name}") for t in self._all_tools()):
+            return "Agent"
         server = next((s for s, tools in self._sdk_servers.items() if name in tools), None)
         return f"mcp__{server}__{name}" if server else name
 
-    async def _turn(self) -> None:
+    async def _execute(self, call: dict[str, Any], agent: str | None) -> tuple[str, bool]:
+        """PreToolUse, the call (an Agent call runs the sub-agent's own loop) and PostToolUse for one call."""
+        where = {"agent_id": f"agent-{agent}", "agent_type": agent} if agent is not None else {}
+        pre = await self._run_hooks("PreToolUse", call["name"], {"tool_input": call["input"], **where}, call["id"])
+        denied = next((o.get("hookSpecificOutput") for o in pre if (o.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"), None)
+        if denied:
+            return denied.get("permissionDecisionReason", "denied"), True
+        if call["name"] == CRASH_TOOL:
+            message = call["input"].get("message") if isinstance(call["input"].get("message"), str) else "tool crashed"
+            post = await self._run_hooks("PostToolUseFailure", call["name"], {"tool_input": call["input"], "error": message, **where}, call["id"])
+            text = message
+            for output in post:
+                context = (output.get("hookSpecificOutput") or {}).get("additionalContext")
+                if isinstance(context, str):
+                    text = f"{text}\n{context}"
+            return text, True
+        if call["name"] == "Agent" and str(call["input"].get("subagent_type")) in self._agents:
+            blocks: list[Any] = [{"type": "text", "text": await self._loop(str(call["input"]["subagent_type"]))}]
+            is_error = False
+        else:
+            blocks, is_error = await self._call_tool(call["name"], call["input"])
+        text = _text_of(blocks)
+        post = await self._run_hooks("PostToolUse", call["name"], {"tool_input": call["input"], "tool_response": {"content": blocks, "isError": is_error}, **where}, call["id"])
+        for output in post:
+            specific = output.get("hookSpecificOutput") or {}
+            replaced = specific.get("updatedMCPToolOutput", specific.get("updatedToolOutput"))
+            if replaced is not None:
+                text = _text_of(replaced.get("content") if isinstance(replaced, dict) else replaced)
+        return text, is_error
+
+    async def _loop(self, agent: str | None) -> str:
+        """The model/tool loop of the main thread or of one sub-agent; returns the final text."""
         base = {"session_id": self._session, "parent_tool_use_id": None}
-        await self._send({"type": "system", "subtype": "init", "session_id": self._session, "tools": [], "mcp_servers": [], "model": "fake"})
-        for i in range(25):
+        allowed = (self._agents[agent].get("tools") or []) if agent is not None else None
+        if agent is not None:
+            self._script.saw_system_prompt(self._agents[agent].get("prompt") or "")
+        for _ in range(25):
             step = self._script.next()
             if not step.tool_calls:
-                text = step.text or ""
-                await self._send({"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": [{"type": "text", "text": text}]}})
-                await self._send(
-                    {"type": "result", "subtype": "success", "result": text, "is_error": False, "num_turns": i + 1, "duration_ms": 0, "duration_api_ms": 0, "session_id": self._session}
-                )
-                return
-            calls = [{"id": self._script.id(), "name": self._harness_name(c.name, c.mcp), "input": c.args} for c in step.tool_calls]
-            content = [{"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["input"]} for c in calls]
-            await self._send({"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": content}})
+                return step.text or ""
+            calls = []
+            for c in step.tool_calls:
+                name = self._harness_name(c.name, c.mcp, allowed)
+                tool_input = {"description": f"Delegate to {c.name}", "prompt": str(c.args.get("prompt", "")), "subagent_type": c.name} if name == "Agent" else c.args
+                calls.append({"id": self._script.id(), "name": name, "input": tool_input})
+            if agent is None:
+                content = [{"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["input"]} for c in calls]
+                await self._send({"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": content}})
             results = []
             for call in calls:
-                pre = await self._run_hooks("PreToolUse", call["name"], {"tool_input": call["input"]}, call["id"])
-                denied = next((o.get("hookSpecificOutput") for o in pre if (o.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"), None)
-                if denied:
-                    text, is_error = denied.get("permissionDecisionReason", "denied"), True
-                elif call["name"] == CRASH_TOOL:
-                    message = call["input"].get("message") if isinstance(call["input"].get("message"), str) else "tool crashed"
-                    post = await self._run_hooks("PostToolUseFailure", call["name"], {"tool_input": call["input"], "error": message}, call["id"])
-                    text, is_error = message, True
-                    for output in post:
-                        context = (output.get("hookSpecificOutput") or {}).get("additionalContext")
-                        if isinstance(context, str):
-                            text = f"{text}\n{context}"
-                else:
-                    blocks, is_error = await self._call_tool(call["name"], call["input"])
-                    text = _text_of(blocks)
-                    post = await self._run_hooks("PostToolUse", call["name"], {"tool_input": call["input"], "tool_response": {"content": blocks, "isError": is_error}}, call["id"])
-                    for output in post:
-                        specific = output.get("hookSpecificOutput") or {}
-                        replaced = specific.get("updatedMCPToolOutput", specific.get("updatedToolOutput"))
-                        if replaced is not None:
-                            text = _text_of(replaced.get("content") if isinstance(replaced, dict) else replaced)
+                text, is_error = await self._execute(call, agent)
                 self._script.saw_tool_result(text)
                 results.append({"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": is_error})
-            await self._send({"type": "user", **base, "message": {"role": "user", "content": results}})
-        await self._send({"type": "result", "subtype": "error_max_turns", "is_error": True, "errors": ["too many turns"], "num_turns": 25, "duration_ms": 0, "duration_api_ms": 0, "session_id": self._session})
+            if agent is None:
+                await self._send({"type": "user", **base, "message": {"role": "user", "content": results}})
+        raise _TooManyTurns()
+
+    async def _turn(self) -> None:
+        base = {"session_id": self._session, "parent_tool_use_id": None}
+        await self._send({"type": "system", "subtype": "init", "session_id": self._session, "tools": self._all_tools(), "mcp_servers": [], "model": "fake"})
+        try:
+            text = await self._loop(None)
+        except _TooManyTurns:
+            await self._send(
+                {"type": "result", "subtype": "error_max_turns", "is_error": True, "errors": ["too many turns"], "num_turns": 25, "duration_ms": 0, "duration_api_ms": 0, "session_id": self._session}
+            )
+            return
+        await self._send({"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": [{"type": "text", "text": text}]}})
+        await self._send(
+            {"type": "result", "subtype": "success", "result": text, "is_error": False, "num_turns": 1, "duration_ms": 0, "duration_api_ms": 0, "total_cost_usd": 0, "session_id": self._session}
+        )
+
+
+class _TooManyTurns(Exception):
+    pass
 
 
 def scripted_claude_adapter(script: ScriptedModel, **options: Any) -> ClaudeAgentSdkAdapter:

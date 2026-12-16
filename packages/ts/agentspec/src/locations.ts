@@ -29,6 +29,12 @@ export const CORE_EVENTS = [
   'on_session_end',
 ] as const;
 
+/** The fixed top-level keys of crew/v1. */
+export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'hooks', 'guards'] as const;
+
+/** Hook and guard events defined by crew/v1. Patterns may add more. */
+export const CREW_EVENTS = ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end'] as const;
+
 export type JsonObject = Record<string, unknown>;
 
 export function isObject(value: unknown): value is JsonObject {
@@ -56,10 +62,14 @@ export interface ReferenceSite {
   options: ParseReferenceOptions;
 }
 
-/** Every reference site in an agent document, in document order. Non-string values are included so callers can report them. */
+/**
+ * Every reference site in an agent or crew document (by its `spec`), in document order.
+ * Non-string values are included so callers can report them.
+ */
 export function referenceSites(doc: unknown): ReferenceSite[] {
   const sites: ReferenceSite[] = [];
   if (!isObject(doc)) return sites;
+  if (doc.spec === 'crew/v1') return crewReferenceSites(doc);
   const add = (path: (string | number)[], raw: unknown, options: ParseReferenceOptions) => {
     sites.push({ pointer: pointer(path), raw, options });
   };
@@ -89,6 +99,19 @@ export function referenceSites(doc: unknown): ReferenceSite[] {
       entries.forEach((entry, i) => {
         if (isObject(entry) && 'use' in entry) add(['guards', event, i, 'use'], entry.use, { kind: 'guardsets' });
       });
+    }
+  }
+  return sites;
+}
+
+/** Every reference site in a crew document: its pattern and its members' agent files. */
+export function crewReferenceSites(doc: unknown): ReferenceSite[] {
+  const sites: ReferenceSite[] = [];
+  if (!isObject(doc)) return sites;
+  if ('pattern' in doc) sites.push({ pointer: '/pattern', raw: doc.pattern, options: { kind: 'pattern', allowBare: true } });
+  if (isObject(doc.members)) {
+    for (const [name, member] of Object.entries(doc.members)) {
+      if (isObject(member) && 'agent' in member) sites.push({ pointer: pointer(['members', name, 'agent']), raw: member.agent, options: { kind: 'agent' } });
     }
   }
   return sites;

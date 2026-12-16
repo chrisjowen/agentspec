@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# A mixed crew: the lead runs locally, the research agent is someone else's, registered
+# on another platform and reached over A2A. The coordinator treats both the same.
+spec: crew/v1
+name: market-brief
+version: 1.0.0
+description: Writes a market brief, using a remote research agent for the research.
+
+pattern: orchestrator@1
+
+members:
+  analyst:
+    agent: file:./agents/analyst.yaml
+  research:
+    description: Deep research on a topic; returns a cited brief.
+    remote:
+      protocol: a2a
+      card: https://agents.example.com/research/.well-known/agent-card.json
+      auth: { bearer: "${secret:RESEARCH_AGENT_TOKEN}" }
+      timeout: 5m
+    overrides: { visibility: none }
+  pricing:
+    description: Looks up list prices for a product.
+    remote:
+      protocol: mcp
+      url: https://mcp.example.com/pricing
+      tool: price_lookup
+      headers: { Authorization: "Bearer ${secret:PRICING_TOKEN}" }
+
+orchestrator:
+  lead: analyst
+  delegates: [research, pricing]
+
+outcome: { by: lead }
+limits: { max_messages: 8, timeout: 15m }
+
+guards:
+  before_message:
+    - handler: redact-pii
+      match: { to: research }

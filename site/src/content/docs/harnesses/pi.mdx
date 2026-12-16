@@ -43,6 +43,10 @@ MCP servers are connected with `@earendil-works/pi-mcp`, not Pi's MCP extension.
 | `builtinTools` | Pi built-in tools to enable. Default: none, except `read` when the agent has skills, because Pi needs it to open `SKILL.md`. |
 | `onNotice` | Operator-visible notices; defaults to `console.warn`. |
 
+## Crews
+
+Pi has no sub-agents, so in an [`orchestrator@1`](/crews/patterns/#orchestrator1) crew the lead gets one custom tool per delegate, and each call is a message through the coordinator to the delegate's own Pi session. Committees are coordinated too. Each turn's cost comes from Pi's session stats, so a crew can set `limits.budget_usd`. See [Running a crew on a harness](/crews/harnesses/).
+
 ## Capability matrix
 
 <CapabilityMatrix adapter="pi-ts" />

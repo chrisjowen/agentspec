@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: writer
+description: Turns findings into a short brief with citations.
+prompt: You write short, plain briefs from the findings you are given, citing every claim.
+model: { prefer: [claude-sonnet, gpt-5] }

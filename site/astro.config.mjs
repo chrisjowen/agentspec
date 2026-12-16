@@ -6,7 +6,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'agentspec',
-      description: 'agent/v1: one harness-neutral config.yaml for an AI agent, a validator and lock file, and adapters that run it on Deep Agents, the Claude Agent SDK and Pi.',
+      description: 'agent/v1: one harness-neutral config.yaml for an AI agent, crew/v1 for teams of agents, a validator and lock file, and adapters that run them on Deep Agents, the Claude Agent SDK and Pi.',
       logo: { src: './src/assets/mark.svg', alt: '', replacesTitle: false },
       favicon: '/favicon.svg',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/chrisjowen/agentspec' }],
@@ -49,6 +49,10 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Crews',
+          items: ['crews/overview', 'crews/members', 'crews/patterns', 'crews/messages', 'crews/harnesses'],
+        },
+        {
           label: 'Harnesses',
           items: [
             'harnesses/overview',
@@ -60,7 +64,7 @@ export default defineConfig({
         },
         {
           label: 'Reference',
-          items: ['reference/fields', 'reference/examples', 'reference/specification'],
+          items: ['reference/fields', 'reference/examples', 'reference/specification', 'reference/crew-specification'],
         },
       ],
     }),

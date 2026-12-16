@@ -2,7 +2,7 @@
   "name": "agentspec",
   "version": "0.1.0",
   "private": true,
-  "description": "agent/v1: a generic, extensible config.yaml spec for defining agents, with a reference validator and lock-file resolver",
+  "description": "agent/v1 and crew/v1: a generic, extensible config.yaml spec for defining agents and crews of agents, with a reference validator and lock-file resolver",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
@@ -19,7 +19,9 @@
     },
     "./schema/agent.schema.json": "./schema/agent.schema.json",
     "./schema/extension.schema.json": "./schema/extension.schema.json",
-    "./schema/handlers.schema.json": "./schema/handlers.schema.json"
+    "./schema/handlers.schema.json": "./schema/handlers.schema.json",
+    "./schema/crew.schema.json": "./schema/crew.schema.json",
+    "./schema/pattern.schema.json": "./schema/pattern.schema.json"
   },
   "files": [
     "dist",
@@ -29,8 +31,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\"",
-    "validate:examples": "node src/cli.ts validate ../../../examples/*/config.yaml ../../../examples/reviewer/agents/test-runner.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml",
-    "lock:check": "for c in reviewer persona mcp-heavy support-desk; do node src/cli.ts lock ../../../examples/$c/config.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml --check || exit 1; done"
+    "validate:examples": "node src/cli.ts validate ../../../examples/*/config.yaml ../../../examples/*/crew.yaml ../../../examples/*/agents/*.yaml ../../../registry/agent/*/*/*/config.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml",
+    "lock:check": "for c in reviewer/config persona/config mcp-heavy/config support-desk/config remote-tool/config research-crew/crew design-review/crew mixed-crew/crew; do node src/cli.ts lock ../../../examples/$c.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml --check || exit 1; done"
   },
   "dependencies": {
     "ajv": "^8.20.0",

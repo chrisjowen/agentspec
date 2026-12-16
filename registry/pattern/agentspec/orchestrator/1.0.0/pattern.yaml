@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../../../../schema/pattern.schema.json
+spec: pattern/v1
+id: orchestrator
+version: 1.0.0
+description: >-
+  One lead member plans the work and delegates tasks to the other members, each
+  delegation a message through the coordinator. Harnesses with native sub-agents
+  run local delegates as sub-agents of the lead; everything else is coordinated.
+block: orchestrator
+required: true
+member_fields: [lead, delegates]
+outcomes: [lead, last, judge]
+schema:
+  type: object
+  required: [lead]
+  properties:
+    lead:
+      type: string
+      description: The member that plans and delegates. It must be a local member.
+    delegates:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      items: { type: string }
+      description: The members the lead may delegate to. Default every other member.
+    mode:
+      enum: [auto, native, coordinated]
+      description: >-
+        native runs local delegates as the harness's own sub-agents and fails at load
+        time when the harness cannot; coordinated gives the lead one tool per delegate;
+        auto (the default) is native when every delegate can be, else coordinated.
+    max_delegations:
+      type: integer
+      minimum: 1
+      description: Delegations allowed in one run; further ones are denied.
+  additionalProperties: false

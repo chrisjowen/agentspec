@@ -1,0 +1,30 @@
+description: >-
+  mode native fails at load time when a delegate cannot be a native sub-agent: here the harness has
+  none, or the delegate uses skills, which native sub-agents do not carry. Never a silent fallback.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    prompt: You are the lead.
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    prompt: You are the researcher.
+    skills: [file:./skills/house-style]
+  agents/skills/house-style/SKILL.md: |
+    ---
+    name: house-style
+    description: How we write.
+    ---
+    Write plainly.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml }
+  orchestrator: { lead: lead, mode: native }
+input: Anything.
+expect:
+  error: { at: create, type: UnsupportedFeatureError, message_contains: cannot be a native sub-agent }

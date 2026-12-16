@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 
-/** Registry reference kinds defined by agent/v1. */
-export const REGISTRY_KINDS = ['skills', 'prompts', 'ext', 'guardsets', 'toolsets', 'mcp'] as const;
+/** Registry reference kinds: those of agent/v1, plus `agent` and `pattern`, which crew/v1 uses. */
+export const REGISTRY_KINDS = ['skills', 'prompts', 'ext', 'guardsets', 'toolsets', 'mcp', 'agent', 'pattern'] as const;
 export type RegistryKind = (typeof REGISTRY_KINDS)[number];
 
 export interface FileReference {
@@ -35,7 +35,7 @@ export type ParseReferenceResult =
 export interface ParseReferenceOptions {
   /** The registry kind the field expects. A registry reference of any other kind is rejected. */
   kind?: RegistryKind;
-  /** Accept a bare `<name>[@<version>]` (only `extensions` does in agent/v1). */
+  /** Accept a bare `<name>[@<version>]` (only `extensions` in agent/v1 and `pattern` in crew/v1 do). */
   allowBare?: boolean;
   /** Accept only `file:` references. */
   fileOnly?: boolean;
@@ -70,7 +70,7 @@ export function parseReference(raw: string, options: ParseReferenceOptions = {})
   if (registryMatch) {
     const [, kind = '', registry, name = '', version, integrity] = registryMatch;
     if (!isRegistryKind(kind)) {
-      return fail('invalid-reference', `unknown reference kind "${kind}://" (agent/v1 kinds: ${REGISTRY_KINDS.map((k) => `${k}://`).join(', ')})`);
+      return fail('invalid-reference', `unknown reference kind "${kind}://" (known kinds: ${REGISTRY_KINDS.map((k) => `${k}://`).join(', ')})`);
     }
     if (options.kind && kind !== options.kind) {
       return fail('reference-kind', `expected a ${options.kind}:// reference, got ${kind}://`);

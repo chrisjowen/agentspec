@@ -1,0 +1,19 @@
+description: An orchestrator lead must be local (it is given the delegate tools); a remote lead fails at load time.
+remote: true
+files:
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    prompt: You are the writer.
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    boss:
+      remote: { protocol: a2a, card: '@@A2A@@/.well-known/agent-card.json' }
+    writer: { agent: file:./agents/writer.yaml }
+  orchestrator: { lead: boss }
+input: Anything.
+expect:
+  error: { at: create, type: UnsupportedFeatureError, message_contains: must be a local member }

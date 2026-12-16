@@ -90,6 +90,10 @@ Each session builds a deep agent with an in-memory checkpointer and uses its ses
   </TabItem>
 </Tabs>
 
+## Crews
+
+In an [`orchestrator@1`](/crews/patterns/#orchestrator1) crew, the lead's local delegates run as deepagents sub-agents through its `task` tool, each with its own prompt, model, tools and guard middleware. A `task` call is reported to the lead's guards under the delegate's name, and the crew's message guards and the delegate's own turn events run around it, as on the coordinated path. Remote delegates, and delegates with MCP servers or skills, are coordinated tools. Committees are coordinated. See [Running a crew on a harness](/crews/harnesses/).
+
 ## Capability matrix
 
 <Tabs syncKey="lang">
