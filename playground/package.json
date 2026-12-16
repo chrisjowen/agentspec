@@ -1,0 +1,26 @@
+{
+  "name": "@agentspec/playground",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The runner behind the site's /playground page: runs visitors' agent/v1 and crew/v1 files on the Claude Agent SDK, Pi and Deep Agents through a metering proxy to OpenRouter",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "start": "node --conditions=agentspec-source src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@agentspec/adapter": "0.1.0",
+    "@agentspec/adapter-claude-agent-sdk": "0.1.0",
+    "@agentspec/adapter-deepagents": "0.1.0",
+    "@agentspec/adapter-pi": "0.1.0",
+    "@earendil-works/pi-ai": "^1.10.0",
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@langchain/openai": "^1.8.8",
+    "agentspec": "0.1.0"
+  }
+}

@@ -1,40 +1,52 @@
 #!/usr/bin/env bash
-# Build the site, package dist/ into an nginx image for linux/amd64, import it into the k3s
-# node's containerd over SSH (the cluster has no registry; the pod uses imagePullPolicy: Never),
-# then apply site/deploy/k8s/site.yaml with that tag and wait for the rollout.
+# Deploy the agentspec site and the playground runner to the k3s node: build each image for
+# linux/amd64, stream it to the node over SSH (the cluster has no registry; pods use
+# imagePullPolicy: Never) and apply its manifest with that tag, both through the node's deploy
+# gate (/usr/local/bin/agentspec-deploy, site/deploy/node/agentspec-deploy), which also waits
+# for the rollout. The same script runs from a laptop with root SSH and from the Deploy
+# workflow with the gated deploy key.
+#
+#   site/deploy/scripts/deploy.sh [all|site|playground]     default: all
+#
 #   NODE_SSH     ssh target of the k3s node (default root@72.62.255.106)
-#   KUBECONFIG   default ~/.kube/hostinger-k3s.yaml
-# DNS for agentspec.chrisjowen.net: site/deploy/scripts/dns.sh (once).
+# Once per node: site/deploy/scripts/install-deploy-gate.sh. Once per key rotation:
+# playground/deploy/scripts/secrets-from-vault.sh. DNS: site/deploy/scripts/dns.sh (once).
 set -euo pipefail
 site=$(cd "$(dirname "$0")/../.." && pwd)
 repo=$(cd "$site/.." && pwd)
 node_ssh=${NODE_SSH:-root@72.62.255.106}
-: "${KUBECONFIG:=$HOME/.kube/hostinger-k3s.yaml}"
-export KUBECONFIG
-name=agentspec-site
+what=${1:-all}
+case $what in all | site | playground) ;; *) echo "usage: deploy.sh [all|site|playground]" >&2; exit 2 ;; esac
 
 tag="$(date -u +%Y%m%d%H%M%S)-$(git -C "$repo" rev-parse --short=12 HEAD)"
 [ -z "$(git -C "$repo" status --porcelain)" ] || tag="$tag-dirty"
 
-echo "deploy: building the site"
-rm -rf "$site/dist"
-(cd "$repo" && npx moon run site:build)
-# The site is public; the repository is not. Refuse to ship source maps.
-if find "$site/dist" -name '*.map' | grep -q . || grep -rlq 'sourceMappingURL' "$site/dist"; then
-  echo "deploy: dist/ contains source maps; refusing to publish" >&2
-  exit 1
+ship() { # ship <app> <image> <manifest>
+  echo "deploy: importing $2:$tag into $node_ssh"
+  docker save "$2:$tag" | ssh "$node_ssh" agentspec-deploy import
+  # shellcheck disable=SC2029 # $1 and $tag are meant to expand here
+  ssh "$node_ssh" agentspec-deploy apply "$1" "$tag" <"$3"
+  docker image rm "$2:$tag" >/dev/null 2>&1 || true
+}
+
+if [[ $what == all || $what == playground ]]; then
+  echo "deploy: building agentspec-playground:$tag"
+  docker buildx build --platform linux/amd64 -f "$repo/playground/deploy/Dockerfile" -t "agentspec-playground:$tag" --load "$repo"
+  ship playground agentspec-playground "$repo/playground/deploy/k8s/playground.yaml"
 fi
 
-echo "deploy: building $name:$tag"
-docker buildx build --platform linux/amd64 -f "$site/deploy/Dockerfile" -t "$name:$tag" --load "$site"
-echo "deploy: importing $name:$tag into $node_ssh"
-docker save "$name:$tag" | ssh "$node_ssh" k3s ctr images import -
+if [[ $what == all || $what == site ]]; then
+  echo "deploy: building the site"
+  rm -rf "$site/dist"
+  (cd "$repo" && npx moon run site:build)
+  # The site is public; the repository is not. Refuse to ship source maps.
+  if find "$site/dist" -name '*.map' | grep -q . || grep -rlq 'sourceMappingURL' "$site/dist"; then
+    echo "deploy: dist/ contains source maps; refusing to publish" >&2
+    exit 1
+  fi
+  echo "deploy: building agentspec-site:$tag"
+  docker buildx build --platform linux/amd64 -f "$site/deploy/Dockerfile" -t "agentspec-site:$tag" --load "$site"
+  ship site agentspec-site "$site/deploy/k8s/site.yaml"
+fi
 
-sed "s|image: IMAGE|image: $name:$tag|" "$site/deploy/k8s/site.yaml" | kubectl apply -f -
-kubectl -n "$name" rollout status deploy/web --timeout=180s
-
-# Keep the three newest site images on the node, plus whatever is running.
-# shellcheck disable=SC2029 # $name and $tag are meant to expand here
-ssh "$node_ssh" "in_use=\$(kubectl get pods -A -o jsonpath='{..image}' | tr ' ' '\n' | sed 's|^$name:|docker.io/library/$name:|'); k3s ctr images ls -q | grep '^docker.io/library/$name:' | grep -vx 'docker.io/library/$name:$tag' | grep -vxF \"\$in_use\" | sort | head -n -3 | xargs -r k3s ctr images rm >/dev/null" || true
-docker image rm "$name:$tag" >/dev/null 2>&1 || true
-echo "deploy: $name:$tag is live at https://agentspec.chrisjowen.net"
+echo "deploy: $what $tag is live at https://agentspec.chrisjowen.net"

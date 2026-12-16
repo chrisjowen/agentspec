@@ -57,11 +57,45 @@ export interface HookFailure {
   error: unknown;
 }
 
+/** What one guard said about an event. A guard that threw (or is not registered) shows as `error`, which denies. */
+export interface GuardTrace {
+  handler: string;
+  verdict: Verdict | 'error';
+  reason?: string;
+}
+
+/** Whether one hook ran cleanly. */
+export interface HookTrace {
+  handler: string;
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * One evaluated event, as an observer sees it: every guard that matched and its verdict,
+ * the approver's answer when a guard asked, the final decision and every hook that ran.
+ * Events with no hooks or guards attached are reported too, so an observer sees the whole
+ * session: its start and end, each turn, each tool call and, for crews, each message.
+ */
+export interface PolicyTrace {
+  event: PolicyEvent;
+  guards: GuardTrace[];
+  /** Present when a guard said `ask`: the guards that asked and what the approver decided. */
+  approval?: { handlers: string[]; approved: boolean };
+  decision: Decision;
+  hooks: HookTrace[];
+}
+
+/** Receives every evaluated event. It must not throw; if it does, the error is ignored. */
+export type PolicyObserver = (trace: PolicyTrace) => void;
+
 export interface PolicyOptions {
   handlers: HandlerRegistry;
   approve?: Approver | undefined;
   /** Called when a hook throws; the session carries on. */
   onHookError?: ((failure: HookFailure) => void) | undefined;
+  /** Called after every event is evaluated, for tracing and audit. */
+  observe?: PolicyObserver | undefined;
 }
 
 function normalise(result: GuardResult): { verdict: Verdict; reason?: string } {
@@ -99,12 +133,20 @@ export class Policy {
       if (value !== undefined) event[key] = value;
     }
 
-    const decision = await this.#guards(event, this.#agent.guards[name] ?? []);
-    await this.#hooks(event, this.#agent.hooks[name] ?? [], decision.verdict);
-    return decision;
+    const trace: PolicyTrace = { event, guards: [], decision: { verdict: 'allow', asked: false }, hooks: [] };
+    trace.decision = await this.#guards(event, this.#agent.guards[name] ?? [], trace);
+    await this.#hooks(event, this.#agent.hooks[name] ?? [], trace.decision.verdict, trace);
+    if (this.#options.observe) {
+      try {
+        this.#options.observe(trace);
+      } catch {
+        // An observer never changes the outcome.
+      }
+    }
+    return trace.decision;
   }
 
-  async #guards(event: PolicyEvent, entries: HandlerEntry[]): Promise<Decision> {
+  async #guards(event: PolicyEvent, entries: HandlerEntry[], trace: PolicyTrace): Promise<Decision> {
     const asking: string[] = [];
     const reasons: string[] = [];
     for (const entry of entries) {
@@ -115,8 +157,11 @@ export class Policy {
         if (!guard) throw new Error(`guard handler "${entry.handler}" is not registered`);
         result = normalise(await guard(event, entry.with));
       } catch (error) {
-        return { verdict: 'deny', reason: `guard "${entry.handler}" failed: ${(error as Error).message ?? String(error)}`, asked: false };
+        const reason = `guard "${entry.handler}" failed: ${(error as Error).message ?? String(error)}`;
+        trace.guards.push({ handler: entry.handler, verdict: 'error', reason });
+        return { verdict: 'deny', reason, asked: false };
       }
+      trace.guards.push({ handler: entry.handler, verdict: result.verdict, ...(result.reason !== undefined ? { reason: result.reason } : {}) });
       if (result.verdict === 'deny') {
         return { verdict: 'deny', reason: result.reason ?? `denied by guard "${entry.handler}"`, asked: false };
       }
@@ -133,20 +178,23 @@ export class Policy {
     } catch {
       approved = false;
     }
+    trace.approval = { handlers: asking, approved };
     if (approved) return { verdict: 'allow', asked: true };
     const reason = this.#options.approve ? `the user declined (asked by ${asking.join(', ')})` : `approval required by ${asking.join(', ')} but no approver is configured`;
     return { verdict: 'deny', reason, asked: true };
   }
 
-  async #hooks(event: PolicyEvent, entries: HandlerEntry[], verdict: 'allow' | 'deny'): Promise<void> {
+  async #hooks(event: PolicyEvent, entries: HandlerEntry[], verdict: 'allow' | 'deny', trace: PolicyTrace): Promise<void> {
     for (const entry of entries) {
       if (!matches(entry.match, event)) continue;
       try {
         const hook = this.#options.handlers.getHook(entry.handler);
         if (!hook) throw new Error(`hook handler "${entry.handler}" is not registered`);
         await hook({ ...event, verdict }, entry.with);
+        trace.hooks.push({ handler: entry.handler, ok: true });
       } catch (error) {
         const failure = { event: event.name, handler: entry.handler, error };
+        trace.hooks.push({ handler: entry.handler, ok: false, error: (error as Error)?.message ?? String(error) });
         this.hookFailures.push(failure);
         this.#options.onHookError?.(failure);
       }

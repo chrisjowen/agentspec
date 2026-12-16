@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# The node side of an agentspec deploy, in the pattern orgcontrol, docket-cloud and
+# when-youre-older use. site/deploy/scripts/install-deploy-gate.sh installs it as
+# /usr/local/bin/agentspec-deploy, and the CI deploy key is pinned to it
+# (restrict,command="/usr/local/bin/agentspec-deploy" in root's authorized_keys), so that key
+# can run these verbs and nothing else:
+#
+#   agentspec-deploy version                 print this script's sha256
+#   agentspec-deploy import                  stdin: a `docker save` tarball, imported into k3s
+#   agentspec-deploy apply <app> <tag>       stdin: the app's manifest; applied with that image
+#                                            tag, then waits for the rollout. <app> is site
+#                                            (image agentspec-site) or playground
+#                                            (image agentspec-playground).
+#
+# kubectl runs here against the node's own kubeconfig, so the Kubernetes API stays closed to
+# the internet. It can only touch the agentspec-site namespace.
+set -euo pipefail
+
+if [[ $# -eq 0 && -n ${SSH_ORIGINAL_COMMAND:-} ]]; then
+  read -ra requested <<<"$SSH_ORIGINAL_COMMAND"
+  set -- "${requested[@]}"
+fi
+[[ ${1:-} != agentspec-deploy ]] || shift
+
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+namespace=agentspec-site
+
+die() {
+  echo "agentspec-deploy: $*" >&2
+  exit 1
+}
+
+case ${1:-} in
+  version)
+    [[ $# -eq 1 ]] || die "usage: agentspec-deploy version"
+    sha256sum "${BASH_SOURCE[0]}" | cut -d' ' -f1
+    ;;
+
+  import)
+    [[ $# -eq 1 ]] || die "usage: agentspec-deploy import < image.tar"
+    exec k3s ctr images import -
+    ;;
+
+  apply)
+    [[ $# -eq 3 ]] || die "usage: agentspec-deploy apply <site|playground> <tag> < manifest.yaml"
+    app=$2
+    tag=$3
+    case $app in
+      site) image=agentspec-site deployment=web ;;
+      playground) image=agentspec-playground deployment=playground ;;
+      *) die "unknown app: $app (site or playground)" ;;
+    esac
+    [[ $tag =~ ^[0-9]{14}-[0-9a-f]{12}(-dirty)?$ ]] || die "not a deploy tag: $tag"
+    exec 9>"/run/agentspec-deploy-$app.lock"
+    flock -n 9 || die "another $app deploy is running on this node"
+    k3s ctr images ls -q | grep -qx "docker.io/library/$image:$tag" || die "image $image:$tag is not on the node; import it first"
+    manifest=$(cat)
+    # Only this namespace: refuse anything that names another one, or any cluster-wide kind
+    # other than the namespace itself.
+    if grep -E '^\s+namespace:' <<<"$manifest" | grep -vqE "namespace: $namespace\$"; then
+      die "the manifest names a namespace other than $namespace"
+    fi
+    if grep -E '^kind:' <<<"$manifest" | grep -qE 'kind: (ClusterRole|ClusterRoleBinding|CustomResourceDefinition|PersistentVolume|StorageClass|MutatingWebhookConfiguration|ValidatingWebhookConfiguration|ClusterIssuer)$'; then
+      die "the manifest has a cluster-wide resource"
+    fi
+    if [[ $app == playground ]]; then
+      kubectl -n "$namespace" get secret playground-secrets >/dev/null 2>&1 ||
+        die "Secret $namespace/playground-secrets is missing; run playground/deploy/scripts/secrets-from-vault.sh first"
+    fi
+    sed "s|image: IMAGE|image: $image:$tag|" <<<"$manifest" | kubectl apply -f -
+    kubectl -n "$namespace" rollout status "deploy/$deployment" --timeout=300s
+    # Keep the three newest images of this app on the node, plus whatever is running.
+    in_use=$(kubectl get pods -A -o jsonpath='{..image}' | tr ' ' '\n' | sed "s|^$image:|docker.io/library/$image:|")
+    k3s ctr images ls -q | grep "^docker.io/library/$image:" | grep -vx "docker.io/library/$image:$tag" |
+      grep -vxF "$in_use" | sort | head -n -3 | xargs -r k3s ctr images rm >/dev/null || true
+    echo "agentspec-deploy: $image:$tag is live"
+    ;;
+
+  *)
+    die "unknown command (allowed: version, import, apply)"
+    ;;
+esac

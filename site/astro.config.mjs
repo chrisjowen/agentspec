@@ -2,8 +2,13 @@
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
+// In development the playground page talks to a local runner (npx moon run playground:dev);
+// in production the ingress sends /api/playground to the runner on the same host.
+const playgroundApi = { '/api/playground': process.env.PLAYGROUND_API ?? 'http://127.0.0.1:8787' };
+
 export default defineConfig({
   site: 'https://agentspec.chrisjowen.net',
+  vite: { server: { proxy: playgroundApi }, preview: { proxy: playgroundApi } },
   integrations: [
     starlight({
       title: 'agentspec',
@@ -28,6 +33,7 @@ export default defineConfig({
         },
       },
       sidebar: [
+        { label: 'Playground', link: '/playground/', badge: { text: 'Live', variant: 'success' } },
         {
           label: 'Start here',
           items: ['start/introduction', 'start/first-agent', 'start/cli'],

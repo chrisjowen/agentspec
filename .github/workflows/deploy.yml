@@ -1,0 +1,102 @@
+name: Deploy
+
+# Deploys the site and the playground runner to the Hostinger k3s node on every push to main
+# (and on demand from the Actions tab), while the repository variable DEPLOY_ENABLED is "true".
+# Builds both images here, streams them to the node over SSH (there is no registry) and applies
+# the manifests through the node's deploy gate (site/deploy/node/agentspec-deploy), so the
+# Kubernetes API stays closed to the internet. A commit that is no longer the tip of main is
+# skipped. See "Hosting" in site/README.md.
+# Needs NODE_SSH_KEY, a secret of the production environment (the deploy key pinned to the
+# gate), and the repository variable DEPLOY_HOST_KNOWN_HOSTS (the node's known_hosts line).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://agentspec.chrisjowen.net/playground/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the commit is still the tip of main
+        id: tip
+        run: |
+          main=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ $main == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::not deploying $GITHUB_SHA: main is at $main now, which deploys on its own"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.tip.outputs.current == 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+        if: steps.tip.outputs.current == 'true'
+      - uses: docker/setup-buildx-action@v3
+        if: steps.tip.outputs.current == 'true'
+      - run: npm ci
+        if: steps.tip.outputs.current == 'true'
+      - name: Configure node access
+        if: steps.tip.outputs.current == 'true'
+        env:
+          NODE_SSH_KEY: ${{ secrets.NODE_SSH_KEY }}
+          DEPLOY_HOST_KNOWN_HOSTS: ${{ vars.DEPLOY_HOST_KNOWN_HOSTS }}
+        run: |
+          if [[ -z $NODE_SSH_KEY ]]; then
+            echo "::error::the production environment secret NODE_SSH_KEY is not set"
+            exit 1
+          fi
+          if [[ -z $DEPLOY_HOST_KNOWN_HOSTS ]]; then
+            echo "::error::the repository variable DEPLOY_HOST_KNOWN_HOSTS is not set"
+            exit 1
+          fi
+          # The key and ssh settings live in this job's temporary directory, and an ssh wrapper
+          # first on PATH points deploy.sh's ssh at them; the last step removes them.
+          dir=$RUNNER_TEMP/node-ssh
+          real_ssh=$(command -v ssh)
+          install -d -m 0700 "$dir" "$dir/bin"
+          install -m 0600 /dev/null "$dir/id_ed25519"
+          printf '%s\n' "$NODE_SSH_KEY" > "$dir/id_ed25519"
+          printf '%s\n' "$DEPLOY_HOST_KNOWN_HOSTS" > "$dir/known_hosts"
+          printf '%s\n' 'Host *' '  BatchMode yes' '  StrictHostKeyChecking yes' \
+            '  IdentitiesOnly yes' "  IdentityFile $dir/id_ed25519" \
+            "  UserKnownHostsFile $dir/known_hosts" '  GlobalKnownHostsFile /dev/null' > "$dir/config"
+          printf '%s\n' '#!/bin/sh' "exec $real_ssh -F $dir/config \"\$@\"" > "$dir/bin/ssh"
+          chmod 0700 "$dir/bin/ssh"
+          echo "$dir/bin" >> "$GITHUB_PATH"
+      - name: Deploy
+        if: steps.tip.outputs.current == 'true'
+        run: site/deploy/scripts/deploy.sh all
+      - name: Check the site and the playground answer
+        if: steps.tip.outputs.current == 'true'
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 10 https://agentspec.chrisjowen.net/playground/ >/dev/null &&
+              curl -fsS --max-time 10 https://agentspec.chrisjowen.net/api/playground/status >/dev/null; then
+              echo "site and playground are up"
+              exit 0
+            fi
+            echo "not ready (attempt $attempt); retrying"
+            sleep 10
+          done
+          echo "::error::the site or the playground API did not answer within 5 minutes"
+          exit 1
+      - name: Remove node access
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/node-ssh"
