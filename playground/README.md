@@ -45,12 +45,12 @@ dependency; the production image installs it as `agentspec-kest`'s optional extr
 not installed on this playground runner".
 
 A session that uses Kest gets a sidecar of its own on a loopback port, bound to the session's
-files, with only `PATH`, `HOME` and the signing key in its environment: the secret its `kest:`
-block names holds a key made for the session. Every kest policy must be a `.rego` or `.cedar`
-file of the file set. The sidecar stops with the session, and at most `MAX_KEST_SESSIONS` (4)
-run at once. Each entry the kest hook signs streams as a `kest` event (operation, trust score,
-taints, chain tip), and the end of each turn streams each lineage it wrote to as
-`kest-lineage`, with the result of verifying every Merkle link and signature.
+files, with a minimal environment (`PATH`, `HOME`, two Python flags and the signing key): the
+secret its `kest:` block names holds a key made for the session. Every kest policy must be a
+`.rego` or `.cedar` file of the file set. The sidecar stops with the session, and at most
+`MAX_KEST_SESSIONS` (4) run at once. Each entry the kest hook signs streams as a `kest` event
+(operation, trust score, taints, chain tip), and the end of each turn streams each lineage it
+wrote to as `kest-lineage`, with the result of verifying every Merkle link and signature.
 
 ```sh
 uv sync --all-packages                    # the sidecar, with Kest, in .venv
