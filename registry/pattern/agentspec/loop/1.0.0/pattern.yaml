@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../../../schema/pattern.schema.json
+spec: pattern/v1
+id: loop
+version: 1.0.0
+description: >-
+  Iterative refinement. The body (a member, or any nested pattern) runs again and again,
+  each time shown its previous result, until the result meets the bar (until), a guard on
+  on_iteration_end escalates, or max_iterations is reached.
+block: loop
+required: true
+member_fields: [body]
+pattern_fields: [/body]
+outcomes: [answer, vote, last, judge]
+events:
+  - name: on_iteration_end
+    description: >-
+      After each iteration, with its number, the body's decision and whether the bar was
+      met. A guard that denies it escalates: the loop ends there, as when the bar is met.
+schema:
+  type: object
+  required: [body, max_iterations]
+  properties:
+    body:
+      description: What runs each iteration. A member's name, or a nested pattern.
+      oneOf:
+        - type: string
+        - { type: object, required: [pattern], properties: { pattern: { type: string } } }
+    max_iterations:
+      type: integer
+      minimum: 1
+      description: Iterations at most. It must not exceed limits.max_rounds.
+    until:
+      type: object
+      minProperties: 1
+      maxProperties: 1
+      description: >-
+        The bar. Without it every iteration runs. When it is never met the crew's status is
+        no-decision.
+      properties:
+        decision:
+          type: string
+          description: The body's decision that meets the bar (review@1's pass, a committee's option).
+        says:
+          type: string
+          pattern: '^[A-Za-z][A-Za-z0-9_-]*$'
+          description: A word that, alone on the first line of the body's answer, meets the bar.
+      additionalProperties: false
+  additionalProperties: false

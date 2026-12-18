@@ -1,218 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
-import type { RegistryResolver, Lock } from 'agentspec';
-import type { BoundTool, HarnessAdapter, ToolImplementation } from '../adapter.ts';
+import type { BoundTool } from '../adapter.ts';
 import { BindingError, SessionDeniedError } from '../errors.ts';
-import type { ExtensionApplier } from '../extensions.ts';
-import { HandlerRegistry, type GateDecision, type GateRequest } from '../handlers.ts';
-import type { HumanChannel, HumanRequest } from '../human.ts';
-import { globMatch, Policy, type Approver, type HookFailure, type PolicyObserver, type Subject } from '../policy.ts';
-import { Agent, envSecrets, type AgentSession, type SecretResolver } from '../runtime.ts';
-import type { ResolvedAgent } from '../types.ts';
+import type { HandlerRegistry } from '../handlers.ts';
+import { globMatch, Policy, type Subject } from '../policy.ts';
+import { envSecrets, type Agent } from '../runtime.ts';
+import { bindAgent, Slots, type LiveSession } from './agents.ts';
 import { runCommand, type CommandResult } from './command.ts';
-import { loadCrewV2 } from './load.ts';
+import { decideGate } from './gates.ts';
+import type { AgentContext, CrewActivity, CrewMessage, CrewPatternRunner, PatternContext, WorkflowCrewOptions } from './options.ts';
 import { InstanceTimeout, instanceScope, runPipeline, summarise, type PipelineHost, type StepContext } from './pipeline.ts';
-import { MemoryStateStore, type StateStore } from './state.ts';
-import { lookup, render, renderText, stringify, type Scope } from './template.ts';
-import type { GateSpec, InstanceRecord, RecordedDecision, ResolvedCrewV2, StepSpec, TriggerSpec, Verdict, WorkflowEvent } from './types.ts';
+import type { StateStore } from './state.ts';
+import { render, renderText, stringify, type Scope } from './template.ts';
+import type { InstanceRecord, ResolvedCrewV2, StepSpec, TriggerSpec, WorkflowEvent } from './types.ts';
 
 export type { HumanChannel, HumanRequest } from '../human.ts';
-
-/** Which agent a harness is wanted for: a member, or a template's instance for a key. */
-export interface AgentContext {
-  kind: 'member' | 'template';
-  name: string;
-  /** The template instance's key, or the workflow instance's key for a member. */
-  key: string;
-  workflow: string;
-  /** The template step's rendered `cwd`, where the instance should work. */
-  cwd?: string;
-  agent: ResolvedAgent;
-}
-
-/** A message for the crew's `message` triggers. */
-export interface CrewMessage {
-  from: string;
-  text: string;
-  data?: unknown;
-  id?: string;
-}
-
-/** Something that happened in the crew, as `onEvent` sees it. */
-export type CrewActivity = WorkflowEvent & { workflow?: string; key?: string };
-
-export interface WorkflowCrewOptions {
-  /** The harness agents run on: one for all, or one per member or template instance. */
-  adapter: HarnessAdapter | ((context: AgentContext) => HarnessAdapter);
-  /** Hook, guard and gate handlers, for the crew and for every agent. */
-  handlers?: HandlerRegistry | undefined;
-  /** Function tool implementations for the agents' own function tools, by tool name. */
-  tools?: Record<string, ToolImplementation> | undefined;
-  /** Decides guard `ask` verdicts (for example a `before_command` guard that asks). */
-  approve?: Approver | undefined;
-  /** Reaches a person for `human` gate deciders. Required when any gate names `human`. */
-  human?: HumanChannel | undefined;
-  /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
-  secrets?: SecretResolver | undefined;
-  /** Values for the crew's `params`. */
-  params?: Record<string, unknown> | undefined;
-  /** Where instances are kept. Default in memory; a crew with `state.durable: true` needs a durable store. */
-  store?: StateStore | undefined;
-  /** Where commands' relative working directories resolve from. Default the crew file's directory. */
-  baseDir?: string | undefined;
-  /** The environment commands start from. Default the runtime's own. */
-  env?: NodeJS.ProcessEnv | undefined;
-  extensions?: Record<string, ExtensionApplier> | undefined;
-  ignoreExtensions?: string[] | undefined;
-  onHookError?: ((failure: HookFailure) => void) | undefined;
-  /** Sees every event the crew and its agents evaluate. */
-  observe?: PolicyObserver | undefined;
-  /** Sees every entry written to an instance's event log, and the crew's own activity. */
-  onEvent?: ((event: CrewActivity) => void) | undefined;
-  /** Crew pattern runners. Default: supervisor@1. */
-  patterns?: Record<string, CrewPatternRunner> | undefined;
-  registry?: RegistryResolver | undefined;
-  lock?: Lock | false | undefined;
-}
-
-/** What a crew pattern runner may do when a trigger wakes the crew. */
-export interface PatternContext {
-  crew: ResolvedCrewV2;
-  params: Record<string, unknown>;
-  trigger: unknown;
-  /** Run a step outside any instance (for example the supervisor's intake). */
-  runStep(step: StepSpec, scope: Scope): Promise<unknown>;
-  /** Every instance in the store. */
-  instances(): Promise<InstanceRecord[]>;
-  /** Instances running now, in this process. */
-  active(): number;
-  /** Start an instance (without waiting for it). Returns false when one with the key exists. */
-  start(workflow: string, input: unknown, options: { key: string; trigger?: unknown }): Promise<boolean>;
-  log(type: string, fields?: Record<string, unknown>): void;
-}
-
-/** Implements a crew pattern (`pattern:`): what the crew does when a trigger without `start` wakes it. */
-export type CrewPatternRunner = (context: PatternContext) => Promise<void>;
-
-/** supervisor@1: run the intake, start the dispatch workflow for each new item, up to `limits.max_in_flight`. */
-export const supervisor: CrewPatternRunner = async (context) => {
-  const block = context.crew.block as {
-    intake: { do: string; with?: Record<string, unknown>; items?: string };
-    dispatch: { start: string; key: string; input?: Record<string, unknown> };
-  };
-  const scope: Scope = { params: context.params, trigger: context.trigger };
-  const [kind, target] = block.intake.do.split(':') as ['command' | 'workflow', string];
-  const value = await context.runStep({ kind, target, ...(block.intake.with ? { with: block.intake.with } : {}) }, scope);
-  const found = block.intake.items ? lookup(value, block.intake.items) : value;
-  // CLIs that print a table often print a sentence instead when it is empty: that is no work.
-  const items = Array.isArray(found) ? found : [];
-  if (!Array.isArray(found)) context.log('intake_not_a_list', { do: block.intake.do, value: summarise(found) });
-  const workflow = block.dispatch.start.slice('workflow:'.length);
-  const known = new Set((await context.instances()).filter((r) => r.workflow === workflow).map((r) => r.key));
-  const max = context.crew.limits.maxInFlight ?? Number.POSITIVE_INFINITY;
-  let started = 0;
-  for (const item of items) {
-    const itemScope = { item, params: context.params };
-    const key = renderText(block.dispatch.key, itemScope);
-    if (known.has(key)) continue;
-    if (context.active() >= max) {
-      context.log('dispatch_deferred', { workflow, key, reason: `max_in_flight ${max} reached` });
-      break;
-    }
-    const input = block.dispatch.input ? render(block.dispatch.input, itemScope) : { item };
-    if (await context.start(workflow, input, { key, trigger: context.trigger })) started += 1;
-    known.add(key);
-  }
-  context.log('intake', { items: items.length, started });
-};
-
-/**
- * Load (if given a path), validate and bind a crew/v2 crew. Fails before anything runs if the
- * file is invalid, an agent cannot be bound, a gate needs a person and no human channel is
- * given, the pattern has no runner, or the crew asks for durable state on a store that is not.
- */
-export async function createWorkflowCrew(source: string | ResolvedCrewV2, options: WorkflowCrewOptions): Promise<WorkflowCrew> {
-  const handlers = options.handlers ?? new HandlerRegistry();
-  const crew = typeof source === 'string' ? await loadCrewV2(source, { registry: options.registry, handlers: handlers.catalog(), lock: options.lock }) : source;
-  const store = options.store ?? new MemoryStateStore();
-  if (crew.durable && !store.durable) throw new BindingError(`crew "${crew.name}" asks for durable state, and the store given is not durable`);
-  const patterns: Record<string, CrewPatternRunner> = { 'supervisor@1': supervisor, ...options.patterns };
-  const runner = patterns[`${crew.pattern.id}@${crew.pattern.version.split('.')[0]}`];
-  if (!runner) throw new BindingError(`no runner is registered for crew pattern ${crew.pattern.ref}; register one in patterns`);
-  const needsHuman = Object.values(crew.workflows).some((w) => Object.values(w.gates).some((g) => g.by.includes('human')));
-  if (needsHuman && !options.human) throw new BindingError(`crew "${crew.name}" has gates a person decides (by: human), and no human channel is given`);
-  for (const workflow of Object.values(crew.workflows)) {
-    for (const gate of Object.values(workflow.gates)) {
-      for (const decider of gate.by) {
-        if (decider.startsWith('handler:') && !handlers.getGate(decider.slice('handler:'.length))) {
-          throw new BindingError(`gate "${gate.name}" of workflow "${workflow.name}" names gate handler "${decider.slice(8)}", which is not registered`);
-        }
-      }
-    }
-  }
-  if (crew.members.some((m) => m.kind === 'remote')) throw new BindingError(`crew "${crew.name}": remote members are not supported by this runtime's crew/v2 workflows yet`);
-  const bound = { ...options, handlers };
-  // Bind every member and template once now, so an agent its harness cannot carry fails here, before anything runs.
-  const agents = new Map<string, Agent>();
-  for (const member of crew.members) {
-    if (member.kind === 'local') agents.set(`agent:${member.name}`, await bindAgent(member.agent, { kind: 'member', name: member.name, key: '', workflow: '', agent: member.agent }, bound));
-  }
-  for (const template of crew.templates) {
-    agents.set(`template:${template.name}`, await bindAgent(template.agent, { kind: 'template', name: template.name, key: '', workflow: '', agent: template.agent }, bound));
-  }
-  return new WorkflowCrew(crew, bound, store, runner, agents);
-}
-
-/** Bind an agent to the harness the host gives for this context. */
-async function bindAgent(agent: ResolvedAgent, context: AgentContext, options: WorkflowCrewOptions & { handlers: HandlerRegistry }): Promise<Agent> {
-  return Agent.bind(agent, {
-    adapter: typeof options.adapter === 'function' ? options.adapter(context) : options.adapter,
-    handlers: options.handlers,
-    tools: options.tools,
-    approve: options.approve,
-    secrets: options.secrets,
-    extensions: options.extensions,
-    ignoreExtensions: options.ignoreExtensions,
-    onHookError: options.onHookError,
-    observe: options.observe,
-  });
-}
-
-interface Slot {
-  release(): void;
-}
-
-/** A counting semaphore for a template's `max`. */
-class Slots {
-  readonly #max: number;
-  #used = 0;
-  readonly #waiting: (() => void)[] = [];
-
-  constructor(max: number) {
-    this.#max = max;
-  }
-
-  async acquire(): Promise<Slot> {
-    if (this.#used >= this.#max) await new Promise<void>((resolve) => this.#waiting.push(resolve));
-    this.#used += 1;
-    let released = false;
-    return {
-      release: () => {
-        if (released) return;
-        released = true;
-        this.#used -= 1;
-        this.#waiting.shift()?.();
-      },
-    };
-  }
-}
-
-interface LiveSession {
-  session: AgentSession;
-  slot?: Slot;
-  instance: string;
-}
+export { createWorkflowCrew } from './create.ts';
+export { decideGate, gatePrompt, parseVerdict, type GateHost } from './gates.ts';
+export type { AgentContext, CrewActivity, CrewMessage, CrewPatternRunner, PatternContext, WorkflowCrewOptions, WorkflowPatternStrategy } from './options.ts';
 
 const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 
@@ -464,7 +270,15 @@ export class WorkflowCrew {
     return {
       limits: this.definition.limits,
       runStep: (step, scope, context) => this.#runStep(step, scope, context),
-      decide: (gate, scope, context) => this.#decide(gate, scope, context),
+      decide: (gate, scope, context) =>
+        decideGate(gate, scope, context, {
+          store: this.store,
+          human: this.#options.human,
+          handlers: this.#options.handlers,
+          log: (record, type, fields) => this.#log(record, type, fields),
+          ask: (step, prompt, stepScope, stepContext) => this.#ask(step, prompt, stepScope, stepContext),
+          runStep: (step, stepScope, stepContext) => this.#runStep(step, stepScope, stepContext),
+        }),
       save: async (record) => {
         record.updatedAt = new Date().toISOString();
         await this.store.save(record);
@@ -659,78 +473,4 @@ export class WorkflowCrew {
       }
     }
   }
-
-  /** Decide a gate: each decider in order until one gives approve, fix or deny. */
-  async #decide(gate: GateSpec, scope: Scope, context: StepContext & { visit: number }): Promise<RecordedDecision> {
-    const { record } = context;
-    const request: GateRequest = {
-      id: `${record.workflow}/${record.key}/${gate.name}/${context.visit}`,
-      workflow: record.workflow,
-      key: record.key,
-      gate: gate.name,
-      ...(context.stage ? { stage: context.stage } : {}),
-      question: gate.question ? renderText(gate.question, scope) : `Decide gate "${gate.name}" of workflow "${record.workflow}" for ${record.key}.`,
-      context: (render(gate.with ?? {}, scope) as Record<string, unknown>) ?? {},
-      passed: [],
-    };
-    const verdicts: Verdict[] = ['approve', 'fix', 'deny'];
-    for (const decider of gate.by) {
-      let decision: GateDecision;
-      if (decider === 'human') {
-        record.status = 'waiting';
-        record.updatedAt = new Date().toISOString();
-        await this.store.save(record);
-        await this.#log(record, 'ask', { gate: gate.name, id: request.id, question: request.question });
-        try {
-          decision = await this.#options.human!.ask({ ...request, verdicts }, context.signal);
-        } finally {
-          record.status = 'running';
-        }
-      } else if (decider.startsWith('handler:')) {
-        const handler = this.#options.handlers.getGate(decider.slice('handler:'.length))!;
-        const result = await handler(request, {});
-        decision = typeof result === 'string' ? { verdict: result } : result;
-      } else if (decider.startsWith('agent:')) {
-        const reply = await this.#ask({ kind: 'agent', target: decider.slice('agent:'.length) }, gatePrompt(request), scope, context);
-        decision = parseVerdict(reply.text);
-      } else {
-        const value = await this.#runStep({ kind: 'command', target: decider.slice('command:'.length), with: request.context }, scope, context);
-        decision = typeof value === 'string' ? parseVerdict(value) : (value as GateDecision);
-      }
-      if (!['approve', 'fix', 'deny', 'ask'].includes(decision.verdict)) decision = { verdict: 'deny', reason: `${decider} gave no verdict` };
-      await this.#log(record, 'decider', { gate: gate.name, by: decider, verdict: decision.verdict, ...(decision.reason ? { reason: decision.reason } : {}) });
-      if (decision.verdict === 'ask') {
-        request.passed.push(decider);
-        continue;
-      }
-      return { ...decision, verdict: decision.verdict, by: decider, gate: gate.name, at: new Date().toISOString() };
-    }
-    return { verdict: 'deny', reason: `no decider of gate "${gate.name}" decided (${request.passed.join(', ')} passed it on)`, by: 'none', gate: gate.name, at: new Date().toISOString() };
-  }
-}
-
-/** The message an agent decider is sent. */
-export function gatePrompt(request: GateRequest): string {
-  return [
-    `You are deciding gate "${request.gate}" of workflow "${request.workflow}" for ${request.key}.`,
-    '',
-    request.question,
-    '',
-    'Context:',
-    '```json',
-    JSON.stringify(request.context, null, 2),
-    '```',
-    '',
-    'Answer with a first line `VERDICT: approve`, `VERDICT: fix`, `VERDICT: deny` or `VERDICT: ask` (ask passes the decision to the next decider, a person),',
-    'then `REASON: <one line>`, and for fix (or a conditional approve) `INSTRUCTIONS: <what to change>`.',
-  ].join('\n');
-}
-
-/** Read `VERDICT: ...`, `REASON: ...` and `INSTRUCTIONS: ...` lines from a decider's text; anything unreadable passes the gate on. */
-export function parseVerdict(text: string): GateDecision {
-  const verdict = /VERDICT:\s*\**\s*(approve|fix|deny|ask)\b/i.exec(text)?.[1]?.toLowerCase() as GateDecision['verdict'] | undefined;
-  const reason = /REASON:\s*(.+)/i.exec(text)?.[1]?.trim();
-  const instructions = /INSTRUCTIONS:\s*([\s\S]+)/i.exec(text)?.[1]?.trim();
-  if (!verdict) return { verdict: 'ask', reason: 'the decider gave no readable verdict' };
-  return { verdict, ...(reason ? { reason } : {}), ...(instructions ? { instructions } : {}) };
 }

@@ -1,0 +1,17 @@
+description: A crew that asks a person is refused when the host gives it no human channel.
+files:
+  agents/planner.yaml: |
+    spec: agent/v1
+    name: planner
+    prompt: You plan changes.
+crew:
+  spec: crew/v1
+  name: conformance-human-refused
+  pattern: human@1
+  members:
+    planner: { agent: file:./agents/planner.yaml }
+  human:
+    body: planner
+input: Rename the flag.
+expect:
+  error: { at: create, type: UnsupportedFeatureError, message_contains: no human channel }

@@ -7,6 +7,7 @@ import { DirectoryRegistry } from 'agentspec';
 import { stringify } from 'yaml';
 import { CONFORMANCE_DIR, ScriptedModel, startFakeRemote, type FakeRemote } from '../src/conformance/index.ts';
 import { loadCrew } from '../src/crew/load.ts';
+import { PatternRegistry, registerPattern, standardPatterns } from '../src/crew/registry.ts';
 import { createCrew, type CrewEvent } from '../src/crew/runtime.ts';
 import { CrewLimitError, UnsupportedFeatureError } from '../src/errors.ts';
 import { HandlerRegistry } from '../src/handlers.ts';
@@ -143,7 +144,25 @@ describe('crews', () => {
       'a.yaml': agentFile('a'),
       'debate/pattern.yaml': 'spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n',
     });
-    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1/);
+    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1 .*install @agentspec\/pattern-debate/);
+  });
+
+  it('refuses a nested pattern no runner is registered for, naming its package', async () => {
+    const path = crewDir(
+      { spec: 'crew/v1', name: 'c', pattern: 'loop@1', members: { a: { agent: 'file:./a.yaml' } }, loop: { max_iterations: 2, body: { pattern: 'file:./debate', debate: {} } } },
+      { 'a.yaml': agentFile('a'), 'debate/pattern.yaml': 'spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n' },
+    );
+    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1 \(file:\.\/debate\); install @agentspec\/pattern-debate/);
+  });
+
+  it('finds installed pattern packages and process-wide registrations only when discovering', async () => {
+    assert.equal(await new PatternRegistry().resolve('loop', 1), undefined);
+    assert.equal((await standardPatterns().resolve('loop', 1))?.id, 'loop');
+    assert.equal(await standardPatterns().resolve('no-such-pattern', 1), undefined);
+    const echo = { id: 'echo-test', major: 1, run: async () => ({ status: 'ok' as const, answer: 'echo' }) };
+    registerPattern(echo);
+    assert.equal(standardPatterns().get('echo-test', 1), echo);
+    assert.equal(new PatternRegistry().get('echo-test', 1), undefined);
   });
 
   it('refuses at load time a capability a member lacks, naming it', async () => {

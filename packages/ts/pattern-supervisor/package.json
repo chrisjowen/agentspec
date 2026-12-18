@@ -13,11 +13,6 @@
       "agentspec-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./register": {
-      "agentspec-source": "./src/register.ts",
-      "types": "./dist/register.d.ts",
-      "default": "./dist/register.js"
     }
   },
   "files": [

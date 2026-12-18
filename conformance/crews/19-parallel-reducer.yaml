@@ -1,0 +1,32 @@
+description: >-
+  parallel@1 gathered by the json reducer: the crew's answer is an object of each branch's key
+  to its result, and no member is asked to gather.
+files:
+  agents/a.yaml: |
+    spec: agent/v1
+    name: a
+    prompt: You are A.
+  agents/b.yaml: |
+    spec: agent/v1
+    name: b
+    prompt: You are B.
+crew:
+  spec: crew/v1
+  name: conformance-parallel-reducer
+  pattern: parallel@1
+  members:
+    a: { agent: file:./agents/a.yaml }
+    b: { agent: file:./agents/b.yaml }
+  parallel:
+    branches:
+      - { key: first, run: a }
+      - { key: second, run: b }
+    gather: { reducer: json }
+input: Name a colour.
+model:
+  - text: red
+  - text: blue
+expect:
+  status: ok
+  text: "{\n  \"first\": \"red\",\n  \"second\": \"blue\"\n}"
+  outputs: { first: red, second: blue }

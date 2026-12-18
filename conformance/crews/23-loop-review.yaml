@@ -1,0 +1,50 @@
+description: >-
+  loop@1 around a nested review@1 (iterative refinement): the first draft fails review, the
+  second iteration is shown the draft and the critique, and its draft passes, so the loop ends.
+files:
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    prompt: You write release notes.
+  agents/editor.yaml: |
+    spec: agent/v1
+    name: editor
+    prompt: You edit release notes.
+crew:
+  spec: crew/v1
+  name: conformance-loop
+  pattern: loop@1
+  members:
+    writer: { agent: file:./agents/writer.yaml }
+    editor: { agent: file:./agents/editor.yaml }
+  loop:
+    max_iterations: 3
+    until: { decision: pass }
+    body:
+      pattern: review@1
+      review: { generator: writer, critic: editor }
+  hooks:
+    on_iteration_end: [{ handler: record }]
+input: Write the release notes for 2.0.
+model:
+  - text: Version 2.0 improves almost everything in the product in many ways.
+  - text: "fail\nCut it to the headline."
+  - text: Version 2.0 is twice as fast.
+  - text: "pass\nGood."
+expect:
+  status: ok
+  decision: pass
+  text: Version 2.0 is twice as fast.
+  outputs: { draft: Version 2.0 is twice as fast., review: "pass\nGood.", iterations: '2' }
+  messages:
+    - { from: coordinator, to: writer, not_contains: The previous result }
+    - { from: writer, to: coordinator }
+    - { from: coordinator, to: editor }
+    - { from: editor, to: coordinator }
+    - { from: coordinator, to: writer, contains: Cut it to the headline. }
+    - { from: writer, to: coordinator }
+    - { from: coordinator, to: editor, contains: Version 2.0 is twice as fast. }
+    - { from: editor, to: coordinator }
+  records:
+    - 'conformance-loop: on_iteration_end=allow'
+    - 'conformance-loop: on_iteration_end=allow'

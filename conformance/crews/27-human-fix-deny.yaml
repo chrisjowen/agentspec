@@ -1,0 +1,33 @@
+description: >-
+  human@1: the person sends the plan back with instructions (fix), the planner revises it, and
+  the person denies the revision; the run ends with no decision.
+human:
+  - { verdict: fix, instructions: Add a rollback step. }
+  - { verdict: deny, reason: Not this quarter. }
+files:
+  agents/planner.yaml: |
+    spec: agent/v1
+    name: planner
+    prompt: You plan changes.
+crew:
+  spec: crew/v1
+  name: conformance-human-fix
+  pattern: human@1
+  members:
+    planner: { agent: file:./agents/planner.yaml }
+  human:
+    body: planner
+input: Migrate the users table.
+model:
+  - text: Add a column, then switch reads.
+  - text: Add a column, switch reads, roll back on errors.
+expect:
+  status: no-decision
+  decision: deny
+  text: Add a column, switch reads, roll back on errors.
+  human_asked: ['Add a column, then switch reads.', 'roll back on errors.']
+  messages:
+    - { from: coordinator, to: planner }
+    - { from: planner, to: coordinator }
+    - { from: coordinator, to: planner, contains: Add a rollback step. }
+    - { from: planner, to: coordinator }

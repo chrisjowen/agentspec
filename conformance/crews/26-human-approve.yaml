@@ -1,0 +1,44 @@
+description: >-
+  human@1: the planner prepares a plan, the person approves it, and the executor carries out
+  the approved plan; its answer is the crew's.
+human:
+  - { verdict: approve }
+files:
+  agents/planner.yaml: |
+    spec: agent/v1
+    name: planner
+    prompt: You plan changes.
+  agents/executor.yaml: |
+    spec: agent/v1
+    name: executor
+    prompt: You carry out approved plans.
+crew:
+  spec: crew/v1
+  name: conformance-human
+  pattern: human@1
+  members:
+    planner: { agent: file:./agents/planner.yaml }
+    executor: { agent: file:./agents/executor.yaml }
+  human:
+    body: planner
+    question: Run this migration plan?
+    then: executor
+  hooks:
+    on_approval: [{ handler: record }]
+input: Migrate the users table.
+model:
+  - text: Add a column, backfill, then switch reads.
+  - text: Migrated.
+expect:
+  status: ok
+  decision: approve
+  text: Migrated.
+  outputs: { proposal: 'Add a column, backfill, then switch reads.' }
+  human_asked: ["Run this migration plan?\n\nAdd a column, backfill, then switch reads."]
+  messages:
+    - { from: coordinator, to: planner }
+    - { from: planner, to: coordinator }
+    - { from: coordinator, to: executor, contains: "This result was approved:\nAdd a column, backfill, then switch reads." }
+    - { from: executor, to: coordinator }
+  records:
+    - 'conformance-human: on_approval=allow'

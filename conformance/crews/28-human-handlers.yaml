@@ -1,0 +1,24 @@
+description: >-
+  human@1 decided by gate handlers alone: the first passes the decision on (ask), the second
+  approves, and no person is asked.
+files:
+  agents/planner.yaml: |
+    spec: agent/v1
+    name: planner
+    prompt: You plan changes.
+crew:
+  spec: crew/v1
+  name: conformance-human-handlers
+  pattern: human@1
+  members:
+    planner: { agent: file:./agents/planner.yaml }
+  human:
+    body: planner
+    by: [handler:pass-on, handler:approve-gate]
+input: Rename the flag.
+model:
+  - text: Rename it everywhere.
+expect:
+  status: ok
+  decision: approve
+  text: Rename it everywhere.

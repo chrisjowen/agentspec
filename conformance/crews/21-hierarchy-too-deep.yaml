@@ -1,0 +1,23 @@
+description: A hierarchy deeper than its max_depth is refused when the crew is loaded.
+files:
+  agents/a.yaml: |
+    spec: agent/v1
+    name: a
+    prompt: You are A.
+crew:
+  spec: crew/v1
+  name: conformance-hierarchy-deep
+  pattern: hierarchy@1
+  members:
+    ceo: { agent: file:./agents/a.yaml }
+    cto: { agent: file:./agents/a.yaml }
+    dev: { agent: file:./agents/a.yaml }
+  hierarchy:
+    root: ceo
+    managers:
+      - { member: ceo, reports: [cto] }
+      - { member: cto, reports: [dev] }
+    max_depth: 1
+input: Ship it.
+expect:
+  error: { at: create, type: UnsupportedFeatureError, message_contains: more than max_depth }

@@ -1,0 +1,31 @@
+description: >-
+  A guard that denies on_iteration_end escalates: the loop ends after that iteration, as when
+  the bar is met.
+files:
+  agents/worker.yaml: |
+    spec: agent/v1
+    name: worker
+    prompt: You polish text.
+crew:
+  spec: crew/v1
+  name: conformance-loop-guard
+  pattern: loop@1
+  members:
+    worker: { agent: file:./agents/worker.yaml }
+  loop:
+    max_iterations: 3
+    body: worker
+    until: { says: DONE }
+  guards:
+    on_iteration_end: [{ handler: deny-on, with: { reason: good enough } }]
+  hooks:
+    on_iteration_end: [{ handler: record }]
+input: Polish "teh cat".
+model:
+  - text: The cat.
+expect:
+  status: ok
+  text: The cat.
+  outputs: { iterations: '1' }
+  records:
+    - 'conformance-loop-guard: on_iteration_end=deny'

@@ -17,7 +17,7 @@ export const CREW_CAPABILITIES = ['native_subagents', 'parallel_sessions', 'stru
 export type CrewCapability = (typeof CREW_CAPABILITIES)[number];
 
 /** The kinds of `outcome.by`; `judge` stands for `judge:<member>`. */
-export type OutcomeKind = 'lead' | 'vote' | 'last' | 'judge';
+export type OutcomeKind = 'lead' | 'answer' | 'vote' | 'last' | 'judge';
 
 /** A crew's pattern that resolved and loaded: its pattern/v1 manifest, read. */
 export interface PatternInfo {
@@ -209,7 +209,7 @@ export async function validateCrew(doc: unknown, options: ValidateOptions = {}):
   // Outcome.
   if (isObject(doc.outcome)) {
     const by = doc.outcome.by;
-    if (typeof by === 'string' && /^(lead|vote|last|judge:.+)$/.test(by)) {
+    if (typeof by === 'string' && /^(lead|answer|vote|last|judge:.+)$/.test(by)) {
       const kind = (by.startsWith('judge:') ? 'judge' : by) as OutcomeKind;
       if (kind === 'judge') checkMember('/outcome/by', by.slice('judge:'.length), 'judge');
       if (pattern && !pattern.outcomes.includes(kind)) {
@@ -299,7 +299,7 @@ export async function loadPattern(ref: Reference, options: ValidateOptions): Pro
     memberFields: m.member_fields ?? [],
     patternFields: m.pattern_fields ?? [],
     requires: m.requires ?? [],
-    outcomes: m.outcomes ?? ['lead', 'vote', 'last', 'judge'],
+    outcomes: m.outcomes ?? ['lead', 'answer', 'vote', 'last', 'judge'],
     events: (m.events ?? []).map((e) => e.name),
     stepFields: m.step_fields ?? [],
     schema: m.schema,

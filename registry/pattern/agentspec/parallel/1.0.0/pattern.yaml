@@ -1,0 +1,59 @@
+# yaml-language-server: $schema=../../../../../schema/pattern.schema.json
+spec: pattern/v1
+id: parallel
+version: 1.0.0
+description: >-
+  Fan-out and gather. Every branch (a member, or any pattern written in its place) works
+  on the input at the same time, and each result is kept under the branch's own key. Then
+  a member or a reducer gathers the results into the crew's answer.
+block: parallel
+required: true
+member_fields: [/branches/*/run, /gather/member]
+pattern_fields: [/branches/*/run]
+outcomes: [answer, last, judge]
+schema:
+  type: object
+  required: [branches]
+  properties:
+    branches:
+      type: array
+      minItems: 2
+      items:
+        type: object
+        required: [key, run]
+        properties:
+          key:
+            type: string
+            pattern: '^[a-z][a-z0-9_]*$'
+            description: The key the branch's result is kept under. Unique among the branches.
+          run:
+            description: >-
+              What runs the branch: a member's name (the member is sent the input), or a
+              nested pattern, a mapping with a pattern reference and that pattern's block.
+            oneOf:
+              - type: string
+              - type: object
+                required: [pattern]
+                properties:
+                  pattern: { type: string }
+          task:
+            type: string
+            description: Instructions for this branch, sent ahead of the input.
+        additionalProperties: false
+    gather:
+      type: object
+      maxProperties: 1
+      description: How the results are gathered. Default reducer concat.
+      properties:
+        member:
+          type: string
+          description: >-
+            A member sent the input and every branch's result by key; its answer is the
+            crew's.
+        reducer:
+          enum: [concat, json]
+          description: >-
+            concat (each result under a heading with its key) or json (an object of key to
+            result).
+      additionalProperties: false
+  additionalProperties: false
