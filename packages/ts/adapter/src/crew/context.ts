@@ -179,7 +179,7 @@ export class CrewContext {
       sessionId: `${this.runId}:${name}${this.#scope}`,
       parent: { id: this.runId },
       promptAppend: spec.overrides.promptAppend,
-      ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace] } } : {}),
+      ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace], cwd: spec.overrides.workspace.cwd } } : {}),
       ...extra,
     });
     return new LocalMemberSession(name, session);
@@ -284,7 +284,7 @@ export class CrewContext {
       sessionId: `${this.runId}:${to}${this.#scope}`,
       parent: { id: this.runId },
       promptAppend: spec.overrides.promptAppend,
-      ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace] } } : {}),
+      ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace], cwd: spec.overrides.workspace.cwd } } : {}),
     });
     const delegate = new NativeDelegate(to, plan.policy, plan.params);
     this.#native.set(to, delegate);

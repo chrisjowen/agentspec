@@ -434,7 +434,7 @@ export class WorkflowCrew {
         parent: { id: this.#policy.session.id },
         ...(promptAppend !== undefined ? { promptAppend } : {}),
         tools: commands.map((command) => this.#commandTool(command, record, within)),
-        workspace: { root, boundaries: narrow ? [narrow] : [] },
+        workspace: { root, boundaries: narrow ? [narrow] : [], cwd: narrow?.cwd },
       });
       const live: LiveSession = { session, instance: `${record.workflow}\0${record.key}`, ...(slot ? { slot } : {}) };
       this.#sessions.set(id, live);

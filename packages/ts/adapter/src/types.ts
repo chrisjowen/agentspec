@@ -130,8 +130,8 @@ export interface Match {
 
 /** A `workspace` block with its defaults applied (agent/v1 §6.6). */
 export interface WorkspaceSpec {
-  /** Relative to the host-provided root. */
-  cwd: string;
+  /** Relative to the host-provided root. Present only when the file wrote one. */
+  cwd?: string;
   read: string[];
   write: string[];
   deny: string[];
@@ -144,6 +144,8 @@ export interface WorkspaceSpec {
 export interface SecretNeed {
   optional: boolean;
   users: string[];
+  /** The file's own `used_by` list for this secret, present only when it wrote one (agent/v1 §10.1: the least-exposure boundary a registry-published need is checked against). */
+  usedBy?: string[];
 }
 
 /** One environment value an agent needs (agent/v1 §10.2). */

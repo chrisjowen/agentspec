@@ -11,7 +11,8 @@ export const ENV_REF = /\$\{env:([A-Z][A-Z0-9_]*)\}/g;
 export interface Declarations {
   /** True when the file has a `secrets` block; otherwise the set is derived from its placeholders and the file is "undeclared". */
   declared: boolean;
-  secrets: Record<string, { optional: boolean; users: string[] }>;
+  /** `usedBy` is present only when the entry's own `used_by` was written, listing exactly what it named. */
+  secrets: Record<string, { optional: boolean; users: string[]; usedBy?: string[] }>;
   environment: Record<string, { default?: string; users: string[] }>;
 }
 
@@ -131,7 +132,7 @@ export function checkDeclarations(doc: unknown, catalog?: HandlerCatalog): { dec
       const listed = checkUsedBy(doc, ['secrets', name], entry.used_by, parts, add);
       const users = [...new Set([...parts, ...listed, ...(secretUses.get(name)?.blocks ?? [])])].sort();
       if (users.length === 0) add({ code: 'unused-secret', pointer: pointer(['secrets', name]), message: `secret ${name} is used by nothing; remove it, or say what uses it in used_by` });
-      declarations.secrets[name] = { optional: entry.optional === true, users };
+      declarations.secrets[name] = { optional: entry.optional === true, users, ...(Array.isArray(entry.used_by) ? { usedBy: listed } : {}) };
     }
   } else {
     for (const [name, parts] of derived) {

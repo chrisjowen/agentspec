@@ -64,16 +64,28 @@ def test_denies_an_unbounded_tool_only_while_required(tmp_path: Path) -> None:
     assert WorkspaceGuard(tmp_path, [bounds(enforce="best_effort")]).check("Bash", CallTargets(), shell) is None
 
 
-def test_takes_the_cwd_of_an_override_over_the_agents_own(tmp_path: Path) -> None:
-    guard = WorkspaceGuard(tmp_path, [bounds(cwd="app", write=["**"]), bounds(cwd="app/sandbox", write=["**"])])
+def test_takes_an_explicit_override_cwd_even_when_deeper(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path, [bounds(cwd="app", write=["**"]), bounds(cwd="app/sandbox", write=["**"])], cwd="app/sandbox")
     targets = guard.targets({"path": "secrets.json"}, WRITES)
     assert [(t.path, t.access) for t in targets.paths] == [("app/sandbox/secrets.json", "write")]
 
 
-def test_takes_a_parent_overrides_cwd_when_the_agent_declares_none(tmp_path: Path) -> None:
-    guard = WorkspaceGuard(tmp_path, [bounds(write=["**"]), bounds(cwd="sandbox", write=["**"])])
+def test_takes_an_explicit_override_cwd_even_when_shallower(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path, [bounds(cwd="src/app", write=["**"]), bounds(cwd="shared", write=["**"])], cwd="shared")
     targets = guard.targets({"path": "secrets.json"}, WRITES)
-    assert [(t.path, t.access) for t in targets.paths] == [("sandbox/secrets.json", "write")]
+    assert [(t.path, t.access) for t in targets.paths] == [("shared/secrets.json", "write")]
+
+
+def test_keeps_the_agents_own_cwd_when_no_override_cwd_is_given(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path, [bounds(cwd="app", write=["**"]), bounds(write=["**"])])
+    targets = guard.targets({"path": "secrets.json"}, WRITES)
+    assert [(t.path, t.access) for t in targets.paths] == [("app/secrets.json", "write")]
+
+
+def test_falls_back_to_the_root_when_neither_the_agent_nor_an_override_sets_a_cwd(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path, [bounds(write=["**"])])
+    targets = guard.targets({"path": "secrets.json"}, WRITES)
+    assert [(t.path, t.access) for t in targets.paths] == [("secrets.json", "write")]
 
 
 def test_reads_path_and_url_arguments_from_a_schema() -> None:
@@ -131,6 +143,46 @@ async def test_hands_the_harness_the_workspace_cwd(tmp_path: Path) -> None:
     assert (seen[0].workspace.root, seen[0].workspace.cwd) == (str(root), str(root / "app"))
 
 
+async def test_a_sub_agent_keeps_its_own_declared_cwd(tmp_path: Path) -> None:
+    seen: dict[str, SessionPlan] = {}
+
+    class Seeing(ReferenceAdapter):
+        async def create_session(self, plan: SessionPlan):
+            seen[plan.agent.name] = plan
+            return await super().create_session(plan)
+
+    (tmp_path / "helper.yaml").write_text("spec: agent/v1\nname: helper\nprompt: h\nworkspace: { cwd: subcwd, write: [\"**\"] }\n")
+    (tmp_path / "config.yaml").write_text(
+        'spec: agent/v1\nname: parent\nprompt: p\nworkspace: { cwd: parentcwd, write: ["**"] }\n'
+        'tools: { helper: { type: agent, description: Ask helper., ref: "file:./helper.yaml" } }\n'
+    )
+    agent = await create_agent(tmp_path / "config.yaml", Seeing(ScriptedModel()), workspace_root=tmp_path)
+    helper_tool = next(t for t in agent.plan().tools if t.name == "helper")
+    await helper_tool.invoke({"prompt": "hi"})
+    assert seen["helper"].workspace is not None
+    assert seen["helper"].workspace.cwd == str(tmp_path / "subcwd")
+
+
+async def test_a_sub_agent_with_no_workspace_of_its_own_keeps_its_parents_cwd(tmp_path: Path) -> None:
+    seen: dict[str, SessionPlan] = {}
+
+    class Seeing(ReferenceAdapter):
+        async def create_session(self, plan: SessionPlan):
+            seen[plan.agent.name] = plan
+            return await super().create_session(plan)
+
+    (tmp_path / "helper.yaml").write_text("spec: agent/v1\nname: helper\nprompt: h\n")
+    (tmp_path / "config.yaml").write_text(
+        'spec: agent/v1\nname: parent\nprompt: p\nworkspace: { cwd: parentcwd, write: ["**"] }\n'
+        'tools: { helper: { type: agent, description: Ask helper., ref: "file:./helper.yaml" } }\n'
+    )
+    agent = await create_agent(tmp_path / "config.yaml", Seeing(ScriptedModel()), workspace_root=tmp_path)
+    helper_tool = next(t for t in agent.plan().tools if t.name == "helper")
+    await helper_tool.invoke({"prompt": "hi"})
+    assert seen["helper"].workspace is not None
+    assert seen["helper"].workspace.cwd == str(tmp_path / "parentcwd")
+
+
 async def test_refuses_a_tool_binding_whose_secret_a_declared_file_leaves_out(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text("spec: agent/v1\nname: a\nprompt: a\ntools: { refund: { type: function, description: Refund. } }\nsecrets: {}\n")
     with pytest.raises(BindingError, match='tool "refund" needs secret STRIPE_KEY, which a does not declare'):
@@ -174,6 +226,33 @@ async def test_exposes_a_registry_published_secret_to_the_tool_used_by_names(tmp
     tool = next(t for t in agent.plan().tools if t.name == "refund_order")
     await tool.invoke({})
     assert seen["key"] == "sk_test"
+
+
+async def test_exposes_a_registry_published_secret_when_used_by_is_absent_though_declared_and_used_elsewhere(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        'spec: agent/v1\nname: a\nprompt: a\ntools: { charge: { type: function, description: Charge. } }\n'
+        'mcp: { s: { command: x, env: { K: "${secret:SLACK_TOKEN}" } } }\nsecrets: { SLACK_TOKEN: { description: Used by the MCP server. } }\n'
+    )
+    seen: dict[str, str | None] = {"key": None}
+
+    def charge(_args: dict, ctx: object) -> str:
+        seen["key"] = ctx.secrets.get("SLACK_TOKEN")  # type: ignore[attr-defined]
+        return "ok"
+
+    class NoMcpCheck(ReferenceAdapter):
+        def prepare(self, agent) -> None:
+            pass
+
+    agent = await create_agent(
+        tmp_path / "config.yaml",
+        NoMcpCheck(ScriptedModel()),
+        tools={"charge": charge},
+        tool_secrets={"charge": ["SLACK_TOKEN"]},
+        secrets=lambda name: "tok" if name == "SLACK_TOKEN" else None,
+    )
+    tool = next(t for t in agent.plan().tools if t.name == "charge")
+    await tool.invoke({})
+    assert seen["key"] == "tok"
 
 
 async def test_keeps_todays_behaviour_for_an_undeclared_file(tmp_path: Path) -> None:

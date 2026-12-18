@@ -143,8 +143,8 @@ class Match:
 class WorkspaceSpec:
     """A `workspace` block with its defaults applied (agent/v1 §6.6)."""
 
-    #: Relative to the host-provided root.
-    cwd: str = "."
+    #: Relative to the host-provided root. None unless the file wrote one.
+    cwd: str | None = None
     read: list[str] = field(default_factory=lambda: ["**"])
     write: list[str] = field(default_factory=list)
     deny: list[str] = field(default_factory=list)

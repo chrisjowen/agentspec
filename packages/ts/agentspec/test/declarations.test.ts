@@ -30,8 +30,8 @@ describe('declared secrets', () => {
     assert.deepEqual(result.diagnostics, []);
     assert.deepEqual(result.declarations?.secrets, {
       GITHUB_TOKEN: { optional: false, users: ['mcp.github'] },
-      STRIPE_API_KEY: { optional: false, users: ['tools.refund_order'] },
-      SENTRY_DSN: { optional: true, users: ['tools.refund_order'] },
+      STRIPE_API_KEY: { optional: false, users: ['tools.refund_order'], usedBy: ['tools.refund_order'] },
+      SENTRY_DSN: { optional: true, users: ['tools.refund_order'], usedBy: ['tools.refund_order'] },
     });
   });
 

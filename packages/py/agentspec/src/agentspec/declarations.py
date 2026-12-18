@@ -20,9 +20,14 @@ ENV_REF = re.compile(r"\$\{env:([A-Z][A-Z0-9_]*)\}")
 class SecretNeed:
     optional: bool
     users: list[str]
+    #: The file's own `used_by` list for this secret, present only when it wrote one.
+    used_by: list[str] | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {"optional": self.optional, "users": self.users}
+        out: dict[str, Any] = {"optional": self.optional, "users": self.users}
+        if self.used_by is not None:
+            out["used_by"] = self.used_by
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +211,7 @@ def check_declarations(doc: Any, catalog: HandlerCatalog | None = None) -> tuple
                         f"secret {name} is used by nothing; remove it, or say what uses it in used_by",
                     )
                 )
-            declarations.secrets[name] = SecretNeed(optional=entry.get("optional") is True, users=users)
+            declarations.secrets[name] = SecretNeed(optional=entry.get("optional") is True, users=users, used_by=listed if isinstance(entry.get("used_by"), list) else None)
     else:
         for name, parts in derived.items():
             declarations.secrets[name] = SecretNeed(optional=False, users=sorted({*parts, *blocks(secret_uses, name)}))

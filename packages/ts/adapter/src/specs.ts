@@ -10,7 +10,7 @@ const globs = (value: unknown, fallback: string[]): string[] => (Array.isArray(v
 export function workspaceSpec(workspace: Json): WorkspaceSpec {
   const network = isObject(workspace.network) ? workspace.network : {};
   return {
-    cwd: typeof workspace.cwd === 'string' ? workspace.cwd : '.',
+    ...(typeof workspace.cwd === 'string' ? { cwd: workspace.cwd } : {}),
     read: globs(workspace.read, ['**']),
     write: globs(workspace.write, []),
     deny: globs(workspace.deny, []),

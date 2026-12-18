@@ -59,27 +59,6 @@ const inside = (root: string, path: string) => {
 };
 
 /**
- * The session's working directory: the most specific `cwd` among the boundaries, so a
- * crew or parent's narrower `cwd` takes effect even when the agent's own workspace also sets
- * one (a crew can narrow a member's `cwd`, never widen it, agent/v1 §6.6). Ties (including no
- * boundary setting one at all) favour the later, more specific grant.
- */
-function deepestCwd(root: string, boundaries: readonly WorkspaceSpec[]): string {
-  let deepest = root;
-  let depth = 0;
-  for (const b of boundaries) {
-    const candidate = resolve(root, normalizePath(b.cwd) ?? '.');
-    const rel = relative(root, candidate);
-    const candidateDepth = rel === '' ? 0 : rel.split(sep).length;
-    if (candidateDepth >= depth) {
-      deepest = candidate;
-      depth = candidateDepth;
-    }
-  }
-  return deepest;
-}
-
-/**
  * A workspace as one session enforces it: a root the host provides, the agent's own
  * boundary and any boundaries its parent or crew grants (the effective boundary is their
  * intersection), checked on every tool call before the agent's own guards (agent/v1 §6.6).
@@ -92,12 +71,18 @@ export class WorkspaceGuard {
   readonly required: boolean;
   readonly #realRoot: string;
 
-  constructor(root: string, boundaries: WorkspaceSpec[]) {
+  /**
+   * `cwd` is the session's explicit working directory (a crew or parent's `overrides.workspace`
+   * that wrote one), relative to `root`. Without it, the session works from the agent's own
+   * declared `workspace.cwd`, if any, else the root (agent/v1 §6.6: a crew narrows a member's
+   * `cwd` only when it says so; a sub-agent keeps its own, or its parent's when it declares none).
+   */
+  constructor(root: string, boundaries: WorkspaceSpec[], cwd?: string) {
     this.root = resolve(root);
     this.#realRoot = realPath(this.root);
     this.boundaries = boundaries;
     this.required = boundaries.some((b) => b.enforce === 'required');
-    this.cwd = deepestCwd(this.root, boundaries);
+    this.cwd = resolve(this.root, normalizePath(cwd ?? boundaries[0]?.cwd ?? '.') ?? '.');
   }
 
   /** The paths and URLs a call's arguments name, by the tool's {@link ToolArguments}. */

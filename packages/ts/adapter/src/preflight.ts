@@ -70,11 +70,12 @@ export function secretNeeds(agent: ResolvedAgent, toolSecrets: Record<string, st
       if (agent.secretsDeclared && !Object.hasOwn(agent.secrets, name)) {
         throw new BindingError(`tool "${tool.name}" needs secret ${name}, which ${agent.name} does not declare under secrets`);
       }
-      const need = needs.get(name) ?? { optional: false, users: new Set<string>() };
-      // A declared file's used_by is the least-exposure boundary: the registry cannot grant a tool a secret used_by does not name.
-      if (agent.secretsDeclared && !need.users.has(tool.part)) {
+      // A declared file's used_by, when it wrote one, is the least-exposure boundary: the registry cannot grant a tool a secret used_by does not name.
+      const usedBy = agent.secrets[name]?.usedBy;
+      if (usedBy && !usedBy.includes(tool.part)) {
         throw new BindingError(`tool "${tool.name}" needs secret ${name}, but ${agent.name}'s secrets.${name}.used_by does not name ${tool.part}; add it to used_by`);
       }
+      const need = needs.get(name) ?? { optional: false, users: new Set<string>() };
       need.users.add(tool.part);
       needs.set(name, need);
     }

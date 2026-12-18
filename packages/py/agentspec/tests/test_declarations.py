@@ -42,8 +42,8 @@ def test_accepts_a_complete_declaration() -> None:
     assert result.diagnostics == []
     assert _secrets(result) == {
         "GITHUB_TOKEN": {"optional": False, "users": ["mcp.github"]},
-        "STRIPE_API_KEY": {"optional": False, "users": ["tools.refund_order"]},
-        "SENTRY_DSN": {"optional": True, "users": ["tools.refund_order"]},
+        "STRIPE_API_KEY": {"optional": False, "users": ["tools.refund_order"], "used_by": ["tools.refund_order"]},
+        "SENTRY_DSN": {"optional": True, "users": ["tools.refund_order"], "used_by": ["tools.refund_order"]},
     }
 
 

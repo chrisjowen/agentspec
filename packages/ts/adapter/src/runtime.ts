@@ -82,10 +82,13 @@ export interface SessionOptions {
   /** The session or crew run this one is started from, for telemetry. */
   parent?: SessionParent | undefined;
   /**
-   * Where this session's workspace is rooted, and boundaries a parent agent or a crew grants
-   * on top of the agent's own: the effective boundary is their intersection (agent/v1 §6.6).
+   * Where this session's workspace is rooted, boundaries a parent agent or a crew grants on
+   * top of the agent's own (the effective boundary is their intersection, agent/v1 §6.6), and
+   * `cwd`: the working directory a crew or parent's override explicitly wrote, relative to
+   * `root`, which then wins over the agent's own declared `workspace.cwd`. Omit it to keep the
+   * agent's own cwd (or its parent's, for a sub-agent that declares none).
    */
-  workspace?: { root?: string | undefined; boundaries?: WorkspaceSpec[] | undefined } | undefined;
+  workspace?: { root?: string | undefined; boundaries?: WorkspaceSpec[] | undefined; cwd?: string | undefined } | undefined;
 }
 
 /** What a crew adds to a member's session. */
@@ -222,10 +225,11 @@ export class Agent {
     const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
     const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
-    const workspace = new WorkspaceGuard(options.workspace?.root ?? this.#options.workspaceRoot ?? process.cwd(), [
-      ...(this.definition.workspace ? [this.definition.workspace] : []),
-      ...(options.workspace?.boundaries ?? []),
-    ]);
+    const workspace = new WorkspaceGuard(
+      options.workspace?.root ?? this.#options.workspaceRoot ?? process.cwd(),
+      [...(this.definition.workspace ? [this.definition.workspace] : []), ...(options.workspace?.boundaries ?? [])],
+      options.workspace?.cwd,
+    );
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
