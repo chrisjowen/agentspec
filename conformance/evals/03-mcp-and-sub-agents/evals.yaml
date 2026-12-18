@@ -1,0 +1,36 @@
+spec: evals/v1
+fixtures:
+  mcp:
+    files:
+      read: { returns: "the file says hello" }
+  tools:
+    helper: { returns: "noted by the double" }
+    note: { returns: ok }
+  human: [approve]
+cases:
+  - id: doubled-mcp-and-agent-tool
+    input: Read the file and ask the helper.
+    limits: { max_tool_calls: 1 }
+    script:
+      - tool_calls: [{ name: read, mcp: files, args: { path: a.txt } }]
+      - tool_calls: [{ name: helper, args: { prompt: note this } }]
+      - text: The file says hello and the helper noted it.
+    expect:
+      - tool_called: { name: read, mcp: files, args: { path: a.txt } }
+      - guard: { event: before_tool_call, mcp: files, tool: read, verdict: ask }
+      - result: { path: tool_calls.1.result, equals: "noted by the double" }
+      - limits: { within: true }
+  - id: live-sub-agent
+    input: Ask the helper.
+    fixtures:
+      tools:
+        helper: { live: true }
+    script:
+      - tool_calls: [{ name: helper, args: { prompt: note this } }]
+      - tool_calls: [{ name: note, args: { text: this } }]
+      - text: Noted.
+      - text: The helper noted it.
+    expect:
+      - tool_called: { name: note, args: { text: this } }
+      - result: { some: tool_calls, where: { all: [{ path: name, equals: helper }, { path: result, equals: Noted. }] } }
+      - text: { equals: The helper noted it. }

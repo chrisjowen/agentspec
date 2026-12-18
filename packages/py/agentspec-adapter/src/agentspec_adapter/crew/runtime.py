@@ -28,7 +28,8 @@ from ..instrumentation import (
 from ..load import AUTO
 from ..policy import Approver, HookFailure, Policy, PolicyObserver
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
-from ..runtime import Agent, AgentOptions, SecretResolver, fill_remote_secrets
+from ..runtime import Agent, AgentOptions, SecretResolver
+from ..tool_binding import fill_remote_secrets
 from .compose import crew_views
 from .context import CrewContext, CrewRun
 from .load import load_crew
@@ -50,6 +51,7 @@ async def create_crew(
     handlers: HandlerRegistry | None = None,
     tools: dict[str, ToolImplementation] | None = None,
     member_tools: dict[str, dict[str, ToolImplementation]] | None = None,
+    doubles: dict[str, ToolImplementation] | None = None,
     approve: Approver | None = None,
     secrets: SecretResolver | None = None,
     extensions: dict[str, ExtensionApplier] | None = None,
@@ -72,7 +74,8 @@ async def create_crew(
     * `adapter`: the harness local members run on; `adapters`: a different one for some members, by name.
     * `handlers`: hook and guard handlers, for the crew and for every local member.
     * `tools`: function tool implementations shared by every local member; `member_tools`: for one
-      member, by member name then tool name, merged over `tools`.
+      member, by member name then tool name, merged over `tools`; `doubles`: stand-ins for local
+      members' tools by name (eval doubles; see `AgentOptions.doubles`).
     * `approve`, `secrets`, `extensions`, `ignore_extensions`, `on_hook_error`: as for `create_agent`.
     * `patterns`: the pattern strategies the host provides (default: `standard_patterns()`, which
       finds installed pattern packages).
@@ -121,6 +124,7 @@ async def create_crew(
                         adapter=member_adapter,
                         handlers=handlers,
                         tools={**(tools or {}), **(member_tools or {}).get(spec.name, {})},
+                        doubles=doubles or {},
                         approve=approve,
                         secrets=secrets,
                         extensions=extensions or {},

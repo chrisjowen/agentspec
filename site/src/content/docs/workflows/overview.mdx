@@ -61,6 +61,8 @@ guards:
 - **Templates** are dynamic members: one agent instance per key, such as one worker per task, in its own worktree, stopped when the task's instance ends.
 - **State** is durable: the runtime checkpoints each instance after every stage and resumes it after a restart. A command with an `idempotency` key runs once per instance.
 
+A `crew/v2` file also takes [catalogue `metadata`](/spec/metadata/), whose starter prompts a UI delivers as a `message` trigger, and [`evals`](/evals/overview/#crews-and-workflows), whose cases start a workflow instance with doubled commands and scripted gates.
+
 Templates read values with `{{path}}` and conditions compare them (`equals`, `in`, `exists`, `all`, `any`, `not`, `every`, `some`). There is nothing else: no expressions, no code. Everything bespoke is a handler the runtime registers by name, like `require-gate` above.
 
 ## Running a crew/v2 crew

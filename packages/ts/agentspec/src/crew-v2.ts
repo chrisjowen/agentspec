@@ -9,6 +9,7 @@ import { ResolveError } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateCrewV2Schema } from './schemas.ts';
 import { findSecrets } from './secrets.ts';
 import { INTERPOLATION, TEMPLATE_PATH as PATH } from './template.ts';
+import { badEvalsPointers, besideDiagnostics } from './evals.ts';
 import type { ValidateOptions, ValidationResult } from './validate.ts';
 
 /** Programs that interpret a string as code: a crew/v2 command never runs one, so no config holds a shell string. */
@@ -50,6 +51,7 @@ export async function validateCrewV2(doc: unknown, options: ValidateOptions = {}
       badReferences.add(site.pointer);
     }
   }
+  for (const ptr of badEvalsPointers(doc)) badReferences.add(ptr);
   if (options.baseDir !== undefined) {
     for (const { pointer: ptr, ref } of references) {
       if (ref.scheme !== 'file' || ptr === '/pattern') continue;
@@ -361,6 +363,7 @@ export async function validateCrewV2(doc: unknown, options: ValidateOptions = {}
 
   // Secrets.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);
+  diagnostics.push(...(await besideDiagnostics(doc, options)));
 
   return result(pattern);
 }

@@ -2,10 +2,11 @@
 
 Load, validate and resolve an agent file, bind its tools, handlers, secrets and params, and run it
 on any harness through a HarnessAdapter strategy. Crews (crew/v1) run their members through an
-interaction pattern; remote agents are reached over A2A, MCP or HTTP. See
-packages/py/agentspec-adapter/README.md.
+interaction pattern; remote agents are reached over A2A, MCP or HTTP. Eval suites (evals/v1) run
+through `agentspec_adapter.evals`. See packages/py/agentspec-adapter/README.md.
 """
 
+from .a2a_card import agent_card, localize
 from .adapter import (
     BoundTool,
     DelegationGate,
@@ -33,6 +34,7 @@ from .capabilities import (
     parts_used,
     unsupported_issues,
 )
+from .conditions import MISSING, Condition, holds, json_equal, lookup
 from .crew.compose import Unit, block_of, crew_views, parse_choice, unit_members, unit_of, view_of
 from .crew.context import CrewContext, CrewRun
 from .crew.load import load_crew
@@ -96,6 +98,9 @@ from .handlers import (
     GuardResult,
     HandlerRegistry,
     HookHandler,
+    JudgeHandler,
+    JudgeRequest,
+    JudgeResult,
     PolicyEvent,
     SessionInfo,
     SessionParent,
@@ -150,20 +155,21 @@ from .runtime import (
     TurnResult,
     create_agent,
     denied_message,
-    fill_remote_secrets,
-    to_text,
     validate_params,
 )
 from .session_agent import agent_for_session
 from .skills import materialize_skills
 from .specs import handler_entry, parse_context, parse_duration, remote_spec, skill_front_matter
+from .tool_binding import fill_remote_secrets, to_text
 from .types import (
     AgentToolSpec,
     ExtensionSpec,
     FunctionToolSpec,
     HandlerEntry,
+    LocalizedString,
     Match,
     McpServerSpec,
+    Metadata,
     ModelPreferences,
     Reasoning,
     RemoteAgentToolSpec,
@@ -178,6 +184,7 @@ __all__ = [
     "DEFAULT_EXTENSION_APPLIERS",
     "ENTRY_POINT_GROUP",
     "INSTRUMENTATION_PACKAGES",
+    "MISSING",
     "NO_CREW_CAPABILITIES",
     "TASK_ARGUMENTS",
     "Agent",
@@ -192,6 +199,7 @@ __all__ = [
     "Capability",
     "CapabilityMatrix",
     "CapabilityRequirement",
+    "Condition",
     "Crew",
     "CrewCapabilities",
     "CrewContext",
@@ -228,8 +236,12 @@ __all__ = [
     "HumanRequest",
     "Instrumentation",
     "InstrumentedTarget",
+    "JudgeHandler",
+    "JudgeRequest",
+    "JudgeResult",
     "LimitsSpec",
     "LocalMemberSpec",
+    "LocalizedString",
     "Match",
     "McpCallResult",
     "McpConnector",
@@ -240,6 +252,7 @@ __all__ = [
     "MemberReply",
     "MemberSession",
     "MemberSpec",
+    "Metadata",
     "ModelChoice",
     "ModelOption",
     "ModelPreferences",
@@ -288,6 +301,7 @@ __all__ = [
     "UnsupportedIssue",
     "Verdict",
     "agent_blocks",
+    "agent_card",
     "agent_for_session",
     "assert_supported",
     "bind_instrumentation",
@@ -306,12 +320,16 @@ __all__ = [
     "gate_decision",
     "glob_match",
     "handler_entry",
+    "holds",
     "installed_pattern",
     "instrumentation_applier",
+    "json_equal",
     "load_agent",
     "load_agent_document",
     "load_crew",
+    "localize",
     "lock_path_for",
+    "lookup",
     "matches",
     "materialize_skills",
     "message_refused",

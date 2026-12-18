@@ -3,6 +3,7 @@ import { $, P, S } from './state.ts';
 import { esc, hostOf, short } from './utils.ts';
 import { badge } from './trace.ts';
 import { api } from './network.ts';
+import { avatarHtml } from './chrome.ts';
 
 /* ===================================================================== chat */
 
@@ -27,7 +28,8 @@ export function addBot(html: string, byline: string, status = 'ok', color = P().
   const el = document.createElement('div');
   el.className = 'msg bot';
   el.dataset.status = status;
-  el.innerHTML = `<span class="avatar" style="background:${color}">${esc(P().avatar)}</span><div class="bubble"><div class="content">${html}</div>${byline ? `<div class="byline">${byline}</div>` : ''}</div>`;
+  const avatar = avatarHtml();
+  el.innerHTML = `<span class="avatar" style="background:${avatar.startsWith('<img') ? 'transparent' : color}">${avatar}</span><div class="bubble"><div class="content">${html}</div>${byline ? `<div class="byline">${byline}</div>` : ''}</div>`;
   $('log').appendChild(el);
   scrollLog();
   badge('dotChat');

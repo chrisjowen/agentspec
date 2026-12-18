@@ -1,0 +1,19 @@
+spec: agent/v1
+name: refunder
+prompt: You refund orders.
+tools:
+  refund:
+    type: function
+    description: Refund an order.
+    parameters: { type: object, properties: { id: { type: string } } }
+  delete_all:
+    type: function
+    description: Delete everything.
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: refund }
+    - handler: deny-on
+      with: { reason: never delete }
+      match: { tool: delete_all }
+evals: [file:./evals.yaml]

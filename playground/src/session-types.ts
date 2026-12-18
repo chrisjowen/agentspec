@@ -1,5 +1,6 @@
 import type { PolicyTrace } from '@agentspec/adapter';
 import type { RegistryResolver } from 'agentspec';
+import type { Catalogue } from './catalogue.ts';
 import type { AdapterFactory, HarnessId } from './harness.ts';
 import type { KestEntryView } from './kest.ts';
 import type { Ledger } from './ledger.ts';
@@ -27,6 +28,8 @@ export interface CheckResult {
   bindings: { agent: string; model: string; family: string }[];
   /** Crew limits the playground lowered. */
   clamped: string[];
+  /** The entry's catalogue metadata (title, tags, starter prompts…), once the file has loaded. Presentation only. */
+  catalogue?: Catalogue;
 }
 
 /** A request to run (or check) a file set on a harness. */
@@ -36,6 +39,8 @@ export interface RunRequest {
   harness: HarnessId;
   /** A model for every agent; otherwise each follows its own `model.prefer`. */
   model?: string | undefined;
+  /** The locale to show catalogue strings (title, starter prompts) in; otherwise the metadata's `default_locale`. */
+  locale?: string | undefined;
 }
 
 /** What a turn streams to the browser, one JSON object per line. */

@@ -1,0 +1,27 @@
+spec: evals/v1
+defaults:
+  params: { store: Default Store }
+  repeat: 2
+  model: { prefer: [claude-haiku] }
+cases:
+  - id: from-starter
+    starter: hello
+    script:
+      - text: Hello and welcome to Starter Store!
+    expect:
+      - result: { path: turns.0.input, equals: Hello there! }
+      - result: { path: model.requested, equals: [claude-haiku] }
+      - text: { contains: Starter Store }
+      - judge: { handler: keyword-judge, with: { all: [hello], none: [goodbye] } }
+      - judge: { handler: keyword-judge, with: { any: [goodbye] } }
+      - judge: { handler: boom-judge }
+  - id: two-turns
+    input: [Hi, Bye]
+    repeat: 1
+    params: { tone: cold }
+    script:
+      - text: Hi.
+      - text: Bye.
+    expect:
+      - result: { path: turns.1.text, equals: Bye. }
+      - text: { equals: Bye. }

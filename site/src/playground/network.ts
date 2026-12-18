@@ -1,5 +1,6 @@
-import type { Check, Json, Model } from './types.ts';
+import type { Check, Json, Model, StarterView } from './types.ts';
 import { checkAnswer } from '../lib/check-answer.ts';
+import { needsNewSession, pageLocale, starterTurn } from '../lib/catalogue.ts';
 import { $, P, S } from './state.ts';
 import { esc } from './utils.ts';
 import { renderMap } from './capability-map.ts';
@@ -24,7 +25,10 @@ export async function api(path: string, init: RequestInit = {}): Promise<{ statu
   return { status: res.status, body };
 }
 
-export const runBody = () => ({ files: S.files, entry: P().main, harness: S.harness, ...(S.model ? { model: S.model } : {}) });
+/** The visitor's language, so the runner shows localised catalogue strings (titles, starter prompts) in it. */
+const locale = typeof navigator === 'undefined' ? undefined : pageLocale(navigator.language);
+
+export const runBody = () => ({ files: S.files, entry: P().main, harness: S.harness, ...(S.model ? { model: S.model } : {}), ...(locale ? { locale } : {}) });
 export const sessionKey = () => JSON.stringify(runBody());
 
 export async function refreshStatus(): Promise<void> {
@@ -115,7 +119,7 @@ export async function ensureSession(): Promise<boolean> {
   }
   const { status, body } = await api('/sessions', { method: 'POST', body: sessionKey() });
   if (status === 201) {
-    S.session = { id: body.id, key, check: body as Check };
+    S.session = { id: body.id, key, check: body as Check, turns: 0 };
     S.t0 = performance.now();
     return true;
   }
@@ -136,16 +140,36 @@ export async function ensureSession(): Promise<boolean> {
 export async function send(raw: string): Promise<void> {
   const text = raw.trim();
   if (!text || S.busy || !canRun()) return;
-  S.busy = true;
-  renderChatHead();
   ($('input') as HTMLTextAreaElement).value = '';
   autosize();
-  addUser(text);
+  await turn(text, { text });
+}
+
+/**
+ * Send a starter prompt (agent/v1 §3.1.2) as an ordinary user turn: the chat shows its prompt as
+ * the visitor's message and the runner runs it, with its params, as `{ starter: id | index }`.
+ * Its params apply when a session starts, so after the first turn it opens a new session.
+ */
+export async function sendStarter(starter: StarterView): Promise<void> {
+  if (S.busy || !canRun()) return;
+  if (S.session && S.session.key === sessionKey() && needsNewSession(starter, S.session.turns > 0)) {
+    await closeSession();
+    resetChat();
+    addSys('This starter prompt sets the agent\'s params, which apply when a session starts, so this is a new session.');
+  }
+  await turn(starter.prompt, starterTurn(starter));
+}
+
+async function turn(shown: string, body: { text: string } | { starter: string | number }): Promise<void> {
+  S.busy = true;
+  renderChatHead();
+  addUser(shown);
   thinking('starting a session…');
   try {
     if (!(await ensureSession())) return;
     thinking(P().kind === 'crew' ? 'the crew is starting…' : 'thinking…');
-    const res = await fetch(`${API}/sessions/${S.session!.id}/turns`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+    const res = await fetch(`${API}/sessions/${S.session!.id}/turns`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (res.ok && S.session) S.session.turns++;
     if (!res.ok || !res.body) {
       let message = `The runner answered ${res.status}.`;
       try {

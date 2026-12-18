@@ -1,6 +1,6 @@
 ---
 title: The validator and CLI
-description: Validate agent files and resolve their references into a lock file with the agentspec CLI, in TypeScript or Python, from a terminal, CI or your own code.
+description: Validate agent files, resolve their references into a lock file and run their evals with the agentspec CLI, in TypeScript or Python, from a terminal, CI or your own code.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -34,11 +34,12 @@ uv run agentspec-py --help
 ## Commands
 
 ```text
-agentspec validate <config.yaml>... [options]
-agentspec lock <config.yaml> [options] [--check | --update]
+agentspec validate <config.yaml | crew.yaml | evals.yaml>... [options]
+agentspec lock <config.yaml | crew.yaml> [options] [--check | --update] [--evals]
+agentspec eval <config.yaml | crew.yaml> [eval options]
 ```
 
-`validate` checks one or more agent files. `lock` resolves one agent file's references and writes `config.lock` next to it (`config.yaml` locks into `config.lock`).
+`validate` checks one or more agent, crew or [eval suite](/evals/overview/) files. `lock` resolves one file's references and writes its lock file next to it (`config.yaml` locks into `config.lock`, `crew.yaml` into `crew.lock`); with `--evals` it locks the file's eval suites into `config.evals.lock` instead. `eval` runs the eval suites a file names; it needs the adapter core, `@agentspec/adapter`, and has [options of its own](/evals/overview/#running-evals).
 
 | Option | Meaning |
 | --- | --- |
@@ -49,8 +50,9 @@ agentspec lock <config.yaml> [options] [--check | --update]
 | `--json` | Print results as JSON (`validate`). |
 | `--check` | Fail if the lock file is missing or out of date (`lock`). |
 | `--update` | Re-resolve registry references to the newest matching versions (`lock`). Without it, locked versions are kept. |
+| `--evals` | Lock the file's eval suites into `<base>.evals.lock` instead of its parts (`lock`). Combines with `--check` and `--update`. |
 
-Exit status is `0` when every file is valid, `1` when any file is invalid, and `2` for a usage or input error.
+Exit status is `0` when every file is valid, `1` when any file is invalid, and `2` for a usage or input error. For `eval` it is `0` when every case passed, `1` when a case failed, and `2` when nothing ran because of a usage, input or validation error.
 
 ## Reading the output
 
@@ -72,7 +74,7 @@ The codes are stable, so CI scripts and editors can match on them. [Validation](
 
 ## In CI
 
-Validate every agent and fail the build when a lock file is stale:
+Validate every agent, fail the build when a lock file is stale, and run each agent's evals:
 
 ```sh
 npx agentspec validate agents/*/config.yaml \
@@ -80,10 +82,13 @@ npx agentspec validate agents/*/config.yaml \
   --handlers handlers.yaml
 for c in agents/*/config.yaml; do
   npx agentspec lock "$c" --registry registry --default-registry agentspec --check || exit 1
+  npx agentspec eval "$c" --registry registry --default-registry agentspec --junit "$c.junit.xml" || exit 1
 done
 ```
 
-This repository does exactly that for its own examples in the `agentspec:validate-examples` and `agentspec:lock-check` moon tasks.
+[Evals in CI](/evals/overview/#in-ci) has more on running evals offline and against real models.
+
+This repository validates and lock-checks its own examples in the `agentspec:validate-examples` and `agentspec:lock-check` moon tasks.
 
 ## In your editor
 

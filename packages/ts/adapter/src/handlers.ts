@@ -86,6 +86,29 @@ export interface GateRequest {
 /** A crew/v2 gate decider registered by name (`by: [handler:<name>]`). */
 export type GateHandler = (request: GateRequest, config: Record<string, unknown>) => GateDecision | GateVerdict | Promise<GateDecision | GateVerdict>;
 
+/** What a judge is asked to assess: one eval attempt (EVALS_SPEC.md §6.4). */
+export interface JudgeRequest {
+  /** The case's id and the suite it came from. */
+  case: { id: string; suite: string; description?: string };
+  /** The user turns, or a crew's input. */
+  input: unknown;
+  /** The attempt's result object (EVALS_SPEC.md §6.1). */
+  result: Record<string, unknown>;
+  /** What happened, in order (EVALS_SPEC.md §6.2). */
+  transcript: Record<string, unknown>[];
+}
+
+/** A judge's verdict: `pass` decides the expectation; the rest is reported. */
+export interface JudgeResult {
+  pass: boolean;
+  score?: number;
+  label?: string;
+  reason?: string;
+}
+
+/** An eval judge registered by name (`judge: { handler: <name> }`). */
+export type JudgeHandler = (request: JudgeRequest, config: Record<string, unknown>) => JudgeResult | Promise<JudgeResult>;
+
 export interface HandlerOptions {
   description?: string;
   /** JSON Schema for the entry's `with:`. */
@@ -96,11 +119,12 @@ interface Registered {
   guard?: GuardHandler;
   hook?: HookHandler;
   gate?: GateHandler;
+  judge?: JudgeHandler;
   options: HandlerOptions;
 }
 
 /**
- * The named hook, guard and gate handlers a host registers. Agent and crew files name handlers;
+ * The named hook, guard, gate and judge handlers a host registers. Agent and crew files name handlers;
  * this registry binds those names to code and publishes the matching handlers/v1
  * catalogue so unknown names fail when the agent is loaded.
  */
@@ -125,6 +149,16 @@ export class HandlerRegistry {
     return this;
   }
 
+  /** Register an eval judge. */
+  judge(name: string, handler: JudgeHandler, options: HandlerOptions = {}): this {
+    this.#entry(name, options).judge = handler;
+    return this;
+  }
+
+  getJudge(name: string): JudgeHandler | undefined {
+    return this.#handlers.get(name)?.judge;
+  }
+
   getGate(name: string): GateHandler | undefined {
     return this.#handlers.get(name)?.gate;
   }
@@ -140,11 +174,12 @@ export class HandlerRegistry {
   /** The handlers/v1 catalogue for validation. */
   catalog(): HandlerCatalog {
     const catalog: HandlerCatalog = {};
-    for (const [name, { guard, hook, gate, options }] of this.#handlers) {
+    for (const [name, { guard, hook, gate, judge, options }] of this.#handlers) {
       const kinds: HandlerKind[] = [];
       if (hook) kinds.push('hook');
       if (guard) kinds.push('guard');
       if (gate) kinds.push('gate');
+      if (judge) kinds.push('judge');
       const info: HandlerInfo = { kinds };
       if (options.description !== undefined) info.description = options.description;
       if (options.schema !== undefined) info.schema = options.schema;

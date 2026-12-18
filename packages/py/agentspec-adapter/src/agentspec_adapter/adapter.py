@@ -37,6 +37,8 @@ class BoundTool:
     #: `function`, or `agent` for sub-agents, remote agents and a crew lead's delegates.
     kind: str
     invoke: Callable[[dict[str, Any]], Awaitable[str]]
+    #: For an MCP server's tool bound as a function (an eval double): the server's key, which the gate reports as the call's `mcp`.
+    mcp: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

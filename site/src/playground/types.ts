@@ -3,6 +3,9 @@
  * and the small view types the rendering modules hand back and forth.
  */
 
+import type { Catalogue } from '../lib/catalogue.ts';
+
+export type { Catalogue, StarterView } from '../lib/catalogue.ts';
 export type Json = Record<string, any>;
 export type HarnessId = 'claude-agent-sdk' | 'pi' | 'deepagents';
 export type Support = 'native' | 'emulated' | 'coordinated' | 'unsupported';
@@ -22,6 +25,8 @@ export interface Check {
   problems: Problem[];
   bindings: { agent: string; model: string; family: string }[];
   clamped: string[];
+  /** The entry's catalogue metadata (title, tags, maturity, icon, starter prompts), once it has loaded. Presentation only. */
+  catalogue?: Catalogue;
 }
 
 export interface Model {

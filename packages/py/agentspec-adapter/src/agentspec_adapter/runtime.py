@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import copy
-import inspect
-import json
 import os
-import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
@@ -26,7 +23,6 @@ from .adapter import (
     SubAgentPlan,
     TokenUsage,
     ToolCallInfo,
-    ToolContext,
     ToolImplementation,
 )
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
@@ -42,9 +38,10 @@ from .instrumentation import (
 )
 from .load import AUTO, load_agent
 from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
-from .remote import RemoteOptions, connect_remote
+from .remote import RemoteOptions
 from .session_agent import agent_for_session
-from .types import McpServerSpec, RemoteSpec, ResolvedAgent
+from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
+from .types import ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
@@ -65,59 +62,10 @@ class TurnResult:
     usage: TokenUsage | None = None
 
 
-def to_text(value: Any) -> str:
-    """Text a tool result is sent to the model as."""
-    if isinstance(value, str):
-        return value
-    if value is None:
-        return ""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-
-
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
     """The message a model receives in place of a denied call or withheld result."""
     reason = reason or "denied by policy"
     return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
-
-
-_PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
-
-
-def _fill(value: str, secrets: SecretResolver, where: str) -> str:
-    def sub(match: re.Match[str]) -> str:
-        secret = secrets(match.group(1))
-        if secret is None:
-            raise BindingError(f"secret {match.group(1)} (used by {where}) is not available")
-        return secret
-
-    return _PLACEHOLDER.sub(sub, value)
-
-
-def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
-    where = f'mcp server "{server.name}"'
-    if server.transport == "http":
-        return replace(
-            server,
-            url=_fill(server.url or "", secrets, where),
-            headers={k: _fill(v, secrets, where) for k, v in server.headers.items()},
-        )
-    return replace(
-        server,
-        command=_fill(server.command or "", secrets, where),
-        args=[_fill(a, secrets, where) for a in server.args],
-        env={k: _fill(v, secrets, where) for k, v in server.env.items()},
-    )
-
-
-def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
-    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
-    return replace(
-        remote,
-        card=_fill(remote.card, secrets, where) if remote.card is not None else None,
-        url=_fill(remote.url, secrets, where) if remote.url is not None else None,
-        bearer=_fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
-        headers={k: _fill(v, secrets, where) for k, v in remote.headers.items()},
-    )
 
 
 def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:
@@ -138,10 +86,6 @@ def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str,
     if problems:
         raise ParamsError(problems)
     return params
-
-
-async def _maybe_await(value: Any) -> Any:
-    return await value if inspect.isawaitable(value) else value
 
 
 @dataclass(slots=True)
@@ -167,6 +111,9 @@ class AgentOptions:
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
     #: Implementations of the agent's function tools (including tool-set tools), by name.
     tools: dict[str, ToolImplementation] = field(default_factory=dict)
+    #: Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation,
+    #: sub-agent or remote agent (eval doubles). A doubled sub-agent is not bound.
+    doubles: dict[str, ToolImplementation] = field(default_factory=dict)
     #: Decides guard `ask` verdicts. Without one, `ask` denies.
     approve: Approver | None = None
     #: Fills `${secret:NAME}` placeholders. Defaults to environment variables.
@@ -192,6 +139,7 @@ async def create_agent(
     *,
     handlers: HandlerRegistry | None = None,
     tools: dict[str, ToolImplementation] | None = None,
+    doubles: dict[str, ToolImplementation] | None = None,
     approve: Approver | None = None,
     secrets: SecretResolver | None = None,
     extensions: dict[str, ExtensionApplier] | None = None,
@@ -217,6 +165,7 @@ async def create_agent(
         adapter=adapter,
         handlers=handlers or HandlerRegistry(),
         tools=tools or {},
+        doubles=doubles or {},
         approve=approve,
         secrets=secrets or os.environ.get,
         extensions=extensions or {},
@@ -268,15 +217,19 @@ class Agent:
         ]
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
-        missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
+        missing = [
+            t.name
+            for t in definition.tools
+            if t.kind == "function" and t.name not in options.tools and t.name not in options.doubles
+        ]
         if missing:
             raise BindingError(
                 f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
             )
         for server in definition.mcp:
-            _fill_secrets(server, options.secrets)
+            fill_secrets(server, options.secrets)
         for tool in definition.tools:
-            if tool.kind == "remote":
+            if tool.kind == "remote" and tool.name not in options.doubles:
                 fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
         options.adapter.prepare(definition)
         target = InstrumentedTarget(
@@ -289,7 +242,11 @@ class Agent:
             lock=definition.lock,
         )
         instrumented = bind_instrumentation(options.instrumentation, target)
-        sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
+        sub_agents = {
+            t.name: cls.bind(t.agent, options)
+            for t in definition.tools
+            if t.kind == "agent" and t.name not in options.doubles
+        }
         return cls(definition, options, sub_agents, appliers, compose_observers(options.observe, instrumented))
 
     async def start_session(
@@ -352,7 +309,7 @@ class Agent:
             model=definition.model,
             params=params,
             tools=[*self._tools(definition, session_id, params), *(tools or [])],
-            mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
+            mcp=[fill_secrets(server, self._options.secrets) for server in definition.mcp],
             skills=definition.skills,
             gate=_Gate(policy),
             policy=policy,
@@ -381,55 +338,14 @@ class Agent:
         return "\n\n".join(parts)
 
     def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
-        bound: list[BoundTool] = []
-        for tool in definition.tools:
-            if tool.kind == "function":
-                impl = self._options.tools[tool.name]
-
-                async def invoke(args: dict[str, Any], impl: ToolImplementation = impl) -> str:
-                    return to_text(
-                        await _maybe_await(impl(args, ToolContext(session_id, self.definition.name, params)))
-                    )
-
-                bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
-                continue
-            if tool.kind == "remote":
-                spec = fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
-
-                async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> str:
-                    # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-                    connection = await connect_remote(spec, self._options.remote)
-                    try:
-                        return (await connection.send(str(args.get("prompt", "")))).text
-                    finally:
-                        await connection.close()
-
-                parameters = {
-                    "type": "object",
-                    "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}},
-                    "required": ["prompt"],
-                }
-                bound.append(BoundTool(tool.name, tool.description, parameters, "agent", call_remote))
-                continue
-            sub = self._sub_agents[tool.name]
-            properties: dict[str, Any] = {"prompt": {"type": "string", "description": "The task for the sub-agent."}}
-            if tool.agent.params:
-                properties["params"] = {"type": "object", "properties": tool.agent.params}
-
-            async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
-                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {}, parent=SessionParent(session_id, name))
-                return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
-
-            bound.append(
-                BoundTool(
-                    tool.name,
-                    tool.description,
-                    {"type": "object", "properties": properties, "required": ["prompt"]},
-                    "agent",
-                    run_sub,
-                )
-            )
-        return bound
+        return bind_tools(
+            definition,
+            session_id,
+            params,
+            agent_name=self.definition.name,
+            options=self._options,
+            sub_agents=self._sub_agents,
+        )
 
 
 class AgentSession:

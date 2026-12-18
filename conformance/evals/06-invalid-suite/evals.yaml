@@ -1,0 +1,9 @@
+spec: evals/v1
+cases:
+  - id: same
+    input: hi
+    expect: [{ votes: { path: a, equals: b } }]
+  - id: same
+    input: hi
+    fixtures: { tools: { nothing: { returns: 1 } } }
+    expect: [{ text: { contains: hi } }]

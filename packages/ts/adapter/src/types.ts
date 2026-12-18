@@ -20,6 +20,8 @@ export interface FunctionToolSpec {
   name: string;
   description: string;
   parameters: JsonSchema;
+  /** For an MCP server's tool that a host binds as a function (an eval double): the server's key, so guards can match on `mcp`. */
+  mcp?: string;
   /** JSON Pointer of the declaring entry, or the tool set reference that added it. */
   source: string;
   /** The tool is part of a session only when this holds over its params (a tool set's `when:` applies to each of its tools). */
@@ -131,6 +133,31 @@ export interface HandlerEntry {
   optional?: boolean;
 }
 
+/** A catalogue string: plain, or by BCP 47 locale (agent/v1 §3.1). */
+export type LocalizedString = string | Record<string, string>;
+
+/** An example request a UI can offer as a one-click start (agent/v1 §3.1.2). */
+export interface StarterPrompt {
+  id?: string;
+  label: LocalizedString;
+  prompt: LocalizedString;
+  params?: Record<string, unknown>;
+}
+
+/** `metadata:` as written: catalogue information that never changes what the agent does (agent/v1 §3.1). */
+export interface Metadata {
+  title?: LocalizedString;
+  owner?: { name: string; url?: string; email?: string };
+  license?: string;
+  tags?: string[];
+  /** A `file:` reference (relative to the agent file) or an `https://` URL. */
+  icon?: string;
+  links?: { homepage?: string; repository?: string; docs?: string; support?: string };
+  maturity?: 'experimental' | 'beta' | 'stable' | 'deprecated';
+  starter_prompts?: StarterPrompt[];
+  default_locale?: string;
+}
+
 export interface ExtensionSpec {
   ref: string;
   id: string;
@@ -166,4 +193,6 @@ export interface ResolvedAgent {
   events: string[];
   /** The lock the references were held to, if there was one. */
   lock?: Lock;
+  /** Catalogue metadata, for galleries and A2A cards. A runtime never lets it change behaviour. */
+  metadata?: Metadata;
 }

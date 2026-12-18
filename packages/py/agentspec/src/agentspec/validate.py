@@ -1,4 +1,4 @@
-"""Validate agent/v1 documents (and crew/v1 documents, through validate_document)."""
+"""Validate agent/v1 documents (and crew/v1 and evals/v1 documents, through validate_document)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from jsonschema.protocols import Validator
 from .agent_templates import check_agent_templates, has_param_template
 from .content import content_file
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
+from .evals import bad_evals_pointers, beside_diagnostics, validate_evals
 from .handlers import HandlerCatalog, handler_with_validator
 from .locations import CORE_EVENTS, CORE_KEYS, handler_sites, is_object, pointer, reference_sites, suggest
 from .lock import Lock, resolve_pinned
@@ -89,6 +90,8 @@ def validate_agent(
     registry: RegistryResolver | None = None,
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
+    evals_lock: Lock | None = None,
+    ignore_evals: bool = False,
 ) -> ValidationResult:
     """Validate a parsed agent/v1 document.
 
@@ -97,6 +100,10 @@ def validate_agent(
     * `handlers`: the handlers the runtime registers. Without it, handler names are not checked.
     * `lock`: the lock file, when one exists: extensions resolve at their locked versions and
       `file:` parts must match their locked hashes.
+    * `evals_lock`: the eval lock (`<base>.evals.lock`), when one exists: registry eval suites
+      resolve at their locked versions.
+    * `ignore_evals`: leave the suites `evals` names unread, as a runtime does (EVALS_SPEC.md §1);
+      the references are still checked for syntax.
     """
     diagnostics: list[Diagnostic] = []
 
@@ -124,6 +131,7 @@ def validate_agent(
         except ReferenceParseError as error:
             add(error.code, site.pointer, error.message)
             bad_references.add(site.pointer)
+    bad_references.update(bad_evals_pointers(doc))
     if base_dir is not None:
         for ptr, ref in references:
             if not isinstance(ref, FileReference) or ptr.startswith("/extensions/"):
@@ -265,6 +273,7 @@ def validate_agent(
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
 
+    diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
     return result(extensions)
 
 
@@ -370,12 +379,16 @@ def validate_document(
     registry: RegistryResolver | None = None,
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
+    evals_lock: Lock | None = None,
 ) -> ValidationResult:
-    """Validate a parsed agent/v1 or crew/v1 document, by its `spec`.
+    """Validate a parsed agent/v1, crew/v1 or evals/v1 document, by its `spec`.
 
     crew/v2 (WORKFLOW_SPEC.md) is validated by the TypeScript reference validator only, for now;
     this port refuses it plainly rather than reading it as an agent.
     """
+    if is_object(doc) and doc.get("spec") == "evals/v1":
+        valid, diagnostics = validate_evals(doc, handlers=handlers)
+        return ValidationResult(valid=valid, diagnostics=diagnostics, handlers_checked=handlers is not None)
     if is_object(doc) and doc.get("spec") == "crew/v2":
         message = "crew/v2 is not supported by the Python validator yet; validate it with the TypeScript reference validator (npx agentspec validate)"
         return ValidationResult(
@@ -387,8 +400,8 @@ def validate_document(
     if is_object(doc) and doc.get("spec") == "crew/v1":
         from .crew import validate_crew  # crew imports this module
 
-        return validate_crew(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
-    return validate_agent(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
+        return validate_crew(doc, base_dir, registry, handlers, lock, evals_lock)
+    return validate_agent(doc, base_dir, registry, handlers, lock, evals_lock)
 
 
 def validate_file(
@@ -396,8 +409,9 @@ def validate_file(
     registry: RegistryResolver | None = None,
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
+    evals_lock: Lock | None = None,
 ) -> ValidationResult:
-    """Validate an agent or crew file on disk (by its `spec`).
+    """Validate an agent, crew or evals file on disk (by its `spec`).
 
     `file:` references resolve from its directory, and diagnostics carry source positions.
     """
@@ -412,6 +426,7 @@ def validate_file(
         registry=registry,
         handlers=handlers,
         lock=lock,
+        evals_lock=evals_lock,
     )
     located: list[Diagnostic] = []
     for d in result.diagnostics:

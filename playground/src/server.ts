@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { checkLocale } from './catalogue.ts';
 import { HARNESSES, isHarness } from './harness.ts';
 import { MODELS } from './models.ts';
 import { LIMITS, RequestError } from './sandbox.ts';
@@ -34,16 +35,26 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
 function runRequest(body: Record<string, unknown>): RunRequest {
   if (!isHarness(body.harness)) throw new RequestError(`harness must be one of ${HARNESSES.join(', ')}`);
   if (body.model !== undefined && body.model !== null && typeof body.model !== 'string') throw new RequestError('model must be a string');
-  return { files: body.files, entry: body.entry, harness: body.harness, ...(typeof body.model === 'string' && body.model !== '' ? { model: body.model } : {}) };
+  const locale = checkLocale(body.locale);
+  return {
+    files: body.files,
+    entry: body.entry,
+    harness: body.harness,
+    ...(typeof body.model === 'string' && body.model !== '' ? { model: body.model } : {}),
+    ...(locale !== undefined ? { locale } : {}),
+  };
 }
 
 /**
  * The playground's HTTP API, under /api/playground. Same origin as the site, so no CORS.
  *
  *   GET    /status                          whether runs are open, today's spend and the cap, the models
- *   POST   /check                           validate and bind a file set; nothing runs
+ *   POST   /check                           validate and bind a file set; nothing runs. The answer
+ *                                           carries the entry's `catalogue` (title, tags, starter prompts)
  *   POST   /sessions                        open a session (422 with the problems when it cannot run)
- *   POST   /sessions/:id/turns              run one turn; the response streams NDJSON events
+ *   POST   /sessions/:id/turns              run one turn, `{ text }` or `{ starter: id | index }` (a
+ *                                           starter prompt, sent as an ordinary user turn with its
+ *                                           params); the response streams NDJSON events
  *   POST   /sessions/:id/approvals/:ask     answer a guard's ask
  *   DELETE /sessions/:id                    close a session (also POST /sessions/:id/close, for sendBeacon)
  */
@@ -108,7 +119,10 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
   }
   if (method === 'POST' && parts.length === 3 && parts[2] === 'turns') {
     const body = await readJson(req);
-    const text = body.text;
+    // A starter prompt is an ordinary user turn: its prompt is the text, and its params (if any)
+    // are the agent's params, validated when the agent's session starts.
+    const starter = body.starter !== undefined ? session.starter(body.starter) : undefined;
+    const text = starter ? starter.prompt : body.text;
     if (typeof text !== 'string') throw new RequestError('text must be a string');
     let started = false;
     const heartbeat = setInterval(() => started && res.write('{"type":"ping"}\n'), 15_000);
@@ -120,7 +134,7 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
       if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
     };
     try {
-      await playground.turn(session, text, emit);
+      await playground.turn(session, text, emit, { params: starter?.params });
     } finally {
       clearInterval(heartbeat);
     }

@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../schema/evals.schema.json
+# The committee's decisions, with every member doubled, so these run the crew's real pattern,
+# guards and hooks offline: agentspec eval examples/design-review/crew.yaml
+spec: evals/v1
+description: The committee rejects an unsafe design and approves a sound one.
+cases:
+  - id: rejects-plaintext-passwords
+    starter: plaintext-passwords
+    fixtures:
+      members:
+        security: { returns: "reject\nStoring passwords in plaintext is unsafe." }
+        ux: { returns: "approve\nThe flow is short and clear." }
+        product: { returns: "reject\nWe cannot ship a known security hole." }
+        chair: { returns: "Decision: reject. Hash the passwords before this ships." }
+    expect:
+      - outcome: { status: ok, decision: reject }
+      - votes: { path: security, equals: reject }
+      - votes: { path: ux, equals: approve }
+      - result: { path: rounds, in: [1, 2, 3] }
+      - text: { contains: Hash the passwords }
+
+  - id: approves-a-sound-design
+    input: Ship the new sign-up flow, with passwords hashed by argon2?
+    fixtures:
+      members:
+        security: { returns: "approve\nHashing with argon2 is right." }
+        ux: { returns: "approve\nClear and short." }
+        product: { returns: "changes\nAdd a password strength meter first." }
+        chair: { returns: "Decision: approve." }
+    expect:
+      - outcome: { decision: approve }
+      - votes: { path: product, equals: changes }

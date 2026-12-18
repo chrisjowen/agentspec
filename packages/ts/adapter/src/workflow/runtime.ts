@@ -300,7 +300,7 @@ export class WorkflowCrew {
   async #runLooseStep(step: StepSpec, scope: Scope): Promise<unknown> {
     if (step.kind === 'command') {
       const command = this.definition.commands[step.target]!;
-      const result = await runCommand(command, {
+      const result = await (this.#options.runCommand ?? runCommand)(command, {
         scope,
         args: (render(step.with ?? {}, scope) as Record<string, unknown>) ?? {},
         baseDir: this.#baseDir(),
@@ -338,7 +338,7 @@ export class WorkflowCrew {
         }
         let result: CommandResult;
         try {
-          result = await runCommand(command, {
+          result = await (this.#options.runCommand ?? runCommand)(command, {
             scope,
             args,
             cwd: step.cwd !== undefined ? renderText(step.cwd, scope) : undefined,
@@ -445,7 +445,7 @@ export class WorkflowCrew {
       parameters: { type: 'object', properties: command.params, required: Object.keys(command.params), additionalProperties: false },
       kind: 'function',
       invoke: async (args, signal) => {
-        const result = await runCommand(command, {
+        const result = await (this.#options.runCommand ?? runCommand)(command, {
           scope: instanceScope(record, this.#params),
           args,
           baseDir: this.#baseDir(),

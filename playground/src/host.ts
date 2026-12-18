@@ -26,13 +26,19 @@ export function playgroundHandlers(catalogPath: string, costOf: () => number): H
     if (typeof entry?.schema === 'object' && entry.schema !== null) options.schema = entry.schema as Record<string, unknown>;
     return options;
   };
-  return new HandlerRegistry()
+  const registry = new HandlerRegistry()
     .hook('audit-log', () => {}, info('audit-log'))
     .guard('cost-budget', (_event, config) => (costOf() >= Number(config.max_usd) ? { verdict: 'deny', reason: `the session has spent its ${String(config.max_usd)} USD` } : 'allow'), info('cost-budget'))
     .guard('ask-on', () => ({ verdict: 'ask', reason: 'this needs a human to approve it' }), info('ask-on'))
     .guard('deny-on', () => ({ verdict: 'deny', reason: 'denied by deny-on' }), info('deny-on'))
     .guard('redact-pii', (event) => (PII.test(textOf(event)) ? { verdict: 'deny', reason: 'it contains an email address or phone number' } : 'allow'), info('redact-pii'))
     .hook('redact-pii', () => {}, info('redact-pii'));
+  // The catalogue's eval judges, so a file's `evals:` suites validate as they do elsewhere. The
+  // playground never runs evals (a runtime ignores them), so these judges are never called.
+  for (const [name, entry] of Object.entries(catalog ?? {})) {
+    if (entry?.kinds?.includes('judge')) registry.judge(name, () => ({ pass: false, reason: 'evals do not run in the playground' }), info(name));
+  }
+  return registry;
 }
 
 /** What the Kest crew's pretend ops box prints, by command name. Nothing runs. */

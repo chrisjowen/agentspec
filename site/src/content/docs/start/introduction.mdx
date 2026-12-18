@@ -47,11 +47,12 @@ agentspec is a [moon](https://moonrepo.dev) monorepo with TypeScript (npm worksp
 | Path | What it is |
 | --- | --- |
 | `SPEC.md` | The normative specification. This site's [Specification](/reference/specification/) page is a copy of it. |
-| `schema/` | JSON Schemas for `agent/v1`, extension manifests and handler catalogues. The [field reference](/reference/fields/) is generated from them. |
+| `EVALS_SPEC.md` | The `evals/v1` specification for [eval suites](/evals/overview/) beside an agent or crew. Copied to the [Evals specification](/reference/evals-specification/) page. |
+| `schema/` | JSON Schemas for `agent/v1`, extension manifests, handler catalogues, eval suites and eval reports. The [field reference](/reference/fields/) is generated from them. |
 | `packages/ts/agentspec`, `packages/py/agentspec` | The reference validator and lock-file resolver, as a library and the `agentspec` CLI, in TypeScript and Python. |
 | `packages/ts/adapter`, `packages/py/agentspec-adapter` | The harness adapter core. |
 | `packages/*/…deepagents`, `…claude-agent-sdk`, `packages/ts/adapter-pi` | Adapters for LangChain Deep Agents, the Claude Agent SDK and the Pi coding agent. |
-| `conformance/` | Scenarios every adapter runs against a fake model. |
+| `conformance/` | Scenarios every adapter runs against a fake model, and the eval runner's own scenarios. |
 | `registry/` | A sample registry with the `persona@1` and `emoji@1` extensions and the parts the examples use. |
 | `examples/` | Five complete agents. See [Examples](/reference/examples/). |
 

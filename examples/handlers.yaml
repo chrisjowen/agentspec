@@ -73,3 +73,13 @@ handlers:
         remove_taints: { type: array, items: { type: string, minLength: 1 } }
         origin: { type: string, minLength: 1, description: "Where the result came from, as a Kest origin (hooks)." }
       additionalProperties: false
+  keyword-judge:
+    description: Eval judge. Passes when the final text contains every word of `all`, one of `any` and none of `none`.
+    kinds: [judge]
+    schema:
+      type: object
+      properties:
+        all: { type: array, items: { type: string } }
+        any: { type: array, items: { type: string } }
+        none: { type: array, items: { type: string } }
+      additionalProperties: false
