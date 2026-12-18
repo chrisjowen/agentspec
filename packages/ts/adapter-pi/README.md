@@ -38,6 +38,8 @@ the guard extension sees them.
 | `model.prefer` | native | First family in the model table found in the Pi `ModelRuntime`. |
 | `model.reasoning` | native | Passed as Pi `thinkingLevel`; Pi clamps it to what the model supports. |
 | `model.min_context` | native | Families whose table entry has a smaller context window are skipped. |
+| `model.fallback` (switching models mid-session) | unsupported | Not mapped yet: Pi's own retries are turned off and failed calls are not reported to the runtime, so a declared fallback is refused. |
+| `model.context` (compact, truncate or fail) | unsupported | Not mapped yet: Pi's compaction is turned off, so a declared context policy is refused rather than ignored. |
 | `params` | emulated | Validated by the core; reach tools and handlers through their context. |
 | function tools | native | Registered as Pi custom tools with the JSON Schema as parameters. |
 | tool sets (`use:`) | native | Expanded by the core into function tools. |
@@ -54,6 +56,8 @@ the guard extension sees them.
 | `before_response` | emulated | Run by the core on the last assistant text before it is returned. |
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the `tool_call` handler. |
+| `limits.max_steps` | unsupported | Not mapped yet: Pi's model calls are not reported to the runtime, so a declared `max_steps` is refused. |
+| `limits.tokens` | unsupported | Not mapped yet: token usage is not reported per call, so declared token limits are refused. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 <!-- capabilities:end -->
 

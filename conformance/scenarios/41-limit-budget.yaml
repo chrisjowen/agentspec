@@ -1,0 +1,16 @@
+description: budget_usd refuses the next turn once the session's reported spend reaches it. A harness without cost_reporting refuses the agent at load time.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  limits: { budget_usd: 0.01 }
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+        usage: { input: 10, output: 5, cost_usd: 0.02 }
+    expect: { status: ok, text: Hi. }
+  - input: again
+    expect: { status: limit-exceeded, limit: budget_usd }
+expect:
+  model_calls: 1

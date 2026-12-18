@@ -13,9 +13,13 @@ description: A before_tool_call deny stops the call and the model is told it was
 files:                       # optional: extra files next to the agent (tool sets, sub-agents, skills, ...)
   sets/text/toolset.yaml: |
     ...
+models:                      # optional: the model families the fake serves, for fallback and context policies
+  primary: { context_window: 200000 }
+  small: { context_window: 1000, tools: false }
 agent:                       # the agent file, written as config.yaml
   spec: agent/v1
   ...
+requires: [model.fallback]   # optional: parts the scenario exercises; an adapter that marks one unsupported must refuse at load
 approve: false               # the approver's answer; omit for no approver
 ignore_extensions: [mood]    # optional
 session: { params: {} }      # params for start_session
@@ -23,8 +27,11 @@ turns:
   - input: echo hi           # a user turn, or `dispatch: { event, data }` for an extension event
     model:                   # the fake model's responses for this turn, in order
       - tool_calls: [{ name: echo, args: { text: hi } }]   # `mcp: <server>` for MCP tools
+        usage: { input: 150, output: 10, cost_usd: 0.01 }  # optional: what the call reports
+      - error: overloaded                                  # or: the call fails with a model error class
       - text: It was denied.
-    expect: { status: ok, text: It was denied. }           # also reason_contains, ended, error, verdict
+    expect: { status: ok, text: It was denied. }           # also reason_contains, ended, error, verdict,
+                                                           # limit, error_class, model, switches
 expect:
   error: { at: create, type: BindingError }   # or at: session; with message_contains
   tool_runs: [{ tool: echo, args: { text: hi } }]
@@ -36,6 +43,8 @@ expect:
   system_prompt_contains: [...]
   skills_visible: [house-style]
   hook_failures: [boom-hook]
+  model_context_contains: [...]                # substrings of the history the last model call was sent
+  model_context_lacks: [...]
   session:                                     # what the harness was given for the session, after
     tools: [echo]                              # templates were filled and when: applied
     mcp: []
@@ -43,11 +52,17 @@ expect:
     tool_descriptions: { echo: Echo text for Acme. }
 ```
 
+A turn's `status` may also be `limit-exceeded` (with `limit`, e.g. `max_steps`) or `failed` (with
+`error_class`, e.g. `refused`), and `model` and `switches` check which family answered and the
+model switches the turn made (`{ from, to, reason }`).
+
 Every runner provides the same host:
 
 - **Tools:** `echo` returns `echo: <text>`, `add` returns `a + b`,
-  `show_params` returns the session params, and `fail` always throws (so
-  `after_tool_call` sees a real failure: `:is_error` on its `record`).
+  `show_params` returns the session params, `fail` always throws (so
+  `after_tool_call` sees a real failure: `:is_error` on its `record`), and `sleep`
+  waits `ms` milliseconds unless the call is cancelled (wall-clock limits).
+- **Summarisers:** `count-items`, for `model.context.summarizer.handler`.
 - **Handlers:** `record` (hook), `boom-hook` (hook that throws), `allow`, `ask-on`,
   `deny-on` (takes `with.reason`) and `boom` (a guard that throws).
 - **Secrets:** `TEST_TOKEN` is `conformance-secret`.
@@ -58,8 +73,9 @@ Every runner provides the same host:
   becomes its base URL.
 
 The runner also applies one rule to every scenario. If the agent uses a part the
-adapter's capability matrix marks `unsupported`, the scenario must fail at load
-time with `UnsupportedFeatureError`.
+adapter's capability matrix marks `unsupported` (or one its `requires` names), or a
+`limits.budget_usd` on an adapter without `cost_reporting`, the scenario must fail at
+load time with `UnsupportedFeatureError`.
 
 ## Crew scenarios
 

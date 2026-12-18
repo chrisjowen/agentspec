@@ -1,4 +1,6 @@
 import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
+import type { ModelSwitch } from '../fallback.ts';
+import type { LimitCap } from '../limits.ts';
 import type { HandlerEntry, RemoteSpec, ResolvedAgent } from '../types.ts';
 
 /**
@@ -41,13 +43,18 @@ export interface Envelope {
   attachments: Attachment[];
   /** The message this one answers. */
   replyTo?: string;
+  /** Model switches the answering member's session made for this answer (agent/v1 §5.4). */
+  switches?: ModelSwitch[];
 }
 
 /** A member's answer to one message. */
 export type MemberReply =
-  | { status: 'ok'; text: string; costUsd?: number }
-  /** The crew's or the member's own guards stopped the message or its answer. */
-  | { status: 'denied' | 'withheld'; reason: string };
+  | { status: 'ok'; text: string; costUsd?: number; switches?: ModelSwitch[] }
+  /**
+   * The crew's or the member's own guards stopped the message or its answer, one of the
+   * member's limits ended its turn (agent/v1 §7.5), or its model failed past fallback (§5.4).
+   */
+  | { status: 'denied' | 'withheld' | 'limit-exceeded' | 'failed'; reason: string };
 
 /** What a member session streams while it answers. */
 export type SessionEvent = { type: 'delta'; text: string } | { type: 'reply'; reply: MemberReply };
@@ -69,6 +76,8 @@ export interface MemberSession {
 /** The crew-side settings of a member. */
 export interface MemberOverrides {
   promptAppend?: string;
+  /** `overrides.limits`: tighter caps for the member's sessions. */
+  limits?: Partial<Record<LimitCap, number>>;
   visibility: 'transcript' | 'own' | 'none';
 }
 

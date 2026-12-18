@@ -73,7 +73,7 @@ A top-level key that is not in this table MUST be rejected unless it is the bloc
 | `description` | What the template is for. Default: the agent's description. |
 | `max` | Instances that may run at once. A step that would start one more waits for a free slot. |
 | `isolation` | A hint to the host: `none` (default), `process`, or `worktree` (each instance works in its own checkout, given by the step's `cwd`). |
-| `params`, `overrides.prompt_append` | As for a local member. |
+| `params`, `overrides.prompt_append`, `overrides.limits` | As for a local member (`crew/v1` §4): `overrides.limits` tightens the agent's limits for every instance. |
 | `commands` | Declared commands the instance may call as tools. |
 
 An instance is started by the first `template:` step for its key (default: the workflow instance's key), receives every later `template:` step for that key in the same workflow instance (so a second message, such as review findings to fix, continues the same conversation), and is stopped when that workflow instance ends. A template and a member MUST NOT share a name, and neither may be `coordinator` or `user`.
@@ -288,6 +288,8 @@ A handler catalogue (`handlers/v1`) entry MAY list kind `gate`: it decides gates
 | `max_stage_runs` | Stage runs allowed in one instance (default 50). |
 | `timeout` | Default timeout for one instance. |
 | `budget_usd` | Model spend allowed per UTC day across the crew. Once agent steps have reported that much, further agent steps fail. A host SHOULD also enforce the cap where the money is spent (the Firstmate example's metering proxy refuses every model call past it). |
+
+A member's or template instance's own limits (`agent/v1` §7.5, tightened by `overrides.limits`) bound each of its sessions; crew limits are unchanged, and every applicable limit is enforced on its own. An agent step whose turn trips a limit fails like any other failed step, so `retry` and routes apply.
 
 ## 14. References, lock and secrets
 

@@ -14,44 +14,34 @@ from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
 
-from agentspec import Lock, RegistryResolver
+from agentspec import LimitCap, Lock, RegistryResolver
 
 from .adapter import (
     BoundTool,
     GateDecision,
     HarnessAdapter,
-    HarnessSession,
-    HarnessTurn,
     SessionPlan,
     SubAgentPlan,
     ToolCallInfo,
     ToolContext,
     ToolImplementation,
 )
+from .capabilities import budget_issues
+from .context import ContextManager, HandlerSummarizer, Summarizer
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
+from .fallback import ModelFallback
 from .handlers import HandlerRegistry, SessionInfo
+from .limits import SessionMeter, tighten_limits
 from .load import AUTO, load_agent
-from .policy import Approver, Decision, HookFailure, Policy
+from .policy import Approver, HookFailure, Policy
 from .remote import RemoteOptions, connect_remote
+from .session import AgentSession, TurnResult
 from .session_agent import agent_for_session
 from .types import McpServerSpec, RemoteSpec, ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
-
-
-@dataclass(frozen=True, slots=True)
-class TurnResult:
-    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld the response.
-    status: Literal["ok", "denied", "withheld"]
-    text: str | None = None
-    event: str | None = None
-    reason: str | None = None
-    #: True once an after_turn guard has denied: no further turns run.
-    ended: bool = False
-    #: What the turn cost, when the harness reports it (`ok` turns only).
-    cost_usd: float | None = None
 
 
 def to_text(value: Any) -> str:
@@ -136,8 +126,13 @@ async def _maybe_await(value: Any) -> Any:
 @dataclass(slots=True)
 class _Gate:
     policy: Policy
+    meter: SessionMeter
 
     async def before(self, call: ToolCallInfo) -> GateDecision:
+        # Limits come before the agent's guards (§7.5): a refused call never reaches them.
+        refused = await self.meter.tool_call()
+        if refused is not None:
+            return GateDecision(False, refused)
         d = await self.policy.evaluate("before_tool_call", {"args": call.args}, tool=call.tool, mcp=call.mcp)
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
@@ -169,6 +164,8 @@ class AgentOptions:
     on_hook_error: Callable[[HookFailure], None] | None = None
     #: How remote agents (`type: agent` tools with `remote:`) are reached: an HTTP client, an MCP client.
     remote: RemoteOptions | None = None
+    #: Summarisers by name, for `model.context.summarizer.handler` (§5.5). Every one the agent names must be registered.
+    summarizers: dict[str, Summarizer] = field(default_factory=dict)
 
 
 async def create_agent(
@@ -186,6 +183,7 @@ async def create_agent(
     registry: RegistryResolver | None = None,
     lock: Lock | bool | str = AUTO,
     remote: RemoteOptions | None = None,
+    summarizers: dict[str, Summarizer] | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
@@ -203,6 +201,7 @@ async def create_agent(
         render_prompt=render_prompt,
         on_hook_error=on_hook_error,
         remote=remote,
+        summarizers=summarizers or {},
     )
     definition = (
         source
@@ -241,8 +240,12 @@ class Agent:
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
         ]
+        issues.extend(budget_issues(definition.limits, getattr(options.adapter, "crew", None)))
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
+        summarizer = definition.model.context.summarizer if definition.model and definition.model.context else None
+        if isinstance(summarizer, HandlerSummarizer) and summarizer.handler not in options.summarizers:
+            raise BindingError(f'no summariser "{summarizer.handler}" (model.context.summarizer.handler) is registered')
         missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
         if missing:
             raise BindingError(
@@ -265,17 +268,18 @@ class Agent:
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
+        limits: dict[LimitCap, float] | None = None,
     ) -> AgentSession:
         """Validate params, run `on_session_start`, then open the harness session.
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents)
+        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, limits=limits)
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness)
+        return AgentSession(plan.session_id, plan.policy, harness, plan.limits, plan.fallback)
 
     def plan(
         self,
@@ -285,6 +289,7 @@ class Agent:
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
+        limits: dict[LimitCap, float] | None = None,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -292,7 +297,8 @@ class Agent:
         then owns the plan's policy events. `prompt_append` is appended to the prompt (a member's
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
-        harness to run as native sub-agents.
+        harness to run as native sub-agents; `limits` are tighter caps (a member's
+        `overrides.limits`), each applied as the smaller of it and the agent's own.
         """
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
@@ -306,18 +312,28 @@ class Agent:
             self._options.on_hook_error,
         )
         prompt = self._prompt(definition, params)
+        tightened = tighten_limits(definition.limits, limits)
+        budget = budget_issues(tightened, getattr(self.adapter, "crew", None))
+        if budget:
+            raise UnsupportedFeatureError(self.adapter.id, budget)
+        meter = SessionMeter(tightened, policy)
+        model = definition.model
+        bound = [*self._tools(definition, session_id, params, meter), *(tools or [])]
         return SessionPlan(
             agent=definition,
             session_id=session_id,
             prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
-            model=definition.model,
+            model=model,
             params=params,
-            tools=[*self._tools(definition, session_id, params), *(tools or [])],
+            tools=bound,
             mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
             skills=definition.skills,
-            gate=_Gate(policy),
+            gate=_Gate(policy, meter),
             policy=policy,
+            limits=meter,
+            fallback=ModelFallback(model, policy, bool(bound) or bool(definition.mcp)),
             subagents=list(subagents or []),
+            context=ContextManager(model.context, policy, self._options.summarizers) if model and model.context else None,
         )
 
     async def run(self, text: str, params: dict[str, Any] | None = None) -> TurnResult:
@@ -341,15 +357,18 @@ class Agent:
                     parts.append(effect.prompt)
         return "\n\n".join(parts)
 
-    def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
+    def _tools(
+        self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], meter: SessionMeter
+    ) -> list[BoundTool]:
         bound: list[BoundTool] = []
         for tool in definition.tools:
             if tool.kind == "function":
                 impl = self._options.tools[tool.name]
 
                 async def invoke(args: dict[str, Any], impl: ToolImplementation = impl) -> str:
+                    # A wall-clock limit cancels the call, wherever the harness runs it.
                     return to_text(
-                        await _maybe_await(impl(args, ToolContext(session_id, self.definition.name, params)))
+                        await meter.cancellable(_maybe_await(impl(args, ToolContext(session_id, definition.name, params))))
                     )
 
                 bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
@@ -379,6 +398,9 @@ class Agent:
 
             async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
                 result = await sub.run(str(args.get("prompt", "")), args.get("params") or {})
+                # What a sub-agent spends counts against the calling session too (§7.5).
+                if result.usage is not None:
+                    meter.add_spend(result.usage)
                 return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
 
             bound.append(
@@ -391,59 +413,3 @@ class Agent:
                 )
             )
         return bound
-
-
-class AgentSession:
-    """One session: turns pass through before_turn, the harness, before_response and after_turn."""
-
-    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession) -> None:
-        self.id = session_id
-        self.policy = policy
-        self._harness = harness
-        self._ended = False
-        self._closed = False
-
-    @property
-    def ended(self) -> bool:
-        """True once an after_turn guard has denied: no further turns run."""
-        return self._ended
-
-    async def turn(self, text: str) -> TurnResult:
-        if self._ended or self._closed:
-            raise SessionDeniedError("after_turn", "the session has ended")
-        before = await self.policy.evaluate("before_turn", {"input": text})
-        if before.verdict == "deny":
-            return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
-        sent = await self._harness.send(text)
-        response, cost = (sent.text, sent.cost_usd) if isinstance(sent, HarnessTurn) else (sent, None)
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
-        after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None}
-        )
-        if after.verdict == "deny":
-            self._ended = True
-        if decision.verdict == "deny":
-            return TurnResult(
-                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended
-            )
-        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost)
-
-    async def dispatch(
-        self,
-        event: str,
-        data: dict[str, Any] | None = None,
-        *,
-        tool: str | None = None,
-        mcp: str | None = None,
-        skill: str | None = None,
-    ) -> Decision:
-        """Fire an extension-defined event. Returns the guards' decision."""
-        return await self.policy.evaluate(event, data or {}, tool=tool, mcp=mcp, skill=skill)
-
-    async def close(self) -> None:
-        """Close the harness session and run `on_session_end`."""
-        if self._closed:
-            return
-        self._closed = True
-        await self._harness.close()
-        await self.policy.evaluate("on_session_end", {"reason": "denied" if self._ended else "closed"})

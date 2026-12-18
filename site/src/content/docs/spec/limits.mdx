@@ -1,0 +1,93 @@
+---
+title: Limits
+description: Bound each session of an agent by turns, model steps, tool calls, tokens, wall-clock time and cost. The runtime enforces them before any guard, reports them when they trip, and a crew can only tighten them.
+---
+
+`limits` bounds one session of an agent. The file states each cap once; the runtime enforces it, natively where the harness has a knob for it and by counting events where it does not, and says so when one trips.
+
+```yaml
+limits:
+  max_turns: 50            # user turns per session
+  max_steps: 40            # model calls within one turn
+  max_tool_calls: 200      # per session, across all tools
+  tokens:
+    input: 2m              # per session; same k/m suffix as model.min_context
+    output: 200k
+  timeout: 30m             # wall clock per session
+  turn_timeout: 5m         # wall clock per turn
+  budget_usd: 5            # per session
+  on_exceeded: end_turn    # end_turn (default) | end_session
+```
+
+Every key is optional, and a limit that is not declared is unbounded, so a file without `limits` means what it always did.
+
+## What counts
+
+| Limit | Counts |
+| --- | --- |
+| `max_turns` | User turns, including one a `before_turn` guard denies. |
+| `max_steps` | Model calls in one turn: every call of the agentic loop, including retries, [fallback](/spec/model/#fallback) calls and structured-output retries. It restarts each turn. |
+| `max_tool_calls` | Tool calls the model asks for in the session, of every kind (function, agent, remote, tool-set and MCP), including calls a guard denies. |
+| `tokens.input`, `tokens.output`, `tokens.total` | Tokens the providers report, including summariser calls. Cached input counts as input: what the model read and wrote, not what was billed. |
+| `timeout`, `turn_timeout` | Wall-clock time from the session's start, or the turn's. |
+| `budget_usd` | What the session's model calls cost, as the runtime reports it. |
+
+A `type: agent` sub-agent has limits of its own, and what it spends (tokens and cost) also counts against the session that called it. Switching models never resets a counter.
+
+## When a limit trips
+
+Limits are a runtime layer: they are enforced before the agent's guards, so no guard can allow past one.
+
+- **A tool call past `max_tool_calls`** does not run. The model is told why, as for a denied call (`Tool call denied: limit-exceeded: max_tool_calls`), and the turn goes on.
+- **Every other limit ends the turn.** In-flight model and tool calls are cancelled (a wall-clock limit ends what is running, not just new work), and the turn's result has the status `limit-exceeded`, the limit's name and the session's counters.
+- **`on_exceeded: end_session`**, and always `timeout`, end the session too. With the default `end_turn` the session stays open, but a session-wide counter that is spent (`max_turns`, `tokens`, `budget_usd`) refuses the next turn the same way.
+
+### Extending a limit with `on_limit`
+
+Before a trip takes effect the runtime fires `on_limit` with `{ limit, cap, used, usage }`. When at least one guard is attached and none denies, the limit grows by its declared value once and the session goes on; the next trip asks again. An `ask` puts the decision in front of a person:
+
+```yaml
+limits: { max_steps: 20, budget_usd: 2 }
+guards:
+  on_limit:
+    - handler: ask-on      # "the agent wants to spend another 2 USD: allow?"
+```
+
+Without a guard on `on_limit`, a limit always applies.
+
+## Reporting
+
+A session exposes its counters (`turns`, `steps`, `tool_calls`, `tokens`, `cost_usd`, elapsed time). Every turn result carries them, and `on_limit` and `on_session_end` see them, so a host, an evaluation or a trace can show "used 3.20 of 5.00 USD". In the TypeScript runtime they are `session.usage` and `result.usage`.
+
+## Harnesses
+
+`max_turns`, `max_tool_calls`, `timeout` and `turn_timeout` are counted by the shared runtime on every harness. The rest depend on the adapter:
+
+| Limit | Needs |
+| --- | --- |
+| `max_steps` | The adapter's `limits.steps` capability. |
+| `tokens` | The adapter's `limits.tokens` capability. |
+| `budget_usd` | The adapter's `cost_reporting` crew capability. |
+
+**A limit that cannot be counted is refused when the agent loads**, with the code `limit-unsupported`, never ignored. Each harness page's capability matrix shows what it carries.
+
+## Crews
+
+A crew's own `limits` bound the whole run, and each member agent's limits bound each of its sessions inside it: both apply, and the stricter wins. A member (or a `crew/v2` template) can tighten its agent's limits for this crew with `overrides.limits`, which takes the same keys except `on_exceeded`:
+
+```yaml base=examples/research-crew
+spec: crew/v1
+name: research-crew
+pattern: orchestrator@1
+members:
+  lead: { agent: file:./agents/lead.yaml }
+  researcher: { agent: file:./agents/researcher.yaml, overrides: { limits: { max_tool_calls: 20, turn_timeout: 2m } } }
+orchestrator: { lead: lead }
+limits: { max_messages: 12, timeout: 15m }
+```
+
+A crew can never loosen an agent: an `overrides.limits` value above the agent's own is the error `limit-widened`. A member turn that trips a limit answers its message with the status `limit-exceeded`, and the sender is told so like any refused message.
+
+## Not limits
+
+Caps that span sessions or users (concurrent sessions of one agent, per-user or per-day quotas, rate limits on a tool with real-world effects) are runtime policy. Write them as guard handlers with `with:`, for example a `rate-limit` guard on `before_tool_call`.

@@ -1,0 +1,24 @@
+description: A fallback family that cannot carry what the rule needs (here its min_context) is skipped for the next one.
+models:
+  primary: { context_window: 200000 }
+  small: { context_window: 100000 }
+  large: { context_window: 1000000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [primary]
+    fallback:
+      - on: [context_exceeded]
+        to: [small, large]
+        min_context: 1m
+turns:
+  - input: hello
+    model:
+      - error: context_exceeded
+      - text: Plenty of room.
+    expect:
+      status: ok
+      model: large
+      switches: [{ from: primary, to: large, reason: context_exceeded }]

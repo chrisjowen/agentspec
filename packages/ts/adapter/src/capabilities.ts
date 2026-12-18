@@ -18,6 +18,8 @@ export const CAPABILITY_PARTS = [
   'model.prefer',
   'model.reasoning',
   'model.min_context',
+  'model.fallback',
+  'model.context',
   'params',
   'tools.function',
   'tools.toolset',
@@ -34,6 +36,8 @@ export const CAPABILITY_PARTS = [
   'events.response',
   'events.extension',
   'guards.ask',
+  'limits.steps',
+  'limits.tokens',
   'extensions',
 ] as const;
 
@@ -46,6 +50,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'model.prefer': '`model.prefer`',
   'model.reasoning': '`model.reasoning`',
   'model.min_context': '`model.min_context`',
+  'model.fallback': '`model.fallback` (switching models mid-session)',
+  'model.context': '`model.context` (compact, truncate or fail)',
   params: '`params`',
   'tools.function': 'function tools',
   'tools.toolset': 'tool sets (`use:`)',
@@ -62,6 +68,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'events.response': '`before_response`',
   'events.extension': 'extension-defined events',
   'guards.ask': 'guard verdict `ask`',
+  'limits.steps': '`limits.max_steps`',
+  'limits.tokens': '`limits.tokens`',
   extensions: 'extension blocks',
 };
 
@@ -96,7 +104,12 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
     if (agent.model.prefer.length > 0) used.push({ part: 'model.prefer', pointer: '/model/prefer' });
     if (agent.model.reasoning !== undefined) used.push({ part: 'model.reasoning', pointer: '/model/reasoning' });
     if (agent.model.minContext !== undefined) used.push({ part: 'model.min_context', pointer: '/model/min_context' });
+    if (agent.model.fallback !== undefined) used.push({ part: 'model.fallback', pointer: '/model/fallback' });
+    if (agent.model.context !== undefined) used.push({ part: 'model.context', pointer: '/model/context' });
   }
+  const caps = agent.limits?.caps ?? {};
+  if (caps.max_steps !== undefined) used.push({ part: 'limits.steps', pointer: '/limits/max_steps' });
+  if (caps['tokens.input'] !== undefined || caps['tokens.output'] !== undefined || caps['tokens.total'] !== undefined) used.push({ part: 'limits.tokens', pointer: '/limits/tokens' });
   if (Object.keys(agent.params).length > 0) used.push({ part: 'params', pointer: '/params' });
   for (const tool of agent.tools) {
     if (tool.kind === 'agent') used.push({ part: 'tools.agent', pointer: tool.source });
@@ -128,11 +141,17 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   return used;
 }
 
-/** Every use of a part the matrix marks unsupported. */
+/** Every use of a part the matrix marks unsupported. A limit that cannot be counted is `limit-unsupported` (§7.5). */
 export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
   return partsUsed(agent)
     .filter(({ part }) => matrix[part].support === 'unsupported')
-    .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note }));
+    .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note, ...(part.startsWith('limits.') ? { code: 'limit-unsupported' } : {}) }));
+}
+
+/** `limits.budget_usd` needs a harness that reports what turns cost (`cost_reporting`). */
+export function budgetIssues(limits: ResolvedAgent['limits'], crew: CrewCapabilities): UnsupportedIssue[] {
+  if (limits?.caps.budget_usd === undefined || crew.cost_reporting) return [];
+  return [{ part: 'limits.budget_usd', pointer: '/limits/budget_usd', code: 'limit-unsupported', message: 'a budget needs to count spend, and this harness does not report cost (cost_reporting)' }];
 }
 
 /** Throw {@link UnsupportedFeatureError} if the agent uses anything the harness cannot carry. */

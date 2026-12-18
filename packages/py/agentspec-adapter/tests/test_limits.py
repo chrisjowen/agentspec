@@ -1,0 +1,145 @@
+"""Port of test/limits.test.ts: limits and context policies in the runtime."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentspec_adapter import (
+    BindingError,
+    HandlerRegistry,
+    PolicyEvent,
+    Tokens,
+    ToolContext,
+    UnsupportedFeatureError,
+    create_agent,
+)
+from agentspec_adapter.conformance import ScriptedModel
+from reference_adapter import CREW, ReferenceAdapter
+
+
+def write(directory: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        (directory / name).write_text(text, encoding="utf-8")
+    return directory / "config.yaml"
+
+
+def echo(args: dict[str, Any], _ctx: ToolContext) -> str:
+    return f"echo: {args.get('text')}"
+
+
+class _NoCost(ReferenceAdapter):
+    """The reference harness, without cost reporting."""
+
+    crew = {**CREW, "cost_reporting": False}
+
+
+class TestLimitsInTheRuntime:
+    async def test_counts_what_a_sub_agent_spends_against_the_calling_session(self, tmp_path: Path) -> None:
+        config = write(
+            tmp_path,
+            {
+                "config.yaml": "\n".join(
+                    [
+                        "spec: agent/v1",
+                        "name: parent",
+                        "prompt: Delegate.",
+                        "limits: { tokens: { input: 100 } }",
+                        "tools:",
+                        "  helper: { type: agent, description: Helps., ref: file:./helper.yaml }",
+                    ]
+                ),
+                "helper.yaml": "spec: agent/v1\nname: helper\nprompt: Help.\n",
+            },
+        )
+        model = ScriptedModel()
+        agent = await create_agent(config, ReferenceAdapter(model))
+        session = await agent.start_session()
+        model.push(
+            [
+                {"tool_calls": [{"name": "helper", "args": {"prompt": "Read everything."}}], "usage": {"input": 10}},
+                {"text": "Read it all.", "usage": {"input": 150, "output": 20, "cost_usd": 0.5}},
+                {"text": "never reached"},
+            ]
+        )
+        result = await session.turn("Go.")
+        assert (result.status, result.limit) == ("limit-exceeded", "tokens.input")
+        assert session.usage.tokens == Tokens(160, 20, 180)
+        assert session.usage.cost_usd == 0.5
+        assert model.pending == 1
+        await session.close()
+
+    async def test_tells_on_session_end_why_the_session_ended_with_its_counters(self, tmp_path: Path) -> None:
+        seen: list[PolicyEvent] = []
+        config = write(
+            tmp_path,
+            {
+                "config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nlimits: { max_turns: 1, on_exceeded: end_session }\n"
+                "hooks:\n  on_session_end: [{ handler: watch }]\n"
+            },
+        )
+        model = ScriptedModel()
+        handlers = HandlerRegistry().hook("watch", lambda event, _config: seen.append(event))
+        agent = await create_agent(config, ReferenceAdapter(model), handlers=handlers)
+        session = await agent.start_session()
+        model.push([{"text": "Hi."}])
+        assert (await session.turn("one")).status == "ok"
+        second = await session.turn("two")
+        assert (second.status, second.ended) == ("limit-exceeded", True)
+        await session.close()
+        assert seen[0].data["reason"] == "limit-exceeded"
+        assert seen[0].data["usage"].turns == 1
+
+    async def test_reports_the_counters_on_every_ok_turn(self, tmp_path: Path) -> None:
+        config = write(
+            tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\ntools:\n  echo: { type: function, description: Echo. }\n"}
+        )
+        model = ScriptedModel()
+        agent = await create_agent(config, ReferenceAdapter(model), tools={"echo": echo})
+        model.push(
+            [
+                {"tool_calls": [{"name": "echo", "args": {"text": "x"}}], "usage": {"input": 5, "output": 1}},
+                {"text": "Done.", "usage": {"input": 7, "output": 2}},
+            ]
+        )
+        result = await agent.run("go")
+        assert result.status == "ok"
+        assert result.usage is not None
+        usage = result.usage
+        assert (usage.turns, usage.steps, usage.tool_calls, usage.tokens, usage.cost_usd) == (1, 2, 1, Tokens(12, 3, 15), 0)
+
+    async def test_refuses_a_budget_on_a_harness_that_does_not_report_cost(self, tmp_path: Path) -> None:
+        config = write(tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nlimits: { budget_usd: 1 }\n"})
+        with pytest.raises(UnsupportedFeatureError) as raised:
+            await create_agent(config, _NoCost(ScriptedModel()))
+        assert [(i.code, i.part) for i in raised.value.issues] == [("limit-unsupported", "limits.budget_usd")]
+        assert "[limit-unsupported] limits.budget_usd" in str(raised.value)
+
+    async def test_refuses_a_crew_override_that_adds_a_budget_the_harness_cannot_count(self, tmp_path: Path) -> None:
+        config = write(tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\n"})
+        agent = await create_agent(config, _NoCost(ScriptedModel()))
+        with pytest.raises(UnsupportedFeatureError):
+            agent.plan(limits={"budget_usd": 1})
+
+    async def test_a_crew_override_tightens_the_agent_limits(self, tmp_path: Path) -> None:
+        config = write(tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nlimits: { max_turns: 5, max_steps: 3 }\n"})
+        agent = await create_agent(config, ReferenceAdapter(ScriptedModel()))
+        plan = agent.plan(limits={"max_turns": 9, "max_steps": 1, "max_tool_calls": 2})
+        assert plan.limits.spec is not None
+        assert plan.limits.spec.caps == {"max_turns": 5, "max_steps": 1, "max_tool_calls": 2}
+
+
+class TestContextPolicyInTheRuntime:
+    async def test_needs_every_named_summariser_registered(self, tmp_path: Path) -> None:
+        config = write(
+            tmp_path,
+            {
+                "config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nmodel:\n"
+                "  context: { strategy: compact, summarizer: { handler: summarise } }\n"
+            },
+        )
+        with pytest.raises(BindingError):
+            await create_agent(config, ReferenceAdapter(ScriptedModel()))
+        await create_agent(config, ReferenceAdapter(ScriptedModel()), summarizers={"summarise": lambda _items, _config: "summary"})

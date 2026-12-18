@@ -2,7 +2,7 @@
 
 Status: draft · internal
 
-This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
+This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences and policies, typed parameters, tools, MCP servers, skills, hooks, guards, limits and extensions, and how external parts are referenced and locked.
 
 `agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. A *runtime* (the platform that reads these files) owns all of that.
 
@@ -53,6 +53,7 @@ mcp: {}
 skills: []
 hooks: {}
 guards: {}
+limits: { max_steps: 40, budget_usd: 5 }
 persona: { name: Aunty Chan }  # owned by the persona extension
 ```
 
@@ -72,6 +73,7 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `skills` | sequence of skill references | no | §6.5 |
 | `hooks` | mapping | no | §7 |
 | `guards` | mapping | no | §7 |
+| `limits` | mapping | no | §7.5 |
 
 `name` is the agent's stable identifier. `version` versions the agent definition itself and is independent of `spec`.
 
@@ -95,6 +97,8 @@ A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtim
 | `prefer` | non-empty sequence of unique strings | Model families in order of preference, e.g. `claude-opus`. The runtime maps each to a model it can serve and picks the first it can. |
 | `reasoning` | `low` \| `medium` \| `high` \| `xhigh` | Requested reasoning effort. A runtime whose model lacks the level uses the nearest one it has. |
 | `min_context` | integer ≥ 1, or string `^[1-9][0-9]*[kKmM]?$` | Smallest acceptable context window in tokens; `k` = ×1,000 and `m` = ×1,000,000. |
+| `fallback` | non-empty sequence of fallback rules | What to switch to when the model fails during a session (§5.4). |
+| `context` | mapping | What happens when the conversation nears the context window (§5.5). |
 
 A runtime that can satisfy none of the preferences SHOULD refuse to start the agent rather than silently substituting an unrelated model, and MUST make any substitution visible to the operator.
 
@@ -181,6 +185,88 @@ Values compare as JSON: objects and lists structurally, numbers by value, and `t
 Conditions are decided once, when a session is set up, after its params are validated and defaults applied. An entry whose condition does not hold is not part of that session at all: the harness is not given it, the model never sees it, and calling it is calling a tool that does not exist. Every entry, held or not, is still validated, resolved and recorded in the lock file (§12.3), and a runtime still binds every function tool's implementation when the agent is bound; `when:` changes what a session sees, not what the agent file is.
 
 A guard constrains the agent, so `when:` never removes one by accident: a guard entry with `when:` MUST also say `optional: true`, or the file fails to load (`required-guard`). A guard without `when:` is always part of the session. Hooks cannot block and take no `when:`.
+
+### 5.4 Fallback
+
+`prefer` picks a model when the agent loads. `fallback` says what to do when that model fails *during* a session. It is an ordered list of rules:
+
+```yaml
+model:
+  prefer: [claude-opus, gpt-5]
+  min_context: 200k
+  fallback:                              # the first rule whose `on` holds the error class applies
+    - on: [unavailable, overloaded, rate_limited]
+      to: [claude-sonnet]                # families, as in `prefer`
+      after: 2                           # retries of the current model before switching
+    - on: [context_exceeded]
+      to: [gemini-pro]
+      min_context: 1m
+    - on: [refused]
+      to: []                             # explicit: never switch on a refusal; the turn fails
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `on` | REQUIRED, non-empty sequence of unique error classes | The failures the rule handles. |
+| `to` | REQUIRED, sequence of unique families (may be empty) | Families to switch to, in order. Empty means the turn fails without a switch. |
+| `after` | integer ≥ 0, default 0 | How many times the current model is retried before switching. |
+| `reasoning`, `min_context` | as in §5 | Replace the agent's own for the candidates of this rule. |
+
+**Error classes.** Adapters map their provider's errors onto this fixed vocabulary; the runtime, not the adapter, decides what happens next. An error outside it is not eligible for fallback and fails the turn.
+
+| Class | Meaning |
+| --- | --- |
+| `unavailable` | The model or its provider is down or unknown to the provider. |
+| `overloaded` | The provider is temporarily over capacity. |
+| `rate_limited` | The provider refused the call for rate or quota reasons. |
+| `context_exceeded` | The request is larger than the model's context window. |
+| `refused` | The model declined to answer (a safety refusal). |
+| `timeout` | The model call did not answer in time. |
+| `invalid_output` | The model's answer could not be used (malformed tool call, output that does not parse). |
+
+**Semantics.** When a model call fails with an error class, the runtime finds the first rule whose `on` contains it. With no rule, the turn fails. Otherwise it retries the current model up to `after` times; then it tries the families of `to` in order, skipping a family it cannot serve, the family already in use, one it already switched away from in this turn, and one that cannot carry what the agent declared: its tools, its `reasoning` (as §5 maps it) and its `min_context` (the rule's, else the agent's). The first family left is the new model. If none is left, the turn fails with the original error. A family appears at most once per turn, so switches are bounded and fallback never loops.
+
+- A switch lasts for the rest of the session; later turns do not go back to `prefer`.
+- Fallback candidates are resolved at load time like `prefer`. A rule with a non-empty `to` of which the runtime can serve no family makes the agent fail to load; a family it cannot serve inside a rule that has others is skipped, and the runtime SHOULD tell the operator.
+- **Every switch is visible.** Before switching, the runtime fires `on_model_switch` (§7.1) with `{ from, to, reason }`, where `reason` is the error class. A guard's `deny` means no switch and the turn fails with the original error. Each switch is recorded on the turn's result and the session (`from`, `to`, `reason`), and each turn's result names the family that answered it.
+- Retries, fallback calls and summariser calls (§5.5) count against the agent's limits (§7.5); counters are never reset by a switch, and a `context_exceeded` switch is not a limit trip.
+
+### 5.5 Context
+
+`context` is the agent's policy for a conversation that nears the active model's context window:
+
+```yaml
+model:
+  context:
+    strategy: compact                    # compact | truncate | fail
+    at: 80%                              # of the active model's window, or a token count (e.g. 150k)
+    keep:
+      first_turns: 1                     # the task statement
+      last_turns: 6
+      tools: [lookup_order]              # results of these tools are kept verbatim
+    summarizer: { prefer: [claude-haiku] }   # or { handler: summarise, with: {...} }
+    max_compactions: 5                   # then fail (bounds the loop)
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `strategy` | REQUIRED: `compact`, `truncate` or `fail` | What happens at the threshold. |
+| `at` | percentage `^(100\|[1-9][0-9]?)%$`, or a token count as `min_context` | When the policy applies: the tokens the next model call would send reach this share of the active model's window, or this many tokens. Default `80%`. |
+| `keep.first_turns` | integer ≥ 0, default 1 | The first user turns (with their answers) never compacted or dropped. |
+| `keep.last_turns` | integer ≥ 0, default 2 | The most recent turns never compacted or dropped. |
+| `keep.tools` | sequence of tool names | Results of these tools are kept verbatim wherever they appear. |
+| `summarizer` | `{ prefer: [families] }` or `{ handler: <name>, with: {...} }` | `compact` only. Who writes the summary: a model chosen like `prefer` (default: the active model), or a summariser the runtime registers by name, bound at load time like a function tool. |
+| `max_compactions` | integer ≥ 1 | `compact` only. Compactions allowed per session; past it the policy acts as `fail`. |
+
+The system prompt and the skills are always kept. The strategies:
+
+- `fail`: the model call fails with the error class `context_exceeded`, so a fallback rule (§5.4) may switch to a model with a larger window.
+- `truncate`: every turn that is not kept is dropped from what the model sees, oldest first, and replaced with one marker item that says how many turns were dropped.
+- `compact`: the turns that are not kept are summarised, and the summary replaces them as one item of kind `summary` in the transcript, never as a made-up user message. Before it, `before_compaction` (§7.1) sees the items to be summarised; a `deny` makes the policy act as `fail`. After it, `after_compaction` sees the summary before it replaces anything; a `deny` discards the summary and the policy acts as `fail`.
+
+Content kept by `keep` is never summarised or dropped, and compaction never bypasses guards. A summariser's model calls count against the agent's limits (§7.5).
+
+An adapter declares whether it can switch models mid-session (`model.fallback`) and whether it can apply a context policy (`model.context`): `native`, `emulated` or `unsupported`. A harness that manages its context on its own MUST map the declared policy, or be marked `unsupported`; an agent that declares a policy its harness cannot honour MUST be refused at load time.
 
 ## 6. Tools, MCP servers and skills
 
@@ -335,6 +421,10 @@ Hooks and guards attach handlers to the same set of events but do different jobs
 | `after_tool_call` | A tool call has returned. | The result is withheld from the model; it is told the result was denied. |
 | `before_response` | A response is about to be delivered to the user. | The response is not delivered. |
 | `on_session_end` | The session has ended. | The session is recorded as ended by a denial. |
+| `on_limit` | A limit (§7.5) is about to end a turn or the session, or refuse a tool call. | The limit applies. Without a guard on `on_limit` it always applies; when every guard allows, it is extended (§7.5). |
+| `on_model_switch` | The runtime is about to switch models (§5.4). | No switch; the turn fails with the original error. |
+| `before_compaction` | Turns are about to be summarised (§5.5). | No compaction; the context policy acts as `fail`. |
+| `after_compaction` | A summary is about to replace the turns it summarises (§5.5). | The summary is discarded; the context policy acts as `fail`. |
 
 `ask` means the runtime MUST obtain a decision from the user (or an operator acting for them) before the action proceeds. A declined `ask` is a `deny`. How the runtime asks is runtime-defined.
 
@@ -394,6 +484,49 @@ For each event the runtime:
 A runtime MAY evaluate further guard layers it owns (for example organisation-wide and user-level guards) before the agent's guards. A `deny` in any layer is final; an agent file cannot weaken a layer outside it. This specification defines only the agent layer.
 
 A guard that fails (throws, times out) MUST be treated as `deny`. Checks fail closed.
+
+### 7.5 Limits
+
+`limits` bounds one session of the agent. Every key is optional; a limit that is not declared is unbounded.
+
+```yaml
+limits:
+  max_turns: 50            # user turns per session
+  max_steps: 40            # model calls within one turn
+  max_tool_calls: 200      # per session, across all tools
+  tokens:
+    input: 2m              # per session; same k/m suffix as model.min_context
+    output: 200k
+  timeout: 30m             # wall clock per session
+  turn_timeout: 5m         # wall clock per turn
+  budget_usd: 5            # per session
+  on_exceeded: end_turn    # end_turn (default) | end_session
+```
+
+| Key | Type | Counts |
+| --- | --- | --- |
+| `max_turns` | integer ≥ 1 | User turns: each `before_turn` … `after_turn`, including one a guard denies. A turn past it is refused before `before_turn`. |
+| `max_steps` | integer ≥ 1 | Model calls in one turn: every call of the agentic loop, including retries and fallback calls (§5.4) and structured-output retries. The counter restarts each turn. |
+| `max_tool_calls` | integer ≥ 1 | Tool calls the model asks for in the session, of every kind (function, agent, remote, tool-set and MCP tools), counted when the call is asked for, including calls a guard denies. |
+| `tokens.input`, `tokens.output`, `tokens.total` | token count as `model.min_context` | Tokens the providers report for the session's model calls, including summariser calls (§5.5). Cached input tokens count as input: the counts are what the model read and wrote, not what was billed. |
+| `timeout` | duration `^[1-9][0-9]*(ms\|s\|m\|h)$` | Wall-clock time from the session's start. |
+| `turn_timeout` | duration | Wall-clock time from a turn's start. |
+| `budget_usd` | number > 0 | What the session's model calls cost, as the runtime reports it. |
+| `on_exceeded` | `end_turn` (default) or `end_session` | What a tripped limit ends. |
+
+Limits are enforced by the runtime, before the agent's guards (as a runtime layer, §7.4), so no guard can allow past a limit. Where a harness has a native knob for a limit the adapter maps it; otherwise the runtime emulates it by counting events. An adapter declares how it counts model steps (`limits.steps`) and tokens (`limits.tokens`), and `budget_usd` needs the adapter's `cost_reporting` (`crew/v1` §12). **A declared limit that cannot be counted is refused at load time** (code `limit-unsupported`), never ignored.
+
+**Tripping.** A limit trips when a counter would pass its cap: the turn past `max_turns`, the step past `max_steps`, the tool call past `max_tool_calls`, the deadline of `timeout` or `turn_timeout`, or reported tokens or spend that reach their cap. Before a trip takes effect the runtime fires `on_limit` with `{ limit, cap, used, usage }`. When at least one guard is attached to `on_limit` and none denies (an `ask` that is approved counts as allowing), the limit is extended once by its declared value (a `max_steps: 20` becomes 40 for that turn) and the session goes on; the next trip fires `on_limit` again. Otherwise the limit applies:
+
+- `max_tool_calls` refuses the call: it does not run, and the model is told why, as for a denied call (`Tool call denied: limit-exceeded: max_tool_calls`). The turn goes on.
+- Every other limit ends the turn: in-flight model and tool calls are cancelled, and the turn's result has the status `limit-exceeded`, the limit's name, the reason `limit-exceeded: <limit>` and the session's counters. `before_response` and `after_turn` do not run for it.
+- With `on_exceeded: end_session`, and always for `timeout`, the session ends too, and `on_session_end` sees the reason `limit-exceeded`. With `end_turn` the session stays open; a session-wide counter that is exhausted (`max_turns`, `tokens`, `budget_usd`) refuses the next turn the same way.
+
+**Reporting.** A session exposes its counters (`turns`, `steps` in the current turn, `tool_calls`, `tokens.input`, `tokens.output`, `tokens.total`, `cost_usd` and elapsed time), every turn result carries them, and `on_session_end` and `on_limit` see them, so hosts, evaluations and traces can show "used 3.20 of 5.00 USD". A runtime that stores sessions stores the counters with them, so resuming a session does not reset a budget.
+
+**Composition.** Each applicable limit is enforced on its own, and the strictest wins: an agent's limits bound each of its sessions, a crew's bound its run (`crew/v1` §10, `crew/v2` §13), and a crew member's or template's `overrides.limits` tighten the agent's (a value above the agent's own is the error `limit-widened`; a crew can never loosen an agent's limit). A `type: agent` sub-agent has its own limits, and what it spends (tokens and cost) also counts against the calling session's. Switching models (§5.4) never resets a counter.
+
+Limits that span sessions or users (concurrent sessions of one agent, per-user or per-day quotas, rate limits on a tool's real-world effects) are runtime policy, written as guard handlers with `with:` (for example a `rate-limit` guard on `before_tool_call`), not `limits`.
 
 ## 8. Extensions
 
@@ -597,7 +730,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; and `{{params...}}` templates (§5.2) and `when:` conditions (§5.3). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); and `limits` (§7.5), `model.fallback` (§5.4), `model.context` (§5.5) and the events `on_limit`, `on_model_switch`, `before_compaction` and `after_compaction` (§7.1). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. A file without limits, fallback or a context policy keeps its meaning: no limits, no fallback and the harness's own context handling. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -646,7 +779,9 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `condition` | A `when:` string is not one comparison of the allowed forms. |
 | `required-guard` | A guard has `when:` but is not marked `optional: true`. |
 
-`crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15).
+`crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15), among them `limit-widened`.
+
+A runtime additionally refuses, when it loads an agent, a part its harness cannot carry: a declared limit it cannot count (`limit-unsupported`, §7.5), and a `model.fallback` or `model.context` its harness cannot honour (§5.4, §5.5).
 
 ### 12.2 Handler catalogue
 

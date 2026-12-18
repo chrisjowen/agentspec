@@ -40,6 +40,8 @@ temporary local plugin. Anything a PreToolUse hook did not allow is denied by `c
 | `model.prefer` | native | First Claude family becomes the `model` alias (`opus`, `sonnet`, `haiku`); other families are refused. |
 | `model.reasoning` | native | Passed as `effort`. |
 | `model.min_context` | native | Families whose table entry has a smaller context window are skipped. |
+| `model.fallback` (switching models mid-session) | unsupported | Not mapped yet: the SDK's own model fallback is not driven by `model.fallback`, so a declared one is refused. |
+| `model.context` (compact, truncate or fail) | unsupported | Not mapped yet: the SDK compacts on its own, so a declared context policy is refused rather than overridden silently. |
 | `params` | emulated | Validated by the core; reach tools and handlers through their context. |
 | function tools | native | Served by an in-process SDK MCP server (`agent_tools`) with the exact JSON Schema. |
 | tool sets (`use:`) | native | Expanded by the core into function tools. |
@@ -56,6 +58,8 @@ temporary local plugin. Anything a PreToolUse hook did not allow is denied by `c
 | `before_response` | emulated | Run by the core on the `result` text before it is returned. |
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the PreToolUse callback. |
+| `limits.max_steps` | unsupported | Not mapped yet: the SDK's `maxTurns` is not driven by `max_steps`, so a declared one is refused. |
+| `limits.tokens` | unsupported | Not mapped yet: token usage is not reported per call, so declared token limits are refused. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 <!-- capabilities:end -->
 

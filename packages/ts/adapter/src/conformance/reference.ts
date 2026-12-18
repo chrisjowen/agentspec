@@ -1,8 +1,11 @@
 import type { BoundTool, HarnessAdapter, SessionPlan, ToolCallGate } from '../adapter.ts';
 import { assertSupported, type CapabilityMatrix } from '../capabilities.ts';
+import type { TranscriptItem } from '../context.ts';
 import type { CrewCapabilities } from '../crew/types.ts';
+import { checkFallback, ModelError, type Serves } from '../fallback.ts';
+import { LimitExceededError } from '../limits.ts';
 import { deniedMessage } from '../runtime.ts';
-import type { ScriptedModel } from './scripted.ts';
+import type { ScriptedModel, ScriptStep } from './scripted.ts';
 
 const native = (note: string) => ({ support: 'native' as const, note });
 const none = (note: string) => ({ support: 'unsupported' as const, note });
@@ -13,6 +16,8 @@ export const referenceCapabilities: CapabilityMatrix = {
   'model.prefer': native('Ignored: the scripted model answers.'),
   'model.reasoning': native('Ignored: the scripted model answers.'),
   'model.min_context': native('Ignored: the scripted model answers.'),
+  'model.fallback': native("Switches between the scenario's model families when a scripted call fails."),
+  'model.context': native('Applied to the history before every scripted call.'),
   params: native('Validated by the core.'),
   'tools.function': native('Called in the loop.'),
   'tools.toolset': native('Expanded by the core.'),
@@ -29,6 +34,8 @@ export const referenceCapabilities: CapabilityMatrix = {
   'events.response': native('Run by the core.'),
   'events.extension': native('Dispatched by the host.'),
   'guards.ask': native('Resolved by the approver.'),
+  'limits.steps': native('Counted before every scripted call.'),
+  'limits.tokens': native('Each scripted call reports its usage.'),
   extensions: native('Applied by the core.'),
 };
 
@@ -38,16 +45,74 @@ export const referenceCrew: CrewCapabilities = {
   parallel_sessions: true,
   structured_output: false,
   streaming: false,
-  cost_reporting: false,
+  cost_reporting: true,
 };
+
+/** Whether the scenario's model families (all, when it names none) can serve a fallback candidate. */
+function servesFrom(model: ScriptedModel): Serves {
+  return (candidate) => {
+    if (!model.families) return true;
+    const family = model.families[candidate.family];
+    if (!family) return false;
+    if (candidate.minContext !== undefined && (family.context_window ?? Number.POSITIVE_INFINITY) < candidate.minContext) return false;
+    return !(candidate.tools && family.tools === false);
+  };
+}
+
+/** One session's state: its history (for the context policy), the tokens the last call reported and the turn's cost. */
+interface Conversation {
+  history: TranscriptItem[];
+  turn: number;
+  tokens: number;
+  costUsd: number;
+}
+
+/** One scripted model call, under the session's context policy, limits and fallback. */
+async function call(model: ScriptedModel, plan: SessionPlan, convo: Conversation, serves: Serves): Promise<ScriptStep> {
+  for (;;) {
+    const current = plan.fallback.current;
+    const window = current !== undefined ? model.families?.[current]?.context_window : undefined;
+    try {
+      if (plan.context) {
+        const before = convo.history;
+        convo.history = await plan.context.apply(convo.history, convo.tokens, window, async () => (await answer(model, plan, convo)).text ?? '');
+        // What the next call sends is reported by that call; until then the history is under the threshold.
+        if (convo.history !== before) convo.tokens = 0;
+      }
+      model.sawContext(convo.history.map((item) => item.text));
+      const step = await answer(model, plan, convo);
+      if (step.error) throw new ModelError(step.error);
+      plan.fallback.succeeded();
+      return step;
+    } catch (error) {
+      if (!(error instanceof ModelError)) throw error;
+      const decision = await plan.fallback.failed(error, serves);
+      if (decision.action === 'fail') throw decision.error;
+      // A switch to a larger window starts from what the new model would be sent.
+      if (decision.action === 'switch' && error.errorClass === 'context_exceeded') convo.tokens = 0;
+    }
+  }
+}
+
+/** Count the step, take the next scripted answer and report its usage. */
+async function answer(model: ScriptedModel, plan: SessionPlan, convo: Conversation): Promise<ScriptStep> {
+  await plan.limits.step();
+  const step = model.next();
+  if (step.usage) {
+    plan.limits.usage({ inputTokens: step.usage.input, outputTokens: step.usage.output, costUsd: step.usage.cost_usd });
+    if (step.usage.input !== undefined) convo.tokens = step.usage.input;
+    convo.costUsd += step.usage.cost_usd ?? 0;
+  }
+  return step;
+}
 
 /**
  * Run the model/tool loop over a set of tools until the model answers. A call naming a
  * native sub-agent runs that sub-agent's own loop, its delegation reported to the crew.
  */
-async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly BoundTool[], gate: ToolCallGate): Promise<string> {
+async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly BoundTool[], gate: ToolCallGate, convo: Conversation, serves: Serves): Promise<string> {
   for (let i = 0; i < 25; i++) {
-    const step = model.next();
+    const step = await call(model, plan, convo, serves);
     if (!step.tool_calls) return step.text ?? '';
     for (const call of step.tool_calls) {
       const info = { harnessName: call.name, tool: call.name, args: call.args };
@@ -72,43 +137,66 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
           isError = true;
         } else {
           model.sawSystemPrompt(sub.plan.prompt);
-          const answer = await loop(model, sub.plan, sub.plan.tools, sub.plan.gate);
-          const after = await sub.delegation.after(task, answer);
-          result = after.text;
-          isError = !after.allowed;
+          try {
+            const answer = await loop(model, sub.plan, sub.plan.tools, sub.plan.gate, newConversation(), servesFrom(model));
+            const after = await sub.delegation.after(task, answer);
+            result = after.text;
+            isError = !after.allowed;
+          } catch (error) {
+            // A limit ends the delegate's turn, not the lead's: the lead is told why.
+            if (!(error instanceof LimitExceededError)) throw error;
+            result = `[${sub.name}: ${error.message}]`;
+            isError = true;
+          }
         }
       } else {
         try {
-          result = await tool!.invoke(call.args);
+          result = await tool!.invoke(call.args, plan.limits.signal);
         } catch (error) {
           result = `error: ${(error as Error).message}`;
           isError = true;
         }
       }
       const after = await gate.after(info, result, isError);
-      model.sawToolResult(after.allowed ? result : deniedMessage('after_tool_call', after.reason));
+      const seen = after.allowed ? result : deniedMessage('after_tool_call', after.reason);
+      model.sawToolResult(seen);
+      convo.history.push({ kind: 'tool', tool: call.name, text: seen, turn: convo.turn });
     }
   }
   throw new Error('too many model steps');
 }
+
+const newConversation = (): Conversation => ({ history: [], turn: 0, tokens: 0, costUsd: 0 });
 
 /**
  * A minimal in-memory harness: the smallest possible strategy, used to test the
  * shared runtime. It runs the model/tool loop itself over the bound tools.
  */
 export function referenceAdapter(model: ScriptedModel): HarnessAdapter {
+  const serves = servesFrom(model);
   return {
     id: 'reference',
     capabilities: referenceCapabilities,
     crew: referenceCrew,
     prepare(agent) {
       assertSupported('reference', agent, referenceCapabilities);
+      checkFallback('reference', agent.model, agent.tools.length > 0, serves);
     },
     async createSession(plan) {
       model.sawSystemPrompt(plan.prompt);
       for (const skill of plan.skills) model.sawSkill(skill.name);
+      const first = plan.model?.prefer.find((family) => serves({ family, tools: false }));
+      if (first) plan.fallback.current = first;
+      const convo = newConversation();
       return {
-        send: async () => ({ text: await loop(model, plan, plan.tools, plan.gate) }),
+        send: async (input) => {
+          convo.turn++;
+          convo.costUsd = 0;
+          convo.history.push({ kind: 'user', text: input, turn: convo.turn });
+          const text = await loop(model, plan, plan.tools, plan.gate, convo, serves);
+          convo.history.push({ kind: 'assistant', text, turn: convo.turn });
+          return { text, ...(convo.costUsd > 0 ? { costUsd: convo.costUsd } : {}) };
+        },
         async close() {},
       };
     },

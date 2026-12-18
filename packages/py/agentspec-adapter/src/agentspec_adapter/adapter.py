@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from .capabilities import CapabilityMatrix
+from .context import ContextManager
+from .fallback import ModelFallback
+from .limits import ReportedUsage, SessionMeter
 from .policy import Policy
 from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec
 
@@ -112,9 +115,19 @@ class SessionPlan:
     skills: list[SkillSpec]
     gate: ToolCallGate
     policy: Policy
+    #: The session's limits (§7.5). Adapters that emulate `limits.steps` await `step()` before
+    #: every model call; those that emulate `limits.tokens` report each call's `usage()`. The
+    #: core counts turns, tool calls (through `gate`), wall-clock time and turn costs itself.
+    limits: SessionMeter
+    #: The session's model fallback (§5.4), for adapters that declare `model.fallback`: set
+    #: `current` to the family chosen at start, report each failed model call to `failed()`
+    #: (with the error mapped to a ModelError class) and act on its decision.
+    fallback: ModelFallback
     #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
     #: `crew["native_subagents"]` and a crew's pattern asked for them.
     subagents: list[SubAgentPlan] = field(default_factory=list)
+    #: The context policy (§5.5), for adapters that declare `model.context`; None when the agent has none.
+    context: ContextManager | None = None
 
 
 @dataclass(slots=True)
@@ -136,13 +149,21 @@ class HarnessTurn:
     text: str
     #: What the turn cost, for adapters that declare `crew["cost_reporting"]`.
     cost_usd: float | None = None
+    #: Tokens the turn's model calls used, when the harness reports them (counted against
+    #: `limits.tokens`); its `cost_usd` is ignored in favour of the turn's own.
+    usage: ReportedUsage | None = None
 
 
 class HarnessSession(Protocol):
     """One running harness session."""
 
     async def send(self, text: str) -> str | HarnessTurn:
-        """Process one user turn; return the response text, or a HarnessTurn with its cost."""
+        """Process one user turn; return the response text, or a HarnessTurn with its cost.
+
+        When a wall-clock limit ends the turn the task running `send` is cancelled: stop the
+        loop and in-flight calls. Work the harness runs in other tasks can watch
+        `plan.limits.cancelled`.
+        """
         ...
 
     async def close(self) -> None: ...

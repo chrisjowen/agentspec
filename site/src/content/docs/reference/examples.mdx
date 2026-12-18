@@ -13,6 +13,7 @@ import mcpHeavy from '../../../../../examples/mcp-heavy/config.yaml?raw';
 import handlers from '../../../../../examples/handlers.yaml?raw';
 import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import tieredSupport from '../../../../../examples/tiered-support/config.yaml?raw';
+import longResearcher from '../../../../../examples/long-researcher/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
 import mixedCrew from '../../../../../examples/mixed-crew/crew.yaml?raw';
@@ -71,6 +72,12 @@ An agent that calls a remote research agent over A2A as a tool, with no crew.
 One agent file for every plan. Its [params](/spec/params/) fill the prompt, a tool description, an MCP header and a guard's budget (`{{params.name}}`), and `when:` decides once per session which tools, skills, MCP servers and optional guards it has: a free customer gets no refunds, a gold customer's refunds ask first, and only platinum reaches the CRM.
 
 <Code code={tieredSupport} lang="yaml" title="examples/tiered-support/config.yaml" />
+
+## long-researcher
+
+A long-running agent with every session bounded by [limits](/spec/limits/) (turns, steps, tool calls, tokens, time and spend), a person asked before any limit is extended, [model fallback](/spec/model/#fallback) on outages and context overflow, and a [context policy](/spec/model/#context-policy) that compacts old turns while keeping the task statement and fetched sources verbatim. Switches and compactions are logged and guarded.
+
+<Code code={longResearcher} lang="yaml" title="examples/long-researcher/config.yaml" />
 
 ## research-crew
 

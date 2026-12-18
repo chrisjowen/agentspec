@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HarnessAdapter } from '../adapter.ts';
+import type { ModelErrorClass } from '../fallback.ts';
 
 export interface ScriptedToolCall {
   name: string;
@@ -11,10 +12,18 @@ export interface ScriptedToolCall {
   args: Record<string, unknown>;
 }
 
-/** One model response: final text, or tool calls. */
+/** One model response: final text, tool calls, or a failure of the given class. `usage` is what the call reports. */
 export interface ScriptStep {
   text?: string;
   tool_calls?: ScriptedToolCall[];
+  error?: ModelErrorClass;
+  usage?: { input?: number; output?: number; cost_usd?: number };
+}
+
+/** A model family the fake serves (a scenario's `models:`): its context window, and whether it can call tools. */
+export interface ScriptedFamily {
+  context_window?: number;
+  tools?: boolean;
 }
 
 /**
@@ -32,6 +41,10 @@ export class ScriptedModel {
   readonly systemPrompts: string[] = [];
   /** Skills the harness made visible to the model. */
   readonly skills = new Set<string>();
+  /** The families the fake serves, when a scenario names them (`models:`); otherwise it serves any family. */
+  families: Record<string, ScriptedFamily> | undefined;
+  /** The history each model call was sent, as texts, for harnesses that report it. */
+  readonly contexts: string[][] = [];
 
   push(steps: ScriptStep[]): void {
     this.#steps.push(...steps);
@@ -62,6 +75,10 @@ export class ScriptedModel {
 
   sawSkill(name: string): void {
     this.skills.add(name);
+  }
+
+  sawContext(texts: string[]): void {
+    this.contexts.push(texts);
   }
 }
 

@@ -6,6 +6,7 @@ from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, v
 from .diagnostics import Diagnostic, DiagnosticCode
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
 from .http_registry import HttpRegistry, SecretResolver, env_secrets
+from .limits import LIMIT_CAPS, LimitCap, duration_ms, limit_caps, token_count, widened_limits
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -78,6 +79,7 @@ __all__ = [
     "CREW_CAPABILITIES",
     "CREW_EVENTS",
     "CREW_KEYS",
+    "LIMIT_CAPS",
     "REGISTRY_KINDS",
     "Condition",
     "ConditionError",
@@ -94,6 +96,7 @@ __all__ = [
     "HandlerInfo",
     "HandlerKind",
     "HttpRegistry",
+    "LimitCap",
     "Lock",
     "LockEntry",
     "LockResult",
@@ -133,6 +136,7 @@ __all__ = [
     "crew_reference_sites",
     "crew_schema",
     "default_cache_dir",
+    "duration_ms",
     "env_secrets",
     "extension_schema",
     "find_secrets",
@@ -141,6 +145,7 @@ __all__ = [
     "holds",
     "integrity_of",
     "is_exact_version",
+    "limit_caps",
     "normalise_condition",
     "parse_condition",
     "parse_handler_catalog",
@@ -158,8 +163,10 @@ __all__ = [
     "satisfies",
     "select_version",
     "serialize_lock",
+    "token_count",
     "validate_agent",
     "validate_crew",
     "validate_document",
     "validate_file",
+    "widened_limits",
 ]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import tempfile
 from collections.abc import Callable
@@ -10,7 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from ..adapter import HarnessAdapter, HarnessSession, SessionPlan, ToolContext
-from ..capabilities import unsupported_issues
+from ..capabilities import budget_issues, unsupported_issues
+from ..context import TranscriptItem
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..load import load_agent
 from ..runtime import create_agent
@@ -100,6 +102,15 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         runs.append({"tool": "fail", "args": args})
         raise RuntimeError("boom")
 
+    async def sleep(args: dict[str, Any], _ctx: ToolContext) -> str:
+        # Cancelled (by a wall-clock limit) like any awaited call.
+        runs.append({"tool": "sleep", "args": args})
+        await asyncio.sleep(float(args["ms"]) / 1000)
+        return "slept"
+
+    def count_items(items: list[TranscriptItem], _config: dict[str, Any]) -> str:
+        return f"[summary of {len(items)} items]"
+
     approve_answer = scenario.get("approve")
 
     def approve(_request: Any) -> bool:
@@ -108,6 +119,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         return bool(approve_answer)
 
     model = ScriptedModel()
+    model.serve(scenario.get("models"))
     adapter = _RecordingAdapter(factory(model))
     expected: dict[str, Any] = dict(scenario.get("expect") or {})
     want_error: dict[str, Any] | None = expected.get("error")
@@ -116,11 +128,17 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         loaded = load_agent(config, handlers=handlers.catalog())
     except Exception:
         loaded = None
-    if (
-        loaded is not None
-        and (want_error or {}).get("at") != "create"
-        and unsupported_issues(loaded, adapter.capabilities)
-    ):
+    refused = (
+        [*unsupported_issues(loaded, adapter.capabilities), *budget_issues(loaded.limits, getattr(adapter, "crew", None))]
+        if loaded is not None
+        else []
+    )
+    # Parts the scenario exercises: an adapter that marks one unsupported must refuse the agent at load time instead.
+    required = any(
+        part in adapter.capabilities and adapter.capabilities[part].support == "unsupported"
+        for part in scenario.get("requires") or []
+    )
+    if required or ((want_error or {}).get("at") != "create" and refused):
         want_error = {"at": "create", "type": "UnsupportedFeatureError"}
 
     def check_error(at: str, error: BaseException | None) -> bool:
@@ -147,7 +165,8 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             config,
             adapter,
             handlers=handlers,
-            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail},
+            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "sleep": sleep},
+            summarizers={"count-items": count_items},
             approve=approve if approve_answer is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],
@@ -207,6 +226,16 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
                 _check(want["reason_contains"] in (result.reason or ""), f"{where}: reason {result.reason!r}")
             if "ended" in want:
                 _check(result.ended == want["ended"], f"{where}: ended {result.ended}, expected {want['ended']}")
+            if "limit" in want:
+                _check(result.limit == want["limit"], f"{where}: limit {result.limit}, expected {want['limit']}")
+            if "error_class" in want:
+                _check(result.error == want["error_class"], f"{where}: error class {result.error}, expected {want['error_class']}")
+            if "model" in want:
+                got_model = result.model if result.status == "ok" else None
+                _check(got_model == want["model"], f"{where}: model {got_model}, expected {want['model']}")
+            if "switches" in want:
+                made = [{"from": s.from_, "to": s.to, "reason": s.reason} for s in result.switches or []]
+                _check(made == want["switches"], f"{where}: switches {made}, expected {want['switches']}")
             _check(
                 model.pending == 0,
                 f"{where}: the harness did not consume the whole script ({model.pending} steps left)",
@@ -240,6 +269,11 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         for name, text in (want.get("tool_descriptions") or {}).items():
             got = next((t.description for t in plan.tools if t.name == name), None)
             _check(got == text, f'tool "{name}" description {got!r}, expected {text!r}')
+    context = "\n".join(model.contexts[-1] if model.contexts else [])
+    for text in expected.get("model_context_contains") or []:
+        _check(text in context, f"the last model call should have been sent {text!r}; it was sent:\n{context}")
+    for text in expected.get("model_context_lacks") or []:
+        _check(text not in context, f"the last model call should not have been sent {text!r}; it was sent:\n{context}")
     seen = "\n".join(model.seen)
     for text in expected.get("model_saw") or []:
         _check(text in seen, f"the model should have seen {text!r}; it saw:\n{seen}")

@@ -24,6 +24,7 @@ CORE_KEYS: tuple[str, ...] = (
     "skills",
     "hooks",
     "guards",
+    "limits",
 )
 
 #: Hook and guard events defined by agent/v1. Extensions may add more.
@@ -35,6 +36,10 @@ CORE_EVENTS: tuple[str, ...] = (
     "after_tool_call",
     "before_response",
     "on_session_end",
+    "on_limit",
+    "on_model_switch",
+    "before_compaction",
+    "after_compaction",
 )
 
 #: The fixed top-level keys of crew/v1.

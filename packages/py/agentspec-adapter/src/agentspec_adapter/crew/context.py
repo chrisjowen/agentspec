@@ -169,6 +169,7 @@ class CrewContext:
             prompt_append=spec.overrides.prompt_append,
             tools=tools,
             subagents=subagents,
+            limits=spec.overrides.limits,
         )
         return LocalMemberSession(name, session)
 
@@ -250,6 +251,9 @@ class CrewContext:
             return reply
         self._run.cost_usd += reply.cost_usd or 0
         answer = self._envelope(envelope.to, envelope.from_, reply.text, visibility=envelope.visibility, reply_to=envelope.id, round=envelope.round)
+        # The coordinator records a member's model switches on its answer (crew/v1 §10).
+        if reply.switches:
+            answer.switches = reply.switches
         after = await self._run.policy.evaluate("after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to)
         if after.verdict == "deny":
             return MemberReply("withheld", reason=after.reason or "withheld")
@@ -278,8 +282,10 @@ class CrewContext:
         spec = member.spec
         if spec.kind != "local":
             raise ValueError(f'member "{to}" is remote and cannot be a native sub-agent')
-        plan = self._run.agents[to].plan(spec.params, f"{self.run_id}:{to}{self._scope}", prompt_append=spec.overrides.prompt_append)
-        delegate = NativeDelegate(to, plan.policy, plan.params)
+        plan = self._run.agents[to].plan(
+            spec.params, f"{self.run_id}:{to}{self._scope}", prompt_append=spec.overrides.prompt_append, limits=spec.overrides.limits
+        )
+        delegate = NativeDelegate(to, plan.policy, plan.params, plan.limits)
         self._native[to] = delegate
         return SubAgentPlan(to, member.description, plan, Delegation(self, from_, to, delegate, guard))
 

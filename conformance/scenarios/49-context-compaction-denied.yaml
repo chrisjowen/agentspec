@@ -1,0 +1,28 @@
+description: A before_compaction deny makes the policy act as fail; with no fallback rule for context_exceeded the turn fails.
+models:
+  small: { context_window: 1000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [small]
+    context:
+      strategy: compact
+      keep: { first_turns: 1, last_turns: 1 }
+      summarizer: { handler: count-items }
+  guards:
+    before_compaction: [{ handler: deny-on, with: { reason: never summarise } }]
+turns:
+  - input: The task statement.
+    model:
+      - text: Understood.
+        usage: { input: 100 }
+    expect: { status: ok }
+  - input: Second turn input.
+    model:
+      - text: Second turn answer.
+        usage: { input: 900 }
+    expect: { status: ok }
+  - input: Third turn input.
+    expect: { status: failed, error_class: context_exceeded, reason_contains: before_compaction }

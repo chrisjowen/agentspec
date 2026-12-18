@@ -178,6 +178,7 @@ export class CrewContext {
       params: spec.params,
       sessionId: `${this.runId}:${name}${this.#scope}`,
       promptAppend: spec.overrides.promptAppend,
+      limits: spec.overrides.limits,
       ...extra,
     });
     return new LocalMemberSession(name, session);
@@ -243,6 +244,8 @@ export class CrewContext {
     if (reply.status !== 'ok') return reply;
     this.#run.costUsd += reply.costUsd ?? 0;
     const answer = this.#envelope({ from: envelope.to, to: envelope.from, content: reply.text, visibility: envelope.visibility, replyTo: envelope.id, ...(envelope.round !== undefined ? { round: envelope.round } : {}) });
+    // The coordinator records a member's model switches on its answer (crew/v1 §10).
+    if (reply.switches) answer.switches = reply.switches;
     const after = await this.#run.policy.evaluate('after_message', { message: envelope, reply: answer }, asSubject(answer));
     if (after.verdict === 'deny') return { status: 'withheld', reason: after.reason ?? 'withheld' };
     this.#record(answer);
@@ -277,8 +280,8 @@ export class CrewContext {
     const member = this.member(to);
     if (member.spec.kind !== 'local') throw new Error(`member "${to}" is remote and cannot be a native sub-agent`);
     const spec: LocalMemberSpec = member.spec;
-    const plan = this.#run.agents.get(to)!.plan({ params: spec.params, sessionId: `${this.runId}:${to}${this.#scope}`, promptAppend: spec.overrides.promptAppend });
-    const delegate = new NativeDelegate(to, plan.policy, plan.params);
+    const plan = this.#run.agents.get(to)!.plan({ params: spec.params, sessionId: `${this.runId}:${to}${this.#scope}`, promptAppend: spec.overrides.promptAppend, limits: spec.overrides.limits });
+    const delegate = new NativeDelegate(to, plan.policy, plan.params, plan.limits);
     this.#native.set(to, delegate);
     let pending: Envelope | undefined;
     return {

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import DelegationResult, GateDecision
+from ..limits import LimitExceededError, SessionMeter
 from ..policy import Policy
 from ..remote import RemoteConnection
 from ..runtime import AgentSession
@@ -18,6 +19,8 @@ if TYPE_CHECKING:
 
 def message_refused(member: str, reply: MemberReply) -> str:
     """The text a sender is shown in place of a reply that did not come."""
+    if reply.status in ("limit-exceeded", "failed"):
+        return f"[{member}: {reply.reason}]"
     return f"[{member}: {'message denied' if reply.status == 'denied' else 'reply withheld'}: {reply.reason}]"
 
 
@@ -71,7 +74,7 @@ class LocalMemberSession:
             return MemberReply("denied", reason=f"{self.member}'s session has ended")
         result = await self._session.turn(message.content)
         if result.status == "ok":
-            return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd)
+            return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd, switches=result.switches)
         return MemberReply(result.status, reason=result.reason)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
@@ -112,10 +115,11 @@ class NativeDelegate:
     """A delegate the lead's harness runs as a native sub-agent. The harness runs the model; this
     runs the delegate's own session and turn events around each delegation, as an agent session would."""
 
-    def __init__(self, name: str, policy: Policy, params: dict[str, Any]) -> None:
+    def __init__(self, name: str, policy: Policy, params: dict[str, Any], meter: SessionMeter) -> None:
         self._name = name
         self._policy = policy
         self._params = params
+        self._meter = meter
         self._state: Literal["new", "open", "refused", "ended"] = "new"
 
     async def before(self, task: str) -> MemberReply | None:
@@ -126,6 +130,13 @@ class NativeDelegate:
                 return MemberReply("denied", reason=f"on_session_start was denied{f': {start.reason}' if start.reason else ''}")
         if self._state != "open":
             return MemberReply("denied", reason=f"{self._name}'s session has ended")
+        # Each delegation is one turn of the delegate's session, counted against its limits.
+        try:
+            await self._meter.begin_turn()
+        except LimitExceededError as error:
+            if self._meter.session_ended:
+                self._state = "ended"
+            return MemberReply("limit-exceeded", reason=str(error))
         before = await self._policy.evaluate("before_turn", {"input": task})
         return MemberReply("denied", reason=before.reason or "denied") if before.verdict == "deny" else None
 

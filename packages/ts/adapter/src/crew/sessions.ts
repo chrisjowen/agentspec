@@ -1,3 +1,4 @@
+import { LimitExceededError, type SessionMeter } from '../limits.ts';
 import type { Policy } from '../policy.ts';
 import type { RemoteConnection } from '../remote.ts';
 import type { AgentSession } from '../runtime.ts';
@@ -5,6 +6,7 @@ import type { Envelope, MemberReply, MemberSession, SessionEvent } from './types
 
 /** The text a sender is shown in place of a reply that did not come. */
 export function messageRefused(member: string, reply: Exclude<MemberReply, { status: 'ok' }>): string {
+  if (reply.status === 'limit-exceeded' || reply.status === 'failed') return `[${member}: ${reply.reason}]`;
   return `[${member}: ${reply.status === 'denied' ? 'message denied' : 'reply withheld'}: ${reply.reason}]`;
 }
 
@@ -21,7 +23,9 @@ export class LocalMemberSession implements MemberSession {
   async send(message: Envelope): Promise<MemberReply> {
     if (this.#session.ended) return { status: 'denied', reason: `${this.member}'s session has ended` };
     const result = await this.#session.turn(message.content);
-    if (result.status === 'ok') return { status: 'ok', text: result.text, ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}) };
+    if (result.status === 'ok') {
+      return { status: 'ok', text: result.text, ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}), ...(result.switches ? { switches: result.switches } : {}) };
+    }
     return { status: result.status, reason: result.reason };
   }
 
@@ -73,12 +77,14 @@ export class NativeDelegate {
   readonly #name: string;
   readonly #policy: Policy;
   readonly #params: Record<string, unknown>;
+  readonly #meter: SessionMeter;
   #state: 'new' | 'open' | 'refused' | 'ended' = 'new';
 
-  constructor(name: string, policy: Policy, params: Record<string, unknown>) {
+  constructor(name: string, policy: Policy, params: Record<string, unknown>, meter: SessionMeter) {
     this.#name = name;
     this.#policy = policy;
     this.#params = params;
+    this.#meter = meter;
   }
 
   async before(task: string): Promise<Exclude<MemberReply, { status: 'ok' }> | undefined> {
@@ -88,6 +94,14 @@ export class NativeDelegate {
       if (this.#state === 'refused') return { status: 'denied', reason: `on_session_start was denied${start.reason ? `: ${start.reason}` : ''}` };
     }
     if (this.#state !== 'open') return { status: 'denied', reason: `${this.#name}'s session has ended` };
+    // Each delegation is one turn of the delegate's session, counted against its limits.
+    try {
+      await this.#meter.beginTurn();
+    } catch (error) {
+      if (!(error instanceof LimitExceededError)) throw error;
+      if (this.#meter.sessionEnded) this.#state = 'ended';
+      return { status: 'limit-exceeded', reason: error.message };
+    }
     const before = await this.#policy.evaluate('before_turn', { input: task });
     return before.verdict === 'deny' ? { status: 'denied', reason: before.reason ?? 'denied' } : undefined;
   }

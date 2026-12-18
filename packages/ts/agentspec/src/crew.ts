@@ -10,6 +10,7 @@ import { ResolveError } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateCrewSchema, validatePatternSchema } from './schemas.ts';
 import { nestedSite, nestedSpecs, pointerValues } from './nested.ts';
 import { findSecrets } from './secrets.ts';
+import { checkLimitOverrides } from './limits.ts';
 import type { ValidateOptions, ValidationResult } from './validate.ts';
 
 /** The crew capabilities a pattern can require of its members. */
@@ -128,6 +129,9 @@ export async function validateCrew(doc: unknown, options: ValidateOptions = {}):
         if ('params' in member) add('member-override', pointer(['members', name, 'params']), 'a remote member takes no params; its owner configures it');
         if (isObject(member.overrides) && 'prompt_append' in member.overrides) {
           add('member-override', pointer(['members', name, 'overrides', 'prompt_append']), "overrides never change a remote agent; only visibility applies to a remote member");
+        }
+        if (isObject(member.overrides) && 'limits' in member.overrides) {
+          add('member-override', pointer(['members', name, 'overrides', 'limits']), "overrides never change a remote agent; only visibility applies to a remote member");
         }
       }
     }
@@ -252,6 +256,9 @@ export async function validateCrew(doc: unknown, options: ValidateOptions = {}):
       }
     }
   }
+
+  // A member's overrides.limits may only tighten its agent's limits.
+  await checkLimitOverrides({ members: doc.members }, options, add);
 
   // Secrets.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);

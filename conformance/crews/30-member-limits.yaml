@@ -1,0 +1,43 @@
+description: >-
+  A member's overrides.limits tightens its agent's own limits for this crew: the researcher's
+  second search is refused by max_tool_calls, before its guards, and it is told why.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    description: Plans and delegates.
+    prompt: You are the lead.
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    description: Researches one question.
+    prompt: You are the researcher.
+    limits: { max_tool_calls: 5 }
+    tools:
+      search:
+        type: function
+        description: Search the web.
+        parameters: { type: object, properties: { q: { type: string } }, required: [q] }
+    hooks:
+      before_tool_call: [{ handler: record }]
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml, overrides: { limits: { max_tool_calls: 1 } } }
+  orchestrator: { lead: lead }
+input: Find two things.
+model:
+  - tool_calls: [{ name: researcher, args: { prompt: Find two things. } }]
+  - tool_calls: [{ name: search, args: { q: one } }]
+  - tool_calls: [{ name: search, args: { q: two } }]
+  - text: Found one.
+  - text: 'Final: found one.'
+expect:
+  status: ok
+  text: 'Final: found one.'
+  tool_runs: [{ tool: search, args: { q: one } }]
+  records: ['researcher: before_tool_call:search=allow']
+  model_saw: ['limit-exceeded: max_tool_calls']

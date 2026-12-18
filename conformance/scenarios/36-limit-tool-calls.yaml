@@ -1,0 +1,24 @@
+description: max_tool_calls refuses the call past it before any guard runs; the model is told why and the turn goes on.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You use tools.
+  limits: { max_tool_calls: 1 }
+  tools:
+    echo:
+      type: function
+      description: Echo text back.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  hooks:
+    before_tool_call: [{ handler: record }]
+turns:
+  - input: twice
+    model:
+      - tool_calls: [{ name: echo, args: { text: one } }]
+      - tool_calls: [{ name: echo, args: { text: two } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: echo, args: { text: one } }]
+  records: ['before_tool_call:echo=allow']
+  model_saw: ['echo: one', 'limit-exceeded: max_tool_calls']

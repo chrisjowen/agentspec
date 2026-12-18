@@ -57,6 +57,8 @@ CAPABILITIES: CapabilityMatrix = {
     "model.prefer": Capability("native", "First family in the model table becomes the `model` (a `provider:model` string or instance)."),
     "model.reasoning": Capability("native", "Mapped to Anthropic `effort` or OpenAI `reasoning_effort` by `resolve_model`."),
     "model.min_context": Capability("native", "Families whose table entry has a smaller context window are skipped."),
+    "model.fallback": Capability("unsupported", "Not mapped yet: failed model calls are not reported to the runtime, so a declared fallback is refused."),
+    "model.context": Capability("unsupported", "Not mapped yet: Deep Agents' summarisation middleware is not driven by `model.context`, so a declared policy is refused."),
     "params": Capability("emulated", "Validated by the core; reach tools and handlers through their context."),
     "tools.function": Capability("native", "`StructuredTool`s with the JSON Schema as `args_schema` and the host implementation."),
     "tools.toolset": Capability("native", "Expanded by the core into function tools."),
@@ -73,6 +75,8 @@ CAPABILITIES: CapabilityMatrix = {
     "events.response": Capability("emulated", "Run by the core on the final message before it is returned."),
     "events.extension": Capability("emulated", "Fired by the host with `session.dispatch`."),
     "guards.ask": Capability("emulated", "Resolved by the host approver inside the middleware (no checkpoint interrupt)."),
+    "limits.steps": Capability("unsupported", "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused."),
+    "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
 }
 
@@ -255,6 +259,7 @@ class DeepAgentsAdapter:
 
     async def _model(self, plan: SessionPlan) -> DeepAgentsModel:
         choice = self._choose(plan.model)
+        plan.fallback.current = choice.family
         if choice.substituted:
             notice = f"[{HARNESS}] agent {plan.agent.name}: model preferences replaced by the host's model override"
             if self._on_notice is not None:

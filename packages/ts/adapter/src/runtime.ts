@@ -1,15 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
+import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
+import { budgetIssues } from './capabilities.ts';
+import { ContextManager, type Summarizer } from './context.ts';
 import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
+import { ModelFallback } from './fallback.ts';
 import { HandlerRegistry } from './handlers.ts';
+import { SessionMeter, tightenLimits, type LimitCap } from './limits.ts';
 import { loadAgent } from './load.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
+import { AgentSession, type TurnResult } from './session.ts';
 import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+
+export { AgentSession, type TurnResult } from './session.ts';
 
 /** Looks up a secret by name. Returns undefined when the secret is not available. */
 export type SecretResolver = (name: string) => string | undefined;
@@ -40,6 +47,8 @@ export interface AgentOptions {
   lock?: Lock | false | undefined;
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
+  /** Summarisers by name, for `model.context.summarizer.handler` (§5.5). Every one the agent names must be registered. */
+  summarizers?: Record<string, Summarizer> | undefined;
 }
 
 export interface SessionOptions {
@@ -55,14 +64,9 @@ export interface CrewSessionOptions extends SessionOptions {
   tools?: BoundTool[] | undefined;
   /** Delegates for the harness to run as native sub-agents. */
   subagents?: SubAgentPlan[] | undefined;
+  /** Tighter limits (a member's or template's `overrides.limits`): each cap applies as the smaller of it and the agent's. */
+  limits?: Partial<Record<LimitCap, number>> | undefined;
 }
-
-export type TurnResult =
-  | { status: 'ok'; text: string; ended: boolean; costUsd?: number }
-  /** A `before_turn` guard denied the input; the harness never saw it. */
-  | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
-  /** A `before_response` guard withheld the response. */
-  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean };
 
 /**
  * Load (if given a path), validate and bind an agent to a harness. Fails before any
@@ -106,8 +110,13 @@ export class Agent {
         }
       }
     }
+    issues.push(...budgetIssues(definition.limits, options.adapter.crew));
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
+    const summarizer = definition.model?.context?.summarizer;
+    if (summarizer && 'handler' in summarizer && !options.summarizers?.[summarizer.handler]) {
+      throw new BindingError(`no summariser "${summarizer.handler}" (model.context.summarizer.handler) is registered`);
+    }
     const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
 
@@ -129,7 +138,7 @@ export class Agent {
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness);
+    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback);
   }
 
   /**
@@ -149,18 +158,27 @@ export class Agent {
       observe: this.#options.observe,
     });
     const prompt = this.#prompt(definition, params);
+    const limits = tightenLimits(definition.limits, options.limits);
+    const budget = budgetIssues(limits, this.adapter.crew);
+    if (budget.length > 0) throw new UnsupportedFeatureError(this.adapter.id, budget);
+    const meter = new SessionMeter(limits, policy);
+    const model = definition.model;
+    const tools = [...this.#tools(definition, sessionId, params, meter), ...(options.tools ?? [])];
     return {
       agent: definition,
       sessionId,
       prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
       model: definition.model,
       params,
-      tools: [...this.#tools(definition, sessionId, params), ...(options.tools ?? [])],
+      tools,
       mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
       skills: definition.skills,
-      gate: gate(policy),
+      gate: gate(policy, meter),
       policy,
       subagents: options.subagents ?? [],
+      limits: meter,
+      fallback: new ModelFallback(model, policy, tools.length > 0 || definition.mcp.length > 0),
+      context: model?.context ? new ContextManager(model.context, policy, this.#options.summarizers ?? {}) : undefined,
     };
   }
 
@@ -187,7 +205,7 @@ export class Agent {
     return parts.join('\n\n');
   }
 
-  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>): BoundTool[] {
+  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, meter: SessionMeter): BoundTool[] {
     return definition.tools.map((tool): BoundTool => {
       if (tool.kind === 'function') {
         const impl = this.#options.tools![tool.name]!;
@@ -196,7 +214,8 @@ export class Agent {
           description: tool.description,
           parameters: tool.parameters,
           kind: 'function',
-          invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: this.definition.name, params, signal })),
+          // A wall-clock limit cancels the call as well as the harness's own signal.
+          invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: definition.name, params, signal: signal ? AbortSignal.any([signal, meter.signal]) : meter.signal })),
         };
       }
       if (tool.kind === 'remote') {
@@ -234,6 +253,8 @@ export class Agent {
         },
         invoke: async (args) => {
           const result = await sub.run(String(args.prompt ?? ''), { params: (args.params as Record<string, unknown> | undefined) ?? {} });
+          // What a sub-agent spends counts against the calling session too (§7.5).
+          if ('usage' in result) meter.addSpend(result.usage);
           return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
         },
       };
@@ -241,58 +262,13 @@ export class Agent {
   }
 }
 
-export class AgentSession {
-  readonly id: string;
-  readonly policy: Policy;
-  readonly #harness: HarnessSession;
-  #ended = false;
-  #closed = false;
-
-  constructor(id: string, policy: Policy, harness: HarnessSession) {
-    this.id = id;
-    this.policy = policy;
-    this.#harness = harness;
-  }
-
-  /** True once an `after_turn` guard has denied: no further turns run. */
-  get ended(): boolean {
-    return this.#ended;
-  }
-
-  /** Process one user turn through `before_turn`, the harness, `before_response` and `after_turn`. */
-  async turn(input: string): Promise<TurnResult> {
-    if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
-    const before = await this.policy.evaluate('before_turn', { input });
-    if (before.verdict === 'deny') return { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false };
-
-    const { text, costUsd } = await this.#harness.send(input);
-    const response = await this.policy.evaluate('before_response', { input, response: text });
-    const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined });
-    if (after.verdict === 'deny') this.#ended = true;
-    if (response.verdict === 'deny') {
-      return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
-    }
-    return { status: 'ok', text, ended: this.#ended, ...(costUsd !== undefined ? { costUsd } : {}) };
-  }
-
-  /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */
-  async dispatch(event: string, data: Record<string, unknown> = {}, subject: { tool?: string; mcp?: string; skill?: string } = {}) {
-    return this.policy.evaluate(event, data, subject);
-  }
-
-  /** Close the harness session and run `on_session_end`. */
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    this.#closed = true;
-    await this.#harness.close();
-    await this.policy.evaluate('on_session_end', { reason: this.#ended ? 'denied' : 'closed' });
-  }
-}
-
-function gate(policy: Policy): ToolCallGate {
+function gate(policy: Policy, meter: SessionMeter): ToolCallGate {
   const subject = (call: { tool: string; mcp?: string }) => (call.mcp !== undefined ? { tool: call.tool, mcp: call.mcp } : { tool: call.tool });
   return {
     async before(call) {
+      // Limits come before the agent's guards (§7.5): a refused call never reaches them.
+      const refused = await meter.toolCall();
+      if (refused !== undefined) return { allowed: false, reason: refused };
       const d = await policy.evaluate('before_tool_call', { args: call.args }, subject(call));
       return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
     },

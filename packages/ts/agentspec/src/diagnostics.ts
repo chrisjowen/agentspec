@@ -24,6 +24,7 @@ export type DiagnosticCode =
   | 'pattern-block'
   | 'unknown-member'
   | 'member-override'
+  | 'limit-widened'
   | 'unknown-step'
   | 'unknown-stage'
   | 'unknown-gate'

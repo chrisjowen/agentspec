@@ -13,6 +13,7 @@ export type {
 } from './adapter.ts';
 export {
   assertSupported,
+  budgetIssues,
   CAPABILITY_PARTS,
   capabilityTable,
   crewCapabilityTable,
@@ -50,6 +51,21 @@ export {
 export { agentForSession } from './session-agent.ts';
 export { loadAgent, loadAgentDocument, lockPathFor, parseContext, parseDuration, remoteSpec, skillFrontMatter, type LoadOptions } from './load.ts';
 export { selectModel, type ModelChoice, type ModelOption, type SelectModelOptions } from './models.ts';
+export {
+  checkFallback,
+  MODEL_ERROR_CLASSES,
+  ModelError,
+  ModelFallback,
+  parseFallbackRule,
+  type FallbackDecision,
+  type FallbackRule,
+  type ModelCandidate,
+  type ModelErrorClass,
+  type ModelSwitch,
+  type Serves,
+} from './fallback.ts';
+export { ContextManager, parseContextPolicy, type ContextPolicy, type ModelSummarize, type Summarizer, type TranscriptItem } from './context.ts';
+export { LimitExceededError, parseLimits, SessionMeter, tightenLimits, type LimitCap, type AgentLimits, type LimitGate, type ReportedUsage, type Usage } from './limits.ts';
 export {
   globMatch,
   matches,

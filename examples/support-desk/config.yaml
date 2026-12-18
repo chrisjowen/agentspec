@@ -53,6 +53,11 @@ guards:
     - handler: ask-on
       match: { tool: refund_order }
 
+limits:
+  max_turns: 50
+  max_tool_calls: 40
+  turn_timeout: 2m
+
 persona:
   name: Sam
   tone: friendly and brief

@@ -19,7 +19,7 @@ registry = DirectoryRegistry(ROOT / "registry", default_registry="agentspec")
 parsed_catalog = parse_handler_catalog(parse_yaml((ROOT / "examples/handlers.yaml").read_text("utf-8")).value)
 handlers = parsed_catalog.catalog
 
-EXAMPLES = ["minimal", "reviewer", "persona", "mcp-heavy", "support-desk", "remote-tool", "tiered-support"]
+EXAMPLES = ["minimal", "reviewer", "persona", "mcp-heavy", "support-desk", "remote-tool", "tiered-support", "long-researcher"]
 LOCKED = [name for name in EXAMPLES if (ROOT / "examples" / name / "config.lock").exists()]
 
 

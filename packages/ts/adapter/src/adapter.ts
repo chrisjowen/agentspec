@@ -1,4 +1,7 @@
 import type { CapabilityMatrix } from './capabilities.ts';
+import type { ContextManager } from './context.ts';
+import type { ModelFallback } from './fallback.ts';
+import type { ReportedUsage, SessionMeter } from './limits.ts';
 import type { CrewCapabilities } from './crew/types.ts';
 import type { Policy } from './policy.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
@@ -90,6 +93,20 @@ export interface SessionPlan {
    * `crew.native_subagents` and a crew's pattern asked for them.
    */
   subagents: SubAgentPlan[];
+  /**
+   * The session's limits (§7.5). Adapters that emulate `limits.steps` call `step()` before
+   * every model call; those that emulate `limits.tokens` report each call's `usage()`.
+   * The core counts turns, tool calls (through `gate`), wall-clock time and turn costs itself.
+   */
+  limits: SessionMeter;
+  /**
+   * The session's model fallback (§5.4), for adapters that declare `model.fallback`: set
+   * `current` to the family chosen at start, report each failed model call to `failed()`
+   * (with the error mapped to a {@link ModelError} class) and act on its decision.
+   */
+  fallback: ModelFallback;
+  /** The context policy (§5.5), for adapters that declare `model.context`; undefined when the agent has none. */
+  context: ContextManager | undefined;
 }
 
 /** What a harness returns for one user turn. */
@@ -97,11 +114,14 @@ export interface HarnessTurn {
   text: string;
   /** What the turn cost, for adapters that declare `crew.cost_reporting`. */
   costUsd?: number;
+  /** Tokens the turn's model calls used, when the harness reports them (counted against `limits.tokens`). */
+  usage?: Omit<ReportedUsage, 'costUsd'>;
 }
 
 /** One running harness session. */
 export interface HarnessSession {
-  send(input: string): Promise<HarnessTurn>;
+  /** Run one user turn. `signal` aborts when a wall-clock limit ends the turn: stop the loop and in-flight calls. */
+  send(input: string, options?: { signal?: AbortSignal }): Promise<HarnessTurn>;
   close(): Promise<void>;
 }
 

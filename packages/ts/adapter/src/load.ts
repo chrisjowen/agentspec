@@ -4,6 +4,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   checkParamTemplates,
   contentFile,
+  CORE_EVENTS,
   normaliseCondition,
   parseLock,
   parseReference,
@@ -20,7 +21,10 @@ import {
   type RegistryResolver,
   type Resolved,
 } from 'agentspec';
+import { parseContextPolicy } from './context.ts';
 import { AgentLoadError } from './errors.ts';
+import { parseFallbackRule } from './fallback.ts';
+import { parseLimits } from './limits.ts';
 import { SUBJECT_KEYS } from './policy.ts';
 import type {
   ExtensionSpec,
@@ -173,21 +177,14 @@ async function resolveDocument(
     hooks,
     guards,
     extensions,
-    events: [
-      'on_session_start',
-      'before_turn',
-      'after_turn',
-      'before_tool_call',
-      'after_tool_call',
-      'before_response',
-      'on_session_end',
-      ...extensions.flatMap((e) => e.events),
-    ],
+    events: [...CORE_EVENTS, ...extensions.flatMap((e) => e.events)],
   };
   if (file !== undefined) resolved.path = file;
   if (typeof agent.version === 'string') resolved.version = agent.version;
   if (typeof agent.description === 'string') resolved.description = agent.description;
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
+  const limits = parseLimits(agent.limits);
+  if (limits) resolved.limits = limits;
   if (options.lock !== undefined) resolved.lock = options.lock;
   return resolved;
 }
@@ -196,6 +193,8 @@ function modelPreferences(model: Json): ModelPreferences {
   const prefs: ModelPreferences = { prefer: Array.isArray(model.prefer) ? model.prefer.map(String) : [] };
   if (typeof model.reasoning === 'string') prefs.reasoning = model.reasoning as Reasoning;
   if (model.min_context !== undefined) prefs.minContext = parseContext(model.min_context as number | string);
+  if (Array.isArray(model.fallback)) prefs.fallback = model.fallback.filter(isObject).map((rule) => parseFallbackRule(rule, parseContext));
+  if (isObject(model.context)) prefs.context = parseContextPolicy(model.context, parseContext);
   return prefs;
 }
 

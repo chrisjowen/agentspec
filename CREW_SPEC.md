@@ -85,8 +85,9 @@ Setting both, or neither, is an error. A member MAY also have:
 | `params` | Values for the local member agent's `params` (`agent/v1` §5.1). |
 | `overrides.prompt_append` | Text added, after a blank line, to the local member's prompt for this crew. |
 | `overrides.visibility` | How much of the crew transcript the member is shown: `transcript` (default: every message it may see), `own` (only messages to or from it) or `none` (only the message it is answering). |
+| `overrides.limits` | Tighter limits for the local member's session in this crew: the keys of `agent/v1` §7.5 except `on_exceeded`. Each value applies as the smaller of it and the agent's own; a value above the agent's own is an error (`limit-widened`). |
 
-**A remote agent is never changed.** Its prompt, tools, model and guards belong to its owner. A remote member MUST NOT have `params` or `overrides.prompt_append`; only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
+**A remote agent is never changed.** Its prompt, tools, model and guards belong to its owner. A remote member MUST NOT have `params`, `overrides.prompt_append` or `overrides.limits`; only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
 
 A local member's agent file is a complete, independent agent. Its own hooks and guards (`agent/v1` §7) run as they would anywhere: its session events when its session starts and ends, its turn events around every message it answers, and its tool events inside the harness.
 
@@ -334,6 +335,8 @@ A run's result has a status (`ok`, or `no-decision` when a vote decided nothing 
 | `timeout` | A duration for one run. A run past it stops, every session it started is ended, and the run fails. |
 | `budget_usd` | Spend allowed in one run. Further messages are refused once the members' reported cost reaches it. Every member MUST have `cost_reporting` (§12). |
 
+Crew limits bound the whole run; a member agent's own limits (`agent/v1` §7.5), tightened by `overrides.limits`, bound each of its sessions inside it. Both apply, and the stricter wins. A member turn that trips one of its limits answers its message with the status `limit-exceeded`, and the sender is told so like any refused message. A model switch inside a member's session (`agent/v1` §5.4) is recorded on its turn, and the coordinator records it on the member's answer in the transcript.
+
 ## 11. Hooks and guards
 
 Crew hooks and guards work like `agent/v1` §7: hooks observe, guards return `allow`, `deny` or `ask`; guards run in written order, the first `deny` is final, one `ask` is resolved for all asking guards, a guard that fails denies, and hooks see the final verdict. Their entries are handler entries (`handler`, `with`, `match`); handler names are checked against the runtime's catalogue like any other.
@@ -388,7 +391,7 @@ Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the w
 
 `crew/v1` added one thing to `agent/v1`, as an additive minor change: a `type: agent` tool may name a remote agent with `remote:` (§5) instead of a sub-agent file with `ref:`.
 
-Nested patterns (§6.4), `pattern_fields` and JSON Pointer `member_fields` in pattern manifests, and the `answer` outcome were added to `crew/v1` and `pattern/v1` as additive minor changes; every crew file valid before keeps its meaning.
+Nested patterns (§6.4), `pattern_fields` and JSON Pointer `member_fields` in pattern manifests, the `answer` outcome, and a member's `overrides.limits` (§4) were added to `crew/v1` and `pattern/v1` as additive minor changes; every crew file valid before keeps its meaning.
 
 ## 15. Validation
 
@@ -397,7 +400,7 @@ A conforming validator MUST check, for one crew file:
 1. YAML well-formedness and duplicate keys (§2).
 2. The crew JSON Schema (`crew.schema.json`).
 3. Reference syntax, kind-per-field and `file:` containment and existence (§13).
-4. Exactly one of `agent` and `remote` per member, reserved member names, and no `params` or `prompt_append` on a remote member (§4).
+4. Exactly one of `agent` and `remote` per member, reserved member names, no `params`, `prompt_append` or `limits` override on a remote member, and, when it can read a local member's agent file, no `overrides.limits` value above the agent's own (§4).
 5. The pattern resolves to a valid manifest; its block against its schema; unknown top-level keys (§3, §6.2).
 6. Member names in the pattern's `member_fields` and in `outcome`, and `outcome.by` against the pattern's `outcomes` (§6.2, §9).
 7. Every nested pattern (§6.4): its reference, its keys, and checks 5 and 6 on its block, at any depth.
@@ -413,7 +416,8 @@ The reference validator reports the codes of `agent/v1` §12.1 and these:
 | `pattern-invalid` | Bad pattern manifest, id or version mismatch, a block that claims a core key, or a block schema that does not compile. |
 | `pattern-block` | The block (or a nested pattern's) fails its schema, a required block is missing, or `outcome.by` is not one the pattern supports. |
 | `unknown-member` | A member name in the pattern's block, a nested pattern's block or `outcome` that the crew does not define. |
-| `member-override` | `params` or `overrides.prompt_append` on a remote member. |
+| `member-override` | `params`, `overrides.prompt_append` or `overrides.limits` on a remote member. |
+| `limit-widened` | An `overrides.limits` value above the member agent's own limit. |
 
 A runtime additionally refuses, when it loads a crew: a pattern or nested pattern with no registered strategy (naming the pattern package to install), a member it cannot bind (an unknown handler, a missing tool implementation or secret, a part the member's harness cannot carry), a remote member it cannot reach, a missing capability (§12), and a block the runner cannot run (for example `tie_break: chair` without a chair).
 
