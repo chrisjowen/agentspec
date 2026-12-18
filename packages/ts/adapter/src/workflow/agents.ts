@@ -12,6 +12,7 @@ export async function bindAgent(agent: ResolvedAgent, context: AgentContext, opt
     doubles: options.doubles,
     approve: options.approve,
     secrets: options.secrets,
+    environment: options.environment,
     extensions: options.extensions,
     ignoreExtensions: options.ignoreExtensions,
     onHookError: options.onHookError,

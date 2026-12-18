@@ -45,6 +45,7 @@ from .types import (
     SkillSpec,
     ToolSpec,
 )
+from .workspace import workspace_spec
 
 #: Use the lock file next to the agent file when it exists.
 AUTO = "auto"
@@ -197,6 +198,10 @@ def _resolve_document(
         output=output,
         lock=lock,
         metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,
+        workspace=workspace_spec(doc["workspace"]) if isinstance(doc.get("workspace"), dict) else None,
+        secrets_declared=validation.declarations.declared if validation.declarations else False,
+        secrets=validation.declarations.secrets if validation.declarations else {},
+        environment=validation.declarations.environment if validation.declarations else {},
         io=resolve_io(doc.get("io")),
     )
 
@@ -262,7 +267,7 @@ def _resolve_prompt(state: _State, raw: str, params: list[str]) -> str | None:
     return text
 
 
-def _function_tool(name: str, entry: dict[str, Any], source: str, declared: dict[str, Any]) -> FunctionToolSpec:
+def _function_tool(name: str, entry: dict[str, Any], source: str, declared: dict[str, Any], key: str) -> FunctionToolSpec:
     """A function tool; its `when:` comes from the entry that declared it (a tool set's `use` entry for its tools)."""
     parameters = entry.get("parameters")
     return FunctionToolSpec(
@@ -271,6 +276,7 @@ def _function_tool(name: str, entry: dict[str, Any], source: str, declared: dict
         parameters=parameters if isinstance(parameters, dict) else {"type": "object", "properties": {}},
         source=source,
         when=conditional(declared).get("when"),
+        part=f"tools.{key}",
     )
 
 
@@ -313,9 +319,9 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
                         )
                     )
                     continue
-                add(_function_tool(set_name, set_tool, raw, entry), f"{pointer}/use")
+                add(_function_tool(set_name, set_tool, raw, entry, name), f"{pointer}/use")
         elif entry.get("type") == "function":
-            add(_function_tool(name, entry, pointer, entry), pointer)
+            add(_function_tool(name, entry, pointer, entry, name), pointer)
         elif entry.get("type") == "agent" and isinstance(entry.get("remote"), dict):
             add(
                 RemoteAgentToolSpec(

@@ -18,12 +18,14 @@ For one agent file, a validator checks:
 5. That every declared extension resolves to a valid manifest; ownership conflicts; each owned block against its schema; unknown top-level keys.
 6. Event names, against the core events plus the declared extensions' events.
 7. With a handler catalogue: handler names, hook or guard kind, and `with:` schemas.
-8. Secrets.
+8. [Secrets](/spec/secrets/): placeholders, credential-shaped keys and literal credentials.
 9. Templates and conditions: each `{{params...}}` hole names a declared param, each `when:` is a well-formed condition over declared params, and each guard with `when:` is marked `optional: true`.
 10. Media: each `io` media type pattern belongs to its modality, a file param has a media type pattern and only `base64` as its encoding, and no template hole names a file param itself.
 11. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params`. See [Catalogue metadata](/spec/metadata/).
 12. The eval suites named in `evals`, when they resolve. See [Evals](/evals/overview/#validation).
 13. `output`: one schema for `kind: json` that compiles, `ui@1` declared for `kind: ui`, and a `ui.library` that is a valid component library (see [Output](/spec/output/) and [Generative UI](/spec/generative-ui/)).
+14. Declared [secrets and environment](/spec/secrets/#declaring-secrets), including the secrets catalogued handlers need.
+15. The [workspace](/spec/workspace/): `cwd` containment, path globs, and remote endpoints against `network.allow`.
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -32,6 +34,8 @@ Sub-agent files are agent files in their own right and are validated separately.
 Each problem has a stable code, a JSON Pointer into the document and, for files, a line and column.
 
 <SpecTable table="diagnostics" />
+
+A runtime additionally refuses, when it loads an agent, two things a validator cannot know: a [workspace](/spec/workspace/#enforcement) it cannot enforce at the strength asked for, naming each part, and, before a session starts, missing secrets and environment values (`secret-missing`, see [pre-flight](/spec/secrets/#pre-flight)).
 
 ## Handler catalogues
 
@@ -65,7 +69,7 @@ handlers:
     kinds: [judge]
 ```
 
-`kinds` lists where a handler may be used: `hook`, `guard`, `gate` (a [crew/v2](/workflows/overview/) gate decider) or `judge` (an [eval judge](/evals/overview/#judges)). Without it, a handler may be a hook or a guard. `schema` is a JSON Schema for the entry's `with:`. A validator run without a catalogue cannot check handler names and must say so rather than report the file as fully checked; the CLI prints `note: handler names were not checked`.
+`kinds` lists where a handler may be used: `hook`, `guard`, `gate` (a [crew/v2](/workflows/overview/) gate decider) or `judge` (an [eval judge](/evals/overview/#judges)). Without it, a handler may be a hook or a guard. `schema` is a JSON Schema for the entry's `with:`. `secrets` lists the secrets the handler's code needs, so a file that [declares its secrets](/spec/secrets/#handlers-that-need-secrets) must declare those too. A validator run without a catalogue cannot check handler names and must say so rather than report the file as fully checked; the CLI prints `note: handler names were not checked`.
 
 The adapter core builds this catalogue from your `HandlerRegistry`, so the same checks run when an agent loads.
 

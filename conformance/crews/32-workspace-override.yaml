@@ -1,0 +1,47 @@
+description: A crew's overrides.workspace narrows a member's workspace and never widens it; the member's own guard still runs.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    prompt: You are the lead.
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    prompt: You write files.
+    workspace:
+      write: ["docs/**", "src/**"]
+    tools:
+      touch:
+        type: function
+        description: Write a file.
+        parameters: { type: object, properties: { path: { type: string, format: path, x-access: write } }, required: [path] }
+    hooks:
+      before_tool_call: [{ handler: record }]
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    writer:
+      agent: file:./agents/writer.yaml
+      overrides:
+        workspace: { write: ["docs/**", "notes/**"] }
+  orchestrator: { lead: lead, mode: coordinated }
+input: Write the docs.
+model:
+  - tool_calls: [{ name: writer, args: { prompt: Write them. } }]
+  - tool_calls: [{ name: touch, args: { path: docs/guide.md } }]
+  - tool_calls: [{ name: touch, args: { path: src/app.ts } }]
+  - tool_calls: [{ name: touch, args: { path: notes/todo.md } }]
+  - text: Wrote the guide.
+  - text: The writer wrote the guide.
+expect:
+  status: ok
+  text: The writer wrote the guide.
+  tool_runs: [{ tool: touch, args: { path: docs/guide.md } }]
+  records:
+    - 'writer: before_tool_call:touch=allow'
+    - 'writer: before_tool_call:touch=deny'
+    - 'writer: before_tool_call:touch=deny'
+  model_saw: ['workspace: write of src/app.ts is not allowed', 'workspace: write of notes/todo.md is not allowed']

@@ -69,6 +69,8 @@ a modality is the provider's business: the harness carries it either way.
 | `limits.max_steps` | unsupported | Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused. |
 | `limits.tokens` | unsupported | Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| `workspace` paths (`cwd`, `read`, `write`, `deny`) | emulated | The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's. |
+| `workspace.network.allow` | emulated | The core's workspace guard checks every tool call's URL arguments in the middleware. |
 | `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
 | `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
 | io: image input | native | Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results. |

@@ -8,6 +8,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from agentspec import url_host
+
 from .adapter import UNSET, BoundTool, GateDecision, ToolCallGate, ToolCallInfo, ToolContext, ToolImplementation
 from .errors import MediaError
 from .media import (
@@ -24,9 +26,10 @@ from .media import (
     text_of,
 )
 from .output import json_text
-from .policy import Policy
+from .policy import Policy, RuntimeVerdict
 from .remote import RemoteOptions, connect_remote
-from .types import IoDirection, IoSpec, JsonSchema, RemoteSpec, ToolSpec
+from .types import FunctionToolSpec, IoDirection, IoSpec, JsonSchema, RemoteSpec, ToolSpec
+from .workspace import CallTargets, ToolArguments, WorkspaceGuard, arguments_of
 
 if TYPE_CHECKING:
     from .limits import SessionMeter
@@ -73,6 +76,10 @@ class ToolBinding:
     doubles: dict[str, ToolImplementation] = field(default_factory=dict)
     #: The session's limits (§7.5): a wall-clock trip cancels every kind of call, wherever the harness runs it.
     limits: SessionMeter | None = None
+    #: The secrets and environment values a function tool may see (least exposure, agent/v1 §10.3).
+    exposure: Callable[[FunctionToolSpec], tuple[dict[str, str], dict[str, str]]] | None = None
+    #: Remote agent tools the workspace's network allow-list leaves out, by name, with what the model is told instead.
+    blocked: dict[str, str] = field(default_factory=dict)
 
 
 def bound_tool(
@@ -135,7 +142,8 @@ def bind_tools(tools: list[ToolSpec], binding: ToolBinding) -> list[BoundTool]:
         double = binding.doubles.get(tool.name)
         if tool.kind == "function" or double is not None:
             impl = double if double is not None else binding.implementations[tool.name]
-            context = ToolContext(binding.session_id, binding.agent, binding.params)
+            secrets, environment = binding.exposure(tool) if tool.kind == "function" and binding.exposure is not None else ({}, {})
+            context = ToolContext(binding.session_id, binding.agent, binding.params, secrets, environment)
             parameters = (
                 tool.parameters
                 if tool.kind == "function"
@@ -151,7 +159,9 @@ def bind_tools(tools: list[ToolSpec], binding: ToolBinding) -> list[BoundTool]:
         elif tool.kind == "remote":
             spec = binding.remotes[tool.name]
 
-            async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> list[Part]:
+            async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec, refused: str | None = binding.blocked.get(tool.name)) -> list[Part]:
+                if refused is not None:
+                    return [TextPart(refused)]
                 # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
                 connection = await connect_remote(spec, binding.remote)
                 try:
@@ -198,9 +208,31 @@ def file_arguments(parameters: JsonSchema | None, args: dict[str, Any]) -> list[
 
 @dataclass(slots=True)
 class _Gate:
+    """Reports a session's tool calls to its policy.
+
+    The workspace guard runs first, as a runtime layer: it reads the call's path and URL arguments
+    (from a function tool's `format: path` and `format: uri` parameters, or the harness's
+    description of a built-in) and its denial is final (agent/v1 §6.6).
+    """
+
     policy: Policy
     tools: list[BoundTool]
     limits: SessionMeter | None = None
+    workspace: WorkspaceGuard | None = None
+    builtins: dict[str, ToolArguments] = field(default_factory=dict)
+
+    def _describe(self, call: ToolCallInfo) -> ToolArguments | None:
+        declared = next((t for t in self.tools if t.name == call.tool), None) if call.mcp is None else None
+        own = arguments_of(declared.parameters) if declared is not None else None
+        return own or self.builtins.get(call.harness_name) or self.builtins.get(call.tool)
+
+    def _targets(self, call: ToolCallInfo) -> CallTargets:
+        return self.workspace.targets(call.args, self._describe(call)) if self.workspace is not None else CallTargets([], [])
+
+    @staticmethod
+    def _subject(targets: CallTargets) -> dict[str, Any]:
+        hosts = [h[0] for h in (url_host(u) for u in targets.urls) if h is not None]
+        return {"paths": [(p.path, p.access) for p in targets.paths if not p.outside], "hosts": hosts}
 
     async def before(self, call: ToolCallInfo) -> GateDecision:
         # Limits come before the agent's guards (§7.5): a refused call never reaches them.
@@ -211,19 +243,30 @@ class _Gate:
         files = file_arguments(declared.parameters if declared is not None else None, call.args)
         data: dict[str, Any] = {"args": call.args, **({"parts": files} if files else {})}
         media = [f["media_type"] for f in files] or None
-        d = await self.policy.evaluate("before_tool_call", data, tool=call.tool, mcp=call.mcp, media=media)
+        targets = self._targets(call)
+        verdict = self.workspace.check(call.tool, targets, self._describe(call)) if self.workspace is not None else None
+        d = await self.policy.evaluate(
+            "before_tool_call", data, tool=call.tool, mcp=call.mcp, media=media, runtime=RuntimeVerdict("workspace", verdict), **self._subject(targets)
+        )
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
     async def after(self, call: ToolCallInfo, result: str, is_error: bool, parts: list[Part] | None = None) -> GateDecision:
         extra, media = media_of(parts or [])
         data = {"args": call.args, "result": result, "is_error": is_error, **extra}
-        d = await self.policy.evaluate("after_tool_call", data, tool=call.tool, mcp=call.mcp, media=media)
+        d = await self.policy.evaluate("after_tool_call", data, tool=call.tool, mcp=call.mcp, media=media, **self._subject(self._targets(call)))
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
 
-def tool_gate(policy: Policy, tools: list[BoundTool], limits: SessionMeter | None = None) -> ToolCallGate:
+def tool_gate(
+    policy: Policy,
+    tools: list[BoundTool],
+    limits: SessionMeter | None = None,
+    workspace: WorkspaceGuard | None = None,
+    builtins: dict[str, ToolArguments] | None = None,
+) -> ToolCallGate:
     """Report tool calls to the session's guards and hooks, with the file parts each call carries.
 
-    With `limits`, a call past `max_tool_calls` is refused before the guards see it (§7.5).
+    With `limits`, a call past `max_tool_calls` is refused before the guards see it (§7.5). With
+    `workspace`, the workspace guard runs first as a runtime layer and its denial is final (§6.6).
     """
-    return _Gate(policy, tools, limits)
+    return _Gate(policy, tools, limits, workspace, builtins or {})

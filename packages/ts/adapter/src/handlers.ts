@@ -25,6 +25,10 @@ export interface PolicyEvent {
   stage?: string;
   gate?: string;
   trigger?: string;
+  /** For tool events: the path arguments the call names, relative to the workspace root (agent/v1 §6.6). */
+  paths?: { path: string; access: 'read' | 'write' }[];
+  /** For tool events: the hosts of the URL arguments the call names. */
+  hosts?: string[];
   /** ui@1 events: every component in the UI tree, in walk order. `match: { component }` matches any of them. */
   component?: string[];
   /** Media types of the event's file parts (agent/v1 §5.5): a turn's input, a response, a tool's file arguments or result. */

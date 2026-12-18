@@ -57,6 +57,20 @@ export { RegistryChain, registryChainFrom, type RegistriesConfig, type RegistryC
 export { contentFile, integrityOf, type Content } from './content.ts';
 export { handlerWithValidator, parseHandlerCatalog, type HandlerCatalog, type HandlerInfo, type HandlerKind } from './handlers.ts';
 export { findSecrets, type SecretFinding } from './secrets.ts';
+export { checkDeclarations, ENV_REF, SECRET_REF, type Declarations } from './declarations.ts';
+export { effectiveSet, type EffectiveEntry, type EffectiveSet } from './secret-set.ts';
+export {
+  cwdProblem,
+  hostMatch,
+  normalizePath,
+  pathAllowed,
+  pathGlobMatch,
+  pathGlobProblem,
+  urlAllowed,
+  urlHost,
+  workspaceDiagnostics,
+  type Access,
+} from './workspace.ts';
 export { ioIssues, MODALITIES, type IoIssue } from './io.ts';
 export { durationMs, LIMIT_CAPS, limitCaps, tokenCount, widenedLimits, type LimitCap } from './limits.ts';
 export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, evalsSites, referenceSites } from './locations.ts';

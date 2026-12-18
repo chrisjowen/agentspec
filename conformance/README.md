@@ -62,6 +62,7 @@ expect:
     mcp: []
     skills: [house-style]
     tool_descriptions: { echo: Echo text for Acme. }
+  notices: [workspace.fs /mcp/fixture]          # what the agent reports to the operator: <part> <pointer>
 ```
 
 A turn's `status` may also be `limit-exceeded` (with `limit`, e.g. `max_steps`) or `failed` (with
@@ -75,14 +76,19 @@ Every runner provides the same host:
   `after_tool_call` sees a real failure: `:is_error` on its `record`), and `sleep`
   waits `ms` milliseconds unless the call is cancelled (wall-clock limits). `snapshot`
   returns the text `snapshot taken` and a 4-byte PNG (`snapshot.png`), and `measure`
-  returns `measured <n> bytes` for its base64 `photo` argument.
+  returns `measured <n> bytes` for its base64 `photo` argument. For the workspace
+  and secrets scenarios, `touch` returns `touched: <path>`, `fetch` returns
+  `fetched: <url>`, and `show_secrets` returns `secrets: <names>`, the secret names its
+  tool context exposes to it (or `none`).
 - **Summarisers:** `count-items`, for `model.context.summarizer.handler`.
+- **Workspace root:** the scenario's own directory, where `config.yaml` is written.
 - **Handlers:** `record` (hook), `boom-hook` (hook that throws), `allow`, `ask-on`,
   `deny-on` (takes `with.reason`) and `boom` (a guard that throws).
 - **Secrets:** `TEST_TOKEN` is `conformance-secret`.
 - **Fixtures:** `@@FIXTURES@@` in a scenario becomes the path of
   [`fixtures/`](fixtures). That directory holds `mcp-server.mjs`, a dependency-free
-  stdio MCP server with the tools `echo`, `shout`, `whoami` and `snapshot` (MCP image content), and `a2a-server.mjs`, a
+  stdio MCP server with the tools `echo`, `shout`, `whoami` (its `FIXTURE_SECRET`), `where`
+  (its `FIXTURE_REGION`) and `snapshot` (MCP image content), and `a2a-server.mjs`, a
   fake remote agent. A scenario with `remote: true` starts the latter, and `@@A2A@@`
   becomes its base URL.
 
@@ -133,10 +139,11 @@ expect:
   system_prompt_contains: [...]
   remote_received: [Find what changed.]                  # what the fake A2A agent was sent
   remote_auth: Bearer conformance-secret
+  notices: [workspace.fs /members/writer/overrides/workspace]  # what the crew reports: <part> <pointer>
 ```
 
 The host is the agent scenarios' (`record`, `allow`, `ask-on`, `deny-on`; `TEST_TOKEN`),
-plus the tool `search`. A `record` entry is `<agent or crew name>: <event>[:<from>-><to>
+plus the tools `search` and `touch`; the workspace root is the crew file's directory. A `record` entry is `<agent or crew name>: <event>[:<from>-><to>
 or :<tool>]=<verdict>`. [`fixtures/a2a-server.mjs`](fixtures/a2a-server.mjs) is a
 dependency-free fake remote agent: an A2A agent card, `message/send` and
 `message/stream`, a plain HTTP endpoint, and `/_received` to see what it was sent.

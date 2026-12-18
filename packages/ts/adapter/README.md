@@ -40,14 +40,30 @@ await session.close();
    reference against the lock file next to the agent file: prompts, skills, tool
    sets, guard sets, MCP definitions, sub-agents and extensions. The result is a
    `ResolvedAgent`. Tool sets and guard sets are expanded in place.
-2. **Bind.** It finds a host implementation for every function tool. It fills the
-   `${secret:NAME}` placeholders in MCP servers from `secrets` (environment
-   variables by default). Each extension block must have an applier, or be listed
-   in `ignoreExtensions`. Each `type: agent` tool becomes a tool that runs the
-   sub-agent on the same adapter.
+2. **Bind.** It finds a host implementation for every function tool. **Pre-flight**
+   resolves every secret and environment value the agent needs (agent/v1 §10.3) from
+   `secrets` and `environment` (environment variables by default; `toolSecrets` adds
+   what each tool binding needs) and throws `SecretsMissingError` listing every
+   missing name and its users at once. A missing optional secret disables the parts
+   that use it instead, and `agent.notices` says so. Each extension block must have
+   an applier, or be listed in `ignoreExtensions`. Each `type: agent` tool becomes a
+   tool that runs the sub-agent on the same adapter.
 3. **Check the harness.** `adapter.prepare(agent)` throws `UnsupportedFeatureError`,
    listing every part the harness cannot carry, rather than dropping any of them. It
-   throws `BindingError` when none of the `model.prefer` families can be served.
+   throws `BindingError` when none of the `model.prefer` families can be served. A
+   `required` workspace the harness cannot enforce (an `unsupported` `workspace.*`
+   row, or a local MCP server when the boundary is only emulated) is refused here
+   too; a `best_effort` one runs and lands in `agent.notices`.
+
+A declared `workspace` (agent/v1 §6.6) is rooted at `workspaceRoot` (default the
+process's working directory). Every tool call passes the core's workspace guard
+before the agent's own guards: it reads path arguments (`format: path`, `x-access:
+write`) and URL arguments (`format: uri`) from function tools' schemas, and the
+adapter's `toolArguments` describe the harness's built-ins. Its denials are guard
+denials that hooks see. Sub-agents and crew members get the intersection of their
+own boundary and what their parent or crew grants (`overrides.workspace`). A tool
+implementation's `context.secrets` and `context.environment` hold only the values
+that tool uses.
 
 Each session then runs the agent/v1 events around the harness:
 
@@ -145,7 +161,7 @@ await crew.close();
 
 What the core adds for crews:
 
-- **Loading and binding.** `loadCrew` validates the crew, resolves its pattern manifest and loads each local member's agent file (`file:` or `agent://`), all held to `crew.lock`. `createCrew` binds every local member like `createAgent` does, connects to every remote member (`connectRemote`: A2A, MCP or HTTP), finds the pattern's runner, and checks capabilities, throwing `UnsupportedFeatureError` before anything runs.
+- **Loading and binding.** `loadCrew` validates the crew, resolves its pattern manifest and loads each local member's agent file (`file:` or `agent://`), all held to `crew.lock`. `createCrew` binds every local member like `createAgent` does, connects to every remote member (`connectRemote`: A2A, MCP or HTTP), finds the pattern's runner, and checks capabilities, throwing `UnsupportedFeatureError` before anything runs. Each member's own `best_effort` workspace gaps and its `overrides.workspace`'s land in `crew.notices`.
 - **The session handle.** A `MemberSession` (`send`, `stream`, `stop`) wraps a local agent session or a remote connection, so patterns treat both alike. Messages are `Envelope`s.
 - **The coordinator.** `CrewContext.send` runs `before_message`, records the transcript, starts sessions on first use, enforces `max_messages`, `budget_usd` and the timeout, and runs `after_message`.
 - **Pattern strategies.** A `PatternStrategy` (`id`, `major`, optional `check`, `run`) uses only the context. The core holds only the interface and the registry: every pattern is a package of its own (`@agentspec/pattern-<id>`, exporting `pattern`), which `createCrew` imports when a crew uses it, so installing the package adds the pattern; a missing one fails the load and names the package. `standardPatterns()` is that discovering registry; register your own on it, or `registerPattern` for the whole process. Composite patterns run a member or a nested pattern (`{ pattern, <block> }`) with `CrewContext.runUnit`, in a scope of its own.
@@ -178,7 +194,7 @@ await crew.stop(); // every instance stops where it is; the next start() resumes
 
 What the core does for workflows:
 
-- **Loading and binding.** `loadCrewV2` validates the file (step targets, stages, gates, bindings, shells, handlers, secrets) and loads every member and template agent, held to `crew.lock`. `createWorkflowCrew` binds each agent once to fail fast, refuses a durable crew on a store that is not, a `human` gate with no `human` channel, an unregistered gate handler and a pattern with no runner.
+- **Loading and binding.** `loadCrewV2` validates the file (step targets, stages, gates, bindings, shells, handlers, secrets) and loads every member and template agent, held to `crew.lock`. `createWorkflowCrew` binds each agent once to fail fast, refuses a durable crew on a store that is not, a `human` gate with no `human` channel, an unregistered gate handler and a pattern with no runner. Each member's and template's own `best_effort` workspace gaps and its `overrides.workspace`'s land in `crew.notices`.
 - **Commands.** `runCommand` starts the program with its rendered argv (no shell), in its `cwd`, with `env` secrets filled; runs `before_command` and `after_command`; applies `ok_exit`, `timeout` and `retry`; and parses stdout as `text`, `lines`, `json`, `toon` or `exit`. Members and templates that list `commands` get them as tools, through the same guards.
 - **The pipeline.** `runPipeline` drives one instance from its checkpoint: `when`, `until` polling, `retry`, `timeout`, `on` routes with `max`, gates and their deciders (handler, agent, command, human), `finally` steps and `output`. It checkpoints after every stage and decision and appends every step to the instance's event log.
 - **Templates.** A `template:` step gets the session for its key, started with the step's `cwd` and released when the workflow instance ends; `max` is a semaphore.
@@ -223,12 +239,14 @@ export const myHarness: HarnessAdapter = {
   id: 'my-harness',
   capabilities, // a CapabilityMatrix: native | emulated | unsupported for every part
   crew: { native_subagents: false, parallel_sessions: true, structured_output: false, streaming: false, cost_reporting: false },
+  toolArguments: { read_file: { paths: { path: 'read' } }, shell: { unbounded: true } }, // the built-ins' paths and URLs
   prepare(agent) {
     assertSupported('my-harness', agent, capabilities);
   },
   async createSession(plan) {
     // plan.prompt, plan.model, plan.tools (bound), plan.mcp (secrets filled), plan.skills,
-    // plan.gate (report tool calls), plan.params, plan.sessionId, and plan.subagents
+    // plan.gate (report tool calls), plan.params, plan.sessionId, plan.workspace (the
+    // working directory to use, when a workspace applies), and plan.subagents
     // (crew delegates, only when crew.native_subagents is true)
     return { send: async (input) => ({ text: '...' }), close: async () => {} };
   },

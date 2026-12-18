@@ -1,0 +1,28 @@
+description: The workspace guard denies writes outside `write`, lets `deny` win over `write`, keeps paths inside the root, and its denials reach hooks before the agent's own guards run.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Write files.
+  workspace:
+    write: ["out/**"]
+    deny: ["out/secret/**"]
+  tools:
+    touch:
+      type: function
+      description: Write a file.
+      parameters: { type: object, properties: { path: { type: string, format: path, x-access: write } }, required: [path] }
+  hooks:
+    before_tool_call: [{ handler: record }]
+turns:
+  - input: write some files
+    model:
+      - tool_calls: [{ name: touch, args: { path: out/a.txt } }]
+      - tool_calls: [{ name: touch, args: { path: src/b.txt } }]
+      - tool_calls: [{ name: touch, args: { path: out/secret/key.pem } }]
+      - tool_calls: [{ name: touch, args: { path: ../escape.txt } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: touch, args: { path: out/a.txt } }]
+  records: [before_tool_call:touch=allow, before_tool_call:touch=deny, before_tool_call:touch=deny, before_tool_call:touch=deny]
+  model_saw: ['touched: out/a.txt', 'workspace: write of src/b.txt is not allowed', 'workspace: write of out/secret/key.pem is not allowed', 'workspace: ../escape.txt is outside the workspace']

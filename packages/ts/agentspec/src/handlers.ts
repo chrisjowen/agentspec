@@ -12,6 +12,8 @@ export interface HandlerInfo {
   kinds?: HandlerKind[];
   /** JSON Schema for the entry's `with:` value. */
   schema?: unknown;
+  /** Secret names the handler's implementation needs (agent/v1 §10.1). */
+  secrets?: string[];
 }
 
 /** The handler names a runtime registers, keyed by name. */

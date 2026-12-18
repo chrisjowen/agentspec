@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { relative, sep } from 'node:path';
 import type { Lock, RegistryResolver } from 'agentspec';
 import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
-import { budgetIssues, CORE_PARTS, unsupportedIssues, type Support } from './capabilities.ts';
+import { budgetIssues, CORE_PARTS, unsupportedIssues, workspaceNotices, type Support } from './capabilities.ts';
 import { ContextManager, type Summarizer } from './context.ts';
 import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
@@ -14,18 +15,27 @@ import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, typ
 import { describeParams, validateParams } from './params.ts';
 import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
+import {
+  assertPreflight,
+  envSecrets,
+  exposedTo,
+  fillRemoteSecrets,
+  fillServer,
+  type EnvironmentResolver,
+  type Needs,
+  type SecretResolver,
+} from './preflight.ts';
 import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
 import { AgentSession, type TurnResult } from './session.ts';
 import { bindTools, toolGate } from './tools.ts';
-import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+import type { RemoteSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
+import { WorkspaceGuard } from './workspace.ts';
 
 export { AgentSession, type TurnResult, type TurnRules } from './session.ts';
 export { deniedMessage, toText } from './tools.ts';
 export { validateParams } from './params.ts';
-
-/** Looks up a secret by name. Returns undefined when the secret is not available. */
-export type SecretResolver = (name: string) => string | undefined;
+export { envSecrets, fillRemoteSecrets, type SecretResolver } from './preflight.ts';
 
 export interface AgentOptions {
   /** The harness to run on. */
@@ -40,6 +50,12 @@ export interface AgentOptions {
   approve?: Approver | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
   secrets?: SecretResolver | undefined;
+  /** Supplies declared environment values (`${env:NAME}`, agent/v1 §10.2). Defaults to environment variables, then the declared default. */
+  environment?: EnvironmentResolver | undefined;
+  /** The secrets each function-tool binding needs, by tool name: the tool registry's half of agent/v1 §10.1. */
+  toolSecrets?: Record<string, string[]> | undefined;
+  /** The root a declared workspace is relative to (a worktree, a temp dir). Default the process's working directory. */
+  workspaceRoot?: string | undefined;
   /** Extension block appliers by block key, merged over the built-in `persona` and `emoji` ones. */
   extensions?: Record<string, ExtensionApplier> | undefined;
   /** Extension blocks the host deliberately ignores. Any other block without an applier is an error. */
@@ -77,6 +93,14 @@ export interface SessionOptions {
   parent?: SessionParent | undefined;
   /** Aborts the turn, e.g. a calling session's own wall-clock limit, for a sub-agent run. */
   signal?: AbortSignal;
+  /**
+   * Where this session's workspace is rooted, and boundaries a parent agent or a crew grants
+   * on top of the agent's own: the effective boundary is their intersection (agent/v1 §6.6).
+   * `cwd` is a crew override's explicit working directory (relative to `root`), which wins over
+   * the agent's own; `inheritedCwd` is a parent's effective one, used only when this agent
+   * declares no `workspace.cwd` of its own.
+   */
+  workspace?: { root?: string | undefined; boundaries?: WorkspaceSpec[] | undefined; cwd?: string | undefined; inheritedCwd?: string | undefined } | undefined;
 }
 
 /** What a crew adds to a member's session. */
@@ -116,6 +140,8 @@ function blocksOf(definition: ResolvedAgent): Record<string, unknown> {
 export class Agent {
   readonly definition: ResolvedAgent;
   readonly adapter: HarnessAdapter;
+  /** What the operator should know: workspace parts a `best_effort` workspace leaves unenforced, and parts an optional secret disabled. */
+  readonly notices: UnsupportedIssue[];
   readonly #options: BoundOptions;
   readonly #subAgents: Map<string, Agent>;
   readonly #appliers: Record<string, ExtensionApplier>;
@@ -127,9 +153,11 @@ export class Agent {
     subAgents: Map<string, Agent>,
     appliers: Record<string, ExtensionApplier>,
     observe: PolicyObserver | undefined,
+    notices: UnsupportedIssue[],
   ) {
     this.definition = definition;
     this.adapter = options.adapter;
+    this.notices = notices;
     this.#options = options;
     this.#subAgents = subAgents;
     this.#appliers = appliers;
@@ -151,6 +179,8 @@ export class Agent {
     // The core carries out io, model.fallback and model.context itself, so no adapter can drop them silently.
     const core = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (CORE_PARTS as readonly string[]).includes(issue.part));
     issues.push(...core);
+    // A workspace the harness cannot enforce is refused here too, whatever the adapter's own prepare checks: never silently weakened.
+    issues.push(...unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => issue.part.startsWith('workspace.')));
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
     const summarizer = definition.model?.context?.summarizer;
@@ -160,11 +190,8 @@ export class Agent {
     const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
 
-    // Check every secret is available now; sessions fill their own copies, so the definition keeps its placeholders.
-    for (const server of definition.mcp) fillSecrets(structuredClone(server), options.secrets ?? envSecrets);
-    for (const tool of definition.tools) {
-      if (tool.kind === 'remote' && !options.doubles?.[tool.name]) fillRemoteSecrets(structuredClone(tool.remote), options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
-    }
+    // Pre-flight: every required secret and environment value now, all missing ones at once. Sessions fill their own copies.
+    const checked = assertPreflight(definition, needsOf(options));
     await options.adapter.prepare(definition);
     const instrumented = bindInstrumentation(options.instrumentation || [], {
       kind: 'agent',
@@ -180,7 +207,15 @@ export class Agent {
     for (const tool of definition.tools) {
       if (tool.kind === 'agent' && !options.doubles?.[tool.name]) subAgents.set(tool.name, await Agent.bind(tool.agent, options));
     }
-    return new Agent(definition, options, subAgents, appliers, composeObservers(options.observe, instrumented));
+    const notices = [
+      ...workspaceNotices(definition, options.adapter.capabilities),
+      ...[...checked.disabled].map(([part, reason]) => ({ part, pointer: `/${part.replace('.', '/')}`, message: `disabled: ${reason}` })),
+    ];
+    return new Agent(definition, options, subAgents, appliers, composeObservers(options.observe, instrumented), notices);
+  }
+
+  get #needs(): Needs {
+    return needsOf(this.#options);
   }
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
@@ -210,12 +245,21 @@ export class Agent {
    * the caller then owns the plan's policy events.
    */
   plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
+    // Pre-flight again, before on_session_start: a secret can go away between bind and session.
+    const { disabled } = assertPreflight(this.definition, this.#needs);
     const params = validateParams(this.definition, options.params ?? {});
     // File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
     const described = describeParams(this.definition, params, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, described, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
+    const ws = options.workspace;
+    const cwd = ws?.cwd ?? (this.definition.workspace ? undefined : ws?.inheritedCwd);
+    const workspace = new WorkspaceGuard(
+      ws?.root ?? this.#options.workspaceRoot ?? process.cwd(),
+      [...(this.definition.workspace ? [this.definition.workspace] : []), ...(ws?.boundaries ?? [])],
+      cwd,
+    );
     const session = { id: sessionId, agent: definition.name, params: described, ...(options.parent ? { parent: options.parent } : {}) };
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
@@ -229,7 +273,8 @@ export class Agent {
     if (budget.length > 0) throw new UnsupportedFeatureError(this.adapter.id, budget);
     const meter = new SessionMeter(limits, policy);
     const model = definition.model;
-    const tools = [...this.#tools(definition, sessionId, params, meter), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
+    const tools = [...this.#tools(definition, sessionId, params, meter, workspace, disabled), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
+    const bounded = workspace.boundaries.length > 0;
     return {
       agent: definition,
       sessionId,
@@ -237,15 +282,22 @@ export class Agent {
       model: definition.model,
       params,
       tools,
-      mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
+      mcp: definition.mcp
+        .filter((server) => !disabled.has(`mcp.${server.name}`) && (server.transport !== 'http' || !bounded || workspace.allowsUrl(server.url)))
+        .map((server) => {
+          const filled = fillServer(structuredClone(server), this.#needs, this.definition.environment);
+          if (filled.transport === 'stdio' && bounded) filled.cwd = workspace.cwd;
+          return filled;
+        }),
       skills: definition.skills,
-      gate: toolGate(policy, tools, meter),
+      gate: toolGate(policy, tools, meter, workspace, this.adapter.toolArguments),
       policy,
       subagents: options.subagents ?? [],
       limits: meter,
       fallback: new ModelFallback(model, policy, tools.length > 0 || definition.mcp.length > 0),
       context: model?.context ? new ContextManager(model.context, policy, this.#options.summarizers ?? {}) : undefined,
       ...(output ? { output: output.plan } : {}),
+      ...(bounded ? { workspace: { root: workspace.root, cwd: workspace.cwd } } : {}),
     };
   }
 
@@ -272,13 +324,21 @@ export class Agent {
     return parts.join('\n\n');
   }
 
-  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, meter: SessionMeter): BoundTool[] {
-    const secrets = this.#options.secrets ?? envSecrets;
+  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, meter: SessionMeter, workspace: WorkspaceGuard, disabled: Map<string, string>): BoundTool[] {
+    const needs = this.#needs;
+    const enabled = definition.tools.filter((tool) => !disabled.has(tool.kind === 'function' ? tool.part : `tools.${tool.name}`));
     const remotes = new Map<string, RemoteSpec>();
-    for (const tool of definition.tools) {
-      if (tool.kind === 'remote') remotes.set(tool.name, fillRemoteSecrets(structuredClone(tool.remote), secrets, `remote agent tool "${tool.name}"`));
+    const blocked = new Map<string, string>();
+    for (const tool of enabled) {
+      if (tool.kind !== 'remote' || this.#options.doubles?.[tool.name]) continue;
+      const spec = fillRemoteSecrets(structuredClone(tool.remote), needs.secrets, `remote agent tool "${tool.name}"`, needs, this.definition.environment);
+      remotes.set(tool.name, spec);
+      const endpoint = spec.card ?? spec.url;
+      if (workspace.boundaries.length > 0 && endpoint !== undefined && !workspace.allowsUrl(endpoint)) {
+        blocked.set(tool.name, `[remote agent ${tool.name}: workspace: ${new URL(endpoint).host} is not on the network allow-list]`);
+      }
     }
-    return bindTools(definition.tools, {
+    return bindTools(enabled, {
       agent: this.definition.name,
       sessionId,
       params,
@@ -289,8 +349,16 @@ export class Agent {
       fetchMedia: this.#options.fetchMedia,
       doubles: this.#options.doubles,
       limits: meter,
+      exposure: (tool) => exposedTo(this.definition, tool.part, needs),
+      blocked,
       runSubAgent: async (name, prompt, subParams, signal) => {
-        const result = await this.#subAgents.get(name)!.run(prompt, { params: subParams, parent: { id: sessionId, tool: name }, ...(signal ? { signal } : {}) });
+        // A sub-agent works under its parent's root, never with a wider boundary than the parent's.
+        const result = await this.#subAgents.get(name)!.run(prompt, {
+          params: subParams,
+          parent: { id: sessionId, tool: name },
+          ...(signal ? { signal } : {}),
+          workspace: { root: workspace.root, boundaries: workspace.boundaries, inheritedCwd: relative(workspace.root, workspace.cwd).split(sep).join('/') },
+        });
         // What a sub-agent spends counts against the calling session too (§7.5).
         if ('counters' in result) meter.addSpend(result.counters);
         if (result.status !== 'ok') return [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
@@ -302,36 +370,11 @@ export class Agent {
   }
 }
 
-export const envSecrets: SecretResolver = (name) => process.env[name];
-const PLACEHOLDER = /\$\{secret:([A-Z][A-Z0-9_]*)\}/g;
-
-function fill(value: string, secrets: SecretResolver, where: string): string {
-  return value.replace(PLACEHOLDER, (_, name: string) => {
-    const secret = secrets(name);
-    if (secret === undefined) throw new BindingError(`secret ${name} (used by ${where}) is not available`);
-    return secret;
-  });
-}
-
-/** Fill a remote agent's `${secret:NAME}` placeholders in place. */
-export function fillRemoteSecrets(remote: RemoteSpec, secrets: SecretResolver, where: string): RemoteSpec {
-  for (const key of ['card', 'url', 'bearer'] as const) {
-    const value = remote[key];
-    if (value !== undefined) remote[key] = fill(value, secrets, where);
-  }
-  for (const key of Object.keys(remote.headers)) remote.headers[key] = fill(remote.headers[key]!, secrets, where);
-  return remote;
-}
-
-function fillSecrets(server: McpServerSpec, secrets: SecretResolver): McpServerSpec {
-  const where = `mcp server "${server.name}"`;
-  if (server.transport === 'http') {
-    server.url = fill(server.url, secrets, where);
-    for (const key of Object.keys(server.headers)) server.headers[key] = fill(server.headers[key]!, secrets, where);
-  } else {
-    server.command = fill(server.command, secrets, where);
-    server.args = server.args.map((a) => fill(a, secrets, where));
-    for (const key of Object.keys(server.env)) server.env[key] = fill(server.env[key]!, secrets, where);
-  }
-  return server;
+function needsOf(options: AgentOptions): Needs {
+  return {
+    secrets: options.secrets ?? envSecrets,
+    environment: options.environment ?? ((name) => process.env[name]),
+    toolSecrets: options.toolSecrets,
+    stoodIn: new Set(Object.keys(options.doubles ?? {}).map((name) => `tools.${name}`)),
+  };
 }

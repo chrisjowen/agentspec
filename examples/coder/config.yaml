@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# A coding agent that states the boundary it works within. The host gives it a checkout as its
+# workspace root; the runtime enforces the boundary with the host's sandbox, or with a guard on
+# every tool call, and refuses to load the agent if it can do neither.
+spec: agent/v1
+name: coder
+version: 1.0.0
+description: Makes small, tested changes to a service; writing a schema migration needs a human's approval.
+
+prompt: |
+  You make small, focused changes to the code in this repository.
+  Read the code before you change it, keep changes inside src/, tests/ and migrations/,
+  and say which tests cover each change. Look up the issue you are working on first.
+
+model:
+  prefer: [claude-sonnet]
+  reasoning: medium
+
+tools:
+  read_file:
+    type: function
+    description: Read a file in the workspace.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, format: path }                  # a path the runtime checks as a read
+      required: [path]
+  write_file:
+    type: function
+    description: Write a file in the workspace, replacing its contents.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, format: path, x-access: write }  # checked as a write
+        content: { type: string }
+      required: [path, content]
+  fetch_docs:
+    type: function
+    description: Fetch a documentation page.
+    parameters:
+      type: object
+      properties:
+        url: { type: string, format: uri }                    # its host is checked against network.allow
+      required: [url]
+
+mcp:
+  github:
+    url: https://mcp.example.com/github                       # must be on network.allow (workspace-egress)
+    headers:
+      Authorization: "Bearer ${secret:GITHUB_TOKEN}"
+    tools: [get_issue, list_pull_requests]
+
+workspace:
+  cwd: ./                                                     # relative to the root the host provides
+  read: ["**"]
+  write: ["src/**", "tests/**", "migrations/**", package.json]
+  deny: [".git/**", "**/.env", "**/*.pem"]                    # wins over read and write
+  network:
+    allow: [mcp.example.com, docs.example.com, "*.npmjs.org"]
+  enforce: required                                           # refuse to run unbounded
+
+secrets:
+  GITHUB_TOKEN:
+    description: Reads issues and pull requests on the repository.
+
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      with: { level: info }
+
+guards:
+  before_tool_call:
+    # The workspace guard runs first and denies anything outside the boundary; this narrows it.
+    - handler: ask-on
+      match: { path: "migrations/**", access: write }

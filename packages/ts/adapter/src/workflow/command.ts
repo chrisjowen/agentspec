@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import { decode as decodeToon } from '@toon-format/toon';
 import { BindingError } from '../errors.ts';
 import type { Policy, Subject } from '../policy.ts';
-import type { SecretResolver } from '../runtime.ts';
+import type { EnvironmentResolver, SecretResolver } from '../preflight.ts';
+import type { EnvironmentNeed } from '../types.ts';
 import { renderText, test, type Scope } from './template.ts';
 import type { CommandSpec } from './types.ts';
 
@@ -55,6 +56,10 @@ export interface CommandRunOptions {
   /** The workflow, stage and gate the command runs for, for `match:`. */
   subject: Subject;
   secrets: SecretResolver;
+  /** Fills `${env:NAME}` in the command's `env`, falling back to the crew's declared defaults. */
+  environment?: { resolve: EnvironmentResolver; declared: Record<string, EnvironmentNeed> } | undefined;
+  /** When the command is a workspace-bound agent's tool: its working directory must be inside this root. */
+  within?: string | undefined;
   /** More for the command events' data: the instance, its gate decisions. */
   data?: Record<string, unknown> | undefined;
   /** The environment the command starts from. Default: the runtime's own. */
@@ -64,6 +69,7 @@ export interface CommandRunOptions {
 
 const MAX_OUTPUT = 16 * 1024 * 1024;
 const SECRET = /\$\{secret:([A-Z][A-Z0-9_]*)\}/g;
+const ENV = /\$\{env:([A-Z][A-Z0-9_]*)\}/g;
 
 /** The argv a command would run with, its templates rendered against the scope. */
 export function commandArgv(command: CommandSpec, scope: Scope): string[] {
@@ -108,7 +114,15 @@ export async function runCommand(command: CommandSpec, options: CommandRunOption
       const value = options.secrets(secret);
       if (value === undefined) throw new BindingError(`command "${command.name}" needs secret ${secret}, which is not available`);
       return value;
+    }).replaceAll(ENV, (_, key: string) => {
+      const value = options.environment?.resolve(key) ?? options.environment?.declared[key]?.default;
+      if (value === undefined) throw new BindingError(`command "${command.name}" needs environment value ${key}, which is not available`);
+      return value;
     });
+  }
+  const outside = options.within !== undefined ? relative(options.within, cwd) : '';
+  if (outside.startsWith('..') || isAbsolute(outside)) {
+    throw new CommandDeniedError('before_command', `command "${command.name}" would run in ${cwd}, outside the workspace root ${options.within}`);
   }
   const line = [command.run, ...argv].join(' ');
   const subject: Subject = { ...options.subject, command: line };

@@ -39,7 +39,9 @@
     "hooks": { "$ref": "#/$defs/hooks" },
     "guards": { "$ref": "#/$defs/guards" },
     "metadata": { "$ref": "#/$defs/metadata" },
-    "evals": { "$ref": "#/$defs/evals" }
+    "evals": { "$ref": "#/$defs/evals" },
+    "secrets": { "$ref": "#/$defs/secrets" },
+    "environment": { "$ref": "#/$defs/environment" }
   },
   "patternProperties": {
     "^[a-z][a-z0-9_]*$": {
@@ -106,7 +108,8 @@
               "description": "How much of the crew transcript the member is shown: transcript (everything it may see), own (only messages to or from it) or none (only the message it is answering).",
               "enum": ["transcript", "own", "none"]
             },
-            "limits": { "$ref": "#/$defs/limitOverrides" }
+            "limits": { "$ref": "#/$defs/limitOverrides" },
+            "workspace": { "$ref": "#/$defs/workspace" }
           },
           "additionalProperties": false
         }
@@ -403,6 +406,131 @@
           { "$ref": "#/$defs/fileRef" },
           { "pattern": "^evals://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" }
         ]
+      }
+    },
+    "pathGlobs": {
+      "description": "Path globs relative to the workspace root: `/`-separated, `*` and `?` within one segment, `**` as a whole segment across segments. The reference validator rejects absolute paths, `~`, `\\` and `.` or `..` segments (workspace-glob).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "hostPattern": {
+      "description": "A network host: a DNS name, optionally prefixed by `*.` for any subdomain, an IPv4 address or a bracketed IPv6 address, with an optional `:port`.",
+      "type": "string",
+      "pattern": "^(?:(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\\[[0-9a-fA-F:.]+\\])(?::[0-9]{1,5})?$"
+    },
+    "workspace": {
+      "description": "Narrows a local member's workspace for this crew. It can only narrow: the effective boundary is the intersection of this and the agent's own (CREW_SPEC.md §4).",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "description": "The working directory, relative to the host-provided root. Default ./. Must not escape the root (workspace-escape).",
+          "type": "string",
+          "minLength": 1
+        },
+        "read": {
+          "description": "Paths the agent may read. Default [\"**\"].",
+          "$ref": "#/$defs/pathGlobs"
+        },
+        "write": {
+          "description": "Paths the agent may write. Default []: read-only.",
+          "$ref": "#/$defs/pathGlobs"
+        },
+        "deny": {
+          "description": "Paths the agent may neither read nor write; wins over read and write.",
+          "$ref": "#/$defs/pathGlobs"
+        },
+        "network": {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "description": "Hosts the agent may reach. Default []: no egress. The runtime's own model traffic is not governed here.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/hostPattern"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "enforce": {
+          "description": "required (default): refuse to load when the runtime cannot enforce the boundary. best_effort: run, and report what is not enforced.",
+          "enum": [
+            "required",
+            "best_effort"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "usedBy": {
+      "description": "The parts that use the value, as <section>.<name>: members.<member>, templates.<template>, commands.<command> or handlers.<handler>. Parts whose placeholders name it are found by the validator; list the parts that use it out of sight.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?:members|templates|commands|handlers)\\.[A-Za-z0-9_][A-Za-z0-9._-]*$"
+      }
+    },
+    "secrets": {
+      "description": "Secrets the crew file itself uses (remote members' auth, commands' env, crew handlers), declared up front by name. When present it must be complete. The crew's effective set adds every member's and template's (CREW_SPEC.md §13).",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/envName"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "optional": {
+            "description": "When missing, the parts that use it are disabled instead of refusing the agent.",
+            "type": "boolean"
+          },
+          "used_by": {
+            "$ref": "#/$defs/usedBy"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "environment": {
+      "description": "Non-secret host values the crew file uses, by name, read as ${env:NAME} where secrets may appear.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/envName"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": {
+            "type": "string"
+          },
+          "used_by": {
+            "$ref": "#/$defs/usedBy"
+          }
+        },
+        "additionalProperties": false
       }
     }
   }

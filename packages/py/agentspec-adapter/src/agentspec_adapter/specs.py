@@ -98,12 +98,13 @@ def _normalise_match(match: Any) -> Match | None:
     if not isinstance(match, dict):
         return None
     out = Match()
-    for key, attr in (("tool", "tool"), ("mcp", "mcp"), ("skill", "skill"), ("from", "from_"), ("to", "to"), ("component", "component"), ("media", "media")):
+    for key, attr in (("tool", "tool"), ("mcp", "mcp"), ("skill", "skill"), ("from", "from_"), ("to", "to"), ("component", "component"), ("media", "media"), ("path", "path"), ("host", "host")):
         value = match.get(key)
         if isinstance(value, str):
             setattr(out, attr, [value])
         elif isinstance(value, list):
             setattr(out, attr, [str(v) for v in value])
+    out.access = match.get("access") if match.get("access") in ("read", "write") else None
     return out
 
 

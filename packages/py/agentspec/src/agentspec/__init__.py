@@ -3,6 +3,7 @@
 from .agent_templates import AGENT_TEMPLATE_ROOTS, check_agent_templates, check_param_templates, has_param_template
 from .content import Content, FileContent, TreeContent, integrity_of
 from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, validate_crew
+from .declarations import ENV_REF, SECRET_REF, Declarations, EnvironmentNeed, SecretNeed, check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode
 from .evals import (
     EvalsFieldResult,
@@ -81,6 +82,7 @@ from .schemas import (
     validate_eval_report_schema,
     validate_evals_schema,
 )
+from .secret_set import EffectiveEntry, EffectiveSet, effective_set
 from .secrets import SecretFinding, find_secrets
 from .template import (
     Condition,
@@ -95,6 +97,20 @@ from .template import (
     render_text,
 )
 from .validate import ValidationResult, validate_agent, validate_document, validate_file
+from .workspace import (
+    Access,
+    cwd_problem,
+    egress_diagnostics,
+    host_match,
+    normalize_path,
+    override_diagnostics,
+    path_allowed,
+    path_glob_match,
+    path_glob_problem,
+    url_allowed,
+    url_host,
+    workspace_diagnostics,
+)
 from .yaml_load import ParsedYaml, parse_yaml
 
 __version__ = "0.1.0"
@@ -106,17 +122,24 @@ __all__ = [
     "CREW_CAPABILITIES",
     "CREW_EVENTS",
     "CREW_KEYS",
+    "ENV_REF",
     "LIMIT_CAPS",
     "MAX_ICON_BYTES",
     "MODALITIES",
     "REGISTRY_KINDS",
+    "SECRET_REF",
+    "Access",
     "Condition",
     "ConditionError",
     "Content",
     "CrewCapability",
+    "Declarations",
     "Diagnostic",
     "DiagnosticCode",
     "DirectoryRegistry",
+    "EffectiveEntry",
+    "EffectiveSet",
+    "EnvironmentNeed",
     "EvalsFieldResult",
     "EvalsValidation",
     "ExtensionFailure",
@@ -158,6 +181,7 @@ __all__ = [
     "SchemaCompileError",
     "SchemaIssue",
     "SecretFinding",
+    "SecretNeed",
     "SecretResolver",
     "TemplateError",
     "TreeContent",
@@ -168,6 +192,7 @@ __all__ = [
     "block_reference_sites",
     "canonical_reference",
     "check_agent_templates",
+    "check_declarations",
     "check_param_templates",
     "compare_versions",
     "compile_foreign_schema",
@@ -175,8 +200,11 @@ __all__ = [
     "create_lock",
     "crew_reference_sites",
     "crew_schema",
+    "cwd_problem",
     "default_cache_dir",
     "duration_ms",
+    "effective_set",
+    "egress_diagnostics",
     "env_secrets",
     "eval_report_schema",
     "evals_field_diagnostics",
@@ -188,6 +216,7 @@ __all__ = [
     "handlers_schema",
     "has_param_template",
     "holds",
+    "host_match",
     "icon_problem",
     "integrity_of",
     "io_issues",
@@ -198,12 +227,17 @@ __all__ = [
     "load_extension",
     "metadata_diagnostics",
     "normalise_condition",
+    "normalize_path",
     "output_problems",
+    "override_diagnostics",
     "parse_condition",
     "parse_handler_catalog",
     "parse_lock",
     "parse_reference",
     "parse_yaml",
+    "path_allowed",
+    "path_glob_match",
+    "path_glob_problem",
     "pattern_schema",
     "read_output_schema",
     "read_ui_library",
@@ -220,6 +254,8 @@ __all__ = [
     "token_count",
     "ui_library_schema",
     "unsafe_svg",
+    "url_allowed",
+    "url_host",
     "validate_agent",
     "validate_crew",
     "validate_document",
@@ -229,4 +265,5 @@ __all__ = [
     "validate_file",
     "value_at",
     "widened_limits",
+    "workspace_diagnostics",
 ]

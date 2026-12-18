@@ -1,7 +1,7 @@
 import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
 import type { ModelSwitch } from '../fallback.ts';
 import type { LimitCap } from '../limits.ts';
-import type { HandlerEntry, RemoteSpec, ResolvedAgent } from '../types.ts';
+import type { EnvironmentNeed, HandlerEntry, RemoteSpec, ResolvedAgent, SecretNeed, WorkspaceSpec } from '../types.ts';
 import type { UiEvent } from '../ui.ts';
 
 /**
@@ -97,6 +97,8 @@ export interface MemberOverrides {
   /** `overrides.limits`: tighter caps for the member's sessions. */
   limits?: Partial<Record<LimitCap, number>>;
   visibility: 'transcript' | 'own' | 'none';
+  /** Narrows the member's workspace for this crew (crew/v1 §4); intersected with the agent's own. */
+  workspace?: WorkspaceSpec;
 }
 
 interface MemberBase {
@@ -157,5 +159,10 @@ export interface ResolvedCrew {
   nested?: Record<string, PatternInfo>;
   /** The crew events hooks and guards may use: the core ones plus the patterns'. */
   events: string[];
+  /** True when the crew file declares its secrets (agent/v1 §10.1). */
+  secretsDeclared: boolean;
+  /** The secrets and environment values the crew file itself uses (crew/v1 §13). */
+  secrets: Record<string, SecretNeed>;
+  environment: Record<string, EnvironmentNeed>;
   lock?: Lock;
 }

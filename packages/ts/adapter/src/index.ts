@@ -19,8 +19,11 @@ export {
   capabilityTable,
   IO_PARTS,
   crewCapabilityTable,
+  overrideWorkspaceIssues,
+  overrideWorkspaceNotices,
   partsUsed,
   unsupportedIssues,
+  workspaceNotices,
   type Capability,
   type CapabilityMatrix,
   type CapabilityPart,
@@ -77,7 +80,7 @@ export {
   type Verdict,
 } from './handlers.ts';
 export { agentForSession } from './session-agent.ts';
-export { loadAgent, loadAgentDocument, lockPathFor, parseContext, parseDuration, remoteSpec, skillFrontMatter, type LoadOptions } from './load.ts';
+export { loadAgent, loadAgentDocument, lockPathFor, parseContext, parseDuration, remoteSpec, skillFrontMatter, workspaceSpec, type LoadOptions } from './load.ts';
 export { selectModel, type ModelChoice, type ModelOption, type SelectModelOptions } from './models.ts';
 export {
   checkFallback,
@@ -108,6 +111,7 @@ export {
   type PolicyOptions,
   type PolicySource,
   type PolicyTrace,
+  type RuntimeVerdict,
   type Subject,
   SUBJECT_KEYS,
 } from './policy.ts';
@@ -128,6 +132,18 @@ export {
 } from './runtime.ts';
 export { materializeSkills } from './skills.ts';
 export { agentCard, localize, type AgentCard, type AgentCardOptions } from './a2a-card.ts';
+export {
+  assertPreflight,
+  exposedTo,
+  preflight,
+  SecretsMissingError,
+  stdioEnvironment,
+  type EnvironmentResolver,
+  type Missing,
+  type Needs,
+  type PreflightResult,
+} from './preflight.ts';
+export { argumentsOf, WorkspaceGuard, type CallTargets, type ToolArguments } from './workspace.ts';
 export {
   checkParts,
   decodeBase64,

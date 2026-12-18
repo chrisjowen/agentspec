@@ -9,6 +9,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol, TypeAlias
 
+from agentspec import path_glob_match
+
 from .handlers import GuardDecision, HandlerRegistry, PolicyEvent, SessionInfo
 from .types import HandlerEntry, Match
 
@@ -37,7 +39,8 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
     """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches.
 
     `component` holds a whole UI tree's components, and `media` the event's file parts' media types;
-    each matches if any of its values does.
+    each matches if any of its values does. `path` (with `access`) matches when one of the call's path
+    arguments does, and `host` when one of its URL arguments' hosts does.
     """
     if match is None:
         return True
@@ -49,7 +52,14 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
         values = [] if value is None else value if isinstance(value, list) else [value]
         if not any(glob_match(g, v) for g in globs for v in values):
             return False
-    return True
+    if match.path is not None or match.access is not None:
+        hit = any(
+            (match.path is None or any(path_glob_match(g, path) for g in match.path)) and (match.access is None or match.access == access)
+            for path, access in event.paths or []
+        )
+        if not hit:
+            return False
+    return match.host is None or any(glob_match(g.lower(), h.lower()) for h in event.hosts or [] for g in match.host)
 
 
 @dataclass(slots=True)
@@ -71,6 +81,18 @@ class Decision:
     reason: str | None = None
     #: True when an `ask` was resolved.
     asked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeVerdict:
+    """What a guard layer the runtime owns said about an event, decided before the agent's guards run (§7.4).
+
+    The emulated workspace guard. A deny is final; None leaves the decision to the agent's guards.
+    """
+
+    #: The name for the layer, e.g. `workspace`.
+    name: str
+    decision: Decision | None
 
 
 @dataclass(slots=True)
@@ -155,8 +177,14 @@ class Policy:
         to: str | None = None,
         component: list[str] | None = None,
         media: list[str] | None = None,
+        paths: list[tuple[str, Literal["read", "write"]]] | None = None,
+        hosts: list[str] | None = None,
+        runtime: RuntimeVerdict | None = None,
     ) -> Decision:
-        """Evaluate guards and run hooks for one event. `media` is the media types of the event's file parts."""
+        """Evaluate guards and run hooks for one event, after a runtime layer's verdict when there is one.
+
+        `media` is the media types of the event's file parts.
+        """
         event = PolicyEvent(
             name=name,
             data=data or {},
@@ -168,9 +196,16 @@ class Policy:
             to=to,
             component=component,
             media=media,
+            paths=paths,
+            hosts=hosts,
         )
         trace = PolicyTrace(event, Decision("allow"))
-        trace.decision = decision = await self._guards(event, self.agent.guards.get(name, []), trace)
+        layer = runtime.decision if runtime is not None else None
+        trace.decision = decision = (
+            layer
+            if layer is not None and layer.verdict == "deny"
+            else await self._guards(event, self.agent.guards.get(name, []), trace)
+        )
         await self._hooks(event, self.agent.hooks.get(name, []), decision.verdict, trace)
         if self.observe is not None:
             with contextlib.suppress(Exception):  # an observer never changes the outcome

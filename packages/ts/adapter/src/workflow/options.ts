@@ -5,6 +5,7 @@ import type { HandlerRegistry } from '../handlers.ts';
 import type { HumanChannel } from '../human.ts';
 import type { Instrumentation } from '../instrumentation.ts';
 import type { Approver, HookFailure, PolicyObserver } from '../policy.ts';
+import type { EnvironmentResolver } from '../preflight.ts';
 import type { SecretResolver } from '../runtime.ts';
 import type { ResolvedAgent } from '../types.ts';
 import type { StateStore } from './state.ts';
@@ -50,6 +51,10 @@ export interface WorkflowCrewOptions {
   human?: HumanChannel | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
   secrets?: SecretResolver | undefined;
+  /** Supplies declared environment values (`${env:NAME}`). Defaults to environment variables, then the declared default. */
+  environment?: EnvironmentResolver | undefined;
+  /** The workspace root for members and templates whose step gives no `cwd`. Default the crew file's directory. */
+  workspaceRoot?: string | undefined;
   /** Values for the crew's `params`. */
   params?: Record<string, unknown> | undefined;
   /** Where instances are kept. Default in memory; a crew with `state.durable: true` needs a durable store. */

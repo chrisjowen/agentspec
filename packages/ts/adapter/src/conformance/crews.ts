@@ -45,6 +45,8 @@ interface CrewScenario {
     remote_received?: string[];
     remote_auth?: string;
     model_calls?: number;
+    /** `<part> <pointer>` of each notice the crew reports, in order. */
+    notices?: string[];
   };
 }
 
@@ -181,6 +183,7 @@ async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote
       tools: {
         echo: tool('echo', (args) => `echo: ${String(args.text)}`),
         search: tool('search', (args) => `results for ${String(args.q)}: https://example.com/a`),
+        touch: tool('touch', (args) => `touched: ${String(args.path)}`),
         fail: tool('fail', () => {
           throw new Error('boom');
         }),
@@ -188,9 +191,11 @@ async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote
       approve: scenario.approve === undefined ? undefined : () => scenario.approve!,
       human: scenario.human ? scriptedHuman(scenario.human, asked) : undefined,
       secrets: (name) => (name === 'TEST_TOKEN' ? 'conformance-secret' : undefined),
+      workspaceRoot: dirname(crewPath),
     }),
   );
   if (!crew) return;
+  if (expected.notices) assert.deepEqual(crew.notices.map((n) => `${n.part} ${n.pointer}`), expected.notices, 'notices');
   let result: CrewResult | undefined;
   try {
     result = await expectError('run', () => crew.run(scenario.input));

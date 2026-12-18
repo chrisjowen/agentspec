@@ -67,9 +67,9 @@ INVALID: list[tuple[str, Any, str, str]] = [
     ("a guard entry without handler", agent(guards={"before_turn": [{"with": {}}]}), "schema", "/guards/before_turn/0"),
     (
         "an unknown match key",
-        agent(guards={"before_turn": [{"handler": "h", "match": {"path": "*"}}]}),
+        agent(guards={"before_turn": [{"handler": "h", "match": {"file": "*"}}]}),
         "schema",
-        "/guards/before_turn/0/match/path",
+        "/guards/before_turn/0/match/file",
     ),
     ("an unknown top-level key", agent(promt="typo"), "unknown-key", "/promt"),
     ("an x- block", agent_with({"x-persona": {"name": "A"}}), "unknown-key", "/x-persona"),

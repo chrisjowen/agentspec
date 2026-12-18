@@ -21,6 +21,7 @@ import {
   type ResolvedAgent,
   type SessionPlan,
   type SubAgentPlan,
+  type ToolArguments,
   type ToolCallGate,
   type ToolCallInfo,
 } from '@agentspec/adapter';
@@ -99,6 +100,8 @@ export const capabilities: CapabilityMatrix = {
   'limits.steps': { support: 'unsupported', note: "Not mapped yet: the SDK's `maxTurns` is not driven by `max_steps`, so a declared one is refused." },
   'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported per call, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies." },
+  'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included." },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
   'io.input.image': { support: 'native', note: 'JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content.' },
@@ -109,6 +112,20 @@ export const capabilities: CapabilityMatrix = {
   'io.output.audio': { support: 'unsupported', note: 'Claude Code answers with text only.' },
   'io.output.video': { support: 'unsupported', note: 'Claude Code answers with text only.' },
   'io.output.file': { support: 'unsupported', note: 'Claude Code answers with text only.' },
+};
+
+/** The path and URL arguments of Claude Code's built-in tools, for the workspace guard. Bash cannot be checked. */
+export const builtinToolArguments: Record<string, ToolArguments> = {
+  Read: { paths: { file_path: 'read' } },
+  Write: { paths: { file_path: 'write' } },
+  Edit: { paths: { file_path: 'write' } },
+  MultiEdit: { paths: { file_path: 'write' } },
+  NotebookEdit: { paths: { notebook_path: 'write' } },
+  Glob: { paths: { path: 'read' } },
+  Grep: { paths: { path: 'read' } },
+  LS: { paths: { path: 'read' } },
+  WebFetch: { urls: ['url'] },
+  Bash: { unbounded: true },
 };
 
 /**
@@ -191,6 +208,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
   readonly id = HARNESS;
   readonly capabilities = capabilities;
   readonly crew = crewCapabilities;
+  readonly toolArguments = builtinToolArguments;
   readonly #options: ClaudeAgentSdkAdapterOptions;
 
   constructor(options: ClaudeAgentSdkAdapterOptions = {}) {
@@ -335,6 +353,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     }
 
     const inbox = new Inbox();
+    const cwd = this.#options.cwd ?? plan.workspace?.cwd;
     const options: Options = {
       systemPrompt: plan.prompt,
       model: choice.model,
@@ -348,7 +367,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
       settingSources: [],
       plugins: pluginDir ? [{ type: 'local', path: pluginDir }] : [],
       persistSession: false,
-      ...(this.#options.cwd ? { cwd: this.#options.cwd } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(this.#options.maxTurns ? { maxTurns: this.#options.maxTurns } : {}),
       ...(this.#options.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: this.#options.pathToClaudeCodeExecutable } : {}),
       ...(this.#options.spawnClaudeCodeProcess ? { spawnClaudeCodeProcess: this.#options.spawnClaudeCodeProcess } : {}),

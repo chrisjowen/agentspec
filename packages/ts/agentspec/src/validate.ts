@@ -19,7 +19,9 @@ import { outputProblems } from './output.ts';
 import { parseReference, type Reference } from './reference.ts';
 import { ResolveError, type RegistryResolver } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateAgentSchema } from './schemas.ts';
+import { checkDeclarations, type Declarations } from './declarations.ts';
 import { findSecrets } from './secrets.ts';
+import { egressDiagnostics, workspaceDiagnostics } from './workspace.ts';
 import { ioIssues } from './io.ts';
 import { validateCrew, type PatternInfo } from './crew.ts';
 import { validateCrewV2 } from './crew-v2.ts';
@@ -53,6 +55,8 @@ export interface ValidationResult {
   nested?: Record<string, PatternInfo>;
   /** False when no handler catalogue was supplied, so handler names went unchecked. */
   handlersChecked: boolean;
+  /** The secrets and environment values the file needs, declared or derived from its placeholders (§10.1). */
+  declarations?: Declarations;
 }
 
 const coreKeys: ReadonlySet<string> = new Set(CORE_KEYS);
@@ -238,11 +242,13 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
   // Media (io and file params).
   for (const issue of ioIssues(doc)) add('io', issue.pointer, issue.message);
 
-  // Secrets.
+  // Secrets, declared secrets and environment, and the workspace.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);
+  const checked = checkDeclarations(doc, options.handlers);
+  for (const d of [...checked.diagnostics, ...workspaceDiagnostics(doc.workspace, ['workspace']), ...egressDiagnostics(doc)]) add(d.code, d.pointer, d.message);
 
   diagnostics.push(...(await besideDiagnostics(doc, options)));
-  return result(extensions);
+  return { ...result(extensions), declarations: checked.declarations };
 }
 
 /** Validate a parsed agent/v1, crew/v1, crew/v2 or evals/v1 document, by its `spec`. */

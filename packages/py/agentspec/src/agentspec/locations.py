@@ -27,6 +27,9 @@ CORE_KEYS: tuple[str, ...] = (
     "guards",
     "metadata",
     "evals",
+    "workspace",
+    "secrets",
+    "environment",
     "limits",
     "output",
 )
@@ -60,6 +63,8 @@ CREW_KEYS: tuple[str, ...] = (
     "guards",
     "metadata",
     "evals",
+    "secrets",
+    "environment",
 )
 
 #: Hook and guard events defined by crew/v1. Patterns may add more.

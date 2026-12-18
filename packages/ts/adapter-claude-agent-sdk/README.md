@@ -74,6 +74,8 @@ scenarios whose script answers with a file are skipped for that reason.
 | `limits.max_steps` | unsupported | Not mapped yet: the SDK's `maxTurns` is not driven by `max_steps`, so a declared one is refused. |
 | `limits.tokens` | unsupported | Not mapped yet: token usage is not reported per call, so declared token limits are refused. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| `workspace` paths (`cwd`, `read`, `write`, `deny`) | emulated | The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies. |
+| `workspace.network.allow` | emulated | The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included. |
 | `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
 | `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
 | io: image input | native | JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content. |

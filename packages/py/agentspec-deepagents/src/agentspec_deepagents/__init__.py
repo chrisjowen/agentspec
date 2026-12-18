@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import os
 import shutil
 import tempfile
 from collections.abc import Awaitable, Callable, Sequence
@@ -44,6 +43,7 @@ from agentspec_adapter import (
     file_parts,
     materialize_skills,
     select_model,
+    stdio_environment,
     text_of,
 )
 
@@ -88,6 +88,11 @@ CAPABILITIES: CapabilityMatrix = {
     "limits.steps": Capability("unsupported", "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused."),
     "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
+    "workspace.fs": Capability(
+        "emulated",
+        "The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's.",
+    ),
+    "workspace.network": Capability("emulated", "The core's workspace guard checks every tool call's URL arguments in the middleware."),
     "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
     "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
     "io.input.image": Capability("native", "Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results."),
@@ -332,7 +337,9 @@ class DeepAgentsAdapter:
             connections: dict[str, Any] = {}
             for server in plan.mcp:
                 if server.transport == "stdio":
-                    connections[server.name] = {"transport": "stdio", "command": server.command, "args": server.args, "env": {**os.environ, **server.env}}
+                    connections[server.name] = {"transport": "stdio", "command": server.command, "args": server.args, "env": stdio_environment(server.env)}
+                    if server.cwd is not None:
+                        connections[server.name]["cwd"] = server.cwd
                 else:
                     connections[server.name] = {"transport": "streamable_http", "url": server.url, "headers": server.headers}
             # Stateless: it opens and closes its own session per tool call, so there is nothing to close here.

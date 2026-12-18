@@ -10,6 +10,7 @@ import {
   materializeSkills,
   MediaError,
   selectModel,
+  stdioEnvironment,
   type BoundTool,
   type CapabilityMatrix,
   type CrewCapabilities,
@@ -104,6 +105,8 @@ export const capabilities: CapabilityMatrix = {
   'limits.steps': { support: 'unsupported', note: "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused." },
   'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's." },
+  'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments in the middleware." },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
   'io.input.image': { support: 'native', note: 'Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results.' },
@@ -286,7 +289,7 @@ export class DeepAgentsAdapter implements HarnessAdapter {
             plan.mcp.map((server) => [
               server.name,
               server.transport === 'stdio'
-                ? { transport: 'stdio' as const, command: server.command, args: server.args, env: { ...process.env, ...server.env } as Record<string, string> }
+                ? { transport: 'stdio' as const, command: server.command, args: server.args, env: stdioEnvironment(server.env), ...(server.cwd ? { cwd: server.cwd } : {}) }
                 : { transport: 'http' as const, url: server.url, headers: server.headers },
             ]),
           ),

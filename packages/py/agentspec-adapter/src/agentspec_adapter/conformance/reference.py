@@ -41,6 +41,8 @@ def _capability(part: str) -> Capability:
 
 
 CAPABILITIES = {part: _capability(part) for part in CAPABILITY_PARTS}
+CAPABILITIES["workspace.fs"] = Capability("emulated", "The core's workspace guard checks every tool call's path arguments.")
+CAPABILITIES["workspace.network"] = Capability("emulated", "The core's workspace guard checks every tool call's URL arguments.")
 
 #: The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too.
 CREW: CrewCapabilities = {

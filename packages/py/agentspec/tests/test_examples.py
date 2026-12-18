@@ -27,6 +27,7 @@ EXAMPLES = [
     "support-desk",
     "remote-tool",
     "tiered-support",
+    "coder",
     "telemetry",
     "long-researcher",
     "pr-reviewer",

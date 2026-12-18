@@ -58,7 +58,10 @@
     "metadata": { "$ref": "#/$defs/metadata" },
     "evals": { "$ref": "#/$defs/evals" },
     "limits": { "$ref": "#/$defs/limits" },
-    "output": { "$ref": "#/$defs/output" }
+    "output": { "$ref": "#/$defs/output" },
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "secrets": { "$ref": "#/$defs/secrets" },
+    "environment": { "$ref": "#/$defs/environment" }
   },
   "patternProperties": {
     "^[a-z][a-z0-9_]*$": {
@@ -567,7 +570,7 @@
       ]
     },
     "match": {
-      "description": "Narrows an entry to calls whose tool, MCP server or skill name (or, for ui@1 events, any component in the tree) matches a glob. All given keys must match.",
+      "description": "Narrows an entry to calls whose tool, MCP server or skill name (or, for ui@1 events, any component in the tree) matches a glob, or whose path or host arguments match. All given keys must match.",
       "type": "object",
       "minProperties": 1,
       "properties": {
@@ -577,6 +580,18 @@
         "component": { "$ref": "#/$defs/glob" },
         "media": {
           "description": "Media types of the event's file parts (image/png, audio/*). Matches when any part's media type matches.",
+          "$ref": "#/$defs/glob"
+        },
+        "path": {
+          "description": "Path globs (workspace rules: * within a segment, ** across segments) matched against the call's path arguments, relative to the workspace root.",
+          "$ref": "#/$defs/glob"
+        },
+        "access": {
+          "description": "Narrows `path` to path arguments read or written.",
+          "enum": ["read", "write"]
+        },
+        "host": {
+          "description": "Globs (as for tool) matched against the hosts of the call's URL arguments, case-insensitively.",
           "$ref": "#/$defs/glob"
         }
       },
@@ -791,6 +806,88 @@
           { "$ref": "#/$defs/fileRef" },
           { "pattern": "^evals://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" }
         ]
+      }
+    },
+    "pathGlobs": {
+      "description": "Path globs relative to the workspace root: `/`-separated, `*` and `?` within one segment, `**` as a whole segment across segments. The reference validator rejects absolute paths, `~`, `\\` and `.` or `..` segments (workspace-glob).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "hostPattern": {
+      "description": "A network host: a DNS name, optionally prefixed by `*.` for any subdomain, an IPv4 address or a bracketed IPv6 address, with an optional `:port`.",
+      "type": "string",
+      "pattern": "^(?:(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\\[[0-9a-fA-F:.]+\\])(?::[0-9]{1,5})?$"
+    },
+    "workspace": {
+      "description": "Where the agent works and what it may touch: a working directory under a root the host provides, read and write path globs, and the network hosts it may reach. The host and guards enforce it; an unenforceable boundary is refused (SPEC.md §6.6).",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "description": "The working directory, relative to the host-provided root. Default ./. Must not escape the root (workspace-escape).",
+          "type": "string",
+          "minLength": 1
+        },
+        "read": { "description": "Paths the agent may read. Default [\"**\"].", "$ref": "#/$defs/pathGlobs" },
+        "write": { "description": "Paths the agent may write. Default []: read-only.", "$ref": "#/$defs/pathGlobs" },
+        "deny": { "description": "Paths the agent may neither read nor write; wins over read and write.", "$ref": "#/$defs/pathGlobs" },
+        "network": {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "description": "Hosts the agent may reach. Default []: no egress. The runtime's own model traffic is not governed here.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/hostPattern" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "enforce": {
+          "description": "required (default): refuse to load when the runtime cannot enforce the boundary. best_effort: run, and report what is not enforced.",
+          "enum": ["required", "best_effort"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "usedBy": {
+      "description": "The parts that use the value, as <section>.<name>: mcp.<server>, tools.<tool>, handlers.<handler> or extensions.<block>. Parts whose placeholders name it are found by the validator; list the parts that use it out of sight (function-tool bindings, handlers).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(?:mcp|tools|handlers|extensions)\\.[A-Za-z0-9_][A-Za-z0-9._-]*$" }
+    },
+    "secrets": {
+      "description": "Every secret the agent needs, declared up front by name, never by value. When present it must be complete: every ${secret:NAME} is declared and every declared secret is used (SPEC.md §10.1).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/envName" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "description": { "type": "string", "minLength": 1 },
+          "optional": { "description": "When missing, the parts that use it are disabled instead of refusing the agent.", "type": "boolean" },
+          "used_by": { "$ref": "#/$defs/usedBy" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "environment": {
+      "description": "Non-secret host values the agent needs, by name, read as ${env:NAME} in MCP headers and env (SPEC.md §10.2).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/envName" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "description": { "type": "string", "minLength": 1 },
+          "default": { "type": "string" },
+          "used_by": { "$ref": "#/$defs/usedBy" }
+        },
+        "additionalProperties": false
       }
     }
   }

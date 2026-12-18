@@ -7,6 +7,7 @@ import type { CrewCapabilities } from './crew/types.ts';
 import type { OutputPlan } from './output.ts';
 import type { Policy } from './policy.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
+import type { ToolArguments } from './workspace.ts';
 
 /** What a tool implementation receives besides its arguments. */
 export interface ToolContext {
@@ -14,6 +15,10 @@ export interface ToolContext {
   agent: string;
   params: Record<string, unknown>;
   signal?: AbortSignal | undefined;
+  /** The secrets this tool uses (by `used_by`, or its binding's published secrets), and nothing else (agent/v1 §10.3). */
+  secrets?: Readonly<Record<string, string>>;
+  /** The declared environment values this tool uses. */
+  environment?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -98,6 +103,8 @@ export interface SessionPlan {
   /** Report tool calls to the agent's guards and hooks. */
   gate: ToolCallGate;
   policy: Policy;
+  /** The session's workspace, absolute, when a boundary applies: the harness's working directory is `cwd`. */
+  workspace?: { root: string; cwd: string };
   /**
    * Crew delegates to run as native sub-agents. Empty unless the adapter declares
    * `crew.native_subagents` and a crew's pattern asked for them.
@@ -171,6 +178,12 @@ export interface HarnessAdapter {
   readonly capabilities: CapabilityMatrix;
   /** What this harness can do for a crew (crew/v1): native sub-agents, parallel sessions and so on. */
   readonly crew: CrewCapabilities;
+  /**
+   * The path and URL arguments of the harness's built-in tools, by harness tool name, for the
+   * emulated workspace guard (agent/v1 §6.6). A built-in marked `unbounded` (a shell) is denied
+   * while a required workspace applies.
+   */
+  readonly toolArguments?: Record<string, ToolArguments>;
   /**
    * Check the agent before any session starts: throw UnsupportedFeatureError for parts the
    * harness cannot carry, or BindingError when it cannot pick a model.

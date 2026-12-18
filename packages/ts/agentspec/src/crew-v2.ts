@@ -7,10 +7,12 @@ import { resolvePinned } from './lock.ts';
 import { parseReference, type Reference } from './reference.ts';
 import { ResolveError } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateCrewV2Schema } from './schemas.ts';
+import { checkDeclarations } from './declarations.ts';
 import { findSecrets } from './secrets.ts';
 import { INTERPOLATION, TEMPLATE_PATH as PATH } from './template.ts';
 import { badEvalsPointers, besideDiagnostics } from './evals.ts';
 import { checkLimitOverrides } from './limits.ts';
+import { overrideDiagnostics } from './workspace.ts';
 import type { ValidateOptions, ValidationResult } from './validate.ts';
 
 /** Programs that interpret a string as code: a crew/v2 command never runs one, so no config holds a shell string. */
@@ -368,11 +370,13 @@ export async function validateCrewV2(doc: unknown, options: ValidateOptions = {}
   // Members' and templates' overrides.limits may only tighten their agents' limits.
   await checkLimitOverrides({ members, templates }, options, add);
 
-  // Secrets.
+  // Secrets, declared secrets and environment, and members' workspace overrides.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);
   diagnostics.push(...(await besideDiagnostics(doc, options)));
+  const checked = checkDeclarations(doc, options.handlers);
+  for (const d of [...checked.diagnostics, ...overrideDiagnostics(doc)]) add(d.code, d.pointer, d.message);
 
-  return result(pattern);
+  return { ...result(pattern), declarations: checked.declarations };
 }
 
 /** The names a workflow binds with `as`, in its stages, their `until`, its gates' `then` and its `finally` steps. */

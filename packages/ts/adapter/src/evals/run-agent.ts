@@ -10,7 +10,7 @@ import type { AttemptOutcome, EvalCase, EvalHost, Fixtures, Usage } from './type
 export function evalDefinition(agent: ResolvedAgent, c: EvalCase): ResolvedAgent {
   const doubledServers = c.fixtures.mcp ?? {};
   const mcpTools: FunctionToolSpec[] = Object.entries(doubledServers).flatMap(([server, tools]) =>
-    Object.keys(tools).map((name) => ({ kind: 'function' as const, name, mcp: server, description: `${name} (MCP server ${server}, doubled)`, parameters: { type: 'object' }, source: `/mcp/${server}` })),
+    Object.keys(tools).map((name) => ({ kind: 'function' as const, name, mcp: server, description: `${name} (MCP server ${server}, doubled)`, parameters: { type: 'object' }, source: `/mcp/${server}`, part: `mcp.${server}` })),
   );
   const model = c.model ? { ...agent.model, prefer: c.model.prefer ?? agent.model?.prefer ?? [], ...(c.model.reasoning ? { reasoning: c.model.reasoning } : {}) } : agent.model;
   return {

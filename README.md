@@ -1,6 +1,6 @@
 # agentspec
 
-`agent/v1` is a generic, extensible `config.yaml` format for defining an agent: its prompt, model preferences (with fallback and a context policy), typed parameters, the shape of its answers (typed JSON, or UI with `ui@1`), tools, MCP servers, skills, hooks, guards, limits and extensions. Anything external (skills, prompts, extensions, tool sets, guard sets, MCP definitions, output schemas and UI component libraries) is pulled in by reference, such as `skills://skillhub/code-review@1.4`, and pinned in a lock file.
+`agent/v1` is a generic, extensible `config.yaml` format for defining an agent: its prompt, model preferences (with fallback and a context policy), typed parameters, the shape of its answers (typed JSON, or UI with `ui@1`), tools, MCP servers, skills, hooks, guards, limits and extensions, the workspace it may touch and the secrets it needs. Anything external (skills, prompts, extensions, tool sets, guard sets, MCP definitions, output schemas and UI component libraries) is pulled in by reference, such as `skills://skillhub/code-review@1.4`, and pinned in a lock file.
 
 `crew/v1` is a separate layer for teams of agents: a `crew.yaml` that references agent files (or remote agents other people run, over A2A, MCP or HTTP) and names the interaction pattern that coordinates them, such as `orchestrator@1` (a lead delegating to sub-agents) or `committee@1` (a committee that discusses and votes). Agent files never change to join a crew.
 
@@ -51,7 +51,7 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 | [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1`, `emoji@1`, `kest@1`, `otel@1`, `mlops@1` and `ui@1` extensions, the `openui` component library (`ui-lib://agentspec/openui`), a `review-verdict` output schema (`schemas://agentspec/review-verdict`), the standard patterns (`orchestrator@1`, `committee@1`, `parallel@1`, `hierarchy@1`, `review@1`, `loop@1`, `human@1` and `supervisor@1`), and the parts the examples use. |
 | [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification pages and capability matrices are generated from `schema/`, `SPEC.md`, `CREW_SPEC.md`, `WORKFLOW_SPEC.md`, `EVALS_SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
 | [`playground/`](playground) | The runner behind the site's [playground](https://agentspec.chrisjowen.net/playground/): it runs visitors' agent and crew files on the Claude Agent SDK, Pi and Deep Agents through a metering proxy to OpenRouter. |
-| [`examples/`](examples) | Eight agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs and which carries catalogue metadata and an eval suite, `remote-tool`, which calls a remote agent as a tool, `tiered-support`, whose params fill templates and pick its tools, skills, MCP servers and guards with `when:`, and `telemetry`, with OpenTelemetry and MLflow run tracking), nine crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members; `kest-crew`, guarded by Kest; `parallel-review`, `hierarchy-launch`, `review-crew`, `refine-crew` (a loop around a review) and `approval-crew` (a person approves), one per newer pattern), `firstmate` (a `crew/v2` supervisor with its host program) and a sample handler catalogue. |
+| [`examples/`](examples) | Nine agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs and which carries catalogue metadata and an eval suite and declares its secrets, `remote-tool`, which calls a remote agent as a tool, `tiered-support`, whose params fill templates and pick its tools, skills, MCP servers and guards with `when:`, `coder`, with a workspace, and `telemetry`, with OpenTelemetry and MLflow run tracking), nine crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members; `kest-crew`, guarded by Kest; `parallel-review`, `hierarchy-launch`, `review-crew`, `refine-crew` (a loop around a review) and `approval-crew` (a person approves), one per newer pattern), `firstmate` (a `crew/v2` supervisor with its host program) and a sample handler catalogue. |
 
 ## The rules in brief
 
@@ -60,9 +60,30 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 - **Named handlers.** Hooks (observe, cannot block) and guards (allow, deny or ask) name handlers the runtime registers. Unknown handlers are errors.
 - **Model preferences only.** No providers, endpoints or credentials.
 - **Typed answers.** `output` declares a JSON Schema (or, with `ui@1`, a component library) every answer must match; the runtime validates, retries and fails closed, and crews and workflows route on its fields.
-- **Secrets by name.** `${secret:NAME}` placeholders only; literal credentials are rejected.
+- **Secrets by name.** `${secret:NAME}` placeholders only; literal credentials are rejected. A file may declare every secret and host value (`${env:NAME}`) it needs; the runtime checks them all before a session starts, refuses with every missing name at once, and gives each part only the values it uses.
+- **A declared boundary.** `workspace` states where the agent works, which paths it may read and write, and which hosts it may reach. The host's sandbox or a runtime guard enforces it, and a boundary that cannot be enforced is refused, not weakened.
 - **Reproducible.** `config.lock` records the exact version and content hash of every reference.
 - **Evals beside, not inside.** Eval suites sit next to the agent and run with `agentspec eval`; runtimes never read them, and every tool is doubled unless a case opts in.
+
+## Workspace and secrets
+
+```yaml
+mcp:
+  github: { url: https://mcp.example.com/github, headers: { Authorization: "Bearer ${secret:GITHUB_TOKEN}" } }
+workspace:
+  write: ["src/**", "tests/**", "migrations/**"]        # default: read-only
+  deny: [".git/**", "**/.env"]                          # wins over read and write
+  network: { allow: [mcp.example.com, "*.npmjs.org"] }  # default: no egress
+  enforce: required                                     # refuse to run unbounded
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { path: "migrations/**", access: write }   # narrow further: ask before writing a migration
+secrets:
+  GITHUB_TOKEN: { description: Reads issues and pull requests. }
+```
+
+The host provides the workspace root (a worktree, a temp directory); paths are globs relative to it. Adapters declare `workspace.fs` and `workspace.network` as native or emulated, and sub-agents and crew members (`overrides.workspace`) only ever get a narrower boundary. `agentspec secrets config.yaml` (or `crew.yaml`) prints everything a host must provision. See [`examples/coder`](examples/coder) and SPEC.md §6.6 and §10.
 
 ## A crew of agents
 
@@ -175,6 +196,8 @@ npx agentspec lock examples/reviewer/config.yaml --registry registry --check
 # Run an agent's eval suites (offline, on the reference adapter) and lock registry suites
 npx agentspec eval examples/support-desk/config.yaml --registry registry --default-registry agentspec --junit evals.xml
 npx agentspec lock examples/support-desk/config.yaml --registry registry --default-registry agentspec --evals
+# The secrets and environment values an agent or crew needs, through its members and sub-agents
+npx agentspec secrets examples/support-desk/config.yaml --registry registry --default-registry agentspec
 ```
 
 | Option | Meaning |
@@ -183,7 +206,7 @@ npx agentspec lock examples/support-desk/config.yaml --registry registry --defau
 | `--default-registry <name>` | Registry for bare references such as `persona@1`. |
 | `--registries <file>` | Registries file mapping registry names to directories and remote HTTP registries (SPEC.md §9.6.1); tokens are named as secrets and read from the environment. Replaces `--registry` and `--default-registry`. |
 | `--handlers <file>` | The runtime's `handlers/v1` catalogue. Without it, handler names are not checked, and the output says so. |
-| `--json` | Machine-readable output (`validate`). |
+| `--json` | Machine-readable output (`validate`, `secrets`). |
 | `--check` / `--update` | Check the lock is current, or re-resolve to the newest matching versions (`lock`). |
 | `--evals` | Lock the file's eval suites into `config.evals.lock` instead of its parts (`lock`). |
 

@@ -40,7 +40,7 @@ describe('A2A agent card', () => {
     assert.equal(localize({ en: 'Desk', fr: 'Bureau' }, 'fr'), 'Bureau');
     assert.equal(localize({ en: 'Desk', fr: 'Bureau' }, 'de'), 'Desk');
     assert.equal(localize({ fr: 'Bureau' }, undefined, 'fr'), 'Bureau');
-    const bare = { name: 'bare', prompt: 'hi', params: {}, tools: [], mcp: [], skills: [], hooks: {}, guards: {}, extensions: [], events: [], io: { input: { text: true }, output: { text: true } } };
+    const bare = { name: 'bare', prompt: 'hi', params: {}, tools: [], mcp: [], skills: [], hooks: {}, guards: {}, extensions: [], events: [], io: { input: { text: true }, output: { text: true } }, secretsDeclared: false, secrets: {}, environment: {} };
     const card = agentCard(bare, { url: 'https://x.example' });
     assert.equal(card.name, 'bare');
     assert.equal(card.iconUrl, undefined);

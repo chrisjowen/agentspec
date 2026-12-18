@@ -53,7 +53,63 @@ def test_prints_json_with_json() -> None:
     assert run.status == 0
     [result] = json.loads(run.stdout)
     assert result["valid"] is True
-    assert list(result) == ["file", "valid", "diagnostics", "extensions", "handlersChecked"]
+    assert list(result) == ["file", "valid", "diagnostics", "extensions", "handlersChecked", "declarations"]
+
+
+def test_secrets_prints_the_effective_set_for_a_valid_file() -> None:
+    run = cli("secrets", "examples/support-desk/config.yaml", *REGISTRY, "--handlers", "examples/handlers.yaml")
+    assert run.status == 0, run.stdout
+    assert re.search(r"secrets:\n {2}SENTRY_DSN {2}optional {2}used by handlers\.audit-log", run.stdout)
+    assert re.search(
+        r"environment:\n {2}ORDERS_API_URL {2}default \"https://orders\.example\.com\" {2}used by tools\.lookup_order, tools\.refund_order",
+        run.stdout,
+    )
+
+    json_run = cli("secrets", "examples/support-desk/config.yaml", *REGISTRY, "--handlers", "examples/handlers.yaml", "--json")
+    assert json_run.status == 0
+    found = json.loads(json_run.stdout)
+    assert found["declared"] is True
+    assert found["secrets"]["SENTRY_DSN"] == {"optional": True, "users": ["handlers.audit-log"]}
+    assert found["environment"]["ORDERS_API_URL"] == {
+        "optional": True,
+        "users": ["tools.lookup_order", "tools.refund_order"],
+        "default": "https://orders.example.com",
+    }
+    assert found["diagnostics"] == []
+
+
+def test_secrets_fails_the_same_way_validate_does_on_the_same_file(temp_dir) -> None:
+    d = temp_dir(
+        {
+            "config.yaml": "\n".join(
+                [
+                    "spec: agent/v1",
+                    "name: a",
+                    "prompt: hi",
+                    "mcp:",
+                    "  github:",
+                    "    url: https://mcp.example.com/github",
+                    "    headers:",
+                    "      Authorization: Bearer ${secret:GITHUB_TOKEN}",
+                    "secrets:",
+                    "  OTHER:",
+                    "    description: unused",
+                    "",
+                ]
+            )
+        }
+    )
+    config = str(d / "config.yaml")
+
+    validated = cli("validate", config)
+    assert validated.status == 1
+    assert re.search(r"\[undeclared-secret\].*GITHUB_TOKEN", validated.stdout)
+    assert re.search(r"\[unused-secret\].*OTHER", validated.stdout)
+
+    secrets = cli("secrets", config)
+    assert secrets.status == 1, secrets.stdout
+    assert re.search(r"\[undeclared-secret\].*GITHUB_TOKEN", secrets.stdout)
+    assert re.search(r"\[unused-secret\].*OTHER", secrets.stdout)
 
 
 def test_exits_2_on_usage_errors() -> None:

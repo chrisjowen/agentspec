@@ -154,7 +154,7 @@ describe('remote agents', () => {
         tools: { research: { type: 'agent', description: 'Research.', remote: { protocol: 'a2a', card: `${remote.url}/.well-known/agent-card.json`, auth: { bearer: '${secret:NOPE}' } } } },
       }),
     );
-    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), secrets: () => undefined }), /secret NOPE/);
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), secrets: () => undefined }), /missing secrets NOPE/);
   });
 });
 
@@ -220,6 +220,20 @@ describe('crews', () => {
     assert.ok(error instanceof UnsupportedFeatureError, String(error));
     assert.deepEqual(error.issues.map((i) => i.part), ['crew.parallel_sessions', 'crew.parallel_sessions']);
     assert.match(error.message, /member "a" \(serial\) lacks parallel_sessions/);
+  });
+
+  it("refuses at load time a crew override's workspace a member's harness cannot enforce, even when the member declares none itself", async () => {
+    const path = crewDir(
+      { spec: 'crew/v1', name: 'c', pattern: 'committee@1', members: { a: { agent: 'file:./a.yaml', overrides: { workspace: { write: ['out/**'] } } } }, outcome: { by: 'last' } },
+      { 'a.yaml': agentFile('a') },
+    );
+    const noFs = {
+      ...referenceAdapter(new ScriptedModel()),
+      capabilities: { ...referenceCapabilities, 'workspace.fs': { support: 'unsupported' as const, note: 'This harness has no filesystem sandbox.' } },
+    };
+    const error = await createCrew(path, { adapter: noFs, registry }).catch((e: unknown) => e);
+    assert.ok(error instanceof UnsupportedFeatureError, String(error));
+    assert.match(error.message, /workspace\.fs at \/members\/a\/overrides\/workspace: This harness has no filesystem sandbox\./);
   });
 
   it('refuses mode: native for a delegate with its own limits on a harness that cannot attribute a delegate\'s usage', async () => {

@@ -38,6 +38,8 @@ export const referenceCapabilities: CapabilityMatrix = {
   'limits.steps': native('Counted before every scripted call.'),
   'limits.tokens': native('Each scripted call reports its usage.'),
   extensions: native('Applied by the core.'),
+  'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments." },
+  'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments." },
   'output.json': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
   'output.ui': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
   'io.input.image': native('Shown to the scripted model as a file part.'),

@@ -184,6 +184,7 @@ export class CrewContext {
       parent: { id: this.runId },
       promptAppend: spec.overrides.promptAppend,
       limits: spec.overrides.limits,
+      ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace], cwd: spec.overrides.workspace.cwd } } : {}),
       ...extra,
     });
     return new LocalMemberSession(name, session);
@@ -313,6 +314,7 @@ export class CrewContext {
         parent: { id: this.runId },
         promptAppend: spec.overrides.promptAppend,
         limits: spec.overrides.limits,
+        ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace], cwd: spec.overrides.workspace.cwd } } : {}),
       },
       output,
     );

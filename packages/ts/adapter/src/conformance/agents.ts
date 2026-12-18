@@ -77,6 +77,8 @@ interface Scenario {
     hook_failures?: string[];
     /** What the harness was given for the session: tool, MCP server and skill names, and tool descriptions. */
     session?: { tools?: string[]; mcp?: string[]; skills?: string[]; tool_descriptions?: Record<string, string> };
+    /** What the agent reports to the operator: `<part> <pointer>` per notice (agent/v1 §6.6, §10.3). */
+    notices?: string[];
     /** Substrings of the history the last model call was sent (for harnesses with a context policy). */
     model_context_contains?: string[];
     model_context_lacks?: string[];
@@ -192,6 +194,18 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
           runs.push({ tool: 'fail', args });
           throw new Error('boom');
         },
+        touch: (args) => {
+          runs.push({ tool: 'touch', args });
+          return `touched: ${String(args.path)}`;
+        },
+        fetch: (args) => {
+          runs.push({ tool: 'fetch', args });
+          return `fetched: ${String(args.url)}`;
+        },
+        show_secrets: (args, context) => {
+          runs.push({ tool: 'show_secrets', args });
+          return `secrets: ${Object.keys(context.secrets ?? {}).sort().join(',') || 'none'}`;
+        },
         sleep: (args, context) => {
           runs.push({ tool: 'sleep', args });
           return new Promise((resolve, reject) => {
@@ -214,6 +228,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
           return `measured ${Buffer.from(String(args.photo), 'base64').length} bytes`;
         },
       },
+      workspaceRoot: dir,
       summarizers: { 'count-items': (items) => `[summary of ${items.length} items]` },
       ...(scenario.fetch_media ? { fetchMedia: async () => new TextEncoder().encode('fetched') } : {}),
       approve:
@@ -242,11 +257,10 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
     }
   };
 
-  const agent = await expectError('create', create);
+  const agent = (await expectError('create', create)) as Awaited<ReturnType<typeof create>> | undefined;
   if (!agent) return;
-  const session = (await expectError('session', () =>
-    (agent as Awaited<ReturnType<typeof create>>).startSession({ params: scenario.session?.params ?? {} }),
-  )) as AgentSession | undefined;
+  if (expected.notices) assert.deepEqual(agent.notices.map((n) => `${n.part} ${n.pointer}`), expected.notices, 'notices');
+  const session = (await expectError('session', () => agent.startSession({ params: scenario.session?.params ?? {} }))) as AgentSession | undefined;
   if (!session) return;
 
   try {

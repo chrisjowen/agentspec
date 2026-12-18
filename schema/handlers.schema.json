@@ -24,6 +24,12 @@
           "schema": {
             "description": "JSON Schema for the entry's `with:` value.",
             "$ref": "https://json-schema.org/draft/2020-12/schema"
+          },
+          "secrets": {
+            "description": "Secret names the handler's implementation needs. A file that declares `secrets` and uses the handler must declare each of them.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
           }
         },
         "additionalProperties": false

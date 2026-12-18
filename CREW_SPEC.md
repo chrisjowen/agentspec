@@ -66,6 +66,8 @@ guards: { before_message: [{ handler: redact-pii }] }
 | `guards` | mapping | no | §11 |
 | `metadata` | mapping | no | `agent/v1` §3.1 |
 | `evals` | sequence of eval suite references | no | `agent/v1` §3.2 |
+| `secrets` | mapping of secret name to declaration | no | §13 |
+| `environment` | mapping of name to declaration | no | §13 |
 
 **Unknown keys are errors.** A top-level key that is not in the table above MUST be rejected unless it is the block the crew's pattern owns (§6.2). The block is validated against the pattern's schema.
 
@@ -89,9 +91,12 @@ Setting both, or neither, is an error. A member MAY also have:
 | `params` | Values for the local member agent's `params` (`agent/v1` §5.1). |
 | `overrides.prompt_append` | Text added, after a blank line, to the local member's prompt for this crew. |
 | `overrides.visibility` | How much of the crew transcript the member is shown: `transcript` (default: every message it may see), `own` (only messages to or from it) or `none` (only the message it is answering). |
+| `overrides.workspace` | Narrows the local member's workspace (`agent/v1` §6.6) for this crew: a `workspace` block whose boundary is intersected with the agent's own. It can only narrow: a path or host is allowed only if both allow it, and `required` in either wins. Its `cwd`, when given, is not part of that intersection: it wins outright over the member's own declared `cwd` (`agent/v1` §6.6). |
 | `overrides.limits` | Tighter limits for the local member's session in this crew: the keys of `agent/v1` §7.5 except `on_exceeded`. Each value applies as the smaller of it and the agent's own; a value above the agent's own is an error (`limit-widened`). |
 
-**A remote agent is never changed.** Its prompt, tools, model and guards belong to its owner. A remote member MUST NOT have `params`, `overrides.prompt_append` or `overrides.limits`; only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
+**A remote agent is never changed.** Its prompt, tools, model and guards belong to its owner. A remote member MUST NOT have `params`, `overrides.prompt_append`, `overrides.limits` or `overrides.workspace`; only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
+
+The host provides each local member's workspace root, as it does for a single agent. A crew that binds exposes one `notices` list to the host, carrying every local member's own `best_effort` workspace gaps (`agent/v1` §6.6) and its `overrides.workspace`'s, each pointer naming the member it came from, so a `best_effort` boundary is never advisory without saying so.
 
 A local member's agent file is a complete, independent agent. Its own hooks and guards (`agent/v1` §7) run as they would anywhere: its session events when its session starts and ends, its turn events around every message it answers, and its tool events inside the harness.
 
@@ -396,6 +401,8 @@ Resolving a crew file writes `crew.lock` next to `crew.yaml`, in the format of `
 
 Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the whole file, and to remote agents' `headers` as they do to MCP `headers`; `auth.bearer` MUST consist only of placeholders.
 
+A crew file MAY declare the secrets and environment values it uses itself (remote members' `auth` and `headers`, its own handlers) with `secrets` and `environment` blocks, under the rules of `agent/v1` §10.1 and §10.2; `used_by` names `members.<member>` and `handlers.<handler>`. A crew's *effective* set is its own plus every local member's, through their agent files and their sub-agents: what a host must provision to run it. `agentspec secrets crew.yaml` prints it, each user named through the member that brings it in (`members.lead > mcp.github`). Remote members' `auth` secrets are the crew's. The runtime resolves the whole effective set before `on_crew_start` and refuses with every missing name at once (`secret-missing`).
+
 ## 14. Versioning
 
 `spec: crew/v1` names the schema and its major version; changes within `crew/v1` are additive only, as in `agent/v1` §11. Pattern manifests (`pattern/v1`) are versioned the same way. A pattern's own major version (`committee@1`) is independent: a change to what a pattern's block means or how its runner behaves requires a new major version of the pattern.
@@ -404,7 +411,7 @@ Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the w
 
 `crew/v1` added one thing to `agent/v1`, as an additive minor change: a `type: agent` tool may name a remote agent with `remote:` (§5) instead of a sub-agent file with `ref:`.
 
-Catalogue `metadata` and `evals` (`agent/v1` §3.1 and §3.2) were added to `crew/v1` and `metadata` to `pattern/v1` as additive minor changes. Nested patterns (§6.4), `pattern_fields` and JSON Pointer `member_fields` in pattern manifests, the `answer` outcome, and a member's `overrides.limits` (§4) were added to `crew/v1` and `pattern/v1` as additive minor changes; every crew file valid before keeps its meaning.
+Catalogue `metadata` and `evals` (`agent/v1` §3.1 and §3.2) were added to `crew/v1` and `metadata` to `pattern/v1` as additive minor changes. Nested patterns (§6.4), `pattern_fields` and JSON Pointer `member_fields` in pattern manifests, the `answer` outcome, and a member's `overrides.limits` (§4) were added to `crew/v1` and `pattern/v1` as additive minor changes; every crew file valid before keeps its meaning. So were `overrides.workspace` (§4) and the `secrets` and `environment` blocks (§13), with `agent/v1`'s workspace and declared secrets.
 
 ## 15. Validation
 
@@ -413,13 +420,13 @@ A conforming validator MUST check, for one crew file:
 1. YAML well-formedness and duplicate keys (§2).
 2. The crew JSON Schema (`crew.schema.json`).
 3. Reference syntax, kind-per-field and `file:` containment and existence (§13).
-4. Exactly one of `agent` and `remote` per member, reserved member names, no `params`, `prompt_append` or `limits` override on a remote member, and, when it can read a local member's agent file, no `overrides.limits` value above the agent's own (§4).
+4. Exactly one of `agent` and `remote` per member, reserved member names, no `params`, `prompt_append`, `limits` or `workspace` override on a remote member, when it can read a local member's agent file, no `overrides.limits` value above the agent's own, and each `overrides.workspace` as `agent/v1` §6.6 checks a workspace (§4).
 5. The pattern resolves to a valid manifest; its block against its schema; unknown top-level keys (§3, §6.2).
 6. Member names in the pattern's `member_fields` and in `outcome`, and `outcome.by` against the pattern's `outcomes` (§6.2, §9).
 7. Every nested pattern (§6.4): its reference, its keys, and checks 5 and 6 on its block, at any depth.
 8. Event names against the crew events plus the events of the pattern and every nested pattern (§11).
 9. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas.
-10. Secrets (§13).
+10. Secrets, and declared secrets and environment (§13).
 11. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 10 and 11).
 
 The reference validator reports the codes of `agent/v1` §12.1 and these:
@@ -430,10 +437,10 @@ The reference validator reports the codes of `agent/v1` §12.1 and these:
 | `pattern-invalid` | Bad pattern manifest, id or version mismatch, a block that claims a core key, or a block schema that does not compile. |
 | `pattern-block` | The block (or a nested pattern's) fails its schema, a required block is missing, or `outcome.by` is not one the pattern supports. |
 | `unknown-member` | A member name in the pattern's block, a nested pattern's block or `outcome` that the crew does not define. |
-| `member-override` | `params`, `overrides.prompt_append` or `overrides.limits` on a remote member. |
+| `member-override` | `params`, `overrides.prompt_append`, `overrides.limits` or `overrides.workspace` on a remote member. |
 | `limit-widened` | An `overrides.limits` value above the member agent's own limit. |
 
-A runtime additionally refuses, when it loads a crew: a pattern or nested pattern with no registered strategy (naming the pattern package to install), a member it cannot bind (an unknown handler, a missing tool implementation or secret, a part the member's harness cannot carry), a remote member it cannot reach, a missing capability (§12), and a block the runner cannot run (for example `tie_break: chair` without a chair).
+A runtime additionally refuses, when it loads a crew: a pattern or nested pattern with no registered strategy (naming the pattern package to install), a member it cannot bind (an unknown handler, a missing tool implementation or secret, a part the member's harness cannot carry, a workspace it cannot enforce), a remote member it cannot reach, a missing capability (§12), and a block the runner cannot run (for example `tie_break: chair` without a chair).
 
 ## 16. Security considerations
 

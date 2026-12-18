@@ -110,6 +110,17 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         runs.append({"tool": "fail", "args": args})
         raise RuntimeError("boom")
 
+    def touch(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "touch", "args": args})
+        return f"touched: {args.get('path')}"
+
+    def fetch(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "fetch", "args": args})
+        return f"fetched: {args.get('url')}"
+
+    def show_secrets(args: dict[str, Any], ctx: ToolContext) -> str:
+        runs.append({"tool": "show_secrets", "args": args})
+        return f"secrets: {','.join(sorted(ctx.secrets)) or 'none'}"
     async def sleep(args: dict[str, Any], _ctx: ToolContext) -> str:
         # Cancelled (by a wall-clock limit) like any awaited call.
         runs.append({"tool": "sleep", "args": args})
@@ -181,12 +192,13 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             config,
             adapter,
             handlers=handlers,
-            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "sleep": sleep, "snapshot": snapshot, "measure": measure},
+            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "touch": touch, "fetch": fetch, "show_secrets": show_secrets, "sleep": sleep, "snapshot": snapshot, "measure": measure},
             summarizers={"count-items": count_items},
             approve=approve if approve_answer is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],
             on_hook_error=lambda failure: hook_failures.append(failure.handler),
+            workspace_root=directory,
             registry=registry,
             fetch_media=fetch_media if scenario.get("fetch_media") else None,
         )
@@ -196,6 +208,9 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     if check_error("create", create_error):
         return
     assert agent is not None
+    if "notices" in expected:
+        notices = [f"{n.part} {n.pointer}" for n in agent.notices]
+        _check(notices == expected["notices"], f"notices {notices}, expected {expected['notices']}")
 
     try:
         session = await agent.start_session(params=(scenario.get("session") or {}).get("params") or {})

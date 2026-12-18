@@ -2,7 +2,7 @@ import { CREW_CAPABILITIES, type CrewCapability } from 'agentspec';
 import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { MODALITIES } from './media.ts';
-import type { ResolvedAgent } from './types.ts';
+import type { McpServerSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
 
 /** How a harness carries one part of agent/v1. */
 export type Support = 'native' | 'emulated' | 'unsupported';
@@ -40,6 +40,8 @@ export const CAPABILITY_PARTS = [
   'limits.steps',
   'limits.tokens',
   'extensions',
+  'workspace.fs',
+  'workspace.network',
   'output.json',
   'output.ui',
   'io.input.image',
@@ -82,6 +84,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'limits.steps': '`limits.max_steps`',
   'limits.tokens': '`limits.tokens`',
   extensions: 'extension blocks',
+  'workspace.fs': '`workspace` paths (`cwd`, `read`, `write`, `deny`)',
+  'workspace.network': '`workspace.network.allow`',
   'output.json': '`output` (`kind: json`)',
   'output.ui': '`output` (`kind: ui`, ui@1)',
   'io.input.image': 'io: image input',
@@ -94,6 +98,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'io.output.file': 'io: file output',
 };
 
+/** The workspace parts; with `enforce: best_effort` an unsupported one is reported, not refused. */
+const WORKSPACE_PARTS = ['workspace.fs', 'workspace.network'] as const;
 /** The io capability parts (agent/v1 §5.5), which the core enforces itself. */
 export const IO_PARTS = CAPABILITY_PARTS.filter((part) => part.startsWith('io.'));
 
@@ -171,6 +177,7 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   for (const ext of agent.extensions) {
     for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
   }
+  if (agent.workspace) for (const part of WORKSPACE_PARTS) used.push({ part, pointer: '/workspace' });
   if (agent.output) used.push({ part: agent.output.kind === 'ui' ? 'output.ui' : 'output.json', pointer: '/output' });
   for (const direction of ['input', 'output'] as const) {
     for (const modality of MODALITIES) {
@@ -181,18 +188,62 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
 }
 
 /**
- * Every use of a part the matrix marks unsupported. A part an older matrix has no row for counts
- * as unsupported. A limit that cannot be counted is `limit-unsupported` (§7.5).
+ * Where a workspace cannot be enforced at the strength it asks for: an unsupported workspace
+ * part, and a local MCP server when the harness only emulates the boundary (the emulated
+ * guard sees tool calls, not what a server process does on its own).
+ */
+function workspaceGaps(mcp: readonly McpServerSpec[], matrix: CapabilityMatrix): UnsupportedIssue[] {
+  const gaps: UnsupportedIssue[] = WORKSPACE_PARTS.filter((part) => matrix[part].support === 'unsupported').map((part) => ({
+    part,
+    pointer: '/workspace',
+    message: matrix[part].note,
+  }));
+  const emulated = WORKSPACE_PARTS.filter((part) => matrix[part].support === 'emulated');
+  for (const server of mcp) {
+    if (server.transport !== 'stdio' || emulated.length === 0) continue;
+    gaps.push({ part: emulated[0]!, pointer: `/mcp/${server.name}`, message: "a local MCP server's own file and network access is outside the emulated workspace guard" });
+  }
+  return gaps;
+}
+
+/**
+ * Every use of a part the matrix marks unsupported, and every workspace gap a `required`
+ * workspace cannot accept. A part an older matrix has no row for counts as unsupported. A limit
+ * that cannot be counted is `limit-unsupported` (§7.5).
  */
 export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
-  return partsUsed(agent)
-    .filter(({ part }) => (matrix[part]?.support ?? 'unsupported') === 'unsupported')
-    .map(({ part, pointer }) => ({
-      part,
-      pointer,
-      message: matrix[part]?.note ?? 'the harness does not declare this part',
-      ...(part.startsWith('limits.') ? { code: 'limit-unsupported' } : {}),
-    }));
+  const workspace: readonly string[] = WORKSPACE_PARTS;
+  return [
+    ...partsUsed(agent)
+      .filter(({ part }) => !workspace.includes(part) && (matrix[part]?.support ?? 'unsupported') === 'unsupported')
+      .map(({ part, pointer }) => ({
+        part,
+        pointer,
+        message: matrix[part]?.note ?? 'the harness does not declare this part',
+        ...(part.startsWith('limits.') ? { code: 'limit-unsupported' } : {}),
+      })),
+    ...(agent.workspace?.enforce === 'required' ? workspaceGaps(agent.mcp, matrix) : []),
+  ];
+}
+
+/** What a `best_effort` workspace leaves unenforced on this harness, for the operator (agent/v1 §6.6). */
+export function workspaceNotices(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  return agent.workspace?.enforce === 'best_effort' ? workspaceGaps(agent.mcp, matrix).map((gap) => ({ ...gap, message: `not enforced: ${gap.message}` })) : [];
+}
+
+/**
+ * Where a crew or parent's `overrides.workspace` cannot be enforced on a member's harness, when
+ * its `enforce` (default `required`) asks for a strength the member's own workspace (if any)
+ * does not already require: the same refusal a `required` workspace gets at bind time, so a
+ * crew cannot grant a member a boundary the harness cannot actually hold it to (agent/v1 §6.6).
+ */
+export function overrideWorkspaceIssues(mcp: readonly McpServerSpec[], override: WorkspaceSpec, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  return override.enforce === 'required' ? workspaceGaps(mcp, matrix) : [];
+}
+
+/** What a crew or parent's `overrides.workspace` with `enforce: best_effort` leaves unenforced on a member's harness, for the operator (agent/v1 §6.6). */
+export function overrideWorkspaceNotices(mcp: readonly McpServerSpec[], override: WorkspaceSpec, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  return override.enforce === 'best_effort' ? workspaceGaps(mcp, matrix).map((gap) => ({ ...gap, message: `not enforced: ${gap.message}` })) : [];
 }
 
 /** `limits.budget_usd` needs a harness that reports what turns cost (`cost_reporting`). */

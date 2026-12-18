@@ -42,6 +42,7 @@ from agentspec_adapter import (
     ResolvedAgent,
     SessionPlan,
     SubAgentPlan,
+    ToolArguments,
     ToolCallGate,
     ToolCallInfo,
     assert_supported,
@@ -94,6 +95,11 @@ CAPABILITIES: CapabilityMatrix = {
     "limits.steps": Capability("unsupported", "Not mapped yet: the SDK's `max_turns` is not driven by `max_steps`, so a declared one is refused."),
     "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported per call, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
+    "workspace.fs": Capability(
+        "emulated",
+        "The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies.",
+    ),
+    "workspace.network": Capability("emulated", "The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included."),
     "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
     "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
     "io.input.image": Capability("native", "JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content."),
@@ -104,6 +110,20 @@ CAPABILITIES: CapabilityMatrix = {
     "io.output.audio": Capability("unsupported", "Claude Code answers with text only."),
     "io.output.video": Capability("unsupported", "Claude Code answers with text only."),
     "io.output.file": Capability("unsupported", "Claude Code answers with text only."),
+}
+
+#: The path and URL arguments of Claude Code's built-in tools, for the workspace guard. Bash cannot be checked.
+BUILTIN_TOOL_ARGUMENTS: dict[str, ToolArguments] = {
+    "Read": ToolArguments(paths={"file_path": "read"}),
+    "Write": ToolArguments(paths={"file_path": "write"}),
+    "Edit": ToolArguments(paths={"file_path": "write"}),
+    "MultiEdit": ToolArguments(paths={"file_path": "write"}),
+    "NotebookEdit": ToolArguments(paths={"notebook_path": "write"}),
+    "Glob": ToolArguments(paths={"path": "read"}),
+    "Grep": ToolArguments(paths={"path": "read"}),
+    "LS": ToolArguments(paths={"path": "read"}),
+    "WebFetch": ToolArguments(urls=("url",)),
+    "Bash": ToolArguments(unbounded=True),
 }
 
 
@@ -187,6 +207,7 @@ class ClaudeAgentSdkAdapter:
     id = HARNESS
     capabilities = CAPABILITIES
     crew = CREW_CAPABILITIES
+    tool_arguments = BUILTIN_TOOL_ARGUMENTS
 
     def __init__(
         self,
@@ -377,8 +398,9 @@ class ClaudeAgentSdkAdapter:
             fields["agents"] = agents
         if plan.model is not None and plan.model.reasoning is not None:
             fields["effort"] = plan.model.reasoning
-        if self._cwd is not None:
-            fields["cwd"] = self._cwd
+        cwd = self._cwd if self._cwd is not None else plan.workspace.cwd if plan.workspace is not None else None
+        if cwd is not None:
+            fields["cwd"] = cwd
         if self._max_turns is not None:
             fields["max_turns"] = self._max_turns
         options = ClaudeAgentOptions(**{**fields, **self._sdk_options})

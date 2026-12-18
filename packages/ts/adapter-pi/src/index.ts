@@ -8,6 +8,7 @@ import {
   deniedMessage,
   materializeSkills,
   selectModel,
+  stdioEnvironment,
   type CapabilityMatrix,
   type CrewCapabilities,
   type HarnessAdapter,
@@ -21,6 +22,7 @@ import {
   type Reasoning,
   type ResolvedAgent,
   type SessionPlan,
+  type ToolArguments,
   type ToolCallInfo,
 } from '@agentspec/adapter';
 import type { ImageContent, Model, TextContent } from '@earendil-works/pi-ai';
@@ -109,6 +111,8 @@ export const capabilities: CapabilityMatrix = {
   'limits.steps': { support: 'unsupported', note: "Not mapped yet: Pi's model calls are not reported to the runtime, so a declared `max_steps` is refused." },
   'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported per call, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments in the `tool_call` handler, Pi's file tools included; `bash` is denied while a required workspace applies." },
+  'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments in the `tool_call` handler." },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
   'io.input.image': { support: 'native', note: 'Passed as Pi `images` on the prompt (after its text) and as `image` content in tool results.' },
@@ -119,6 +123,17 @@ export const capabilities: CapabilityMatrix = {
   'io.output.audio': { support: 'unsupported', note: 'Pi assistant messages carry text only.' },
   'io.output.video': { support: 'unsupported', note: 'Pi assistant messages carry text only.' },
   'io.output.file': { support: 'unsupported', note: 'Pi assistant messages carry text only.' },
+};
+
+/** The path arguments of Pi's built-in tools, for the workspace guard. `bash` cannot be checked. */
+export const builtinToolArguments: Record<string, ToolArguments> = {
+  read: { paths: { path: 'read' } },
+  write: { paths: { path: 'write' } },
+  edit: { paths: { path: 'write' } },
+  ls: { paths: { path: 'read' } },
+  grep: { paths: { path: 'read' } },
+  find: { paths: { path: 'read' } },
+  bash: { unbounded: true },
 };
 
 /**
@@ -166,7 +181,7 @@ async function connectMcp(server: McpServerSpec): Promise<McpClient> {
   const client = new McpClient({ name: 'agentspec', version: '0.1.0' });
   const transport =
     server.transport === 'stdio'
-      ? new StdioTransport({ command: server.command, args: server.args, env: server.env, inheritEnv: true })
+      ? new StdioTransport({ command: server.command, args: server.args, env: stdioEnvironment(server.env), inheritEnv: false, ...(server.cwd ? { cwd: server.cwd } : {}) })
       : new StreamableHttpTransport({ url: server.url, headers: server.headers });
   await client.connect(transport);
   return client;
@@ -177,6 +192,7 @@ export class PiAdapter implements HarnessAdapter {
   readonly id = HARNESS;
   readonly capabilities = capabilities;
   readonly crew = crewCapabilities;
+  readonly toolArguments = builtinToolArguments;
   readonly #options: PiAdapterOptions;
   #runtime: Promise<ModelRuntime> | undefined;
 
@@ -293,7 +309,7 @@ export class PiAdapter implements HarnessAdapter {
         });
       };
 
-      const cwd = this.#options.cwd ?? process.cwd();
+      const cwd = this.#options.cwd ?? plan.workspace?.cwd ?? process.cwd();
       const dir = skillsDir;
       const resourceLoader = new DefaultResourceLoader({
         cwd,
