@@ -39,6 +39,8 @@ DiagnosticCode: TypeAlias = Literal[
     "workspace-escape",
     "workspace-glob",
     "workspace-egress",
+    "output-schema",
+    "output-kind",
     "pattern-unresolved",
     "pattern-invalid",
     "pattern-block",

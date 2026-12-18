@@ -152,7 +152,7 @@ review:
   criteria: Accurate, under 150 words, and every breaking change has a migration step.
 ```
 
-Either side may be a nested pattern: a committee as the critic, say, with `passes: [approve]`.
+Either side may be a nested pattern: a committee as the critic, say, with `passes: [approve]`. A critic that declares an [`output`](/spec/output/) with a `verdict` field is read from that field, not its first line.
 
 ## loop@1
 
@@ -167,7 +167,7 @@ members:
   editor: { agent: file:./agents/editor.yaml }
 loop:
   max_iterations: 3
-  until: { decision: pass }       # or { says: DONE }: the body escalates by saying it
+  until: { decision: pass }       # or { says: DONE }: the body escalates by saying it (or by a typed verdict field)
   body:
     pattern: review@1
     review: { generator: writer, critic: editor }

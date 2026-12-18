@@ -29,6 +29,8 @@ export interface PolicyEvent {
   paths?: { path: string; access: 'read' | 'write' }[];
   /** For tool events: the hosts of the URL arguments the call names. */
   hosts?: string[];
+  /** ui@1 events: every component in the UI tree, in walk order. `match: { component }` matches any of them. */
+  component?: string[];
   /** Event payload: `input`, `args`, `result`, `response`, ... depending on the event. */
   data: Record<string, unknown>;
   session: SessionInfo;

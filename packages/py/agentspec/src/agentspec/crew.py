@@ -14,6 +14,7 @@ from .content import content_file
 from .declarations import check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .evals import bad_evals_pointers, beside_diagnostics
+from .extension_manifest import _decode, _pretty_yaml_error
 from .handlers import HandlerCatalog, handler_with_validator
 from .locations import (
     CREW_EVENTS,
@@ -38,7 +39,7 @@ from .reference import (
 from .resolver import RegistryResolver, Resolved, ResolveError
 from .schemas import SchemaCompileError, compile_foreign_schema, crew_validator, pattern_validator, validate_issues
 from .secrets import find_secrets
-from .validate import ValidationResult, _decode, _pretty_yaml_error
+from .validate import ValidationResult
 from .workspace import override_diagnostics
 from .yaml_load import parse_yaml
 

@@ -16,15 +16,13 @@ from agentspec import Lock, RegistryResolver
 from .adapter import (
     BoundTool,
     HarnessAdapter,
-    HarnessSession,
-    HarnessTurn,
     PlanWorkspace,
     SessionPlan,
     SubAgentPlan,
-    TokenUsage,
     ToolImplementation,
 )
-from .capabilities import unsupported_issues, workspace_notices
+from .agent_session import AgentSession, TurnResult
+from .capabilities import Support, unsupported_issues, workspace_notices
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
@@ -37,7 +35,8 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
-from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
+from .output import SessionOutput, session_output
+from .policy import Approver, HookFailure, Policy, PolicyObserver
 from .preflight import EnvironmentResolver, Needs, SecretResolver, assert_preflight, fill_server
 from .remote import RemoteOptions
 from .session_agent import agent_for_session
@@ -45,20 +44,8 @@ from .tool_binding import bind_tools
 from .types import ResolvedAgent, WorkspaceSpec
 from .workspace import Gate, WorkspaceGuard, arguments_of
 
-
-@dataclass(frozen=True, slots=True)
-class TurnResult:
-    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld the response.
-    status: Literal["ok", "denied", "withheld"]
-    text: str | None = None
-    event: str | None = None
-    reason: str | None = None
-    #: True once an after_turn guard has denied: no further turns run.
-    ended: bool = False
-    #: What the turn cost, when the harness reports it (`ok` turns only).
-    cost_usd: float | None = None
-    #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
-    usage: TokenUsage | None = None
+#: `Agent.plan`'s default output: a fresh `session_output()`.
+_NEW_OUTPUT: Any = object()
 
 
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
@@ -269,6 +256,7 @@ class Agent:
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
+        output = self.session_output()
         plan = self.plan(
             params,
             session_id,
@@ -276,6 +264,7 @@ class Agent:
             tools=tools,
             subagents=subagents,
             parent=parent,
+            output=output,
             workspace_root=workspace_root,
             boundaries=boundaries,
             cwd=cwd,
@@ -285,7 +274,18 @@ class Agent:
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness)
+        return AgentSession(plan.session_id, plan.policy, harness, output)
+
+    def session_output(self, support: Support | None = None) -> SessionOutput | None:
+        """How one session of this agent produces its declared output: natively, or by the generated
+        `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+        must always use the emulated path (a native sub-agent's delegation gate has no channel for
+        a native structured value)."""
+        spec = self.definition.output
+        if spec is None:
+            return None
+        resolved = support if support is not None else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
+        return session_output(spec, resolved)
 
     def plan(
         self,
@@ -296,6 +296,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        output: SessionOutput | None = _NEW_OUTPUT,
         workspace_root: str | None = None,
         boundaries: list[WorkspaceSpec] | None = None,
         cwd: str | None = None,
@@ -308,13 +309,16 @@ class Agent:
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
-        started from, for telemetry. `workspace_root` and `boundaries` are where the session's
-        workspace is rooted and the boundaries a parent agent or a crew grants on top of the agent's
-        own: the effective boundary is their intersection (agent/v1 §6.6). `cwd` is a crew or parent
-        override's explicit cwd, relative to `workspace_root`, winning over the agent's own declared
-        `workspace.cwd`; `inherited_cwd` is a parent's own effective cwd, a fallback used only when
-        this agent declares no `workspace.cwd` of its own (a sub-agent otherwise keeps its own).
+        started from, for telemetry. `output` is how the session produces its declared output
+        (by default a fresh `session_output()`); its `respond` tool and prompt are added.
+        `workspace_root` and `boundaries` are where the session's workspace is rooted and the
+        boundaries a parent agent or a crew grants on top of the agent's own: the effective boundary
+        is their intersection (agent/v1 §6.6). `cwd` is a crew or parent override's explicit cwd,
+        relative to `workspace_root`, winning over the agent's own declared `workspace.cwd`;
+        `inherited_cwd` is a parent's own effective cwd, a fallback used only when this agent
+        declares no `workspace.cwd` of its own (a sub-agent otherwise keeps its own).
         """
+        out = self.session_output() if output is _NEW_OUTPUT else output
         # Pre-flight again, before on_session_start: a secret can go away between bind and session.
         disabled = assert_preflight(self.definition, _needs(self._options)).disabled
         params = validate_params(self.definition, params or {})
@@ -333,10 +337,11 @@ class Agent:
             self._options.on_hook_error,
             observe=self._observe,
         )
-        prompt = self._prompt(definition, params)
+        prompt = "\n\n".join(p for p in (self._prompt(definition, params), prompt_append, out.prompt if out else None) if p)
         bound = [
             *self._tools(definition, session_id, params, workspace, disabled),
             *(tools or []),
+            *([out.tool] if out and out.tool else []),
         ]
         servers = []
         for server in definition.mcp:
@@ -347,7 +352,7 @@ class Agent:
         return SessionPlan(
             agent=definition,
             session_id=session_id,
-            prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
+            prompt=prompt,
             model=definition.model,
             params=params,
             tools=bound,
@@ -357,6 +362,7 @@ class Agent:
             policy=policy,
             subagents=list(subagents or []),
             workspace=PlanWorkspace(workspace.root, workspace.cwd) if bounded else None,
+            output=out.plan if out else None,
         )
 
     async def run(
@@ -411,67 +417,6 @@ class Agent:
             workspace=workspace,
             disabled=disabled,
         )
-
-
-class AgentSession:
-    """One session: turns pass through before_turn, the harness, before_response and after_turn."""
-
-    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession) -> None:
-        self.id = session_id
-        self.policy = policy
-        self._harness = harness
-        self._ended = False
-        self._closed = False
-
-    @property
-    def ended(self) -> bool:
-        """True once an after_turn guard has denied: no further turns run."""
-        return self._ended
-
-    async def turn(self, text: str) -> TurnResult:
-        if self._ended or self._closed:
-            raise SessionDeniedError("after_turn", "the session has ended")
-        before = await self.policy.evaluate("before_turn", {"input": text})
-        if before.verdict == "deny":
-            return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
-        sent = await self._harness.send(text)
-        response, cost, usage = (sent.text, sent.cost_usd, sent.usage) if isinstance(sent, HarnessTurn) else (sent, None, None)
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
-        spent: dict[str, Any] = {}
-        if cost is not None:
-            spent["cost_usd"] = cost
-        if usage is not None:
-            spent["usage"] = usage
-        after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
-        )
-        if after.verdict == "deny":
-            self._ended = True
-        if decision.verdict == "deny":
-            return TurnResult(
-                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended
-            )
-        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost, usage=usage)
-
-    async def dispatch(
-        self,
-        event: str,
-        data: dict[str, Any] | None = None,
-        *,
-        tool: str | None = None,
-        mcp: str | None = None,
-        skill: str | None = None,
-    ) -> Decision:
-        """Fire an extension-defined event. Returns the guards' decision."""
-        return await self.policy.evaluate(event, data or {}, tool=tool, mcp=mcp, skill=skill)
-
-    async def close(self) -> None:
-        """Close the harness session and run `on_session_end`."""
-        if self._closed:
-            return
-        self._closed = True
-        await self._harness.close()
-        await self.policy.evaluate("on_session_end", {"reason": "denied" if self._ended else "closed"})
 
 
 def _needs(options: AgentOptions) -> Needs:

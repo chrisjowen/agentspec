@@ -58,10 +58,17 @@ def instrumentation_applier(block: Any, params: dict[str, Any]) -> ExtensionEffe
     return ExtensionEffect()
 
 
+def ui_applier(block: Any, params: dict[str, Any]) -> ExtensionEffect:
+    """Applier for `ui@1`: the runtime itself carries the block, through `output: { kind: ui }` (the
+    library's tree schema, the allow-list, the fallback and the size limit), so it adds nothing to the prompt."""
+    return ExtensionEffect()
+
+
 #: Appliers for the extensions this repository ships, keyed by block.
 DEFAULT_EXTENSION_APPLIERS: dict[str, ExtensionApplier] = {
     "persona": persona_applier,
     "emoji": emoji_applier,
     "otel": instrumentation_applier,
     "mlops": instrumentation_applier,
+    "ui": ui_applier,
 }

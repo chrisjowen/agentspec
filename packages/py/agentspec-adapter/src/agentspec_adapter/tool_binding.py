@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING, Any
 
 from agentspec import url_host
 
-from .adapter import BoundTool, ToolContext, ToolImplementation
+from .adapter import UNSET, BoundTool, ToolContext, ToolImplementation
 from .handlers import SessionParent
+from .output import json_text
 from .preflight import Needs, exposed_to, fill_remote_secrets
 from .remote import connect_remote
 from .types import RemoteSpec, ResolvedAgent
@@ -86,7 +87,8 @@ def bind_tools(
                 # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
                 connection = await connect_remote(spec, options.remote)
                 try:
-                    return (await connection.send(str(args.get("prompt", "")))).text
+                    reply = await connection.send(str(args.get("prompt", "")))
+                    return json_text(reply.output) if reply.output is not UNSET else reply.text
                 finally:
                     await connection.close()
 
@@ -113,7 +115,10 @@ def bind_tools(
                 boundaries=workspace.boundaries,
                 inherited_cwd=inherited_cwd,
             )
-            return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
+            if result.status != "ok":
+                return f"[sub-agent {name}: {result.reason}]"
+            # A sub-agent's declared output is its tool result, as JSON.
+            return json_text(result.output) if result.output is not UNSET else result.text or ""
 
         bound.append(
             BoundTool(

@@ -48,6 +48,8 @@ CAPABILITY_PARTS = (
     "extensions",
     "workspace.fs",
     "workspace.network",
+    "output.json",
+    "output.ui",
 )
 
 CapabilityMatrix: TypeAlias = dict[str, Capability]
@@ -76,6 +78,8 @@ _LABELS = {
     "extensions": "extension blocks",
     "workspace.fs": "`workspace` paths (`cwd`, `read`, `write`, `deny`)",
     "workspace.network": "`workspace.network.allow`",
+    "output.json": "`output` (`kind: json`)",
+    "output.ui": "`output` (`kind: ui`, ui@1)",
 }
 
 #: The workspace parts; with `enforce: best_effort` an unsupported one is reported, not refused.
@@ -157,6 +161,8 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
         used.extend(("extensions", f"/{key}") for key in ext.blocks)
     if agent.workspace is not None:
         used.extend((part, "/workspace") for part in _WORKSPACE_PARTS)
+    if agent.output is not None:
+        used.append(("output.ui" if agent.output.kind == "ui" else "output.json", "/output"))
     return used
 
 

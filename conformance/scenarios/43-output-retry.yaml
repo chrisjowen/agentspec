@@ -1,0 +1,19 @@
+description: An answer without the declared output is sent back to the model with the problem, and the next answer that validates is the turn's.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Classify the message.
+  output:
+    schema: { type: object, required: [label], properties: { label: { enum: [bug, feature] } } }
+    on_invalid: { retries: 2 }
+turns:
+  - input: the app crashes
+    model:
+      - text: It is a bug.
+      - tool_calls: [{ name: respond, args: { label: crash } }]
+      - text: Done.
+      - tool_calls: [{ name: respond, args: { label: bug } }]
+      - text: A bug.
+    expect: { status: ok, text: A bug., output: { label: bug } }
+expect:
+  model_calls: 5

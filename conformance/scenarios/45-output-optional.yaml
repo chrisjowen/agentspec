@@ -1,0 +1,18 @@
+description: With require false the model may answer in plain text; the turn then has no output. A value it does give is still validated.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Chat, and give a verdict when asked.
+  output:
+    schema: { type: object, required: [verdict], properties: { verdict: { enum: [yes, no] } } }
+    require: false
+turns:
+  - input: hello
+    model:
+      - text: Hi there.
+    expect: { status: ok, text: Hi there. }
+  - input: is it ready?
+    model:
+      - tool_calls: [{ name: respond, args: { verdict: yes } }]
+      - text: ''
+    expect: { status: ok, text: '{"verdict":"yes"}', output: { verdict: yes } }

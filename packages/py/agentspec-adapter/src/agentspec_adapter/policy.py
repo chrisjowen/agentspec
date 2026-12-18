@@ -26,7 +26,7 @@ class PolicySource(Protocol):
 
 
 #: The event fields `match:` can narrow on: the Match attribute and the PolicyEvent attribute.
-_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to")
+_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "component")
 
 
 def glob_match(glob: str, name: str) -> bool:
@@ -39,7 +39,7 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
     """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches.
 
     `path` (with `access`) matches when one of the call's path arguments does, and `host` when one
-    of its URL arguments' hosts does.
+    of its URL arguments' hosts does. `component` holds a whole UI tree's components and matches if any does.
     """
     if match is None:
         return True
@@ -48,7 +48,8 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
         if globs is None:
             continue
         value = getattr(event, key)
-        if value is None or not any(glob_match(g, value) for g in globs):
+        values = [] if value is None else value if isinstance(value, list) else [value]
+        if not any(glob_match(g, v) for g in globs for v in values):
             return False
     if match.path is not None or match.access is not None:
         hit = any(
@@ -169,13 +170,24 @@ class Policy:
         skill: str | None = None,
         from_: str | None = None,
         to: str | None = None,
+        component: list[str] | None = None,
         paths: list[tuple[str, Literal["read", "write"]]] | None = None,
         hosts: list[str] | None = None,
         runtime: RuntimeVerdict | None = None,
     ) -> Decision:
         """Evaluate guards and run hooks for one event, after a runtime layer's verdict when there is one."""
         event = PolicyEvent(
-            name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill, from_=from_, to=to, paths=paths, hosts=hosts
+            name=name,
+            data=data or {},
+            session=self.session,
+            tool=tool,
+            mcp=mcp,
+            skill=skill,
+            from_=from_,
+            to=to,
+            component=component,
+            paths=paths,
+            hosts=hosts,
         )
         trace = PolicyTrace(event, Decision("allow"))
         layer = runtime.decision if runtime is not None else None

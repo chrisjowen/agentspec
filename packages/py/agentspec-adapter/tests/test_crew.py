@@ -5,8 +5,8 @@ from typing import Any
 
 import httpx
 import pytest
+from crew_helpers import REGISTRY, write_crew
 
-from agentspec import DirectoryRegistry
 from agentspec_adapter import (
     BindingError,
     Capability,
@@ -33,8 +33,6 @@ from agentspec_adapter import (
 )
 from agentspec_adapter.conformance import REGISTRY_DIR, ScriptedModel, start_fake_remote
 from reference_adapter import CAPABILITIES, CREW, ReferenceAdapter, ReferenceSession
-
-REGISTRY = DirectoryRegistry(REGISTRY_DIR, default_registry="agentspec")
 
 
 def test_durations_and_remote_specs() -> None:
@@ -107,14 +105,6 @@ def test_crew_capability_table() -> None:
         == "| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |"
     )
     assert len(table.splitlines()) == 7
-
-
-def write_crew(tmp_path: Path, crew: dict[str, Any], agents: dict[str, str]) -> Path:
-    for name, prompt in agents.items():
-        (tmp_path / f"{name}.yaml").write_text(f"spec: agent/v1\nname: {name}\nprompt: {prompt}\n", encoding="utf-8")
-    path = tmp_path / "crew.yaml"
-    path.write_text(json.dumps({"spec": "crew/v1", "name": "test-crew", **crew}), encoding="utf-8")
-    return path
 
 
 async def test_refuses_at_load_time_a_crew_overrides_workspace_the_member_cannot_enforce(tmp_path: Path) -> None:

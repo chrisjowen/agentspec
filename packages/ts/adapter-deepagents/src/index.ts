@@ -97,13 +97,15 @@ export const capabilities: CapabilityMatrix = {
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
   'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's." },
   'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments in the middleware." },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
 };
 
 /** What Deep Agents does for a crew: delegates run as `task` sub-agents of the lead. */
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: true,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: false,
 };

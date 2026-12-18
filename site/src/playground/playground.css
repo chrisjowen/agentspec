@@ -381,3 +381,27 @@ details.unused summary { cursor: pointer; font-size: .8rem; color: var(--accent)
 .toolline .sources a { color: var(--accent); text-decoration: none; }
 .toolline .sources a:hover { text-decoration: underline; }
 .toolline .sources span { color: var(--g4); }
+
+/* ui@1 trees (openui library) and typed output */
+.ui-root { display: flex; flex-direction: column; gap: .6rem; min-width: min(28rem, 100%); }
+.ui-stack { display: flex; flex-direction: column; gap: .6rem; }
+.ui-card { border: 1px solid var(--rule); border-radius: 10px; padding: .7rem .85rem; background: var(--black); display: flex; flex-direction: column; gap: .4rem; }
+.ui-card-title { font-weight: 650; color: var(--white); }
+.ui-card-sub { font-size: .85rem; color: var(--g3); }
+.ui-text { margin: 0; }
+.ui-list { margin: 0; padding-left: 1.2rem; }
+.ui-table { border-collapse: collapse; font-size: .88rem; }
+.ui-table th, .ui-table td { border: 1px solid var(--rule); padding: .3rem .55rem; text-align: left; }
+.ui-table th { color: var(--g3); font-weight: 600; }
+.ui-form { display: flex; flex-direction: column; gap: .5rem; border: 1px dashed var(--g5); border-radius: 10px; padding: .7rem .85rem; }
+.ui-field { display: flex; flex-direction: column; gap: .2rem; font-size: .85rem; color: var(--g3); }
+.ui-field input { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: .35rem .5rem; color: var(--white); font: inherit; }
+.ui-button { align-self: flex-start; }
+.ui-image { max-width: 100%; border-radius: 8px; }
+.ui-custom { border: 1px dashed var(--mark); border-radius: 10px; padding: .55rem .7rem; display: flex; flex-direction: column; gap: .4rem; }
+.ui-custom-name { font-family: var(--mono); font-size: .78rem; color: var(--mark); }
+.ui-custom-props { margin: 0; font: 12px/1.45 var(--mono); color: var(--g3); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-slot { display: flex; flex-direction: column; gap: .4rem; }
+.ui-fallback summary, .typed-output summary { cursor: pointer; color: var(--g4); font-size: .78rem; }
+.ui-fallback pre, .typed-output pre { margin: .3rem 0 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--g3); }
+.typed-output { margin-top: .5rem; }

@@ -23,6 +23,8 @@ const examples = [
   'tiered-support',
   'coder',
   'telemetry',
+  'pr-reviewer',
+  'trip-planner',
 ];
 
 describe('examples', () => {

@@ -79,6 +79,8 @@ CAPABILITIES: CapabilityMatrix = {
         "The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's.",
     ),
     "workspace.network": Capability("emulated", "The core's workspace guard checks every tool call's URL arguments in the middleware."),
+    "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
+    "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
 }
 
 
@@ -86,7 +88,7 @@ CAPABILITIES: CapabilityMatrix = {
 CREW_CAPABILITIES: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": False,
 }

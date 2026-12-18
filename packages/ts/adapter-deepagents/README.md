@@ -56,6 +56,8 @@ filesystem, `task`) stay available, and the guards gate them too.
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 | `workspace` paths (`cwd`, `read`, `write`, `deny`) | emulated | The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's. |
 | `workspace.network.allow` | emulated | The core's workspace guard checks every tool call's URL arguments in the middleware. |
+| `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
+| `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
 <!-- capabilities:end -->
 
 ## Crews
@@ -67,7 +69,7 @@ In an `orchestrator@1` crew, the lead's local delegates on the same adapter run 
 | --- | --- | --- |
 | `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |
 | `parallel_sessions` | yes | Runs several sessions at once (committee@1 `parallel`). |
-| `structured_output` | no | Returns output that follows a JSON Schema. |
+| `structured_output` | yes | Returns output that follows a JSON Schema. |
 | `streaming` | no | Streams a reply as it is produced. |
 | `cost_reporting` | no | Reports what each turn cost (crew `limits.budget_usd`). |
 <!-- crew-capabilities:end -->

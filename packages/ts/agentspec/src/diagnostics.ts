@@ -31,6 +31,8 @@ export type DiagnosticCode =
   | 'workspace-escape'
   | 'workspace-glob'
   | 'workspace-egress'
+  | 'output-schema'
+  | 'output-kind'
   | 'pattern-unresolved'
   | 'pattern-invalid'
   | 'pattern-block'

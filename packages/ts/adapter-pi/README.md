@@ -57,6 +57,8 @@ the guard extension sees them.
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 | `workspace` paths (`cwd`, `read`, `write`, `deny`) | emulated | The core's workspace guard checks every tool call's path arguments in the `tool_call` handler, Pi's file tools included; `bash` is denied while a required workspace applies. |
 | `workspace.network.allow` | emulated | The core's workspace guard checks every tool call's URL arguments in the `tool_call` handler. |
+| `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
+| `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
 <!-- capabilities:end -->
 
 ## Crews
@@ -68,7 +70,7 @@ Pi has no sub-agents, so in an `orchestrator@1` crew the coordinator gives the l
 | --- | --- | --- |
 | `native_subagents` | no | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |
 | `parallel_sessions` | yes | Runs several sessions at once (committee@1 `parallel`). |
-| `structured_output` | no | Returns output that follows a JSON Schema. |
+| `structured_output` | yes | Returns output that follows a JSON Schema. |
 | `streaming` | no | Streams a reply as it is produced. |
 | `cost_reporting` | yes | Reports what each turn cost (crew `limits.budget_usd`). |
 <!-- crew-capabilities:end -->

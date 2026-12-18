@@ -67,6 +67,8 @@ class PolicyEvent:
     paths: list[tuple[str, Literal["read", "write"]]] | None = None
     #: For tool events: the hosts of the URL arguments the call names.
     hosts: list[str] | None = None
+    #: ui@1 events: every component in the UI tree, in walk order. `match: { component }` matches any of them.
+    component: list[str] | None = None
 
 
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]

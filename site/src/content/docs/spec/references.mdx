@@ -1,6 +1,6 @@
 ---
 title: References and the lock file
-description: How agent/v1 pulls in prompts, skills, extensions, tool sets, guard sets, MCP servers, sub-agents, icons and eval suites by reference, how versions and hashes are matched, how file references are contained, and what config.lock records.
+description: How agent/v1 pulls in prompts, skills, extensions, tool sets, guard sets, MCP servers, output schemas, UI component libraries, sub-agents, icons and eval suites by reference, how versions and hashes are matched, how file references are contained, and what config.lock records.
 ---
 
 import SpecTable from '../../../components/SpecTable.astro';
@@ -16,6 +16,7 @@ bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
 file-ref      = "file:" relative-path
 
 kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp" / "evals"
+              / "schemas" / "ui-lib"
               / "agent" / "pattern"                         ; crew/v1 only
 registry      = lower-digit *( lower-digit / "." / "-" )
 name          = lower-digit *( lower-digit / "." / "_" / "-" )

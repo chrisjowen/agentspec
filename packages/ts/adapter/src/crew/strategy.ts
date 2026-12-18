@@ -17,6 +17,8 @@ export interface PatternOutcome {
   votes?: Record<string, string | null>;
   /** Results kept under distinct keys (parallel's branches, review's draft and critique). */
   outputs?: Record<string, string>;
+  /** The last word's structured output, when the member that gave it declares one (agent/v1 §5.4). */
+  output?: unknown;
 }
 
 /** A capability some members need, given how the crew configured the pattern. */

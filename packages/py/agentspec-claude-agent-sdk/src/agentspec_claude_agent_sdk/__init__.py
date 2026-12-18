@@ -90,6 +90,8 @@ CAPABILITIES: CapabilityMatrix = {
         "The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies.",
     ),
     "workspace.network": Capability("emulated", "The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included."),
+    "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
+    "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
 }
 
 #: The path and URL arguments of Claude Code's built-in tools, for the workspace guard. Bash cannot be checked.
@@ -112,7 +114,7 @@ BUILTIN_TOOL_ARGUMENTS: dict[str, ToolArguments] = {
 CREW_CAPABILITIES: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": True,
 }

@@ -42,10 +42,17 @@ export const emojiApplier: ExtensionApplier = (block) => {
  */
 export const instrumentationApplier: ExtensionApplier = () => ({});
 
+/**
+ * Applier for `ui@1`: the runtime itself carries the block, through `output: { kind: ui }`
+ * (the library's tree schema, the allow-list, the fallback and the size limit), so it adds nothing to the prompt.
+ */
+export const uiApplier: ExtensionApplier = () => ({});
+
 /** Appliers for the extensions this repository ships, keyed by block. */
 export const defaultExtensionAppliers: Record<string, ExtensionApplier> = {
   persona: personaApplier,
   emoji: emojiApplier,
   otel: instrumentationApplier,
   mlops: instrumentationApplier,
+  ui: uiApplier,
 };

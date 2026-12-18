@@ -9,10 +9,10 @@ export interface PolicySource {
 }
 
 /** The event fields `match:` can narrow on. */
-export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'paths' | 'hosts'>;
+export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'component' | 'paths' | 'hosts'>;
 
 /** Every field of {@link Subject}. */
-export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger'] as const;
+export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger', 'component'] as const;
 
 /** Whether `name` matches a glob: `*` is any run of characters, `?` exactly one, everything else itself. */
 export function globMatch(glob: string, name: string): boolean {
@@ -26,9 +26,10 @@ export function globMatch(glob: string, name: string): boolean {
 }
 
 /**
- * An entry runs only if every key its `match` gives matches the event; a key the event does
- * not involve never matches. `path` (with `access`) matches when one of the call's path
- * arguments does, and `host` when one of its URL arguments' hosts does.
+ * An entry runs only if every key its `match` gives matches the event; a key the event does not
+ * involve never matches. `component` holds a whole UI tree's components and matches if any does;
+ * `path` (with `access`) matches when one of the call's path arguments does, and `host` when one
+ * of its URL arguments' hosts does.
  */
 export function matches(match: Match | undefined, event: Subject): boolean {
   if (!match) return true;
@@ -36,7 +37,8 @@ export function matches(match: Match | undefined, event: Subject): boolean {
     const globs = match[key];
     if (!globs) continue;
     const value = event[key];
-    if (value === undefined || !globs.some((g) => globMatch(g, value))) return false;
+    const values = value === undefined ? [] : Array.isArray(value) ? value : [value];
+    if (!globs.some((g) => values.some((v) => globMatch(g, v)))) return false;
   }
   if (match.path || match.access) {
     const hit = (event.paths ?? []).some(
@@ -156,7 +158,7 @@ export class Policy {
     const event: PolicyEvent = { name, data, session: this.session };
     for (const key of SUBJECT_KEYS) {
       const value = subject[key];
-      if (value !== undefined) event[key] = value;
+      if (value !== undefined) (event as unknown as Record<string, unknown>)[key] = value;
     }
     if (subject.paths) event.paths = subject.paths;
     if (subject.hosts) event.hosts = subject.hosts;

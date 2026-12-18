@@ -11,7 +11,9 @@ from .scripted import ScriptedModel
 _native = Capability("native", "Handled by the reference loop or the core.")
 _none = Capability("unsupported", "The reference harness has no MCP client.")
 
-CAPABILITIES = {part: (_none if part.startswith("mcp.") else _native) for part in CAPABILITY_PARTS}
+_respond = Capability("emulated", "The core's `respond` tool, called in the loop.")
+
+CAPABILITIES = {part: (_none if part.startswith("mcp.") else _respond if part.startswith("output.") else _native) for part in CAPABILITY_PARTS}
 CAPABILITIES["workspace.fs"] = Capability("emulated", "The core's workspace guard checks every tool call's path arguments.")
 CAPABILITIES["workspace.network"] = Capability("emulated", "The core's workspace guard checks every tool call's URL arguments.")
 
@@ -19,7 +21,7 @@ CAPABILITIES["workspace.network"] = Capability("emulated", "The core's workspace
 CREW: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": False,
 }

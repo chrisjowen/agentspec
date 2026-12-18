@@ -5,7 +5,6 @@ import { urlHost, type Lock, type RegistryResolver } from 'agentspec';
 import type {
   BoundTool,
   HarnessAdapter,
-  HarnessSession,
   SessionPlan,
   SubAgentPlan,
   TokenUsage,
@@ -13,12 +12,13 @@ import type {
   ToolCallInfo,
   ToolImplementation,
 } from './adapter.ts';
-import { unsupportedIssues, workspaceNotices } from './capabilities.ts';
+import { unsupportedIssues, workspaceNotices, type Support } from './capabilities.ts';
 import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
+import { sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import {
   assertPreflight,
@@ -32,9 +32,13 @@ import {
 } from './preflight.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
-import type { McpServerSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
+import type { McpServerSpec, RemoteSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
+import type { UiEvent } from './ui.ts';
 import { argumentsOf, WorkspaceGuard, type CallTargets, type ToolArguments } from './workspace.ts';
 
+import { AgentSession } from './agent-session.ts';
+
+export { AgentSession } from './agent-session.ts';
 export { envSecrets, fillRemoteSecrets, type SecretResolver } from './preflight.ts';
 
 export interface AgentOptions {
@@ -106,7 +110,30 @@ export interface CrewSessionOptions extends SessionOptions {
 }
 
 export type TurnResult =
-  | { status: 'ok'; text: string; ended: boolean; costUsd?: number; usage?: TokenUsage }
+  | {
+      status: 'ok';
+      text: string;
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+      /** The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree. */
+      output?: unknown;
+      /** For kind ui: the tree as the `ui` stream event, next to its text fallback. */
+      ui?: UiEvent;
+      /** For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead. */
+      uiWithheld?: string;
+    }
+  /** The answer did not match the declared output after every retry; nothing of it is delivered. */
+  | {
+      status: 'invalid';
+      event: 'output';
+      code: 'output-invalid';
+      reason: string;
+      errors: string[];
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+    }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
   /** A `before_response` guard withheld the response. */
@@ -209,11 +236,23 @@ export class Agent {
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
   async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
-    const plan = this.plan(options);
+    const output = this.sessionOutput();
+    const plan = this.plan(options, output);
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness);
+    return new AgentSession(plan.sessionId, plan.policy, harness, output);
+  }
+
+  /**
+   * How one session of this agent produces its declared output: natively, or by the generated
+   * `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+   * must always use the emulated path (a native sub-agent's `DelegationGate` has no channel for
+   * a native structured value).
+   */
+  sessionOutput(support?: Support): SessionOutput | undefined {
+    const spec = this.definition.output;
+    return spec ? sessionOutput(spec, support ?? this.adapter.capabilities[spec.kind === 'ui' ? 'output.ui' : 'output.json'].support) : undefined;
   }
 
   /**
@@ -221,7 +260,7 @@ export class Agent {
    * session. A crew uses it to hand a delegate to its lead's harness as a native sub-agent;
    * the caller then owns the plan's policy events.
    */
-  plan(options: CrewSessionOptions = {}): SessionPlan {
+  plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
     // Pre-flight again, before on_session_start: a secret can go away between bind and session.
     const { disabled } = assertPreflight(this.definition, this.#needs);
     const params = validateParams(this.definition, options.params ?? {});
@@ -240,13 +279,13 @@ export class Agent {
       onHookError: this.#options.onHookError,
       observe: this.#observe,
     });
-    const prompt = this.#prompt(definition, params);
-    const tools = [...this.#tools(definition, sessionId, params, workspace, disabled), ...(options.tools ?? [])];
+    const prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    const tools = [...this.#tools(definition, sessionId, params, workspace, disabled), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
     const bounded = workspace.boundaries.length > 0;
     return {
       agent: definition,
       sessionId,
-      prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
+      prompt,
       model: definition.model,
       params,
       tools,
@@ -262,6 +301,7 @@ export class Agent {
       policy,
       subagents: options.subagents ?? [],
       ...(bounded ? { workspace: { root: workspace.root, cwd: workspace.cwd } } : {}),
+      ...(output ? { output: output.plan } : {}),
     };
   }
 
@@ -319,7 +359,8 @@ export class Agent {
             // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
             const connection = await connectRemote(spec, remoteOptions);
             try {
-              return (await connection.send(String(args.prompt ?? ''), { signal })).text;
+              const reply = await connection.send(String(args.prompt ?? ''), { signal });
+              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
             } finally {
               await connection.close();
             }
@@ -342,64 +383,18 @@ export class Agent {
         },
         invoke: async (args) => {
           // A sub-agent works under its parent's root, never with a wider boundary than the parent's.
+          const params = (args.params as Record<string, unknown> | undefined) ?? {};
           const result = await sub.run(String(args.prompt ?? ''), {
-            params: (args.params as Record<string, unknown> | undefined) ?? {},
+            params,
             parent: { id: sessionId, tool: tool.name },
             workspace: { root: workspace.root, boundaries: workspace.boundaries, inheritedCwd: relative(workspace.root, workspace.cwd).split(sep).join('/') },
           });
-          return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
+          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
+          // A sub-agent's declared output is its tool result, as JSON.
+          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
         },
       };
     });
-  }
-}
-
-export class AgentSession {
-  readonly id: string;
-  readonly policy: Policy;
-  readonly #harness: HarnessSession;
-  #ended = false;
-  #closed = false;
-
-  constructor(id: string, policy: Policy, harness: HarnessSession) {
-    this.id = id;
-    this.policy = policy;
-    this.#harness = harness;
-  }
-
-  /** True once an `after_turn` guard has denied: no further turns run. */
-  get ended(): boolean {
-    return this.#ended;
-  }
-
-  /** Process one user turn through `before_turn`, the harness, `before_response` and `after_turn`. */
-  async turn(input: string): Promise<TurnResult> {
-    if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
-    const before = await this.policy.evaluate('before_turn', { input });
-    if (before.verdict === 'deny') return { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false };
-
-    const { text, costUsd, usage } = await this.#harness.send(input);
-    const response = await this.policy.evaluate('before_response', { input, response: text });
-    const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
-    const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined, ...spent });
-    if (after.verdict === 'deny') this.#ended = true;
-    if (response.verdict === 'deny') {
-      return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
-    }
-    return { status: 'ok', text, ended: this.#ended, ...spent };
-  }
-
-  /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */
-  async dispatch(event: string, data: Record<string, unknown> = {}, subject: { tool?: string; mcp?: string; skill?: string } = {}) {
-    return this.policy.evaluate(event, data, subject);
-  }
-
-  /** Close the harness session and run `on_session_end`. */
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    this.#closed = true;
-    await this.#harness.close();
-    await this.policy.evaluate('on_session_end', { reason: this.#ended ? 'denied' : 'closed' });
   }
 }
 

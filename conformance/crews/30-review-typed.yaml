@@ -1,0 +1,42 @@
+description: >-
+  review@1 with a critic that declares an output (agent/v1 §5.4): the verdict is read from the
+  critic's typed `verdict` field, not its text, which here names the other option first.
+files:
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    prompt: You write release notes.
+  agents/editor.yaml: |
+    spec: agent/v1
+    name: editor
+    prompt: You edit release notes.
+    output:
+      schema:
+        type: object
+        required: [verdict, feedback]
+        properties:
+          verdict: { enum: [pass, fail] }
+          feedback: { type: string }
+      text: /feedback
+crew:
+  spec: crew/v1
+  name: conformance-review-typed
+  pattern: review@1
+  members:
+    writer: { agent: file:./agents/writer.yaml }
+    editor: { agent: file:./agents/editor.yaml }
+  review:
+    generator: writer
+    critic: editor
+input: Write the release notes for 2.0.
+model:
+  - text: Version 2.0 is faster.
+  - tool_calls: [{ name: respond, args: { verdict: pass, feedback: "It would fail nothing; ship it." } }]
+  - text: Reviewed.
+expect:
+  status: ok
+  decision: pass
+  text: Version 2.0 is faster.
+  outputs:
+    draft: Version 2.0 is faster.
+    review: "It would fail nothing; ship it."

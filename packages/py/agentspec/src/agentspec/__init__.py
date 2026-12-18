@@ -13,6 +13,15 @@ from .evals import (
     evals_field_diagnostics,
     validate_evals,
 )
+from .extension_manifest import (
+    ExtensionFailure,
+    ExtensionInfo,
+    ExtensionManifest,
+    block_reference_sites,
+    extension_reference_sites,
+    load_extension,
+    value_at,
+)
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
 from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
 from .locations import (
@@ -27,6 +36,7 @@ from .locations import (
 )
 from .lock import Lock, LockEntry, LockResult, LockSpec, create_lock, parse_lock, resolve_pinned, serialize_lock
 from .metadata import MAX_ICON_BYTES, icon_problem, is_spdx_expression, metadata_diagnostics, unsafe_svg
+from .output import UiLibraryManifest, is_ui_extension, output_problems, read_output_schema, read_ui_library
 from .reference import (
     REGISTRY_KINDS,
     FileReference,
@@ -59,12 +69,14 @@ from .schemas import (
     SchemaCompileError,
     SchemaIssue,
     agent_schema,
+    compile_foreign_schema,
     crew_schema,
     eval_report_schema,
     evals_schema,
     extension_schema,
     handlers_schema,
     pattern_schema,
+    ui_library_schema,
     validate_eval_report_schema,
     validate_evals_schema,
 )
@@ -82,7 +94,7 @@ from .template import (
     render_string,
     render_text,
 )
-from .validate import ExtensionInfo, ValidationResult, validate_agent, validate_document, validate_file
+from .validate import ValidationResult, validate_agent, validate_document, validate_file
 from .workspace import (
     Access,
     cwd_problem,
@@ -126,7 +138,9 @@ __all__ = [
     "EnvironmentNeed",
     "EvalsFieldResult",
     "EvalsValidation",
+    "ExtensionFailure",
     "ExtensionInfo",
+    "ExtensionManifest",
     "FileContent",
     "FileReference",
     "FileResolver",
@@ -165,14 +179,17 @@ __all__ = [
     "SecretResolver",
     "TemplateError",
     "TreeContent",
+    "UiLibraryManifest",
     "ValidationResult",
     "agent_schema",
     "beside_diagnostics",
+    "block_reference_sites",
     "canonical_reference",
     "check_agent_templates",
     "check_declarations",
     "check_param_templates",
     "compare_versions",
+    "compile_foreign_schema",
     "condition_paths",
     "create_lock",
     "crew_reference_sites",
@@ -186,6 +203,7 @@ __all__ = [
     "evals_field_diagnostics",
     "evals_schema",
     "evals_sites",
+    "extension_reference_sites",
     "extension_schema",
     "find_secrets",
     "handlers_schema",
@@ -196,9 +214,12 @@ __all__ = [
     "integrity_of",
     "is_exact_version",
     "is_spdx_expression",
+    "is_ui_extension",
+    "load_extension",
     "metadata_diagnostics",
     "normalise_condition",
     "normalize_path",
+    "output_problems",
     "override_diagnostics",
     "parse_condition",
     "parse_handler_catalog",
@@ -209,6 +230,8 @@ __all__ = [
     "path_glob_match",
     "path_glob_problem",
     "pattern_schema",
+    "read_output_schema",
+    "read_ui_library",
     "reference_sites",
     "registry_chain_from",
     "render",
@@ -219,6 +242,7 @@ __all__ = [
     "satisfies",
     "select_version",
     "serialize_lock",
+    "ui_library_schema",
     "unsafe_svg",
     "url_allowed",
     "url_host",
@@ -229,5 +253,6 @@ __all__ = [
     "validate_evals",
     "validate_evals_schema",
     "validate_file",
+    "value_at",
     "workspace_diagnostics",
 ]

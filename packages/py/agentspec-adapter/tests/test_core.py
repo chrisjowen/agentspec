@@ -118,4 +118,4 @@ def test_helpers_and_table() -> None:
     assert parse_context("1M") == 1_000_000
     table = capability_table(CAPABILITIES)
     assert table.startswith("| Part | Support | How |\n| --- | --- | --- |\n| `prompt` / `prompt_ref` | native |")
-    assert len(table.splitlines()) == 25
+    assert len(table.splitlines()) == 27

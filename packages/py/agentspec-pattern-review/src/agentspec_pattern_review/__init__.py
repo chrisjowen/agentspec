@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from agentspec_adapter import CrewContext, PatternOutcome, ResolvedCrew, block_of, parse_choice, unit_of
+from agentspec_adapter import CrewContext, PatternOutcome, ResolvedCrew, block_of, parse_choice, typed_choice, unit_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,10 +24,14 @@ def _review_block(crew: ResolvedCrew) -> _ReviewBlock:
 
 
 def verdict_of(outcome: PatternOutcome, options: Sequence[str]) -> str | None:
-    """The verdict of a critic's outcome: its decision when it has one, else the first verdict its answer names."""
+    """The verdict of a critic's outcome: its decision when it has one, else the `verdict` field of
+    its typed output (a critic that declares an output), else the first verdict its answer names."""
     if outcome.decision is not None:
         return outcome.decision
-    return parse_choice(outcome.answer or "", options) if outcome.status == "ok" else None
+    if outcome.status != "ok":
+        return None
+    typed = typed_choice(outcome.output, options)
+    return typed.lower() if typed is not None else parse_choice(outcome.answer or "", options)
 
 
 class Review:

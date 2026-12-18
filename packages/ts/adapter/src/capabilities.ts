@@ -37,6 +37,8 @@ export const CAPABILITY_PARTS = [
   'extensions',
   'workspace.fs',
   'workspace.network',
+  'output.json',
+  'output.ui',
 ] as const;
 
 export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
@@ -67,6 +69,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   extensions: 'extension blocks',
   'workspace.fs': '`workspace` paths (`cwd`, `read`, `write`, `deny`)',
   'workspace.network': '`workspace.network.allow`',
+  'output.json': '`output` (`kind: json`)',
+  'output.ui': '`output` (`kind: ui`, ui@1)',
 };
 
 /** The workspace parts; with `enforce: best_effort` an unsupported one is reported, not refused. */
@@ -133,6 +137,7 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
     for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
   }
   if (agent.workspace) for (const part of WORKSPACE_PARTS) used.push({ part, pointer: '/workspace' });
+  if (agent.output) used.push({ part: agent.output.kind === 'ui' ? 'output.ui' : 'output.json', pointer: '/output' });
   return used;
 }
 

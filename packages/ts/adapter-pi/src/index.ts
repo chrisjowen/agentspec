@@ -99,6 +99,8 @@ export const capabilities: CapabilityMatrix = {
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
   'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments in the `tool_call` handler, Pi's file tools included; `bash` is denied while a required workspace applies." },
   'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments in the `tool_call` handler." },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
 };
 
 /** The path arguments of Pi's built-in tools, for the workspace guard. `bash` cannot be checked. */
@@ -120,7 +122,7 @@ export const builtinToolArguments: Record<string, ToolArguments> = {
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: false,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: true,
 };

@@ -32,6 +32,19 @@ def parse_choice(text: str, options: Sequence[str]) -> str | None:
     return find(text.split("\n")[0]) or find(text)
 
 
+def typed_choice(output: Any, options: Sequence[str] | None = None) -> str | None:
+    """A typed choice: the `verdict` (or else `decision`) field of a member's structured output
+    (agent/v1 §5.4), when it is a string. Patterns read it before parsing the text, so a member
+    that declares an output with that field is read as typed data."""
+    if not isinstance(output, dict):
+        return None
+    for field in ("verdict", "decision"):
+        value = output.get(field)
+        if isinstance(value, str) and (options is None or any(o.lower() == value.lower() for o in options)):
+            return value
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class Unit:
     """One piece of work in a composite pattern, as written at one of its `pattern_fields`: a
