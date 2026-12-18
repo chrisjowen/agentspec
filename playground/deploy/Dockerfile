@@ -1,4 +1,4 @@
-# The playground runner: playground/ and the adapters it runs, from source (node strips the
+# The playground runner: playground/ and the adapters and pattern packages it runs, from source (node strips the
 # types), with production dependencies only. Built with the repository root as the context;
 # Dockerfile.dockerignore next to this file lets only those sources in.
 FROM node:24-bookworm-slim AS deps
@@ -10,6 +10,13 @@ COPY packages/ts/adapter-claude-agent-sdk/package.json packages/ts/adapter-claud
 COPY packages/ts/adapter-deepagents/package.json packages/ts/adapter-deepagents/
 COPY packages/ts/adapter-pi/package.json packages/ts/adapter-pi/
 COPY packages/ts/kest/package.json packages/ts/kest/
+COPY packages/ts/pattern-orchestrator/package.json packages/ts/pattern-orchestrator/
+COPY packages/ts/pattern-committee/package.json packages/ts/pattern-committee/
+COPY packages/ts/pattern-parallel/package.json packages/ts/pattern-parallel/
+COPY packages/ts/pattern-hierarchy/package.json packages/ts/pattern-hierarchy/
+COPY packages/ts/pattern-review/package.json packages/ts/pattern-review/
+COPY packages/ts/pattern-loop/package.json packages/ts/pattern-loop/
+COPY packages/ts/pattern-human/package.json packages/ts/pattern-human/
 COPY playground/package.json playground/
 # Only the runner's workspace and the workspaces it depends on; no install scripts run.
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund --workspace=@agentspec/playground
@@ -52,6 +59,13 @@ COPY packages/ts/adapter-claude-agent-sdk/src packages/ts/adapter-claude-agent-s
 COPY packages/ts/adapter-deepagents/src packages/ts/adapter-deepagents/src
 COPY packages/ts/adapter-pi/src packages/ts/adapter-pi/src
 COPY packages/ts/kest/src packages/ts/kest/src
+COPY packages/ts/pattern-orchestrator/src packages/ts/pattern-orchestrator/src
+COPY packages/ts/pattern-committee/src packages/ts/pattern-committee/src
+COPY packages/ts/pattern-parallel/src packages/ts/pattern-parallel/src
+COPY packages/ts/pattern-hierarchy/src packages/ts/pattern-hierarchy/src
+COPY packages/ts/pattern-review/src packages/ts/pattern-review/src
+COPY packages/ts/pattern-loop/src packages/ts/pattern-loop/src
+COPY packages/ts/pattern-human/src packages/ts/pattern-human/src
 COPY playground/src playground/src
 COPY registry registry
 COPY examples/handlers.yaml examples/handlers.yaml

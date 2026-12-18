@@ -16,6 +16,7 @@
   "dependencies": {
     "@agentspec/adapter": "0.1.0",
     "@agentspec/adapter-claude-agent-sdk": "0.1.0",
+    "@agentspec/pattern-supervisor": "0.1.0",
     "@agentspec/playground": "0.1.0",
     "agentspec": "0.1.0"
   }

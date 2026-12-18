@@ -33,5 +33,14 @@
     "@anthropic-ai/claude-agent-sdk": "^0.3.348",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@agentspec/pattern-committee": "0.1.0",
+    "@agentspec/pattern-hierarchy": "0.1.0",
+    "@agentspec/pattern-human": "0.1.0",
+    "@agentspec/pattern-loop": "0.1.0",
+    "@agentspec/pattern-orchestrator": "0.1.0",
+    "@agentspec/pattern-parallel": "0.1.0",
+    "@agentspec/pattern-review": "0.1.0"
   }
 }

@@ -73,6 +73,13 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -87,6 +94,13 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
@@ -102,6 +116,13 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -114,6 +135,13 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
@@ -141,6 +169,13 @@ openai = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review" },
     { name = "langchain-openai" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -161,6 +196,13 @@ provides-extras = ["anthropic", "openai"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
     { name = "langchain-openai", specifier = ">=1.8.10" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
@@ -183,6 +225,13 @@ kest = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review" },
     { name = "kest", extra = ["cedar", "rego"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -199,6 +248,13 @@ provides-extras = ["kest"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
+    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
+    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
+    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
+    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
+    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
+    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
     { name = "kest", extras = ["rego", "cedar"], specifier = ">=0.3.0,<0.4" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },

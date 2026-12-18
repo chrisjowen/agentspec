@@ -27,6 +27,14 @@
     "@agentspec/adapter": "0.1.0"
   },
   "devDependencies": {
+    "@agentspec/pattern-committee": "0.1.0",
+    "@agentspec/pattern-hierarchy": "0.1.0",
+    "@agentspec/pattern-human": "0.1.0",
+    "@agentspec/pattern-loop": "0.1.0",
+    "@agentspec/pattern-orchestrator": "0.1.0",
+    "@agentspec/pattern-parallel": "0.1.0",
+    "@agentspec/pattern-review": "0.1.0",
+    "@agentspec/pattern-supervisor": "0.1.0",
     "agentspec": "0.1.0"
   }
 }
