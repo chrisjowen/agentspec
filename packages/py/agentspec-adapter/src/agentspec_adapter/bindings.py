@@ -1,17 +1,15 @@
-"""Host bindings a session fills in: secrets in placeholders, and params checked against the agent's schemas."""
+"""Host bindings a session fills in: the `${secret:NAME}` placeholders of MCP servers, remote agents and sources."""
 
 from __future__ import annotations
 
-import copy
 import os
 import re
 from collections.abc import Callable
-from typing import Any, TypeVar
+from dataclasses import replace
+from typing import TypeVar
 
-from jsonschema import Draft202012Validator
-
-from .errors import BindingError, ParamsError
-from .types import ResolvedAgent
+from .errors import BindingError
+from .types import McpServerSpec, RemoteSpec
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
@@ -62,21 +60,29 @@ def track_secrets(secrets: SecretResolver) -> tuple[SecretResolver, dict[str, st
     return resolver, filled
 
 
-def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:
-    """Validate supplied params, applying defaults. A param without a `default` is required; undeclared params are rejected."""
-    problems = [f'unknown param "{key}"' for key in supplied if key not in agent.params]
-    params: dict[str, Any] = {}
-    for key, schema in agent.params.items():
-        if key in supplied:
-            params[key] = supplied[key]
-        elif "default" in schema:
-            params[key] = copy.deepcopy(schema["default"])
-        else:
-            problems.append(f'param "{key}" is required')
-            continue
-        for error in Draft202012Validator(schema).iter_errors(params[key]):
-            where = "".join(f"/{p}" for p in error.absolute_path)
-            problems.append(f'param "{key}"{where}: {error.message}')
-    if problems:
-        raise ParamsError(problems)
-    return params
+def fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
+    """A copy of an MCP server spec with its `${secret:NAME}` placeholders filled."""
+    where = f'mcp server "{server.name}"'
+    if server.transport == "http":
+        return replace(
+            server,
+            url=fill(server.url or "", secrets, where),
+            headers={k: fill(v, secrets, where) for k, v in server.headers.items()},
+        )
+    return replace(
+        server,
+        command=fill(server.command or "", secrets, where),
+        args=[fill(a, secrets, where) for a in server.args],
+        env={k: fill(v, secrets, where) for k, v in server.env.items()},
+    )
+
+
+def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
+    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
+    return replace(
+        remote,
+        card=fill(remote.card, secrets, where) if remote.card is not None else None,
+        url=fill(remote.url, secrets, where) if remote.url is not None else None,
+        bearer=fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
+        headers={k: fill(v, secrets, where) for k, v in remote.headers.items()},
+    )

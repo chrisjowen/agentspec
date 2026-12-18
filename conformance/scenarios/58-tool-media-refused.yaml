@@ -1,0 +1,21 @@
+description: A tool result with an image the agent's io.input does not accept is refused, and the model is told.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Take snapshots.
+  tools:
+    snapshot:
+      type: function
+      description: Take a snapshot.
+  hooks:
+    after_tool_call: [{ handler: record }]
+turns:
+  - input: snap
+    model:
+      - tool_calls: [{ name: snapshot, args: {} }]
+      - text: It failed.
+    expect: { status: ok, text: It failed. }
+expect:
+  records: [after_tool_call:snapshot=allow:is_error]
+  model_saw: [io.input]
+  model_did_not_see_media: [image/png]

@@ -6,6 +6,7 @@ interaction pattern; remote agents are reached over A2A, MCP or HTTP. Eval suite
 through `agentspec_adapter.evals`. See packages/py/agentspec-adapter/README.md.
 """
 
+from . import media as _media
 from .a2a_card import agent_card, localize
 from .adapter import (
     UNSET,
@@ -26,6 +27,7 @@ from .adapter import (
 )
 from .capabilities import (
     CAPABILITY_PARTS,
+    IO_PARTS,
     Capability,
     CapabilityMatrix,
     Support,
@@ -36,6 +38,7 @@ from .capabilities import (
     unsupported_issues,
 )
 from .conditions import MISSING, Condition, holds, json_equal, lookup
+from .crew.attachments import attachment_to_part, attachments_of, message_input, part_to_attachment
 from .crew.compose import Unit, block_of, crew_views, parse_choice, typed_choice, unit_members, unit_of, view_of
 from .crew.context import CrewContext, CrewRun
 from .crew.load import load_crew
@@ -80,6 +83,7 @@ from .errors import (
     AgentLoadError,
     BindingError,
     CrewLimitError,
+    MediaError,
     MemoryScopeError,
     ParamsError,
     SessionDeniedError,
@@ -124,21 +128,9 @@ from .instrumentation import (
 )
 from .load import load_agent, load_agent_document, lock_path_for
 from .load_sources import document_glob, parse_retention
-from .memory.lexical import lexical_indexer, passages, rank, words
-from .memory.providers import FileMemoryProvider, InMemoryKnowledgeProvider, InMemoryMemoryProvider
-from .memory.sources import SessionSources, scope_key
-from .memory.types import (
-    Identity,
-    KnowledgeHit,
-    KnowledgeIndex,
-    KnowledgeIndexer,
-    KnowledgeProvider,
-    KnowledgeRequest,
-    MemoryItem,
-    MemoryProvider,
-    MemoryRequest,
-    ScopeKey,
-)
+from .media import *  # noqa: F403
+from .memory import api as _memory_api
+from .memory.api import *  # noqa: F403
 from .models import ModelChoice, ModelOption, select_model
 from .output import (
     RESPOND_TOOL,
@@ -156,6 +148,7 @@ from .output import (
     value_schema,
 )
 from .output_load import resolve_output
+from .params import describe_params
 from .policy import (
     ApprovalRequest,
     Approver,
@@ -171,7 +164,6 @@ from .policy import (
     matches,
 )
 from .remote import (
-    TASK_ARGUMENTS,
     McpCallResult,
     McpConnector,
     McpTool,
@@ -182,8 +174,8 @@ from .remote import (
     RemoteOptions,
     RemoteReply,
     connect_remote,
-    task_argument,
 )
+from .remote_mcp import TASK_ARGUMENTS, mcp_files, task_argument
 from .runtime import (
     Agent,
     AgentOptions,
@@ -194,31 +186,23 @@ from .runtime import (
     create_agent,
     denied_message,
     env_secrets,
+    fill_remote_secrets,
+    to_text,
     validate_params,
 )
 from .session_agent import agent_for_session
-from .sessions.file import FileSessionStore
-from .sessions.memory import MemorySessionStore
-from .sessions.recorder import HistoryTurn, history_of, redact_secrets, transcript
-from .sessions.types import (
-    EventRecord,
-    NewSession,
-    SessionRecord,
-    SessionStore,
-    SessionStoreError,
-    SessionStoreErrorCode,
-    StoredSession,
-    ToolCallRecord,
-    TurnRecord,
-)
+from .sessions import api as _sessions_api
+from .sessions.api import *  # noqa: F403
 from .skills import materialize_skills
 from .specs import handler_entry, parse_context, parse_duration, remote_spec, skill_front_matter
-from .tool_binding import fill_remote_secrets, to_text
+from .tools import ToolBinding, bind_tools, bound_tool, file_arguments, text_tool, tool_gate
 from .types import (
     AgentToolSpec,
     ExtensionSpec,
     FunctionToolSpec,
     HandlerEntry,
+    IoDirection,
+    IoSpec,
     JsonOutputSpec,
     KnowledgeDocument,
     KnowledgeLiveSpec,
@@ -230,6 +214,7 @@ from .types import (
     MemoryScope,
     MemorySpec,
     Metadata,
+    ModalitySpec,
     ModelPreferences,
     OutputSpec,
     Reasoning,
@@ -249,6 +234,7 @@ __all__ = [
     "DEFAULT_EXTENSION_APPLIERS",
     "ENTRY_POINT_GROUP",
     "INSTRUMENTATION_PACKAGES",
+    "IO_PARTS",
     "MISSING",
     "NO_CREW_CAPABILITIES",
     "RESPOND_TOOL",
@@ -281,12 +267,9 @@ __all__ = [
     "DelegationGate",
     "DelegationResult",
     "Envelope",
-    "EventRecord",
     "ExtensionApplier",
     "ExtensionEffect",
     "ExtensionSpec",
-    "FileMemoryProvider",
-    "FileSessionStore",
     "FunctionToolSpec",
     "GateDecision",
     "GateHandler",
@@ -300,30 +283,23 @@ __all__ = [
     "HarnessAdapter",
     "HarnessSession",
     "HarnessTurn",
-    "HistoryTurn",
     "HookFailure",
     "HookHandler",
     "HookTrace",
     "HumanChannel",
     "HumanDecision",
     "HumanRequest",
-    "Identity",
-    "InMemoryKnowledgeProvider",
-    "InMemoryMemoryProvider",
     "Instrumentation",
     "InstrumentedTarget",
+    "IoDirection",
+    "IoSpec",
     "JsonOutputSpec",
     "JudgeHandler",
     "JudgeRequest",
     "JudgeResult",
     "KnowledgeDocument",
-    "KnowledgeHit",
-    "KnowledgeIndex",
-    "KnowledgeIndexer",
     "KnowledgeLiveSpec",
     "KnowledgePartSpec",
-    "KnowledgeProvider",
-    "KnowledgeRequest",
     "KnowledgeSpec",
     "LimitsSpec",
     "LocalMemberSpec",
@@ -334,23 +310,20 @@ __all__ = [
     "McpServerSpec",
     "McpTool",
     "McpToolClient",
+    "MediaError",
     "MemberOverrides",
     "MemberReply",
     "MemberSession",
     "MemberSpec",
-    "MemoryItem",
     "MemoryOwner",
-    "MemoryProvider",
-    "MemoryRequest",
     "MemoryScope",
     "MemoryScopeError",
-    "MemorySessionStore",
     "MemorySpec",
     "Metadata",
+    "ModalitySpec",
     "ModelChoice",
     "ModelOption",
     "ModelPreferences",
-    "NewSession",
     "OutcomeSpec",
     "OutputPlan",
     "OutputSlot",
@@ -379,7 +352,6 @@ __all__ = [
     "RemoteSpec",
     "ResolvedAgent",
     "ResolvedCrew",
-    "ScopeKey",
     "SecretResolver",
     "SessionDeniedError",
     "SessionEvent",
@@ -388,24 +360,17 @@ __all__ = [
     "SessionParent",
     "SessionPlan",
     "SessionPolicy",
-    "SessionRecord",
     "SessionResumeError",
-    "SessionSources",
-    "SessionStore",
-    "SessionStoreError",
-    "SessionStoreErrorCode",
     "SkillSpec",
-    "StoredSession",
     "SubAgentPlan",
     "Support",
     "TokenUsage",
+    "ToolBinding",
     "ToolCallGate",
     "ToolCallInfo",
-    "ToolCallRecord",
     "ToolContext",
     "ToolImplementation",
     "ToolSpec",
-    "TurnRecord",
     "TurnResult",
     "UiEvent",
     "UiLibrarySpec",
@@ -419,8 +384,12 @@ __all__ = [
     "agent_for_session",
     "answer",
     "assert_supported",
+    "attachment_to_part",
+    "attachments_of",
     "bind_instrumentation",
+    "bind_tools",
     "block_of",
+    "bound_tool",
     "capability_table",
     "compose_observers",
     "connect_remote",
@@ -430,20 +399,20 @@ __all__ = [
     "crew_views",
     "default_instrumentation",
     "denied_message",
+    "describe_params",
     "document_glob",
     "emoji_applier",
     "env_secrets",
+    "file_arguments",
     "fill_remote_secrets",
     "gate_decision",
     "glob_match",
     "handler_entry",
-    "history_of",
     "holds",
     "inline_refs",
     "installed_pattern",
     "instrumentation_applier",
     "json_equal",
-    "lexical_indexer",
     "library_guide",
     "load_agent",
     "load_agent_document",
@@ -453,6 +422,8 @@ __all__ = [
     "lookup",
     "matches",
     "materialize_skills",
+    "mcp_files",
+    "message_input",
     "message_refused",
     "otel_wanted",
     "output_errors",
@@ -460,27 +431,25 @@ __all__ = [
     "parse_context",
     "parse_duration",
     "parse_retention",
+    "part_to_attachment",
     "parts_used",
-    "passages",
     "pattern_package",
     "persona_applier",
     "produce",
-    "rank",
-    "redact_secrets",
     "register_pattern",
     "remote_spec",
     "reply_events",
     "resolve_instrumentation",
     "resolve_output",
     "retry_message",
-    "scope_key",
     "select_model",
     "session_output",
     "skill_front_matter",
     "standard_patterns",
     "task_argument",
+    "text_tool",
     "to_text",
-    "transcript",
+    "tool_gate",
     "tree_components",
     "tree_fallback",
     "typed_choice",
@@ -493,5 +462,9 @@ __all__ = [
     "value_schema",
     "view_of",
     "walk_tree",
-    "words",
 ]
+
+# The media, memory and knowledge, and session store names are listed with their own modules.
+__all__ += _media.__all__
+__all__ += _memory_api.__all__
+__all__ += _sessions_api.__all__

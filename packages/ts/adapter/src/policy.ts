@@ -8,10 +8,10 @@ export interface PolicySource {
 }
 
 /** The event fields `match:` can narrow on. */
-export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'memory' | 'knowledge' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'component'>;
+export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'memory' | 'knowledge' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'component' | 'media'>;
 
 /** Every field of {@link Subject}. */
-export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'memory', 'knowledge', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger', 'component'] as const;
+export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'memory', 'knowledge', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger', 'component', 'media'] as const;
 
 /** Whether `name` matches a glob: `*` is any run of characters, `?` exactly one, everything else itself. */
 export function globMatch(glob: string, name: string): boolean {
@@ -26,7 +26,7 @@ export function globMatch(glob: string, name: string): boolean {
 
 /**
  * An entry runs only if every key its `match` gives matches the event; a key the event does not
- * involve never matches. `component` holds a whole UI tree's components and matches if any does.
+ * involve never matches. `component` holds a whole UI tree's components, and `media` the event's file parts' media types; each matches if any of its values does.
  */
 export function matches(match: Match | undefined, event: Subject): boolean {
   if (!match) return true;

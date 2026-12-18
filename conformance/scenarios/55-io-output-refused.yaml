@@ -1,0 +1,14 @@
+description: A response with a part outside io.output is withheld, not delivered or dropped.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Answer in text.
+  hooks:
+    after_turn: [{ handler: record }]
+turns:
+  - input: say hello
+    model:
+      - parts: [{ type: text, text: Hello. }, { type: file, media_type: audio/mpeg, data: SUQz }]
+    expect: { status: withheld, reason_contains: io.output }
+expect:
+  records: [after_turn=allow]

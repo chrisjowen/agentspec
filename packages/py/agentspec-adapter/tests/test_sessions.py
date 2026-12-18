@@ -1,6 +1,7 @@
 """Port of test/sessions.test.ts."""
 
 import asyncio
+import contextlib
 import dataclasses
 import json
 import os
@@ -45,6 +46,13 @@ def _hold_lock_as(file: Path, token: str = "another-writer") -> Path:
     lock.mkdir()
     (lock / token).touch()
     return lock / token
+
+
+def _release(token: Path) -> None:
+    """Release a lock taken with `_hold_lock_as` as its holder does: a waiter may already have renamed its own lock into place."""
+    token.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        token.parent.rmdir()
 
 
 async def test_lays_sessions_out_one_line_per_turn(tmp_path: Path) -> None:
@@ -143,8 +151,7 @@ async def test_delete_waits_for_the_lock_append_turn_holds(tmp_path: Path) -> No
     await asyncio.sleep(0.05)
     assert not deleting.done()
     assert file.exists()
-    token.unlink()
-    token.parent.rmdir()
+    _release(token)
     await deleting
     assert not file.exists()
 
@@ -157,8 +164,7 @@ async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_wai
     appending = asyncio.create_task(store.append_turn(created["id"], turn_record(0)))
     await asyncio.sleep(0.05)
     file.unlink()
-    token.unlink()
-    token.parent.rmdir()
+    _release(token)
     with pytest.raises(SessionStoreError) as caught:
         await appending
     assert caught.value.code == "not-found"

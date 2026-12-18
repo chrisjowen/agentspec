@@ -95,7 +95,7 @@ async def test_tells_the_model_once_which_auto_facts_a_guard_refused(tmp_path: P
     ]
 
 
-RESUMED = CONFORMANCE_DIR / "scenarios" / "67-session-resume-memory.yaml"
+RESUMED = CONFORMANCE_DIR / "scenarios" / "85-session-resume-memory.yaml"
 
 
 class IgnoresHistory(ReferenceAdapter):

@@ -6,9 +6,11 @@ import { describe, it } from 'node:test';
 import { DirectoryRegistry } from 'agentspec';
 import { parse, stringify } from 'yaml';
 import type { HarnessAdapter, SessionPlan } from '../adapter.ts';
+import type { ResolvedAgent } from '../types.ts';
 import { unsupportedIssues } from '../capabilities.ts';
 import { HandlerRegistry, type PolicyEvent } from '../handlers.ts';
 import { loadAgent } from '../load.ts';
+import { fileParts, partsFromJson, type Part, type WirePart } from '../media.ts';
 import { createAgent, type Agent, type AgentSession } from '../runtime.ts';
 import { CONFORMANCE_DIR, escape, ScriptedModel, startFakeRemote, type ConformanceTarget, type ScriptStep } from './scripted.ts';
 import { checkSourceExpectations, registerFakeSources, watchHarness, type SourceExpectations, type SourceScenario } from './sources.ts';
@@ -28,6 +30,8 @@ interface TurnExpect {
   ended?: boolean;
   error?: string;
   verdict?: 'allow' | 'deny';
+  /** Media types of the result's file parts, in order. */
+  parts?: string[];
 }
 
 interface Scenario extends SourceScenario {
@@ -36,6 +40,10 @@ interface Scenario extends SourceScenario {
   remote?: boolean;
   /** Resolve registry references against the repository's registry/ (default registry `agentspec`), for ui@1 and its libraries. */
   registry?: boolean;
+  /** Capability parts to mark unsupported on the adapter under test, so the core's refusal runs everywhere. */
+  harness_lacks?: string[];
+  /** Give the session a media fetcher that answers every URL with the bytes `fetched`. */
+  fetch_media?: boolean;
   files?: Record<string, string>;
   agent: Record<string, unknown>;
   approve?: boolean;
@@ -43,6 +51,7 @@ interface Scenario extends SourceScenario {
   session?: { params?: Record<string, unknown>; identity?: Record<string, string> };
   turns?: {
     input?: string;
+    parts?: WirePart[];
     dispatch?: { event: string; data?: Record<string, unknown> };
     /** Close the session and resume it by id on a newly created agent: a restart. `prompt` first rewrites the agent's prompt. */
     restart?: { prompt?: string; allow_changed?: boolean };
@@ -56,6 +65,8 @@ interface Scenario extends SourceScenario {
     approvals?: number;
     model_saw?: string[];
     model_did_not_see?: string[];
+    model_saw_media?: string[];
+    model_did_not_see_media?: string[];
     model_calls?: number;
     system_prompt_contains?: string[];
     skills_visible?: string[];
@@ -134,7 +145,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
 
   const sources = registerFakeSources(handlers, scenario);
   const model = new ScriptedModel();
-  const harness = target.adapter(model);
+  const harness = withoutParts(target.adapter(model), scenario.harness_lacks ?? []);
   // The first plan is the scenario's session (sub-agents open theirs later, on the same adapter).
   const plans: SessionPlan[] = [];
   const createSession = harness.createSession.bind(harness);
@@ -147,7 +158,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
   // A part the adapter declares unsupported must be refused up front, never dropped.
   const registry = scenario.registry ? new DirectoryRegistry(join(CONFORMANCE_DIR, '..', 'registry'), { defaultRegistry: 'agentspec' }) : undefined;
   const loaded = await loadAgent(configPath, { handlers: handlers.catalog(), registry }).catch(() => undefined);
-  if (loaded && expected.error?.at !== 'create' && unsupportedIssues(loaded, adapter.capabilities).length > 0) {
+  if (loaded && expected.error?.at !== 'create' && unsupportedAnywhere(loaded, adapter)) {
     expected.error = { at: 'create', type: 'UnsupportedFeatureError' };
   }
   const hookFailures: string[] = [];
@@ -175,7 +186,19 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
           runs.push({ tool: 'fail', args });
           throw new Error('boom');
         },
+        snapshot: (args): Part[] => {
+          runs.push({ tool: 'snapshot', args });
+          return [
+            { type: 'text', text: 'snapshot taken' },
+            { type: 'file', media_type: 'image/png', data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]), name: 'snapshot.png' },
+          ];
+        },
+        measure: (args) => {
+          runs.push({ tool: 'measure', args });
+          return `measured ${Buffer.from(String(args.photo), 'base64').length} bytes`;
+        },
       },
+      ...(scenario.fetch_media ? { fetchMedia: async () => new TextEncoder().encode('fetched') } : {}),
       approve:
         scenario.approve === undefined
           ? undefined
@@ -235,7 +258,8 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
       }
       let result;
       try {
-        result = await session.turn(turn.input ?? '');
+        const input: string | Part[] = turn.parts ? [...(turn.input !== undefined ? [{ type: 'text' as const, text: turn.input }] : []), ...partsFromJson(turn.parts)] : (turn.input ?? '');
+        result = await session.turn(input);
       } catch (error) {
         if (!turn.expect.error) throw error;
         assert.equal((error as Error).name, turn.expect.error, where);
@@ -254,6 +278,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
       }
       if (turn.expect.ui_withheld !== undefined) assert.equal(result.status === 'ok' && result.uiWithheld !== undefined, turn.expect.ui_withheld, `${where} ui withheld`);
       if (turn.expect.ended !== undefined) assert.equal(result.ended, turn.expect.ended, `${where} ended`);
+      if (turn.expect.parts) assert.deepEqual(result.status === 'ok' ? fileParts(result.parts).map((p) => p.media_type) : undefined, turn.expect.parts, `${where} parts`);
       assert.equal(model.pending, 0, `${where}: the harness did not consume the whole script`);
     }
   } finally {
@@ -278,12 +303,27 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
   const seen = model.seen.join('\n');
   for (const text of expected.model_saw ?? []) assert.ok(seen.includes(text), `the model should have seen "${text}"; it saw:\n${seen}`);
   for (const text of expected.model_did_not_see ?? []) assert.ok(!seen.includes(text), `the model should not have seen "${text}"; it saw:\n${seen}`);
+  for (const type of expected.model_saw_media ?? []) assert.ok(model.media.includes(type), `the model should have been shown ${type}; it was shown ${model.media.join(', ') || 'no media'}`);
+  for (const type of expected.model_did_not_see_media ?? []) assert.ok(!model.media.includes(type), `the model should not have been shown ${type}`);
   const prompts = model.systemPrompts.join('\n---\n');
   for (const text of expected.system_prompt_contains ?? []) assert.ok(prompts.includes(text), `a system prompt should contain "${text}"; got:\n${prompts}`);
   // A skill is visible when the harness reported it to the fake, or listed it in a system prompt.
   for (const name of expected.skills_visible ?? []) {
     assert.ok(model.skills.has(name) || prompts.includes(name), `skill "${name}" should be visible; saw ${[...model.skills].join(', ') || 'none'} and prompts:\n${prompts}`);
   }
+}
+
+/** Whether the agent, or any sub-agent it calls as a tool, uses a part the adapter cannot carry. */
+function unsupportedAnywhere(agent: ResolvedAgent, adapter: HarnessAdapter): boolean {
+  return unsupportedIssues(agent, adapter.capabilities).length > 0 || agent.tools.some((t) => t.kind === 'agent' && unsupportedAnywhere(t.agent, adapter));
+}
+
+/** The adapter with some capability parts marked unsupported, so the core's own refusal is exercised. */
+function withoutParts(adapter: HarnessAdapter, parts: readonly string[]): HarnessAdapter {
+  if (parts.length === 0) return adapter;
+  const capabilities = { ...adapter.capabilities };
+  for (const part of parts) (capabilities as Record<string, { support: string; note: string }>)[part] = { support: 'unsupported', note: `the scenario removes ${part}` };
+  return { id: adapter.id, capabilities, crew: adapter.crew, prepare: (agent) => adapter.prepare(agent), createSession: (plan) => adapter.createSession(plan) };
 }
 
 /** The handler records and response of a {@link liveSmoke} run. */

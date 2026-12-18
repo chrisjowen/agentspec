@@ -4,16 +4,21 @@ import { join } from 'node:path';
 import {
   assertSupported,
   BindingError,
+  checkParts,
   deniedMessage,
+  fileParts,
   materializeSkills,
+  MediaError,
   selectModel,
   type BoundTool,
   type CapabilityMatrix,
   type CrewCapabilities,
   type HarnessAdapter,
   type HarnessSession,
+  type IoSpec,
   type ModelOption,
   type ModelPreferences,
+  type Part,
   type Reasoning,
   type ResolvedAgent,
   type SessionPlan,
@@ -28,6 +33,7 @@ import { Command, isGraphBubbleUp, MemorySaver } from '@langchain/langgraph';
 import { MCPAdapter } from '@langchain/mcp-adapters';
 import { CompositeBackend, createDeepAgent, FilesystemBackend, StateBackend, type SubAgent } from 'deepagents';
 import { createMiddleware } from 'langchain';
+import { fromBlocks, hasMedia, MEDIA_BLOCKS, toBlocks, type Block } from './media.ts';
 
 export const HARNESS = 'deepagents';
 
@@ -99,6 +105,14 @@ export const capabilities: CapabilityMatrix = {
   'sessions.resume': { support: 'emulated', note: 'The core puts the stored turns in the system prompt.' },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
+  'io.input.image': { support: 'native', note: 'Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results.' },
+  'io.input.audio': { support: 'native', note: 'Sent as a standard `audio` content block; the chosen model must accept audio.' },
+  'io.input.video': { support: 'native', note: 'Sent as a standard `video` content block; the chosen model must accept video.' },
+  'io.input.file': { support: 'native', note: 'Sent as a standard `file` content block (for example a PDF); the chosen model must accept the type.' },
+  'io.output.image': { support: 'native', note: "Read from the final AI message's standard `image` content blocks." },
+  'io.output.audio': { support: 'native', note: "Read from the final AI message's standard `audio` content blocks." },
+  'io.output.video': { support: 'native', note: "Read from the final AI message's standard `video` content blocks." },
+  'io.output.file': { support: 'native', note: "Read from the final AI message's standard `file` content blocks." },
 };
 
 /** What Deep Agents does for a crew: delegates run as `task` sub-agents of the lead. */
@@ -135,12 +149,23 @@ function withToolMessage(result: unknown, message: ToolMessage): unknown {
   return new Command({ ...result, update: { ...update, messages: (update.messages ?? []).map((m) => (m instanceof ToolMessage ? message : m)) } } as never);
 }
 
-/** LangChain tools for bound agent/v1 tools, recording each one's guard name. */
+/** LangChain tools for bound agent/v1 tools, recording each one's guard name. A result with files is a content block array. */
 function langchainTools(bound: readonly BoundTool[], names: Map<string, ToolCallInfo>): StructuredToolInterface[] {
   return bound.map((b) => {
     names.set(b.name, { harnessName: b.name, tool: b.name, args: {} });
-    return tool(async (args: Record<string, unknown>) => b.invoke(args), { name: b.name, description: b.description, schema: b.parameters as never }) as unknown as StructuredToolInterface;
+    const run = async (args: Record<string, unknown>) => {
+      const parts = await b.invokeParts(args);
+      return fileParts(parts).length > 0 ? toBlocks(parts) : textOfParts(parts);
+    };
+    return tool(run, { name: b.name, description: b.description, schema: b.parameters as never }) as unknown as StructuredToolInterface;
   });
+}
+
+const textOfParts = (parts: readonly Part[]) => parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n');
+
+/** A tool message's content as standard blocks. */
+function blocksOf(message: ToolMessage | BaseMessage): Block[] {
+  return message.contentBlocks as unknown as Block[];
 }
 
 /**
@@ -148,7 +173,7 @@ function langchainTools(bound: readonly BoundTool[], names: Map<string, ToolCall
  * `task` call to a crew delegate is reported under the delegate's name and runs the
  * crew's delegation gate around the sub-agent.
  */
-function guardMiddleware(gate: ToolCallGate, names: Map<string, ToolCallInfo>, subagents: readonly SubAgentPlan[] = []) {
+function guardMiddleware(gate: ToolCallGate, names: Map<string, ToolCallInfo>, io: IoSpec, subagents: readonly SubAgentPlan[] = []) {
   return createMiddleware({
     name: 'AgentspecGuards',
     wrapToolCall: async (request, handler) => {
@@ -181,17 +206,25 @@ function guardMiddleware(gate: ToolCallGate, names: Map<string, ToolCallInfo>, s
           result = withToolMessage(result, reply);
         }
       }
-      const after = await gate.after(info, contentText(reply.content), reply.status === 'error');
+      // Files in any tool's result (MCP, built-ins) reach the model only if io.input accepts them.
+      const parts = hasMedia(blocksOf(reply)) ? fromBlocks(blocksOf(reply)) : [];
+      const refused = checkParts({ ...io.input, text: true }, parts, `tool "${info.tool}" result (io.input)`);
+      if (refused.length > 0) {
+        reply = message(`error: ${new MediaError(refused).message}`, 'error');
+        result = withToolMessage(result, reply);
+      }
+      const after = await gate.after(info, contentText(reply.content), reply.status === 'error', refused.length > 0 ? [] : parts);
       if (after.allowed) return result as never;
       return withToolMessage(result, message(deniedMessage('after_tool_call', after.reason), 'error')) as never;
     },
   });
 }
 
+/** Text of message content. Media blocks are not text: they travel as parts. */
 function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
-    return content.map((block) => (typeof block === 'string' ? block : typeof block?.text === 'string' ? block.text : JSON.stringify(block))).join('\n');
+    return content.filter((block) => !MEDIA_BLOCKS.has(block?.type)).map((block) => (typeof block === 'string' ? block : typeof block?.text === 'string' ? block.text : JSON.stringify(block))).join('\n');
   }
   return JSON.stringify(content);
 }
@@ -231,7 +264,7 @@ export class DeepAgentsAdapter implements HarnessAdapter {
       systemPrompt: sub.plan.prompt,
       tools: langchainTools(sub.plan.tools, names) as never,
       model: (await this.#model(sub.plan)) as never,
-      middleware: [guardMiddleware(sub.plan.gate, names)] as never,
+      middleware: [guardMiddleware(sub.plan.gate, names, sub.plan.agent.io)] as never,
     };
   }
 
@@ -279,7 +312,7 @@ export class DeepAgentsAdapter implements HarnessAdapter {
         backend = new CompositeBackend(new StateBackend(), { '/skills/': new FilesystemBackend({ rootDir: skillsDir, virtualMode: true }) });
       }
 
-      const gate = guardMiddleware(plan.gate, names, plan.subagents);
+      const gate = guardMiddleware(plan.gate, names, plan.agent.io, plan.subagents);
 
       const agent = createDeepAgent({
         model: model as never,
@@ -294,12 +327,20 @@ export class DeepAgentsAdapter implements HarnessAdapter {
       const config = { configurable: { thread_id: plan.sessionId }, recursionLimit: 100 };
       const ownedMcp = mcp;
       const ownedSkills = skillsDir;
+      /** One turn: the final message's text, and its parts when it has media blocks. */
+      const turn = async (content: string | Block[]) => {
+        const state = (await agent.invoke({ messages: [{ role: 'user', content }] } as never, config as never)) as { messages: BaseMessage[] };
+        const last = state.messages.at(-1);
+        if (!last) return { text: '' };
+        if (last instanceof AIMessage && hasMedia(blocksOf(last))) {
+          const parts = fromBlocks(blocksOf(last));
+          return { text: textOfParts(parts), parts };
+        }
+        return { text: contentText(last.content) };
+      };
       return {
-        async send(input: string) {
-          const state = (await agent.invoke({ messages: [{ role: 'user', content: input }] } as never, config as never)) as { messages: BaseMessage[] };
-          const last = state.messages.at(-1);
-          return { text: last instanceof AIMessage || last ? contentText(last.content) : '' };
-        },
+        send: (input: string) => turn(input),
+        sendParts: (parts: Part[]) => turn(toBlocks(parts)),
         async close() {
           await ownedMcp?.close();
           if (ownedSkills) await rm(ownedSkills, { recursive: true, force: true });

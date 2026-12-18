@@ -405,3 +405,34 @@ details.unused summary { cursor: pointer; font-size: .8rem; color: var(--accent)
 .ui-fallback summary, .typed-output summary { cursor: pointer; color: var(--g4); font-size: .78rem; }
 .ui-fallback pre, .typed-output pre { margin: .3rem 0 0; font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--g3); }
 .typed-output { margin-top: .5rem; }
+/* ------------------------------------------------ media: attachments, returned files, io */
+.attach { width: 2.6rem; height: 2.6rem; border-radius: 10px; border: 1px solid var(--rule); background: var(--sunk); color: var(--g3); display: grid; place-items: center; flex: none; }
+.attach:hover:not(:disabled) { border-color: var(--accent); color: var(--white); }
+.attach:disabled { opacity: .45; cursor: not-allowed; }
+.attachments { display: flex; flex-wrap: wrap; gap: .35rem; }
+.attachments[hidden], .io[hidden] { display: none; }
+.att { display: inline-flex; align-items: center; gap: .4rem; max-width: 100%; border: 1px solid var(--rule); background: var(--sunk); border-radius: 8px; padding: .2rem .3rem .2rem .25rem; font-size: .76rem; }
+.att img { width: 1.7rem; height: 1.7rem; object-fit: cover; border-radius: 5px; flex: none; }
+.att .kind { font-family: var(--mono); font-size: .62rem; text-transform: uppercase; color: var(--accent); background: var(--accent-low); border-radius: 4px; padding: .15rem .3rem; flex: none; }
+.att .nm { color: var(--g1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 14ch; }
+.att .meta { color: var(--g4); font-family: var(--mono); font-size: .68rem; white-space: nowrap; }
+.att button { border: 0; background: none; color: var(--g4); font-size: 1rem; line-height: 1; padding: 0 .2rem; }
+.att button:hover { color: var(--unsupported); }
+.att[data-outside] { border-color: color-mix(in srgb, var(--unsupported) 55%, transparent); background: var(--err-wash); }
+.att[data-outside] .meta { color: var(--unsupported); }
+.panel.chat[data-drop] .log { outline: 2px dashed var(--accent); outline-offset: -8px; background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.io { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .9rem; font-size: .74rem; color: var(--g4); }
+.io b { color: var(--g2); font-weight: 600; }
+.io .io-who { display: inline-flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.io .sup { font-size: .72rem; }
+.io .sup[data-current] { text-decoration: underline; text-underline-offset: 3px; }
+.io-table td:not(:first-child) { white-space: nowrap; }
+.msg .media { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .45rem; }
+.msg .media:first-child { margin-top: 0; }
+.msg .media figure { margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: .2rem; max-width: 100%; }
+.msg .media img, .msg .media video { max-width: min(100%, 320px); max-height: 240px; border-radius: 8px; border: 1px solid var(--rule); display: block; }
+.msg .media audio { width: min(100%, 320px); }
+.msg .media figcaption { font-family: var(--mono); font-size: .68rem; color: var(--g4); }
+.msg .media .file { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; color: var(--accent); border: 1px solid var(--rule); border-radius: 8px; padding: .3rem .6rem; background: var(--panel); }
+.msg.user .media img { max-width: 160px; max-height: 120px; }
+.msg.user .media .file { color: var(--white); background: transparent; }

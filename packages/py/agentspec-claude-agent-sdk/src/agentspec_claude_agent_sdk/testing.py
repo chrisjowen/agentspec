@@ -3,7 +3,9 @@
 It answers the SDK's control protocol (initialize, mcp_status), plays a ScriptedModel as the model,
 runs the SDK's PreToolUse/PostToolUse hook callbacks, calls in-process (`sdk`) MCP tools through the
 SDK and local stdio MCP servers itself, runs `agents` sub-agents through the Agent tool (a scripted
-call naming a sub-agent), and records what the model saw.
+call naming a sub-agent), and records what the model saw: tool result texts, and the media types of
+the user message's `image` and `document` blocks and of the MCP images in tool results a PostToolUse
+hook left in place.
 """
 
 from __future__ import annotations
@@ -22,17 +24,12 @@ from claude_agent_sdk import ClaudeAgentOptions, Transport
 from agentspec_adapter.conformance import ScriptedModel
 
 from . import ClaudeAgentSdkAdapter
+from .media import content_text, response_files
 
 _INIT_PARAMS = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake-claude", "version": "0"}}
 
 #: A tool name the fake CLI treats as a genuine execution crash (PostToolUseFailure), not a graceful tool error.
 CRASH_TOOL = "__crash__"
-
-
-def _text_of(content: Any) -> str:
-    if isinstance(content, list):
-        return "\n".join(c["text"] if isinstance(c, dict) and isinstance(c.get("text"), str) else json.dumps(c) for c in content)
-    return content if isinstance(content, str) else json.dumps(content)
 
 
 class _StdioMcp:
@@ -168,7 +165,7 @@ class FakeClaudeCode(Transport):
                     response = {"mcpServers": [{"name": name, "status": "connected", "tools": [{"name": t} for t in tools]} for name, tools in servers]}
                 await self._send({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": response}})
             elif message.get("type") == "user":
-                await self._turn()
+                await self._turn((message.get("message") or {}).get("content"))
 
     async def _setup(self, body: dict[str, Any]) -> None:
         self._hooks = body.get("hooks") or {}
@@ -245,13 +242,19 @@ class FakeClaudeCode(Transport):
             is_error = False
         else:
             blocks, is_error = await self._call_tool(call["name"], call["input"])
-        text = _text_of(blocks)
+        text = content_text(blocks)
+        shown = blocks
         post = await self._run_hooks("PostToolUse", call["name"], {"tool_input": call["input"], "tool_response": {"content": blocks, "isError": is_error}, **where}, call["id"])
         for output in post:
             specific = output.get("hookSpecificOutput") or {}
             replaced = specific.get("updatedMCPToolOutput", specific.get("updatedToolOutput"))
             if replaced is not None:
-                text = _text_of(replaced.get("content") if isinstance(replaced, dict) else replaced)
+                shown = replaced.get("content") or [] if isinstance(replaced, dict) else []
+                text = content_text(replaced.get("content") if isinstance(replaced, dict) else replaced)
+        # Claude Code shows the model the images left in an MCP result.
+        for file in response_files(shown):
+            if file.media_type.startswith("image/"):
+                self._script.saw_media(file.media_type)
         return text, is_error
 
     async def _loop(self, agent: str | None) -> str:
@@ -281,8 +284,11 @@ class FakeClaudeCode(Transport):
                 await self._send({"type": "user", **base, "message": {"role": "user", "content": results}})
         raise _TooManyTurns()
 
-    async def _turn(self) -> None:
+    async def _turn(self, content: Any) -> None:
         base = {"session_id": self._session, "parent_tool_use_id": None}
+        for block in content if isinstance(content, list) else []:
+            if block.get("type") in ("image", "document") and isinstance(block.get("source"), dict):
+                self._script.saw_media(str(block["source"].get("media_type")))
         await self._send({"type": "system", "subtype": "init", "session_id": self._session, "tools": self._all_tools(), "mcp_servers": [], "model": "fake"})
         try:
             text = await self._loop(None)

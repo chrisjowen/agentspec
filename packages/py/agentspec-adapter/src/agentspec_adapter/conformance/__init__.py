@@ -27,6 +27,7 @@ from .scripted import (
     ScriptStep,
     scenario_files,
     start_fake_remote,
+    step_parts,
 )
 from .sources import FakeSources, check_source_expectations, register_fake_sources, watch_harness
 from .stores import (
@@ -66,6 +67,7 @@ __all__ = [
     "session_store_cases",
     "session_store_conformance_test",
     "start_fake_remote",
+    "step_parts",
     "turn_record",
     "watch_harness",
 ]

@@ -13,6 +13,7 @@ from typing import Any, Literal
 from agentspec import Lock, RegistryResolver
 
 from ..adapter import HarnessAdapter, ToolImplementation
+from ..bindings import fill_remote_secrets
 from ..errors import BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from ..extensions import ExtensionApplier
 from ..handlers import HandlerRegistry, SessionInfo
@@ -30,7 +31,6 @@ from ..policy import Approver, HookFailure, Policy, PolicyObserver
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
 from ..runtime import Agent, AgentOptions, SecretResolver
 from ..sessions.types import SessionStore
-from ..tool_binding import fill_remote_secrets
 from .compose import crew_views
 from .context import CrewContext, CrewRun
 from .load import load_crew

@@ -10,6 +10,7 @@ export const CORE_KEYS = [
   'prompt',
   'prompt_ref',
   'model',
+  'io',
   'params',
   'tools',
   'mcp',

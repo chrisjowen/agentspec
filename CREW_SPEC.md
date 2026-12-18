@@ -307,12 +307,14 @@ Every message between crew parties is an envelope that passes through the coordi
 | `visibility` | `crew` (members may be shown it in their transcript) or `private` (only its sender and recipient). |
 | `round` | The pattern's round, when it has rounds. |
 | `content` | The text. |
-| `attachments` | Files sent with the message: name, media type and content. |
+| `attachments` | Files sent with the message: name, media type and content (text for `text/*`, base64 otherwise). |
 | `reply_to` | The message this one answers. |
 
 For each message the coordinator, in order: enforces the limits (§10); runs `before_message`; records the message in the run's transcript; starts the recipient's session if it has none yet; delivers the message and waits for the answer; runs `after_message` on the answer; records the answer. A member's own guards (its `before_turn` and `before_response`) can also refuse a message or withhold an answer. Whoever sent a message that was refused or whose answer was withheld is told so, with the reason.
 
 A member that declares an `output` (`agent/v1` §5.4) answers with its text and its validated value; a remote member's structured result (§5) is its value too. The value travels with the answer, patterns may read typed fields from it (`review@1`, `loop@1`), and a runtime that streams a run streams it as an `output` event, and a `ui@1` tree as a `ui` event (`agent/v1` §8.3), before the answer. An answer that never matched the member's declared output (`output-invalid`) is withheld like any other, with that reason. A member run as a harness's native sub-agent cannot be asked again, so its answer is validated once.
+
+A member receives a message's attachments as file parts after its text, in order, so they are held to its `io.input` (agent/v1 §5.5) like any other turn; the file parts of its answer come back as the reply's attachments. A pattern can so pass an image from one member to another.
 
 `crew/v1` defines coordinated messaging only: members never address each other directly, so every message is guarded, recorded and bounded. A pattern in which members message each other freely is a pattern like any other, built on the same coordinator.
 

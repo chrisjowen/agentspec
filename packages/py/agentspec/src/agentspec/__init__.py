@@ -23,6 +23,7 @@ from .extension_manifest import (
 )
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
 from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
+from .io import MODALITIES, IoIssue, io_issues
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -122,6 +123,7 @@ __all__ = [
     "CREW_KEYS",
     "HOOK_ONLY_EVENTS",
     "MAX_ICON_BYTES",
+    "MODALITIES",
     "REGISTRY_KINDS",
     "Condition",
     "ConditionError",
@@ -144,6 +146,7 @@ __all__ = [
     "HandlerKind",
     "HttpRegistry",
     "IndexVersion",
+    "IoIssue",
     "LiveEntry",
     "LoadedSuite",
     "Lock",
@@ -204,6 +207,7 @@ __all__ = [
     "holds",
     "icon_problem",
     "integrity_of",
+    "io_issues",
     "is_exact_version",
     "is_spdx_expression",
     "is_ui_extension",

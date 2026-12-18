@@ -11,6 +11,7 @@ from ..adapter import HarnessAdapter, HarnessTurn, SessionPlan
 from ..clock import iso, utc_now
 from ..handlers import HandlerRegistry
 from ..load_sources import parse_retention
+from ..media import Part, text_of
 from ..memory.providers import InMemoryKnowledgeProvider, InMemoryMemoryProvider
 from ..memory.types import MemoryItem, MemoryRequest, ScopeKey
 from ..runtime import Agent
@@ -74,6 +75,13 @@ class _WatchedSession:
     def __init__(self, session: Any, sources: FakeSources) -> None:
         self._session = session
         self._sources = sources
+        # Only a harness session that takes file parts gets them: the core refuses media for one that cannot.
+        if getattr(session, "send_parts", None) is not None:
+            self.send_parts = self._send_parts
+
+    async def _send_parts(self, parts: list[Part]) -> str | HarnessTurn:
+        self._sources.inputs.append(text_of(parts))
+        return await self._session.send_parts(parts)
 
     async def send(self, text: str) -> str | HarnessTurn:
         self._sources.inputs.append(text)

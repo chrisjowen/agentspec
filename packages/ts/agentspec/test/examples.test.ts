@@ -25,6 +25,7 @@ const examples = [
   'memory-desk',
   'pr-reviewer',
   'trip-planner',
+  'claims-assistant',
 ];
 
 describe('examples', () => {

@@ -56,7 +56,7 @@ export interface TurnRecord {
   /** 0-based position in the session; `appendTurn` is idempotent per index. */
   index: number;
   at: string;
-  /** The user's input as given (recalled memory and knowledge are not stored). */
+  /** The user's input as given: its text parts, joined (file parts, and recalled memory and knowledge, are not stored). */
   input: string;
   /** `invalid`: the answer never matched the agent's declared output (§5.4); `reason` says why. */
   status: 'ok' | 'denied' | 'withheld' | 'invalid';

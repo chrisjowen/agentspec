@@ -1,9 +1,11 @@
+import { MediaError } from '../errors.ts';
 import { answer, outputErrors, type SessionOutput } from '../output.ts';
 import type { Policy } from '../policy.ts';
 import type { RemoteConnection } from '../remote.ts';
 import type { AgentSession } from '../runtime.ts';
 import type { NativeSession, TurnStore } from '../session.ts';
 import type { UiEvent } from '../ui.ts';
+import { attachmentsOf, messageInput } from './attachments.ts';
 import type { Envelope, MemberReply, MemberSession, SessionEvent } from './types.ts';
 
 /** The text a sender is shown in place of a reply that did not come. */
@@ -23,7 +25,14 @@ export class LocalMemberSession implements MemberSession {
 
   async send(message: Envelope): Promise<MemberReply> {
     if (this.#session.ended) return { status: 'denied', reason: `${this.member}'s session has ended` };
-    const result = await this.#session.turn(message.content);
+    let result;
+    try {
+      result = await this.#session.turn(messageInput(message));
+    } catch (error) {
+      // An attachment outside the member's io.input refuses the message, like a guard would.
+      if (error instanceof MediaError) return { status: 'denied', reason: error.message };
+      throw error;
+    }
     if (result.status === 'ok') {
       return {
         status: 'ok',
@@ -31,6 +40,7 @@ export class LocalMemberSession implements MemberSession {
         ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
         ...(result.output !== undefined ? { output: result.output } : {}),
         ...(result.ui ? { ui: result.ui } : {}),
+        ...attachmentsOf(result.parts),
       };
     }
     // An answer that never matched the member's declared output is withheld like a denied response.
@@ -66,17 +76,17 @@ export class RemoteMemberSession implements MemberSession {
   }
 
   async send(message: Envelope, signal?: AbortSignal): Promise<MemberReply> {
-    const reply = await this.#connection.send(message.content, { contextId: this.#contextId, signal });
+    const reply = await this.#connection.send(messageInput(message), { contextId: this.#contextId, signal });
     if (reply.contextId) this.#contextId = reply.contextId;
-    return { status: 'ok', text: reply.text, ...(reply.output !== undefined ? { output: reply.output } : {}) };
+    return { status: 'ok', text: reply.text, ...(reply.output !== undefined ? { output: reply.output } : {}), ...attachmentsOf(reply.parts) };
   }
 
   async *stream(message: Envelope, signal?: AbortSignal): AsyncIterable<SessionEvent> {
-    for await (const event of this.#connection.stream(message.content, { contextId: this.#contextId, signal })) {
+    for await (const event of this.#connection.stream(messageInput(message), { contextId: this.#contextId, signal })) {
       if (event.type === 'delta') yield event;
       else {
         if (event.reply.contextId) this.#contextId = event.reply.contextId;
-        yield* replyEvents({ status: 'ok', text: event.reply.text, ...(event.reply.output !== undefined ? { output: event.reply.output } : {}) });
+        yield* replyEvents({ status: 'ok', text: event.reply.text, ...(event.reply.output !== undefined ? { output: event.reply.output } : {}), ...attachmentsOf(event.reply.parts) });
       }
     }
   }
@@ -149,7 +159,7 @@ export class NativeDelegate {
       await this.#turns!.append(this.#at, task, { status: 'withheld', event: 'before_response', reason, ended });
       return { status: 'withheld', reason };
     }
-    await this.#turns!.append(this.#at, task, { status: 'ok', text, ended, ...extra });
+    await this.#turns!.append(this.#at, task, { status: 'ok', text, parts: [{ type: 'text', text }], ended, ...extra });
     return { status: 'ok', text, ...extra };
   }
 

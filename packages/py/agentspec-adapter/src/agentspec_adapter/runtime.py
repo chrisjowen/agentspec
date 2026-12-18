@@ -5,29 +5,26 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
 from agentspec import Lock, RegistryResolver
 
 from .adapter import (
+    UNSET,
     BoundTool,
-    GateDecision,
     HarnessAdapter,
     HarnessSession,
     SessionPlan,
     SubAgentPlan,
-    ToolCallInfo,
     ToolImplementation,
 )
-from .bindings import (
-    SecretResolver,
-    env_secrets,
-    track_secrets,
-    validate_params,
-)
-from .capabilities import Support
+from .agent_options import AgentOptions as AgentOptions
+from .bindings import SecretResolver, fill_secrets, track_secrets
+from .bindings import env_secrets as env_secrets
+from .bindings import fill_remote_secrets as fill_remote_secrets
+from .capabilities import IO_PARTS, Support, unsupported_issues
 from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
@@ -40,6 +37,7 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
+from .media import MediaFetcher, Part, TextPart, TurnInput
 from .memory.admin import MemoryOwner, forget_memories, list_memories
 from .memory.sources import SessionSources, check_providers, index_knowledge
 from .memory.types import (
@@ -48,7 +46,9 @@ from .memory.types import (
     KnowledgeIndexer,
     MemoryItem,
 )
-from .output import SessionOutput, session_output
+from .output import SessionOutput, json_text, session_output
+from .params import describe_params
+from .params import validate_params as validate_params
 from .policy import Approver, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions
 from .session import AgentSession, NativeSession, Redactor, SessionRuntime, TurnResult, TurnStore
@@ -57,72 +57,13 @@ from .session_record import check_resumable, new_session_record
 from .sessions.memory import MemorySessionStore
 from .sessions.recorder import HistoryTurn, TurnRecorder, history_of, transcript
 from .sessions.types import SessionStore, SessionStoreError
-from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
+from .tools import ToolBinding, bind_tools, tool_gate
+from .tools import denied_message as denied_message
+from .tools import to_text as to_text
 from .types import ResolvedAgent
 
 #: `Agent.plan`'s default output: a fresh `session_output()`.
 _NEW_OUTPUT: Any = object()
-
-
-def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
-    """The message a model receives in place of a denied call or withheld result."""
-    reason = reason or "denied by policy"
-    return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
-
-
-@dataclass(slots=True)
-class _Gate:
-    policy: Policy
-
-    async def before(self, call: ToolCallInfo) -> GateDecision:
-        d = await self.policy.evaluate("before_tool_call", {"args": call.args}, tool=call.tool, mcp=call.mcp)
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
-
-    async def after(self, call: ToolCallInfo, result: str, is_error: bool) -> GateDecision:
-        d = await self.policy.evaluate(
-            "after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, tool=call.tool, mcp=call.mcp
-        )
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
-
-
-@dataclass
-class AgentOptions:
-    #: The harness to run on.
-    adapter: HarnessAdapter
-    #: Hook and guard handlers and memory and knowledge providers. Every one the agent names must be registered.
-    handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
-    #: Implementations of the agent's function tools (including tool-set tools), by name.
-    tools: dict[str, ToolImplementation] = field(default_factory=dict)
-    #: Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation,
-    #: sub-agent or remote agent (eval doubles). A doubled sub-agent is not bound.
-    doubles: dict[str, ToolImplementation] = field(default_factory=dict)
-    #: Decides guard `ask` verdicts. Without one, `ask` denies.
-    approve: Approver | None = None
-    #: Fills `${secret:NAME}` placeholders. Defaults to environment variables.
-    secrets: SecretResolver = env_secrets
-    #: Extension block appliers by block key, merged over the built-in `persona` and `emoji` ones.
-    extensions: dict[str, ExtensionApplier] = field(default_factory=dict)
-    #: Extension blocks the host deliberately ignores. Any other block without an applier is an error.
-    ignore_extensions: list[str] = field(default_factory=list)
-    #: Render the prompt further with the session's params, after its `{{params...}}` templates are filled (SPEC.md §5.2).
-    render_prompt: Callable[[str, dict[str, Any]], str] | None = None
-    on_hook_error: Callable[[HookFailure], None] | None = None
-    #: How remote agents (`type: agent` tools with `remote:`) are reached: an HTTP client, an MCP client.
-    remote: RemoteOptions | None = None
-    #: Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run.
-    observe: PolicyObserver | None = None
-    #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
-    instrumentation: list[Instrumentation] = field(default_factory=list)
-    #: Where sessions are kept. Default: a MemorySessionStore of this agent's own, which is not durable.
-    sessions: SessionStore | None = None
-    #: Builds each knowledge part's search index. Default: `lexical_indexer`.
-    knowledge_indexer: KnowledgeIndexer | None = None
-    #: Redacts a turn before it is stored, after filled secrets have been replaced by their placeholders.
-    redact: Redactor | None = None
-    #: The clock memory retention is checked against. Default: the wall clock.
-    now: Callable[[], datetime] | None = None
-    #: The retention a stored session records when the agent file sets none: a crew's `session.retention`, for its members.
-    session_retention: str | None = None
 
 
 async def create_agent(
@@ -147,6 +88,7 @@ async def create_agent(
     knowledge_indexer: KnowledgeIndexer | None = None,
     redact: Redactor | None = None,
     now: Callable[[], datetime] | None = None,
+    fetch_media: MediaFetcher | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
@@ -174,6 +116,7 @@ async def create_agent(
         knowledge_indexer=knowledge_indexer,
         redact=redact,
         now=now,
+        fetch_media=fetch_media,
     )
     definition = (
         source
@@ -231,6 +174,8 @@ class Agent:
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
         ]
+        # The core enforces io itself, so no adapter can drop media it cannot carry.
+        issues.extend(issue for issue in unsupported_issues(definition, options.adapter.capabilities) if issue.part in IO_PARTS)
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
         missing = [
@@ -338,7 +283,11 @@ class Agent:
         return await forget_memories(self.definition, self._options, owner, memory)
 
     def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession) -> AgentSession:
-        return AgentSession(prepared.plan.session_id, prepared.plan.policy, harness, self._runtime(prepared, turns, resumed), prepared.output)
+        plan, runtime = prepared.plan, self._runtime(prepared, turns, resumed)
+        options = self._options
+        return AgentSession(
+            plan.session_id, plan.policy, harness, runtime, prepared.output, io=self.definition.io, harness_id=self.adapter.id, fetch_media=options.fetch_media
+        )
 
     def _runtime(self, prepared: _Prepared, turns: int, resumed: bool) -> SessionRuntime:
         return SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, self._options.redact, turns, resumed)
@@ -416,14 +365,17 @@ class Agent:
         parent: SessionParent | None = None,
         out: SessionOutput | None = None,
     ) -> _Prepared:
-        params = validate_params(self.definition, params or {})
+        supplied = params or {}
+        params = validate_params(self.definition, supplied)
+        # File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
+        described = describe_params(self.definition, params, supplied)
         # Templates filled and when: applied once, here: the harness only ever sees this view.
-        definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
+        definition = agent_for_session(self.definition, described, self._options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
         recorder = TurnRecorder()
         policy = Policy(
             definition,
-            SessionInfo(session_id, definition.name, params, parent),
+            SessionInfo(session_id, definition.name, described, parent),
             self._options.handlers,
             self._options.approve,
             self._options.on_hook_error,
@@ -431,7 +383,7 @@ class Agent:
         )
         resolver, filled = track_secrets(self._options.secrets)
         sources = SessionSources(definition, self._options.handlers, self._indexes, identity or {}, session_id, policy, resolver, self._options.now)
-        prompt = "\n\n".join(p for p in (self._prompt(definition, params), prompt_append, out.prompt if out else None) if p)
+        prompt = "\n\n".join(p for p in (self._prompt(definition, described), prompt_append, out.prompt if out else None) if p)
         # A harness that cannot be seeded with prior messages gets them as a prompt section.
         seed = history
         if history and self.adapter.capabilities["sessions.resume"].support != "native":
@@ -452,7 +404,7 @@ class Agent:
             tools=bound,
             mcp=[fill_secrets(server, resolver) for server in definition.mcp],
             skills=definition.skills,
-            gate=_Gate(policy),
+            gate=tool_gate(policy, bound),
             policy=policy,
             subagents=list(subagents or []),
             history=seed,
@@ -461,12 +413,12 @@ class Agent:
         return _Prepared(plan, sources, recorder, filled, out)
 
     async def run(
-        self, text: str, params: dict[str, Any] | None = None, *, identity: Identity | None = None, parent: SessionParent | None = None
+        self, input: TurnInput, params: dict[str, Any] | None = None, *, identity: Identity | None = None, parent: SessionParent | None = None
     ) -> TurnResult:
-        """Run one prompt in a fresh session and close it."""
+        """Run one prompt (text, or message parts) in a fresh session and close it."""
         session = await self.start_session(params, identity=identity, parent=parent)
         try:
-            return await session.turn(text)
+            return await session.turn(input)
         finally:
             await session.close()
 
@@ -484,12 +436,25 @@ class Agent:
         return "\n\n".join(parts)
 
     def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], secrets: SecretResolver) -> list[BoundTool]:
-        return bind_tools(
-            definition,
-            session_id,
-            params,
-            agent_name=self.definition.name,
-            options=self._options,
-            sub_agents=self._sub_agents,
-            secrets=secrets,
+        """The agent's own tools; `secrets` fills remote agents' placeholders, so the session can track what it filled."""
+        remotes = {
+            tool.name: fill_remote_secrets(tool.remote, secrets, f'remote agent tool "{tool.name}"')
+            for tool in definition.tools
+            if tool.kind == "remote" and tool.name not in self._options.doubles
+        }
+
+        async def run_sub_agent(name: str, prompt: str, sub_params: dict[str, Any]) -> list[Part]:
+            result = await self._sub_agents[name].run(prompt, sub_params, parent=SessionParent(session_id, name))
+            if result.status != "ok":
+                return [TextPart(f"[sub-agent {name}: {result.reason}]")]
+            parts = list(result.parts) if result.parts is not None else [TextPart(result.text or "")]
+            if result.output is UNSET:
+                return parts
+            # A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+            return [TextPart(json_text(result.output)), *(p for p in parts if not isinstance(p, TextPart))]
+
+        options = self._options
+        binding = ToolBinding(
+            self.definition.name, session_id, params, self.definition.io, options.tools, run_sub_agent, remotes, options.remote, options.fetch_media, options.doubles
         )
+        return bind_tools(definition.tools, binding)

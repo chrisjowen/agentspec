@@ -101,6 +101,7 @@ def _normalise_match(match: Any) -> Match | None:
         ("from", "from_"),
         ("to", "to"),
         ("component", "component"),
+        ("media", "media"),
     ):
         value = match.get(key)
         if isinstance(value, str):

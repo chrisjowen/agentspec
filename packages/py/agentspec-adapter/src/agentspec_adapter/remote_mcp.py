@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
+from .errors import MediaError
+from .media import FilePart, TurnInput, decode_base64, file_parts, normalise_input, text_of
 from .remote_base import (
     McpCallResult,
     McpConnector,
@@ -20,6 +23,7 @@ from .remote_base import (
     RemoteReply,
     _headers_of,
     _none,
+    _reply_parts,
 )
 
 if TYPE_CHECKING:
@@ -44,6 +48,32 @@ def task_argument(schema: dict[str, Any] | None) -> str | None:
     if len(required) > 1:
         return None
     return next((name for name in TASK_ARGUMENTS if name in strings), None) or (strings[0] if len(strings) == 1 else None)
+
+
+def _get(item: Any, key: str) -> Any:
+    return item.get(key) if isinstance(item, dict) else getattr(item, key, None)
+
+
+def mcp_files(content: Sequence[Any]) -> list[FilePart]:
+    """MCP image, audio and embedded blob resource content as file parts (content as dicts or `mcp` SDK objects).
+
+    Invalid base64 refuses the result.
+    """
+    files: list[FilePart] = []
+    for c in content:
+        kind = _get(c, "type")
+        if kind in ("image", "audio") and isinstance(_get(c, "data"), str):
+            data = decode_base64(_get(c, "data"))
+            if data is None:
+                raise MediaError([f"the MCP tool's {kind} content has invalid base64 data"])
+            files.append(FilePart(str(_get(c, "mimeType") or "application/octet-stream"), data=data))
+        elif kind == "resource" and isinstance(_get(_get(c, "resource"), "blob"), str):
+            resource = _get(c, "resource")
+            data = decode_base64(_get(resource, "blob"))
+            if data is None:
+                raise MediaError(["the MCP tool's resource content has an invalid base64 blob"])
+            files.append(FilePart(str(_get(resource, "mimeType") or "application/octet-stream"), data=data, name=str(_get(resource, "uri") or "")))
+    return files
 
 
 class _SdkMcpClient:
@@ -90,8 +120,9 @@ class _SdkMcpClient:
 
     async def call_tool(self, name: str, args: dict[str, Any], timeout: float | None = None) -> McpCallResult:
         result = await self._session.call_tool(name, args, read_timeout_seconds=timedelta(seconds=timeout) if timeout is not None else None)
-        text = "\n".join(getattr(c, "text", "") if getattr(c, "type", None) == "text" else f"[{getattr(c, 'type', 'content')}]" for c in result.content or [])
-        return McpCallResult(text, result.isError is True)
+        content = list(result.content or [])
+        text = "\n".join(getattr(c, "text", "") for c in content if getattr(c, "type", None) == "text")
+        return McpCallResult(text, result.isError is True, mcp_files(content))
 
     async def close(self) -> None:
         self._closed.set()
@@ -136,15 +167,18 @@ class _McpConnection:
             raise
         return cls(spec, client, argument, tool.description)
 
-    async def send(self, text: str, *, context_id: str | None = None) -> RemoteReply:
+    async def send(self, input: TurnInput, *, context_id: str | None = None) -> RemoteReply:
+        parts = normalise_input(input)
+        if file_parts(parts):
+            raise RemoteAgentError(f'the MCP tool "{self._spec.tool}" takes text only; it cannot be sent files')
         timeout = self._spec.timeout_ms / 1000 if self._spec.timeout_ms is not None else None
-        result = await asyncio.wait_for(self._client.call_tool(self._spec.tool or "", {self._argument: text}, timeout), timeout)
+        result = await asyncio.wait_for(self._client.call_tool(self._spec.tool or "", {self._argument: text_of(parts)}, timeout), timeout)
         if result.is_error:
             raise RemoteAgentError(f'the MCP tool "{self._spec.tool}" failed: {result.text}')
-        return RemoteReply(result.text)
+        return RemoteReply(result.text, parts=_reply_parts(result.text, list(result.files)))
 
-    async def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
-        yield RemoteEvent("done", reply=await self.send(text, context_id=context_id))
+    async def stream(self, input: TurnInput, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
+        yield RemoteEvent("done", reply=await self.send(input, context_id=context_id))
 
     async def close(self) -> None:
         await self._client.close()

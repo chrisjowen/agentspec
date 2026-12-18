@@ -31,6 +31,7 @@ EXAMPLES = [
     "memory-desk",
     "pr-reviewer",
     "trip-planner",
+    "claims-assistant",
 ]
 LOCKED = [name for name in EXAMPLES if (ROOT / "examples" / name / "config.lock").exists()]
 

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { HarnessAdapter } from '../adapter.ts';
 import type { HandlerRegistry } from '../handlers.ts';
+import { textOf, type Part } from '../media.ts';
 import { parseRetention } from '../load-sources.ts';
 import { InMemoryKnowledgeProvider, InMemoryMemoryProvider } from '../memory/providers.ts';
 import type { MemoryProvider } from '../memory/types.ts';
@@ -97,6 +98,14 @@ export function watchHarness(adapter: HarnessAdapter, sources: FakeSources): Har
           sources.inputs.push(input);
           return session.send(input);
         },
+        ...(session.sendParts
+          ? {
+              sendParts: (parts: Part[]) => {
+                sources.inputs.push(textOf(parts));
+                return session.sendParts!(parts);
+              },
+            }
+          : {}),
         close: () => session.close(),
       };
     },

@@ -37,6 +37,19 @@ export const PRESETS: Record<string, PresetMeta> = {
       ['What is chilli crab, actually?', 'the persona stays in character'],
     ],
   },
+  claims: {
+    label: 'Media agent',
+    kind: 'agent',
+    main: 'config.yaml',
+    avatar: 'CA',
+    color: 'var(--m5)',
+    blurb: 'Attach photos of the damage, or a voice note, with the paperclip or by dropping them here. Its io block says what it takes and gives; a harness that cannot carry that refuses it at load time.',
+    suggestions: [
+      ['Is a cracked windscreen covered?', 'text alone is always within io.input'],
+      ['Estimate the repair for the photo I attached.', 'attach a JPEG or PNG first: it is checked against io.input'],
+      ['Read your answer out to me, please.', 'audio output: only on a harness whose matrix carries it'],
+    ],
+  },
   research: {
     label: 'Orchestrator crew',
     kind: 'crew',

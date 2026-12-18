@@ -1,0 +1,24 @@
+description: A turn with a part outside io.input is refused before the harness sees it.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Describe images.
+  io: { input: { image: { types: [image/png], max_bytes: 4, max_parts: 1 } } }
+  hooks:
+    before_turn: [{ handler: record }]
+turns:
+  - input: an audio clip
+    parts: [{ type: file, media_type: audio/mpeg, data: SUQz }]
+    expect: { error: MediaError }
+  - input: a jpeg
+    parts: [{ type: file, media_type: image/jpeg, data: /9j/ }]
+    expect: { error: MediaError }
+  - input: too large
+    parts: [{ type: file, media_type: image/png, data: iVBORw0K }]
+    expect: { error: MediaError }
+  - input: too many
+    parts: [{ type: file, media_type: image/png, data: iVBORw== }, { type: file, media_type: image/png, data: iVBORw== }]
+    expect: { error: MediaError }
+expect:
+  records: []
+  model_calls: 0

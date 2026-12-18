@@ -3,6 +3,7 @@ import { fillDeep, type SecretResolver } from '../bindings.ts';
 import { BindingError, MemoryScopeError } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
 import type { Policy } from '../policy.ts';
+import { textTool } from '../tools.ts';
 import type { KnowledgeSpec, MemorySpec, ResolvedAgent } from '../types.ts';
 import { lexicalIndexer } from './lexical.ts';
 import type { Identity, KnowledgeHit, KnowledgeIndex, KnowledgeIndexer, MemoryItem, MemoryProvider, MemoryRequest, ScopeKey } from './types.ts';
@@ -107,7 +108,7 @@ export class SessionSources {
     for (const memory of this.#ctx.agent.memory) {
       const about = memory.description ?? `the "${memory.name}" memory`;
       if (memory.read === 'tool') {
-        tools.push({
+        tools.push(textTool({
           name: `recall_${memory.name}`,
           description: `Recall facts remembered in ${about}.`,
           parameters: query(about, memory.topK),
@@ -116,10 +117,10 @@ export class SessionSources {
             const result = await this.recall(memory, String(args.query ?? ''), limitOf(args.limit, memory.topK));
             return result.ok ? listing(result.value.map((item) => item.text), 'Nothing recalled.') : `Recall withheld: ${result.reason}`;
           },
-        });
+        }));
       }
       if (memory.write === 'tool') {
-        tools.push({
+        tools.push(textTool({
           name: `remember_${memory.name}`,
           description: `Remember one fact in ${about} for later sessions.`,
           parameters: { type: 'object', properties: { text: { type: 'string', description: 'The fact, in one sentence.' } }, required: ['text'] },
@@ -128,13 +129,13 @@ export class SessionSources {
             const result = await this.remember(memory, String(args.text ?? ''));
             return result.ok ? 'Remembered.' : `Memory write denied: ${result.reason}`;
           },
-        });
+        }));
       }
     }
     for (const source of this.#ctx.agent.knowledge) {
       if (source.search !== 'tool') continue;
       const about = source.description ?? `the "${source.name}" knowledge source`;
-      tools.push({
+      tools.push(textTool({
         name: `search_${source.name}`,
         description: `Search ${about}.`,
         parameters: query(about, source.topK),
@@ -143,7 +144,7 @@ export class SessionSources {
           const result = await this.search(source, String(args.query ?? ''), limitOf(args.limit, source.topK));
           return result.ok ? listing(result.value.map(hitLine), 'Nothing found.') : `Search results withheld: ${result.reason}`;
         },
-      });
+      }));
     }
     return tools;
   }
@@ -154,13 +155,13 @@ export class SessionSources {
   }
 
   /**
-   * The turn's input with what `read: auto` memories and `search: auto` sources recall for it,
-   * memories then knowledge in written order, each in a section naming its source, ahead of
-   * the input. Recalled text never joins the system prompt. Ahead of those, once, a
-   * `<memory-write-denied>` section per memory for each `write: auto` fact a guard refused
-   * since the last turn, so the model is told it was not stored.
+   * What goes ahead of the turn's text input (empty when nothing does): what `read: auto`
+   * memories and `search: auto` sources recall for the text, memories then knowledge in written
+   * order, each in a section naming its source. Recalled text never joins the system prompt.
+   * Ahead of those, once, a `<memory-write-denied>` section per memory for each `write: auto`
+   * fact a guard refused since the last turn, so the model is told it was not stored.
    */
-  async augment(input: string): Promise<string> {
+  async preamble(input: string): Promise<string> {
     const sections = [...this.#refused].map(([name, lines]) => `<memory-write-denied source="memory:${name}">\n${lines.join('\n')}\n</memory-write-denied>`);
     this.#refused = new Map();
     for (const memory of this.#ctx.agent.memory) {
@@ -173,7 +174,7 @@ export class SessionSources {
       const result = await this.search(source, input, source.topK);
       if (result.ok && result.value.length > 0) sections.push(section(`knowledge:${source.name}`, result.value.map((hit) => `- ${hitLine(hit)}`)));
     }
-    return sections.length === 0 ? input : `${sections.join('\n')}\n\n${input}`;
+    return sections.join('\n');
   }
 
   /**

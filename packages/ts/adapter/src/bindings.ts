@@ -1,6 +1,5 @@
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import { BindingError, ParamsError } from './errors.ts';
-import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+import { BindingError } from './errors.ts';
+import type { McpServerSpec, RemoteSpec } from './types.ts';
 
 /** Looks up a secret by name. Returns undefined when the secret is not available. */
 export type SecretResolver = (name: string) => string | undefined;
@@ -63,31 +62,4 @@ export function fillSecrets(server: McpServerSpec, secrets: SecretResolver): Mcp
     for (const key of Object.keys(server.env)) server.env[key] = fill(server.env[key]!, secrets, where);
   }
   return server;
-}
-
-const ajv = new Ajv2020({ allErrors: true, strict: false, useDefaults: true, validateFormats: false });
-
-/**
- * Validate supplied params against the agent's `params` schemas, applying defaults.
- * A param without a `default` is required; params the agent does not declare are rejected.
- */
-export function validateParams(agent: ResolvedAgent, supplied: Record<string, unknown>): Record<string, unknown> {
-  const declared = agent.params;
-  const problems: string[] = [];
-  const params: Record<string, unknown> = {};
-  for (const key of Object.keys(supplied)) if (!Object.hasOwn(declared, key)) problems.push(`unknown param "${key}"`);
-  for (const [key, schema] of Object.entries(declared)) {
-    if (Object.hasOwn(supplied, key)) params[key] = supplied[key];
-    else if (Object.hasOwn(schema, 'default')) params[key] = structuredClone(schema.default);
-    else {
-      problems.push(`param "${key}" is required`);
-      continue;
-    }
-    const validate = ajv.compile(schema);
-    if (!validate(params[key])) {
-      for (const e of validate.errors ?? []) problems.push(`param "${key}"${e.instancePath}: ${e.message ?? 'is invalid'}`);
-    }
-  }
-  if (problems.length > 0) throw new ParamsError(problems);
-  return params;
 }

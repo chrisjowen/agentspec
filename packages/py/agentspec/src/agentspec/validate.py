@@ -20,6 +20,7 @@ from .extension_manifest import (
     load_extension,
 )
 from .handlers import HandlerCatalog, handler_with_validator
+from .io import io_issues
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -291,6 +292,10 @@ def validate_agent(
 
     # Memory and knowledge: generated tool names and providers.
     check_sources(doc, handlers, add)
+
+    # Media (io and file params).
+    for issue in io_issues(doc):
+        add("io", issue.pointer, issue.message)
 
     # Secrets.
     for finding in find_secrets(doc):

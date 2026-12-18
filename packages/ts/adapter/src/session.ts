@@ -1,16 +1,20 @@
-import type { HarnessSession, SessionPlan, TokenUsage } from './adapter.ts';
-import { SessionDeniedError } from './errors.ts';
+import type { HarnessSession, HarnessTurn, SessionPlan, TokenUsage } from './adapter.ts';
+import { MediaError, SessionDeniedError } from './errors.ts';
+import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, type MediaFetcher, type Part, type TurnInput } from './media.ts';
 import type { SessionSources } from './memory/sources.ts';
 import { answer, produce, type SessionOutput } from './output.ts';
 import type { Policy, Subject } from './policy.ts';
 import { redactSecrets, type TurnRecorder } from './sessions/recorder.ts';
 import type { SessionStore, TurnRecord } from './sessions/types.ts';
+import type { IoSpec } from './types.ts';
 import type { UiEvent } from './ui.ts';
 
 export type TurnResult =
+  /** `text` is the response's text parts joined; `parts` is the whole response, in order. */
   | {
       status: 'ok';
       text: string;
+      parts: Part[];
       ended: boolean;
       costUsd?: number;
       usage?: TokenUsage;
@@ -34,8 +38,21 @@ export type TurnResult =
     }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
-  /** A `before_response` guard withheld the response. What the harness reported it cost is kept: it was still spent. */
-  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean; costUsd?: number; usage?: TokenUsage };
+  /**
+   * A `before_response` guard withheld the response, or (`io`) it had a part outside `io.output`.
+   * What the harness reported it cost is kept: it was still spent.
+   */
+  | { status: 'withheld'; event: 'before_response' | 'io'; reason: string; ended: boolean; costUsd?: number; usage?: TokenUsage };
+
+/** What a session holds its turns to. */
+export interface TurnRules {
+  io: IoSpec;
+  /** The adapter id, for errors. */
+  harness: string;
+  fetchMedia?: MediaFetcher | undefined;
+}
+
+const TEXT_ONLY: TurnRules = { io: { input: { text: true }, output: { text: true } }, harness: 'harness' };
 
 /** How a session keeps its turns and reaches its memories: everything but the harness and the policy. */
 export interface SessionRuntime {
@@ -100,17 +117,19 @@ export class AgentSession {
   readonly #runtime: SessionRuntime | undefined;
   readonly #store: TurnStore | undefined;
   readonly #output: SessionOutput | undefined;
+  readonly #rules: TurnRules;
   #ended = false;
   #closed = false;
   #answers = 0;
 
-  constructor(id: string, policy: Policy, harness: HarnessSession, runtime?: SessionRuntime, output?: SessionOutput) {
+  constructor(id: string, policy: Policy, harness: HarnessSession, runtime?: SessionRuntime, output?: SessionOutput, rules: TurnRules = TEXT_ONLY) {
     this.id = id;
     this.policy = policy;
     this.#harness = harness;
     this.#runtime = runtime;
     this.#store = runtime ? new TurnStore(id, runtime) : undefined;
     this.#output = output;
+    this.#rules = rules;
   }
 
   /** True once an `after_turn` guard has denied: no further turns run. */
@@ -126,23 +145,40 @@ export class AgentSession {
   /**
    * Process one user turn through `before_turn`, automatic recall, the harness (and, for a
    * declared output, its validation and retries), `before_response` and `after_turn`, then
-   * `write: auto` memories, and store the turn.
+   * `write: auto` memories, and store the turn (its text: file parts are not stored). A part
+   * outside `io.input` throws `MediaError` before anything runs (agent/v1 §5.5).
    */
-  async turn(input: string): Promise<TurnResult> {
+  async turn(input: TurnInput): Promise<TurnResult> {
     if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
+    const where = 'turn input (io.input)';
+    let parts = normaliseInput(input);
+    const refused = checkParts(this.#rules.io.input, parts, where);
+    if (refused.length > 0) throw new MediaError(refused);
     const at = new Date().toISOString();
-    const before = await this.policy.evaluate('before_turn', { input });
+    const text = textOf(parts);
+    const sent = mediaOf(parts);
+    const before = await this.policy.evaluate('before_turn', { input: text, ...sent.data }, sent.media ? { media: sent.media } : {});
     if (before.verdict === 'deny') {
-      return this.#stored(at, input, { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false });
+      return this.#stored(at, text, { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false });
     }
 
+    // URL parts are fetched only now, after the guards have seen them, and checked again.
+    const fetched = await fetchParts(parts, this.#rules.fetchMedia, where);
+    if (fetched !== parts) {
+      const oversized = checkParts(this.#rules.io.input, fetched, where);
+      if (oversized.length > 0) throw new MediaError(oversized);
+      parts = fetched;
+    }
     const sources = this.#runtime?.sources;
     // What automatic recall finds, and any `write: auto` fact a guard refused last turn, arrive ahead of the input.
-    const prompt = sources ? await sources.augment(input) : input;
-    const turn = await this.#harness.send(prompt);
-    let shaped: Awaited<ReturnType<typeof answer>> = { text: turn.text };
+    const turn = await this.#send(parts, text, sources ? await sources.preamble(text) : '');
+    let responseParts: Part[] = turn.parts ?? [{ type: 'text', text: turn.text }];
     let costUsd = turn.costUsd;
     const usage = turn.usage;
+    const outside = checkParts(this.#rules.io.output, responseParts, 'response (io.output)');
+    if (outside.length > 0) return this.#ioWithheld(at, text, outside, costUsd, usage);
+
+    let shaped: Awaited<ReturnType<typeof answer>> = { text: textOf(responseParts) };
     if (this.#output) {
       const produced = await produce(this.#output, this.#harness, turn);
       costUsd = produced.costUsd;
@@ -150,22 +186,47 @@ export class AgentSession {
         const retries = this.#output.spec.retries;
         const reason = `the answer did not match the declared output after ${retries + 1} attempt${retries ? 's' : ''}: ${produced.errors.join('; ')}`;
         const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
-        return this.#stored(at, input, { status: 'invalid', event: 'output', code: 'output-invalid', reason, errors: produced.errors, ended: this.#ended, ...spent });
+        return this.#stored(at, text, { status: 'invalid', event: 'output', code: 'output-invalid', reason, errors: produced.errors, ended: this.#ended, ...spent });
       }
-      shaped = await answer(this.#output.spec, produced, this.policy, input, `${this.id}:ui:${++this.#answers}`);
+      const finalParts = produced.parts ?? [{ type: 'text', text: produced.text }];
+      const outsideFinal = checkParts(this.#rules.io.output, finalParts, 'response (io.output)');
+      if (outsideFinal.length > 0) return this.#ioWithheld(at, text, outsideFinal, costUsd, usage);
+      shaped = await answer(this.#output.spec, produced, this.policy, text, `${this.id}:ui:${++this.#answers}`);
+      // The declared output's text stands in for the text parts; any files the accepted turn carried stay.
+      responseParts = [{ type: 'text', text: shaped.text }, ...fileParts(finalParts)];
     }
-    const { text } = shaped;
+    const response = shaped.text;
     const extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };
     const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
-    const response = await this.policy.evaluate('before_response', { input, response: text, ...extra });
-    const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined, ...spent });
-    if (after.verdict === 'deny') this.#ended = true;
-    if (response.verdict === 'deny') {
-      return this.#stored(at, input, { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended, ...spent });
+    const out = mediaOf(responseParts);
+    const verdict = await this.policy.evaluate('before_response', { input: text, response, ...extra, ...out.data }, out.media ? { media: out.media } : {});
+    await this.#afterTurn(text, verdict.verdict === 'allow' ? response : undefined, costUsd, usage);
+    if (verdict.verdict === 'deny') {
+      return this.#stored(at, text, { status: 'withheld', event: 'before_response', reason: verdict.reason ?? 'withheld', ended: this.#ended, ...spent });
     }
-    await sources?.extract(input, text);
+    await sources?.extract(text, response);
     const uiWithheld = shaped.uiWithheld !== undefined ? { uiWithheld: shaped.uiWithheld } : {};
-    return this.#stored(at, input, { status: 'ok', text, ended: this.#ended, ...spent, ...extra, ...uiWithheld });
+    return this.#stored(at, text, { status: 'ok', text: response, parts: responseParts, ended: this.#ended, ...spent, ...extra, ...uiWithheld });
+  }
+
+  /** Send the turn: text alone, or (with file parts) its parts. `preamble` (recall) goes ahead of the text; other parts keep their order. */
+  #send(parts: Part[], text: string, preamble: string): Promise<HarnessTurn> {
+    if (fileParts(parts).length === 0) return this.#harness.send(preamble ? `${preamble}\n\n${text}` : text);
+    if (!this.#harness.sendParts) throw new MediaError([`${this.#rules.harness}: this harness session cannot take file parts (no sendParts)`]);
+    return this.#harness.sendParts(preamble ? [{ type: 'text', text: preamble }, ...parts] : parts);
+  }
+
+  /** A response with a part outside `io.output`: withheld, after `after_turn` has run. */
+  async #ioWithheld(at: string, input: string, problems: string[], costUsd?: number, usage?: TokenUsage): Promise<TurnResult> {
+    await this.#afterTurn(input, undefined, costUsd, usage);
+    const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
+    return this.#stored(at, input, { status: 'withheld', event: 'io', reason: problems.join('; '), ended: this.#ended, ...spent });
+  }
+
+  async #afterTurn(input: string, response: string | undefined, costUsd?: number, usage?: TokenUsage): Promise<void> {
+    const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
+    const after = await this.policy.evaluate('after_turn', { input, response, ...spent });
+    if (after.verdict === 'deny') this.#ended = true;
   }
 
   /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */

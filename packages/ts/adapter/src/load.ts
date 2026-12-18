@@ -17,6 +17,7 @@ import { AgentLoadError } from './errors.ts';
 import { checkFragment, decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
 import { agentHash, resolveKnowledge, resolveMemory, sessionPolicy } from './load-sources.ts';
 import { resolveOutput } from './output-load.ts';
+import { resolveIo } from './media.ts';
 import { SUBJECT_KEYS } from './policy.ts';
 import type {
   ExtensionSpec,
@@ -158,6 +159,7 @@ async function resolveDocument(
     name: String(agent.name),
     prompt: prompt ?? '',
     ...(typeof agent.prompt_ref === 'string' ? { promptRef: agent.prompt_ref } : {}),
+    io: resolveIo(agent.io),
     params: (isObject(agent.params) ? agent.params : {}) as Record<string, JsonSchema>,
     tools,
     mcp,

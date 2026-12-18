@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, rm, rmdir, stat, utimes, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runSessionStoreConformance, turnRecord } from '../src/conformance/stores.ts';
 import { referenceAdapter, referenceCapabilities } from '../src/conformance/reference.ts';
@@ -21,6 +21,12 @@ async function holdLock(file: string, token = 'another-writer'): Promise<string>
   await mkdir(`${file}.lock`);
   await writeFile(join(`${file}.lock`, token), '');
   return join(`${file}.lock`, token);
+}
+
+/** Release a lock taken with {@link holdLock} as its holder does: a waiter may already have renamed its own lock into place. */
+async function releaseLock(token: string): Promise<void> {
+  await rm(token, { force: true });
+  await rmdir(dirname(token)).catch(() => {});
 }
 runSessionStoreConformance({
   name: 'file',
@@ -118,7 +124,7 @@ describe('FileSessionStore', () => {
     const store = new FileSessionStore(dir);
     const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
     const file = join(dir, 'desk', 's1.jsonl');
-    await holdLock(file);
+    const held = await holdLock(file);
     let done = false;
     const deleting = store.delete(id).then(() => {
       done = true;
@@ -126,7 +132,7 @@ describe('FileSessionStore', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(done, false);
     assert.equal(existsSync(file), true);
-    await rm(`${file}.lock`, { recursive: true });
+    await releaseLock(held);
     await deleting;
     assert.equal(done, true);
     assert.equal(existsSync(file), false);
@@ -137,11 +143,11 @@ describe('FileSessionStore', () => {
     const store = new FileSessionStore(dir);
     const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
     const file = join(dir, 'desk', 's1.jsonl');
-    await holdLock(file);
+    const held = await holdLock(file);
     const appending = store.appendTurn(id, turnRecord(0));
     await new Promise((resolve) => setTimeout(resolve, 50));
     await rm(file);
-    await rm(`${file}.lock`, { recursive: true });
+    await releaseLock(held);
     await assert.rejects(appending, { name: 'SessionStoreError', code: 'not-found' });
     assert.equal(existsSync(file), false);
   });

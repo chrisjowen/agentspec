@@ -1,30 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import type { Lock, RegistryResolver } from 'agentspec';
 import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
-import { envSecrets, fillDeep, fillRemoteSecrets, fillSecrets, trackSecrets, validateParams, type SecretResolver } from './bindings.ts';
-import type { Support } from './capabilities.ts';
+import { envSecrets, fillDeep, fillRemoteSecrets, fillSecrets, trackSecrets, type SecretResolver } from './bindings.ts';
+import { IO_PARTS, unsupportedIssues, type Support } from './capabilities.ts';
 import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
+import { fileParts, type MediaFetcher, type TurnInput } from './media.ts';
 import { checkProviders, indexKnowledge, recallable, SessionSources } from './memory/sources.ts';
 import type { Identity, KnowledgeIndex, KnowledgeIndexer, MemoryItem, MemoryRequest } from './memory/types.ts';
 import { sessionOutput, type SessionOutput } from './output.ts';
+import { describeParams, validateParams } from './params.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
-import { connectRemote, type RemoteOptions } from './remote.ts';
+import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
 import { checkResumable, newSessionRecord } from './session-record.ts';
 import { AgentSession, TurnStore, type NativeSession, type SessionRuntime, type TurnResult } from './session.ts';
 import { MemorySessionStore } from './sessions/memory.ts';
 import { historyOf, transcript, TurnRecorder, type HistoryTurn } from './sessions/recorder.ts';
 import { SessionStoreError, type SessionStore, type TurnRecord } from './sessions/types.ts';
-import { gate, toText } from './tool-gate.ts';
-import type { ResolvedAgent } from './types.ts';
+import { bindTools, toolGate } from './tools.ts';
+import type { RemoteSpec, ResolvedAgent } from './types.ts';
 
-export { envSecrets, fillRemoteSecrets, validateParams, type SecretResolver } from './bindings.ts';
+export { envSecrets, fillRemoteSecrets, type SecretResolver } from './bindings.ts';
+export { validateParams } from './params.ts';
 export { AgentSession, type NativeSession, type TurnResult } from './session.ts';
-export { deniedMessage, toText } from './tool-gate.ts';
+export { deniedMessage, toText } from './tools.ts';
 
 export interface AgentOptions {
   /** The harness to run on. */
@@ -70,6 +73,11 @@ export interface AgentOptions {
   now?: () => Date;
   /** The retention a stored session records when the agent file sets none: a crew's `session.retention`, for its members. */
   sessionRetention?: string | undefined;
+  /**
+   * Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without
+   * one, a URL part in a turn or a tool result is refused with `MediaError`.
+   */
+  fetchMedia?: MediaFetcher | undefined;
 }
 
 export interface SessionOptions {
@@ -174,6 +182,9 @@ export class Agent {
         }
       }
     }
+    // The core enforces io itself, so no adapter can drop media it cannot carry.
+    const io = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (IO_PARTS as readonly string[]).includes(issue.part));
+    issues.push(...io);
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
     const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
@@ -295,7 +306,8 @@ export class Agent {
   }
 
   #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>): AgentSession {
-    return new AgentSession(prepared.plan.sessionId, prepared.plan.policy, harness, this.#runtime(prepared, turns, resumed), prepared.output);
+    const rules = { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia };
+    return new AgentSession(prepared.plan.sessionId, prepared.plan.policy, harness, this.#runtime(prepared, turns, resumed), prepared.output, rules);
   }
 
   #runtime(prepared: Prepared, turns: number, resumed: boolean): SessionRuntime {
@@ -343,11 +355,13 @@ export class Agent {
 
   #prepare(options: CrewSessionOptions, history: HistoryTurn[], output: SessionOutput | undefined): Prepared {
     const params = validateParams(this.definition, options.params ?? {});
+    // File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
+    const described = describeParams(this.definition, params, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
-    const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
+    const definition = agentForSession(this.definition, described, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
     const recorder = new TurnRecorder();
-    const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
+    const session = { id: sessionId, agent: definition.name, params: described, ...(options.parent ? { parent: options.parent } : {}) };
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
@@ -365,7 +379,7 @@ export class Agent {
       secrets: resolver,
       ...(this.#options.now ? { now: this.#options.now } : {}),
     });
-    let prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    let prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
     // A harness that cannot be seeded with prior messages gets them as a prompt section.
     let seed = history;
     if (history.length > 0 && this.adapter.capabilities['sessions.resume'].support !== 'native') {
@@ -387,7 +401,7 @@ export class Agent {
       tools,
       mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), resolver)),
       skills: definition.skills,
-      gate: gate(policy),
+      gate: toolGate(policy, tools),
       policy,
       subagents: options.subagents ?? [],
       history: seed,
@@ -397,7 +411,7 @@ export class Agent {
   }
 
   /** Run one prompt in a fresh session and close it. */
-  async run(input: string, options: SessionOptions = {}): Promise<TurnResult> {
+  async run(input: TurnInput, options: SessionOptions = {}): Promise<TurnResult> {
     const session = await this.startSession(options);
     try {
       return await session.turn(input);
@@ -420,61 +434,27 @@ export class Agent {
   }
 
   #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, secrets: SecretResolver): BoundTool[] {
-    return definition.tools.map((tool): BoundTool => {
-      const double = this.#options.doubles?.[tool.name];
-      if (tool.kind === 'function' || double) {
-        const impl = double ?? this.#options.tools![tool.name]!;
-        return {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.kind === 'function' ? tool.parameters : { type: 'object', properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] },
-          kind: tool.kind === 'function' ? 'function' : 'agent',
-          ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
-          invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: this.definition.name, params, signal })),
-        };
-      }
-      if (tool.kind === 'remote') {
-        const spec = fillRemoteSecrets(structuredClone(tool.remote), secrets, `remote agent tool "${tool.name}"`);
-        const remoteOptions = this.#options.remote;
-        return {
-          name: tool.name,
-          description: tool.description,
-          kind: 'agent',
-          parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'The task for the remote agent.' } }, required: ['prompt'] },
-          invoke: async (args, signal) => {
-            // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-            const connection = await connectRemote(spec, remoteOptions);
-            try {
-              const reply = await connection.send(String(args.prompt ?? ''), { signal });
-              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
-            } finally {
-              await connection.close();
-            }
-          },
-        };
-      }
-      const sub = this.#subAgents.get(tool.name)!;
-      const subParams = Object.keys(tool.agent.params).length > 0;
-      return {
-        name: tool.name,
-        description: tool.description,
-        kind: 'agent',
-        parameters: {
-          type: 'object',
-          properties: {
-            prompt: { type: 'string', description: 'The task for the sub-agent.' },
-            ...(subParams ? { params: { type: 'object', properties: tool.agent.params } } : {}),
-          },
-          required: ['prompt'],
-        },
-        invoke: async (args) => {
-          const params = (args.params as Record<string, unknown> | undefined) ?? {};
-          const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name } });
-          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
-          // A sub-agent's declared output is its tool result, as JSON.
-          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
-        },
-      };
+    const remotes = new Map<string, RemoteSpec>();
+    for (const tool of definition.tools) {
+      if (tool.kind === 'remote') remotes.set(tool.name, fillRemoteSecrets(structuredClone(tool.remote), secrets, `remote agent tool "${tool.name}"`));
+    }
+    return bindTools(definition.tools, {
+      agent: this.definition.name,
+      sessionId,
+      params,
+      io: this.definition.io,
+      implementations: this.#options.tools ?? {},
+      remotes,
+      remote: this.#options.remote,
+      fetchMedia: this.#options.fetchMedia,
+      doubles: this.#options.doubles,
+      runSubAgent: async (name, prompt, subParams) => {
+        const result = await this.#subAgents.get(name)!.run(prompt, { params: subParams, parent: { id: sessionId, tool: name } });
+        if (result.status !== 'ok') return [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
+        if (result.output === undefined) return result.parts;
+        // A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+        return [{ type: 'text', text: JSON.stringify(result.output) }, ...fileParts(result.parts)];
+      },
     });
   }
 }
