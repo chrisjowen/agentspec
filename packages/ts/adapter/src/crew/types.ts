@@ -50,6 +50,8 @@ export interface Envelope {
   replyTo?: string;
   /** Model switches the answering member's session made for this answer (agent/v1 §5.4). */
   switches?: ModelSwitch[];
+  /** A native delegate's own usage, informational only (§12): `null` when the harness cannot attribute it. */
+  reportedCostUsd?: number | null;
 }
 
 /** A member's answer to one message. */

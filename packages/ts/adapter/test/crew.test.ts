@@ -261,6 +261,7 @@ describe('crews', () => {
     const result = await crew.run('Go');
     assert.equal(result.text, 'Done.');
     assert.equal(result.costUsd, 0.3);
+    assert.equal(result.transcript.find((m) => m.from === 'helper' && m.to === 'lead')?.reportedCostUsd, 0.3);
   });
 
   it('stops a run at its timeout and still ends every session', async () => {

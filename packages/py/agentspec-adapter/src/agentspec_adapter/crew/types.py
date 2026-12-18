@@ -74,6 +74,8 @@ class Envelope:
     reply_to: str | None = None
     #: Model switches the answering member's session made for this answer (agent/v1 §5.4).
     switches: list[ModelSwitch] | None = None
+    #: A native delegate's own usage, informational only (§12): None when the harness cannot attribute it.
+    reported_cost_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

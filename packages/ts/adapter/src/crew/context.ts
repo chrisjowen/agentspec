@@ -247,6 +247,8 @@ export class CrewContext {
     const answer = this.#envelope({ from: envelope.to, to: envelope.from, content: reply.text, visibility: envelope.visibility, replyTo: envelope.id, ...(envelope.round !== undefined ? { round: envelope.round } : {}) });
     // The coordinator records a member's model switches on its answer (crew/v1 §10).
     if (reply.switches) answer.switches = reply.switches;
+    // A native delegate's own usage, when the harness can attribute it, is recorded the same way (§12).
+    if (reply.reportedCostUsd !== undefined) answer.reportedCostUsd = reply.reportedCostUsd;
     const after = await this.#run.policy.evaluate('after_message', { message: envelope, reply: answer }, asSubject(answer));
     if (after.verdict === 'deny') return { status: 'withheld', reason: after.reason ?? 'withheld' };
     this.#record(answer);

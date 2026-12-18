@@ -255,6 +255,8 @@ class CrewContext:
         # The coordinator records a member's model switches on its answer (crew/v1 §10).
         if reply.switches:
             answer.switches = reply.switches
+        # A native delegate's own usage, when the harness can attribute it, is recorded the same way (§12).
+        answer.reported_cost_usd = reply.reported_cost_usd
         after = await self._run.policy.evaluate("after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to)
         if after.verdict == "deny":
             return MemberReply("withheld", reason=after.reason or "withheld")

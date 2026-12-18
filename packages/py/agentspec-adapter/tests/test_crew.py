@@ -145,6 +145,8 @@ async def test_a_native_delegates_own_spend_counts_against_the_crew_run_too(tmp_
     result = await crew.run("Go")
     assert result.text == "Done."
     assert result.cost_usd == 0.3
+    answer = next(m for m in result.transcript if m.from_ == "helper" and m.to == "lead")
+    assert answer.reported_cost_usd == 0.3
 
 
 class NoDelegateUsageAdapter(ReferenceAdapter):
