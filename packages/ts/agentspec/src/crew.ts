@@ -30,8 +30,8 @@ export interface PatternInfo {
   required: boolean;
   /** Block fields (names, or JSON Pointers with `*`) whose values name members. */
   memberFields: string[];
-  /** JSON Pointers (with `*`) into the block where a nested pattern may be written (composition). */
-  patternFields: string[];
+  /** JSON Pointers (with `*`) into the block where a nested pattern may be written (composition). None when absent. */
+  patternFields?: string[];
   requires: CrewCapability[];
   /** Supported `outcome.by` kinds; the first is the default. */
   outcomes: OutcomeKind[];

@@ -41,7 +41,7 @@ export function isNestedSpec(value: unknown): value is Record<string, unknown> {
 /** The nested pattern specs in a pattern's block, by the pattern's `pattern_fields`; `at` is the block's pointer. */
 export function nestedSpecs(info: Pick<PatternInfo, 'patternFields'>, block: unknown, at: string): NestedPattern[] {
   const out: NestedPattern[] = [];
-  for (const field of info.patternFields) {
+  for (const field of info.patternFields ?? []) {
     for (const found of pointerValues(block, field)) {
       if (isNestedSpec(found.value)) out.push({ pointer: `${at}${found.pointer}`, spec: found.value });
     }
