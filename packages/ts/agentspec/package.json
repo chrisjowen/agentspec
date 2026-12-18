@@ -33,7 +33,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\"",
     "validate:examples": "node src/cli.ts validate ../../../examples/*/config.yaml ../../../examples/*/crew.yaml ../../../examples/*/agents/*.yaml ../../../registry/agent/*/*/*/config.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml",
-    "lock:check": "for c in reviewer/config persona/config mcp-heavy/config support-desk/config remote-tool/config research-crew/crew design-review/crew mixed-crew/crew firstmate/crew; do node src/cli.ts lock ../../../examples/$c.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml --check || exit 1; done"
+    "lock:check": "for c in reviewer/config persona/config mcp-heavy/config support-desk/config remote-tool/config tiered-support/config research-crew/crew design-review/crew mixed-crew/crew firstmate/crew; do node src/cli.ts lock ../../../examples/$c.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml --check || exit 1; done"
   },
   "dependencies": {
     "ajv": "^8.20.0",

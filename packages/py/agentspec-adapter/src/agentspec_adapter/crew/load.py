@@ -94,7 +94,15 @@ def load_crew(
         role = entry["role"] if isinstance(entry.get("role"), str) else None
         description = entry["description"] if isinstance(entry.get("description"), str) else None
         if isinstance(entry.get("remote"), dict):
-            members.append(RemoteMemberSpec(name=name, description=description or name, overrides=member_overrides, remote=remote_spec(entry["remote"]), role=role))
+            members.append(
+                RemoteMemberSpec(
+                    name=name,
+                    description=description or name,
+                    overrides=member_overrides,
+                    remote=remote_spec(entry["remote"]),
+                    role=role,
+                )
+            )
             continue
         ref = str(entry.get("agent"))
         pointer = f"/members/{name}/agent"
@@ -130,7 +138,10 @@ def load_crew(
         limits=_limits_spec(doc.get("limits")),
         hooks=_handler_section(doc.get("hooks"), "hooks"),
         guards=_handler_section(doc.get("guards"), "guards"),
-        events=[*CREW_EVENTS, *dict.fromkeys(e for p in [pattern, *(validation.nested or {}).values()] for e in p.events)],
+        events=[
+            *CREW_EVENTS,
+            *dict.fromkeys(e for p in [pattern, *(validation.nested or {}).values()] for e in p.events),
+        ],
         path=file,
         nested=validation.nested,
         version=doc["version"] if isinstance(doc.get("version"), str) else None,
@@ -139,7 +150,9 @@ def load_crew(
     )
 
 
-def _load_member_agent(ref: str, base_dir: str, lock: Lock | None, registry: RegistryResolver | None, handlers: HandlerCatalog | None) -> ResolvedAgent:
+def _load_member_agent(
+    ref: str, base_dir: str, lock: Lock | None, registry: RegistryResolver | None, handlers: HandlerCatalog | None
+) -> ResolvedAgent:
     """A member's agent file: `file:` from the crew's directory, `agent://` from the registry at its locked version."""
     try:
         parsed = parse_reference(ref, kind="agent")
@@ -195,5 +208,7 @@ def _handler_section(section: Any, kind: str) -> dict[str, list[HandlerEntry]]:
     for event, entries in section.items():
         if not isinstance(entries, list):
             continue
-        out[event] = [handler_entry(entry, f"/{kind}/{event}/{i}") for i, entry in enumerate(entries) if isinstance(entry, dict)]
+        out[event] = [
+            handler_entry(entry, f"/{kind}/{event}/{i}") for i, entry in enumerate(entries) if isinstance(entry, dict)
+        ]
     return out

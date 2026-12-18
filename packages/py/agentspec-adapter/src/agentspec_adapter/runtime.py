@@ -85,7 +85,11 @@ def _fill(value: str, secrets: SecretResolver, where: str) -> str:
 def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
     where = f'mcp server "{server.name}"'
     if server.transport == "http":
-        return replace(server, url=_fill(server.url or "", secrets, where), headers={k: _fill(v, secrets, where) for k, v in server.headers.items()})
+        return replace(
+            server,
+            url=_fill(server.url or "", secrets, where),
+            headers={k: _fill(v, secrets, where) for k, v in server.headers.items()},
+        )
     return replace(
         server,
         command=_fill(server.command or "", secrets, where),
@@ -138,7 +142,9 @@ class _Gate:
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
     async def after(self, call: ToolCallInfo, result: str, is_error: bool) -> GateDecision:
-        d = await self.policy.evaluate("after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, tool=call.tool, mcp=call.mcp)
+        d = await self.policy.evaluate(
+            "after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, tool=call.tool, mcp=call.mcp
+        )
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
 
@@ -198,14 +204,24 @@ async def create_agent(
         on_hook_error=on_hook_error,
         remote=remote,
     )
-    definition = source if isinstance(source, ResolvedAgent) else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
+    definition = (
+        source
+        if isinstance(source, ResolvedAgent)
+        else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
+    )
     return Agent.bind(definition, options)
 
 
 class Agent:
     """An agent bound to a harness. Start sessions with `start_session`."""
 
-    def __init__(self, definition: ResolvedAgent, options: AgentOptions, sub_agents: dict[str, Agent], appliers: dict[str, ExtensionApplier]) -> None:
+    def __init__(
+        self,
+        definition: ResolvedAgent,
+        options: AgentOptions,
+        sub_agents: dict[str, Agent],
+        appliers: dict[str, ExtensionApplier],
+    ) -> None:
         self.definition = definition
         self.adapter = options.adapter
         self._options = options
@@ -216,7 +232,11 @@ class Agent:
     def bind(cls, definition: ResolvedAgent, options: AgentOptions) -> Agent:
         appliers = {**DEFAULT_EXTENSION_APPLIERS, **options.extensions}
         issues = [
-            UnsupportedIssue("extensions", f"/{key}", f'no applier for the "{key}" block of {ext.ref}; register one or list it in ignore_extensions')
+            UnsupportedIssue(
+                "extensions",
+                f"/{key}",
+                f'no applier for the "{key}" block of {ext.ref}; register one or list it in ignore_extensions',
+            )
             for ext in definition.extensions
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
@@ -225,7 +245,9 @@ class Agent:
             raise UnsupportedFeatureError(options.adapter.id, issues)
         missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
         if missing:
-            raise BindingError(f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}")
+            raise BindingError(
+                f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
+            )
         for server in definition.mcp:
             _fill_secrets(server, options.secrets)
         for tool in definition.tools:
@@ -326,7 +348,9 @@ class Agent:
                 impl = self._options.tools[tool.name]
 
                 async def invoke(args: dict[str, Any], impl: ToolImplementation = impl) -> str:
-                    return to_text(await _maybe_await(impl(args, ToolContext(session_id, self.definition.name, params))))
+                    return to_text(
+                        await _maybe_await(impl(args, ToolContext(session_id, self.definition.name, params)))
+                    )
 
                 bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
                 continue
@@ -341,7 +365,11 @@ class Agent:
                     finally:
                         await connection.close()
 
-                parameters = {"type": "object", "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}}, "required": ["prompt"]}
+                parameters = {
+                    "type": "object",
+                    "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}},
+                    "required": ["prompt"],
+                }
                 bound.append(BoundTool(tool.name, tool.description, parameters, "agent", call_remote))
                 continue
             sub = self._sub_agents[tool.name]
@@ -353,7 +381,15 @@ class Agent:
                 result = await sub.run(str(args.get("prompt", "")), args.get("params") or {})
                 return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
 
-            bound.append(BoundTool(tool.name, tool.description, {"type": "object", "properties": properties, "required": ["prompt"]}, "agent", run_sub))
+            bound.append(
+                BoundTool(
+                    tool.name,
+                    tool.description,
+                    {"type": "object", "properties": properties, "required": ["prompt"]},
+                    "agent",
+                    run_sub,
+                )
+            )
         return bound
 
 
@@ -381,14 +417,26 @@ class AgentSession:
         sent = await self._harness.send(text)
         response, cost = (sent.text, sent.cost_usd) if isinstance(sent, HarnessTurn) else (sent, None)
         decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
-        after = await self.policy.evaluate("after_turn", {"input": text, "response": response if decision.verdict == "allow" else None})
+        after = await self.policy.evaluate(
+            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None}
+        )
         if after.verdict == "deny":
             self._ended = True
         if decision.verdict == "deny":
-            return TurnResult("withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended)
+            return TurnResult(
+                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended
+            )
         return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost)
 
-    async def dispatch(self, event: str, data: dict[str, Any] | None = None, *, tool: str | None = None, mcp: str | None = None, skill: str | None = None) -> Decision:
+    async def dispatch(
+        self,
+        event: str,
+        data: dict[str, Any] | None = None,
+        *,
+        tool: str | None = None,
+        mcp: str | None = None,
+        skill: str | None = None,
+    ) -> Decision:
         """Fire an extension-defined event. Returns the guards' decision."""
         return await self.policy.evaluate(event, data or {}, tool=tool, mcp=mcp, skill=skill)
 

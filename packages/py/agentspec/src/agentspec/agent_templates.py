@@ -43,14 +43,22 @@ def check_param_templates(text: str, declared: Sequence[str], ptr: str, add: _Ad
         if root_of(expression) != "params":
             continue
         if not TEMPLATE_PATH.match(expression):
-            add("interpolation", ptr, f'"{{{{{expression}}}}}" is not a dotted path; templates only read values, as {{{{params.name}}}}')
+            add(
+                "interpolation",
+                ptr,
+                f'"{{{{{expression}}}}}" is not a dotted path; templates only read values, as {{{{params.name}}}}',
+            )
             continue
         segments = expression.split(".")
         if len(segments) < 2:
             continue
         name = segments[1].removesuffix("?")
         if name not in declared:
-            add("unknown-param", ptr, f'"{{{{{expression}}}}}" reads param "{name}", which the agent does not declare{_hint(name, declared)}')
+            add(
+                "unknown-param",
+                ptr,
+                f'"{{{{{expression}}}}}" reads param "{name}", which the agent does not declare{_hint(name, declared)}',
+            )
 
 
 def _check_strings(value: Any, path: _Path, declared: Sequence[str], add: _Add) -> None:
@@ -76,9 +84,17 @@ def _check_condition(value: Any, path: _Path, declared: Sequence[str], add: _Add
     for read in condition_paths(condition):
         segments = read.split(".")
         if segments[0] != "params" or len(segments) < 2:
-            add("unknown-param", pointer(path), f"\"{read}\" is not a param; when: reads the session's params only, as params.<name>")
+            add(
+                "unknown-param",
+                pointer(path),
+                f'"{read}" is not a param; when: reads the session\'s params only, as params.<name>',
+            )
         elif segments[1] not in declared:
-            add("unknown-param", pointer(path), f'"{read}" reads param "{segments[1]}", which the agent does not declare{_hint(segments[1], declared)}')
+            add(
+                "unknown-param",
+                pointer(path),
+                f'"{read}" reads param "{segments[1]}", which the agent does not declare{_hint(segments[1], declared)}',
+            )
 
 
 def check_agent_templates(doc: dict[str, Any], add: _Add) -> None:

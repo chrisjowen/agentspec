@@ -167,7 +167,10 @@ def holds(condition: Mapping[str, Any], scope: Any) -> bool:
     return False
 
 
-_SHORTHAND = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)(?:\s*(==|!=)|\s+(not\s+in|in)(?=[\s\[]))\s*(.*?)\s*$", re.DOTALL)
+_SHORTHAND = re.compile(
+    r"^\s*([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)(?:\s*(==|!=)|\s+(not\s+in|in)(?=[\s\[]))\s*(.*?)\s*$",
+    re.DOTALL,
+)
 _NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
 _WORD = re.compile(r"(true|false|null)\b")
 _DOUBLE = re.compile(r'"(?:[^"\\]|\\.)*"')

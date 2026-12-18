@@ -22,7 +22,9 @@ from .errors import ParamsError
 from .types import HandlerEntry, McpServerSpec, ResolvedAgent
 
 
-def agent_for_session(definition: ResolvedAgent, params: dict[str, Any], handlers: HandlerCatalog | None = None) -> ResolvedAgent:
+def agent_for_session(
+    definition: ResolvedAgent, params: dict[str, Any], handlers: HandlerCatalog | None = None
+) -> ResolvedAgent:
     """The agent as one session sees it.
 
     Every `{{params...}}` template in its prompt, tool descriptions, MCP headers and handler `with:`
@@ -45,7 +47,11 @@ def agent_for_session(definition: ResolvedAgent, params: dict[str, Any], handler
             problems.append(f"{where}: {error}")
             return value
 
-    tools = [replace(tool, description=text(tool.description, f'tool "{tool.name}" description')) for tool in definition.tools if kept(tool)]
+    tools = [
+        replace(tool, description=text(tool.description, f'tool "{tool.name}" description'))
+        for tool in definition.tools
+        if kept(tool)
+    ]
 
     def server(spec: McpServerSpec) -> McpServerSpec:
         if spec.transport != "http":
@@ -55,8 +61,12 @@ def agent_for_session(definition: ResolvedAgent, params: dict[str, Any], handler
             where = f'mcp server "{spec.name}" header {key}'
             # A param value must not smuggle in a secret placeholder, which the session fills next.
             for expression in holes(value):
-                if root_of(expression) == "params" and "${secret:" in stringify(lookup(scope, expression.removesuffix("?"))):
-                    problems.append(f"{where}: {{{{{expression}}}}} holds a ${{secret:...}} placeholder, which a param may not supply")
+                if root_of(expression) == "params" and "${secret:" in stringify(
+                    lookup(scope, expression.removesuffix("?"))
+                ):
+                    problems.append(
+                        f"{where}: {{{{{expression}}}}} holds a ${{secret:...}} placeholder, which a param may not supply"
+                    )
             headers[key] = text(value, where)
         return replace(spec, headers=headers)
 
