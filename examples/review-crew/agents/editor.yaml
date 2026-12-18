@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: release-editor
+description: Checks release notes before they ship.
+prompt: You check release notes for accuracy, clarity and length, and say exactly what to fix.
+model: { prefer: [claude-sonnet, gpt-5] }

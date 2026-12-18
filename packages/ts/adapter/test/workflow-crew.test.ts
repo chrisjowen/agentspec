@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { SessionPlan } from '../src/adapter.ts';
+import type { AgentContext } from '../src/workflow/runtime.ts';
+import { crewOf, fakeHarness, humans, ITEMS, SUPERVISOR, TOOL } from './workflow-helpers.ts';
+
+describe('crew/v2 supervisor@1 and triggers', () => {
+  it('dispatches each new item once, up to max_in_flight', async () => {
+    const people = humans();
+    const crew = await crewOf(
+      `${SUPERVISOR}limits: { max_in_flight: 1 }
+commands:
+${ITEMS}workflows:
+  work:
+    stages: [{ id: approve, do: gate:ok }]
+    gates: { ok: { by: [human] } }
+`,
+      { human: people.channel },
+    );
+    await crew.wake();
+    while (people.asked.length < 1) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual((await crew.store.list()).map((r) => r.key), ['t-1']);
+    await crew.wake();
+    assert.equal((await crew.store.list()).length, 1, 'max_in_flight held the second item back');
+    await crew.start();
+    await people.answer('ok', { verdict: 'approve' });
+    while (people.asked.length < 2) await new Promise((r) => setTimeout(r, 5));
+    assert.equal(people.asked[1]!.key, 't-2');
+    await people.answer('ok', { verdict: 'approve' });
+    await crew.idle();
+    await crew.wake();
+    await crew.idle();
+    await crew.stop();
+    const records = await crew.store.list();
+    assert.deepEqual(records.map((r) => [r.key, r.status]), [['t-1', 'done'], ['t-2', 'done']]);
+    assert.deepEqual((records[0]!.input as { task: unknown }).task, { id: 't-1', title: 'first task' });
+  });
+
+  it('starts a workflow from a message trigger, for matching senders', async () => {
+    const crew = await crewOf(`${SUPERVISOR}triggers:
+  - { id: inbox, on: message, from: captain, start: workflow:note, input: { text: "{{trigger.text}}" } }
+commands:
+${ITEMS}  say: { run: node, args: ["${TOOL}", echo, "{{input.text}}"] }
+workflows:
+  work: { stages: [{ id: noop, do: command:say }] }
+  note: { key: "{{input.text}}", stages: [{ id: say, do: command:say, as: said }] }
+`);
+    await crew.deliver({ from: 'stranger', text: 'ignored' });
+    await crew.deliver({ from: 'captain', text: 'hello' });
+    await crew.idle();
+    const records = await crew.store.list('note');
+    assert.deepEqual(records.map((r) => [r.key, r.bindings.said]), [['hello', 'hello']]);
+  });
+});
+
+describe('crew/v2 templates (dynamic members)', () => {
+  it('gives each key its own instance, in its working directory, and lets agents call declared commands', async () => {
+    const seen: AgentContext[] = [];
+    const reply = async (input: string, plan: SessionPlan) => {
+      const tool = plan.tools.find((t) => t.name === 'stamp');
+      return `${input} -> ${tool ? await tool.invoke({ id: plan.sessionId.slice(0, 0) + 'x' }) : 'no tool'}`;
+    };
+    const crew = await crewOf(
+      `${SUPERVISOR}templates: { worker: { agent: file:./worker.yaml, max: 1, isolation: worktree, commands: [stamp] } }
+commands:
+${ITEMS}  stamp: { run: node, args: ["${TOOL}", echo, "stamped {{args.id}}"], params: { id: { type: string } } }
+workflows:
+  work:
+    key: "{{input.id}}"
+    stages:
+      - { id: one, do: template:worker, prompt: "first {{input.id}}", cwd: "/tmp/{{input.id}}", as: one }
+      - { id: two, do: template:worker, prompt: "second", as: two }
+`,
+      { adapter: fakeHarness(reply, seen) },
+    );
+    const [a, b] = await Promise.all([crew.run('work', { id: 'a' }), crew.run('work', { id: 'b' })]);
+    assert.equal(a.status, 'done', a.error);
+    assert.equal(b.status, 'done', b.error);
+    assert.equal((a.bindings.one as { text: string }).text, 'first a -> stamped x');
+    // One session per key: the second stage reused the first's (created once, at the first stage).
+    const sessions = seen.filter((c) => c.key !== '');
+    assert.deepEqual(sessions.map((c) => [c.key, c.cwd]).sort(), [['a', '/tmp/a'], ['b', '/tmp/b']]);
+    assert.ok(a.costUsd > 0);
+  });
+});

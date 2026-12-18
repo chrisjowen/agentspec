@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: security-reviewer
+description: Reviews a change for security problems.
+prompt: You review proposed changes for security problems and say plainly what is wrong, if anything.
+model: { prefer: [claude-sonnet, gpt-5] }

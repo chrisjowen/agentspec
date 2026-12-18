@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: review-lead
+description: Combines the reviews into one verdict.
+prompt: You combine several reviews of one change into a single short verdict with the changes that must be made.
+model: { prefer: [claude-sonnet, gpt-5] }

@@ -21,7 +21,7 @@ agentspec-kest = "agentspec_kest.sidecar:main"
 
 [dependency-groups]
 # The tests run against the real library.
-dev = ["pytest>=8", "pytest-asyncio>=0.24", "kest[rego,cedar]>=0.3.0,<0.4"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "kest[rego,cedar]>=0.3.0,<0.4", "agentspec-pattern-orchestrator", "agentspec-pattern-committee", "agentspec-pattern-parallel", "agentspec-pattern-hierarchy", "agentspec-pattern-review", "agentspec-pattern-loop", "agentspec-pattern-human"]
 
 [build-system]
 requires = ["hatchling"]
@@ -32,6 +32,13 @@ packages = ["src/agentspec_kest"]
 
 [tool.uv.sources]
 agentspec-adapter = { workspace = true }
+agentspec-pattern-orchestrator = { workspace = true }
+agentspec-pattern-committee = { workspace = true }
+agentspec-pattern-parallel = { workspace = true }
+agentspec-pattern-hierarchy = { workspace = true }
+agentspec-pattern-review = { workspace = true }
+agentspec-pattern-loop = { workspace = true }
+agentspec-pattern-human = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

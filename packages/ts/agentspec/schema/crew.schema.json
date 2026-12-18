@@ -190,12 +190,12 @@
       "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
     },
     "outcome": {
-      "description": "How the crew's result is produced. by: lead (the lead's last answer), vote (the winning option), last (the last message), or judge:<member> (that member judges the transcript). report_by names a member who writes the final text.",
+      "description": "How the crew's result is produced. by: lead (the lead's last answer), answer (the pattern's own answer, such as the gathered, reviewed or approved result), vote (the winning option), last (the last message), or judge:<member> (that member judges the transcript). report_by names a member who writes the final text.",
       "type": "object",
       "properties": {
         "by": {
           "type": "string",
-          "pattern": "^(lead|vote|last|judge:[a-z][a-z0-9_-]{0,63})$"
+          "pattern": "^(lead|answer|vote|last|judge:[a-z][a-z0-9_-]{0,63})$"
         },
         "report_by": { "$ref": "#/$defs/memberName" }
       },

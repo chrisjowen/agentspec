@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: backend-engineer
+description: Plans server-side work.
+prompt: You plan server-side engineering tasks and estimate them.
+model: { prefer: [claude-sonnet, gpt-5] }

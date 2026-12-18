@@ -1,0 +1,32 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./agents/docs.yaml": {
+      "integrity": "sha256-0ad37e764c3c06ef57b68489df5a26eb30f670fc9f2d20ee570eb9ed7d577d83",
+      "kind": "file",
+      "url": "file:agents/docs.yaml"
+    },
+    "file:./agents/lead.yaml": {
+      "integrity": "sha256-c8f873e27e224c214461ae068edf7a4fc1683619dd545bf6bf7eafecac43f0f1",
+      "kind": "file",
+      "url": "file:agents/lead.yaml"
+    },
+    "file:./agents/performance.yaml": {
+      "integrity": "sha256-7fa5c337283a1175b96322d8b396238b1cde84117877197e1eb0b6a374c79b8a",
+      "kind": "file",
+      "url": "file:agents/performance.yaml"
+    },
+    "file:./agents/security.yaml": {
+      "integrity": "sha256-8e06e57f1086feadfb7918fd74f62b4e23494f5fdd13450c12845ca9b059c545",
+      "kind": "file",
+      "url": "file:agents/security.yaml"
+    },
+    "parallel@1": {
+      "integrity": "sha256-9feb83421b37e54bd8b46abc7a86dbbe0d0a6e69de067242eeaabd97fdb3184f",
+      "kind": "pattern",
+      "url": "pattern://agentspec/parallel@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "crew/v1"
+}

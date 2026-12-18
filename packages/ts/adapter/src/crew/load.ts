@@ -122,8 +122,9 @@ export async function loadCrew(path: string, options: LoadCrewOptions = {}): Pro
     limits: limitsSpec(doc.limits),
     hooks: handlerSection(doc.hooks, 'hooks'),
     guards: handlerSection(doc.guards, 'guards'),
-    events: ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end', ...pattern.events],
+    events: ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end', ...new Set([pattern, ...Object.values(validation.nested ?? {})].flatMap((p) => p.events))],
   };
+  if (validation.nested) crew.nested = validation.nested;
   if (typeof doc.version === 'string') crew.version = doc.version;
   if (typeof doc.description === 'string') crew.description = doc.description;
   if (lock !== undefined) crew.lock = lock;

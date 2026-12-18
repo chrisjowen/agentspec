@@ -53,6 +53,8 @@ class ValidationResult:
     handlers_checked: bool = False
     #: For a crew/v1 document: the pattern, when it resolved and loaded.
     pattern: PatternInfo | None = None
+    #: For a crew/v1 document: the patterns nested in its pattern's block (composition), by reference as written.
+    nested: dict[str, PatternInfo] | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The JSON shape the TypeScript validator prints."""
@@ -64,6 +66,8 @@ class ValidationResult:
         }
         if self.pattern is not None:
             out["pattern"] = self.pattern.to_json()
+        if self.nested:
+            out["nested"] = {ref: info.to_json() for ref, info in self.nested.items()}
         return out
 
 

@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "agentspec-pattern-orchestrator", "agentspec-pattern-committee", "agentspec-pattern-parallel", "agentspec-pattern-hierarchy", "agentspec-pattern-review", "agentspec-pattern-loop", "agentspec-pattern-human"]
 
 [build-system]
 requires = ["hatchling"]
@@ -24,6 +24,13 @@ packages = ["src/agentspec_adapter"]
 
 [tool.uv.sources]
 agentspec = { workspace = true }
+agentspec-pattern-orchestrator = { workspace = true }
+agentspec-pattern-committee = { workspace = true }
+agentspec-pattern-parallel = { workspace = true }
+agentspec-pattern-hierarchy = { workspace = true }
+agentspec-pattern-review = { workspace = true }
+agentspec-pattern-loop = { workspace = true }
+agentspec-pattern-human = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

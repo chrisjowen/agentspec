@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: docs-reviewer
+description: Reviews a change for missing or wrong documentation.
+prompt: You review proposed changes for documentation that is missing, wrong or out of date.
+model: { prefer: [claude-sonnet, gpt-5] }

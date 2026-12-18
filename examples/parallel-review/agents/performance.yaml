@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: performance-reviewer
+description: Reviews a change for performance problems.
+prompt: "You review proposed changes for performance problems: slow paths, extra round trips, unbounded work."
+model: { prefer: [claude-sonnet, gpt-5] }

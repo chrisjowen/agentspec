@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# Fan-out and gather (ADK: Parallel Fan-Out and Gather): three reviewers look at the same
+# change at the same time, each result is kept under its own key, and a lead gathers them.
+spec: crew/v1
+name: parallel-review
+version: 1.0.0
+description: Reviews a change from three angles at once, then gives one verdict.
+
+pattern: parallel@1
+
+members:
+  security: { agent: file:./agents/security.yaml }
+  performance: { agent: file:./agents/performance.yaml }
+  docs: { agent: file:./agents/docs.yaml }
+  lead: { agent: file:./agents/lead.yaml }
+
+parallel:
+  branches:
+    - { key: security, run: security }
+    - { key: performance, run: performance, task: Assume the change ships to every user tomorrow. }
+    - { key: docs, run: docs }
+  gather: { member: lead }
+
+limits: { max_messages: 8, timeout: 10m }
+
+guards:
+  before_message:
+    - handler: redact-pii

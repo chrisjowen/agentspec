@@ -1,211 +1,37 @@
-"""The Kest runtime behind the kest handlers: policies, identity and the signed lineage of each session."""
+"""The Kest runtime behind the kest handlers: the `Kest` object that checks policies, carries identity and
+signs the lineage of each session.
+
+Errors, event shapes, identity, compiled policies and lineage bookkeeping live in sibling modules
+(`errors`, `events`, `identity`, `policy`, `lineage`); this module holds the orchestrating `Kest` class and
+re-exports everything those modules define, so `from agentspec_kest.runtime import X` keeps working for
+every name this module used to define itself.
+"""
 
 from __future__ import annotations
 
-import base64
-import binascii
-import dataclasses
 import hashlib
 import json
 import os
 import re
 import threading
 import uuid
-from collections import OrderedDict
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal, TypeAlias
+from typing import Any
 
 from ruamel.yaml import YAML
 
-from .settings import MATCH_KEYS, KestSettings, TaintRule
-
-KEST_INSTALL = 'pip install "agentspec-kest[kest]" (or install "kest[rego,cedar]" yourself)'
-
-Verdict: TypeAlias = Literal["allow", "deny", "ask"]
-GateVerdict: TypeAlias = Literal["approve", "fix", "deny", "ask"]
-#: Looks up a secret by name; None when it is not available.
-SecretResolver: TypeAlias = Callable[[str], "str | None"]
-
-_ENGINES = ("rego", "cedar")
-_CLASSIFICATIONS = ("system", "data", "critic", "snapshot", "sanitizer")
-
-
-class KestNotInstalledError(ImportError):
-    """Kest, or the policy engine an entry asks for, is not installed."""
-
-
-class KestPolicyError(ValueError):
-    """A kest entry's policy is missing, outside the policy root, or cannot be loaded."""
-
-
-class LineageError(ValueError):
-    """A lineage failed verification: a broken Merkle link, a bad signature or an unknown signer."""
-
-
-def require_kest() -> Any:
-    """Import `kest.core`, or explain how to install it."""
-    try:
-        import kest.core
-    except ImportError as error:
-        raise KestNotInstalledError(
-            "the kest handlers need the Kest library (https://github.com/eterna2/kest), which agentspec does not "
-            "install: it is licensed under PolyForm Shield 1.0.0, so check its terms suit you, then install it "
-            f"yourself: {KEST_INSTALL}"
-        ) from error
-    return kest.core
-
-
-def glob_match(glob: str, name: str) -> bool:
-    """Hook and guard `match:` globs: `*` is any run of characters, `?` exactly one, everything else itself."""
-    pattern = "".join(".*" if ch == "*" else "." if ch == "?" else re.escape(ch) for ch in glob)
-    return re.fullmatch(pattern, name, flags=re.DOTALL) is not None
-
-
-def plain(value: Any) -> Any:
-    """`value` as JSON data: dataclasses become objects, and anything else unknown becomes its string."""
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {f.name.rstrip("_"): plain(getattr(value, f.name)) for f in dataclasses.fields(value)}
-    if isinstance(value, Mapping):
-        return {str(k): plain(v) for k, v in value.items()}
-    if isinstance(value, list | tuple | set | frozenset):
-        return [plain(v) for v in value]
-    if value is None or isinstance(value, bool | int | float | str):
-        return value
-    return str(value)
-
-
-def _digest(value: Any) -> str:
-    return hashlib.sha256(json.dumps(plain(value), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-@dataclass(slots=True)
-class KestEvent:
-    """An agentspec event, as the kest handlers see it in either language."""
-
-    name: str
-    data: dict[str, Any]
-    session_id: str
-    #: The agent's name, or the crew's for crew events.
-    agent: str
-    #: The fields `match:` narrows on that the event involves: `tool`, `command`, `from`, `to`, ...
-    subject: dict[str, str] = field(default_factory=dict)
-    #: For hooks: the final verdict of the event's guards.
-    verdict: str | None = None
-
-    @property
-    def lineage_key(self) -> str:
-        """The lineage this event belongs to: a crew/v2 workflow instance, else the session, where a crew
-        member's session (`<run>:<member>`) shares its crew run's."""
-        if "workflow" in self.subject and isinstance(self.data.get("key"), str):
-            return f"{self.subject['workflow']}/{self.data['key']}"
-        return self.session_id.split(":", 1)[0]
-
-    @property
-    def object(self) -> tuple[str, str]:
-        """What the event acts on, as a Kest object: its kind and id."""
-        for kind, key in (("tool", "tool"), ("command", "command"), ("gate", "gate"), ("message", "to")):
-            if key in self.subject:
-                return kind, self.subject[key]
-        return "event", self.name
-
-    @classmethod
-    def of(cls, event: Any) -> KestEvent:
-        """From an agentspec_adapter `PolicyEvent`."""
-        subject = {key: getattr(event, "from_" if key == "from" else key, None) for key in MATCH_KEYS}
-        return cls(
-            name=event.name,
-            data=plain(event.data),
-            session_id=event.session.id,
-            agent=event.session.agent,
-            subject={k: v for k, v in subject.items() if isinstance(v, str)},
-            verdict=getattr(event, "verdict", None),
-        )
-
-    @classmethod
-    def from_json(cls, body: Mapping[str, Any]) -> KestEvent:
-        """From the TypeScript adapter's `PolicyEvent`, as the sidecar receives it."""
-        session = body.get("session") or {}
-        return cls(
-            name=str(body["name"]),
-            data=dict(body.get("data") or {}),
-            session_id=str(session.get("id", "")),
-            agent=str(session.get("agent", "")),
-            subject={k: body[k] for k in MATCH_KEYS if isinstance(body.get(k), str)},
-            verdict=body.get("verdict"),
-        )
-
-
-@dataclass(slots=True)
-class _Lineage:
-    passport: Any
-    #: SHA-256 of the newest entry (the chain tip), None for an empty lineage.
-    tip: str | None = None
-    trust: int | None = None
-    taints: frozenset[str] = frozenset()
-
-
-@dataclass(slots=True)
-class _Policy:
-    ref: str
-    name: str
-    engine_name: str
-    engine: Any
-    source: str
-    package: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class GuardOutcome:
-    verdict: Verdict
-    reason: str | None = None
-
-
-def _read_key(value: str) -> Any:
-    """An Ed25519 private key from PEM, or from its 32-byte seed as base64 or hex."""
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import ed25519
-
-    text = value.strip()
-    if text.startswith("-----BEGIN"):
-        key = serialization.load_pem_private_key(text.encode(), password=None)
-        if not isinstance(key, ed25519.Ed25519PrivateKey):
-            raise ValueError("the signing key is not an Ed25519 key")
-        return key
-    for decode in (bytes.fromhex, base64.b64decode, base64.urlsafe_b64decode):
-        try:
-            seed = decode(text)
-        except (ValueError, binascii.Error):
-            continue
-        if len(seed) == 32:
-            return ed25519.Ed25519PrivateKey.from_private_bytes(seed)
-    raise ValueError("the signing key is neither PEM nor a 32-byte seed in base64 or hex")
-
-
-def _signing_identity(kest: Any, principal: str, key: Any | None) -> Any:
-    """Kest's static identity, signing with `key` (or an ephemeral one) and exposing the public key verifiers need."""
-
-    class SigningIdentity(kest.StaticIdentity):
-        @property
-        def public_key(self) -> Any:
-            return self.private_key.public_key()
-
-    identity = SigningIdentity(principal)
-    if key is not None:
-        identity.private_key = key
-    return identity
-
-
-def _cedar_safe(value: Any) -> Any:
-    """Cedar has no null and no floating point: drop nulls, write floats as strings."""
-    if isinstance(value, dict):
-        return {k: _cedar_safe(v) for k, v in value.items() if v is not None}
-    if isinstance(value, list):
-        return [_cedar_safe(v) for v in value if v is not None]
-    if isinstance(value, float):
-        return str(value)
-    return value
+from .errors import KEST_INSTALL as KEST_INSTALL
+from .errors import KestNotInstalledError, KestPolicyError, LineageError, require_kest
+from .events import GateVerdict as GateVerdict
+from .events import GuardOutcome, KestEvent, Verdict, _digest, plain
+from .events import glob_match as glob_match
+from .identity import SecretResolver, _PublicKey, _read_key, _signing_identity, _verifier
+from .lineage import _CLASSIFICATIONS, _Lineage, _rule_matches
+from .policy import _ENGINES, _cedar_safe, _DecisionCache, _file_ref, _kest_entries, _Policy, _referenced_files
+from .settings import MATCH_KEYS as MATCH_KEYS
+from .settings import KestSettings
+from .settings import TaintRule as TaintRule
 
 
 class Kest:
@@ -583,79 +409,3 @@ class Kest:
                 "trust_score": lineage.trust if lineage and lineage.trust is not None else self.settings.initial_trust,
                 "taints": sorted(lineage.taints) if lineage else [],
             }
-
-
-class _DecisionCache:
-    """A bounded stand-in for Kest's PolicyCache, which keeps every decision: Kest's Rego engine caches one
-    per distinct context, and a long-running host sees endless distinct contexts."""
-
-    def __init__(self, size: int = 1024) -> None:
-        self._size = size
-        self._entries: OrderedDict[str, Any] = OrderedDict()
-
-    def get(self, key: str) -> Any:
-        if key in self._entries:
-            self._entries.move_to_end(key)
-        return self._entries.get(key)
-
-    def set(self, key: str, value: Any) -> None:
-        self._entries[key] = value
-        self._entries.move_to_end(key)
-        while len(self._entries) > self._size:
-            self._entries.popitem(last=False)
-
-
-def _verifier(identity: Any) -> Any:
-    """The identity as PassportVerifier needs it: with a public key (Kest's own local identities keep only the private one)."""
-    if hasattr(identity, "public_key"):
-        return identity
-    private = getattr(identity, "private_key", None)
-    return _PublicKey(private.public_key()) if private is not None else identity
-
-
-class _PublicKey:
-    """Wraps an Ed25519 public key (or its PEM) as the provider PassportVerifier expects."""
-
-    def __init__(self, key: Any) -> None:
-        if isinstance(key, str | bytes):
-            from cryptography.hazmat.primitives import serialization
-
-            key = serialization.load_pem_public_key(key.encode() if isinstance(key, str) else key)
-        self.public_key = key
-
-
-def _rule_matches(rule: TaintRule, event: KestEvent) -> bool:
-    for key, globs in rule.match.items():
-        value = event.subject.get(key)
-        if value is None or not any(glob_match(g, value) for g in globs):
-            return False
-    return True
-
-
-def _file_ref(ref: str, base: Path) -> Path:
-    return (base / ref.removeprefix("file:")).resolve()
-
-
-def _kest_entries(document: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
-    """The `with:` of every kest hook and guard entry of an agent or crew document, and the `with:` of every
-    crew/v2 gate a kest handler decides."""
-    for section in ("hooks", "guards"):
-        for entries in (document.get(section) or {}).values():
-            for entry in entries or ():
-                if isinstance(entry, dict) and entry.get("handler") == "kest":
-                    yield entry.get("with") or {}
-    for workflow in (document.get("workflows") or {}).values():
-        for gate in ((workflow or {}).get("gates") or {}).values():
-            if isinstance(gate, dict) and "handler:kest" in (gate.get("by") or ()):
-                yield gate.get("with") or {}
-
-
-def _referenced_files(document: Mapping[str, Any]) -> Iterable[str]:
-    """The agent files an agent or crew document references with `file:`: members, templates and agent tools."""
-    holders = [*(document.get("members") or {}).values(), *(document.get("templates") or {}).values(), *(document.get("tools") or {}).values()]
-    for holder in holders:
-        if isinstance(holder, dict):
-            for key in ("agent", "ref"):
-                value = holder.get(key)
-                if isinstance(value, str) and value.startswith("file:") and value.endswith((".yaml", ".yml")):
-                    yield value

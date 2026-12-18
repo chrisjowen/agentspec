@@ -176,9 +176,50 @@ class ResolvedCrew:
     limits: LimitsSpec
     hooks: dict[str, list[HandlerEntry]]
     guards: dict[str, list[HandlerEntry]]
-    #: The crew events hooks and guards may use: the core ones plus the pattern's.
+    #: The crew events hooks and guards may use: the core ones plus the patterns'.
     events: list[str]
     path: str | None = None
+    #: The patterns nested in the pattern's block (composition), by reference as written.
+    nested: dict[str, PatternInfo] | None = None
     version: str | None = None
     description: str | None = None
     lock: Lock | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CrewEvent:
+    """What a run streams to `on_event`: each delivered `message`, and `delta` text as streaming members produce it."""
+
+    type: Literal["message", "delta"]
+    message: Envelope | None = None
+    member: str | None = None
+    text: str = ""
+
+
+@dataclass(slots=True)
+class CrewResult:
+    #: `no-decision` when a vote decided nothing (or was stopped); `ok` otherwise.
+    status: Literal["ok", "no-decision"]
+    #: The crew's answer: the lead's, the winning option, the judge's or the report.
+    text: str
+    transcript: list[Envelope]
+    #: Spend reported by members that report cost.
+    cost_usd: float = 0.0
+    decision: str | None = None
+    votes: dict[str, str | None] | None = None
+    #: Results the pattern kept under distinct keys (parallel's branches, review's draft and critique).
+    outputs: dict[str, str] | None = None
+
+
+@dataclass(slots=True)
+class CrewMember:
+    """A member as patterns see it."""
+
+    name: str
+    description: str
+    kind: Literal["local", "remote"]
+    capabilities: CrewCapabilities
+    #: The harness id for a local member, `remote:<protocol>` for a remote one.
+    runs_on: str
+    spec: MemberSpec
+    role: str | None = None

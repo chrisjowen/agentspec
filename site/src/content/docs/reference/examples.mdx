@@ -1,6 +1,6 @@
 ---
 title: Examples
-description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee, a mixed local and remote crew and a crew guarded by Kest, each validated and locked in CI.
+description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee, a crew for every other pattern, a mixed local and remote crew and a crew guarded by Kest, each validated and locked in CI.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -15,6 +15,11 @@ import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
 import mixedCrew from '../../../../../examples/mixed-crew/crew.yaml?raw';
+import parallelReview from '../../../../../examples/parallel-review/crew.yaml?raw';
+import hierarchyLaunch from '../../../../../examples/hierarchy-launch/crew.yaml?raw';
+import reviewCrew from '../../../../../examples/review-crew/crew.yaml?raw';
+import refineCrew from '../../../../../examples/refine-crew/crew.yaml?raw';
+import approvalCrew from '../../../../../examples/approval-crew/crew.yaml?raw';
 import kestCrew from '../../../../../examples/kest-crew/crew.yaml?raw';
 import kestOperator from '../../../../../examples/kest-crew/agents/operator.yaml?raw';
 
@@ -71,6 +76,36 @@ An [orchestrator crew](/crews/patterns/#orchestrator1): the lead delegates to a 
 A [committee](/crews/patterns/#committee1) of three reviewers, one from the registry by `agent://`, who discuss over two blind rounds and vote; the chair breaks ties and writes the decision.
 
 <Code code={designReview} lang="yaml" title="examples/design-review/crew.yaml" />
+
+## parallel-review
+
+A [parallel crew](/crews/patterns/#parallel1): three reviewers look at one change at the same time, each result kept under its own key, and a lead gathers them.
+
+<Code code={parallelReview} lang="yaml" title="examples/parallel-review/crew.yaml" />
+
+## hierarchy-launch
+
+A [hierarchy](/crews/patterns/#hierarchy1): a director delegates workstreams to two leads, and the engineering lead delegates further to two engineers.
+
+<Code code={hierarchyLaunch} lang="yaml" title="examples/hierarchy-launch/crew.yaml" />
+
+## review-crew
+
+[Generate and review](/crews/patterns/#review1): a writer drafts release notes and an editor passes or fails them.
+
+<Code code={reviewCrew} lang="yaml" title="examples/review-crew/crew.yaml" />
+
+## refine-crew
+
+[Iterative refinement](/crews/patterns/#loop1): the same writer and editor, a `review@1` nested in a `loop@1` that runs until the editor passes the draft.
+
+<Code code={refineCrew} lang="yaml" title="examples/refine-crew/crew.yaml" />
+
+## approval-crew
+
+[Human in the loop](/crews/patterns/#human1): a planner proposes a migration and only a plan a person approves reaches the runner.
+
+<Code code={approvalCrew} lang="yaml" title="examples/approval-crew/crew.yaml" />
 
 ## mixed-crew
 

@@ -77,7 +77,7 @@ def test_the_persona_example_loads_both_sample_extensions() -> None:
     ]
 
 
-CREW_EXAMPLES = ["research-crew", "design-review", "mixed-crew"]
+CREW_EXAMPLES = ["research-crew", "design-review", "mixed-crew", "parallel-review", "hierarchy-launch", "review-crew", "refine-crew", "approval-crew"]
 
 
 @pytest.mark.parametrize("name", CREW_EXAMPLES)

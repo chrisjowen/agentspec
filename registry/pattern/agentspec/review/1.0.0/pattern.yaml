@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../../../../../schema/pattern.schema.json
+spec: pattern/v1
+id: review
+version: 1.0.0
+description: >-
+  Generate and review. A generator drafts an answer to the input, then a critic reviews
+  the draft and passes or fails it. Either may be a member or any nested pattern. Wrap it
+  in loop@1 to revise until the critic passes the draft.
+block: review
+required: true
+member_fields: [generator, critic]
+pattern_fields: [/generator, /critic]
+outcomes: [answer, vote, last, judge]
+schema:
+  type: object
+  required: [generator, critic]
+  properties:
+    generator:
+      description: Writes the draft. A member's name, or a nested pattern.
+      oneOf:
+        - type: string
+        - { type: object, required: [pattern], properties: { pattern: { type: string } } }
+    critic:
+      description: >-
+        Reviews the draft. A member is asked to put pass or fail on its first line; a nested
+        pattern's decision (or the first of pass and fail its answer names) is its verdict.
+      oneOf:
+        - type: string
+        - { type: object, required: [pattern], properties: { pattern: { type: string } } }
+    criteria:
+      type: string
+      description: What the critic checks the draft against.
+    passes:
+      type: array
+      minItems: 1
+      uniqueItems: true
+      items: { type: string, pattern: '^[a-z][a-z0-9_-]*$' }
+      description: >-
+        The verdicts that pass the draft, for a nested critic with its own options (a
+        committee's approve). Default [pass].
+  additionalProperties: false

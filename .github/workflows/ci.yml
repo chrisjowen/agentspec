@@ -25,6 +25,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
+      # Every TypeScript and Python source file stays under 500 lines.
+      - run: node scripts/check-file-length.mjs
       - run: npm ci
       - run: uv sync --all-packages --frozen
       # Every package's typecheck, tests (offline: fake model backends), build and the

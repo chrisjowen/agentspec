@@ -1,6 +1,6 @@
 ---
 title: Patterns
-description: How crew members interact is a versioned pattern, referenced like an extension. orchestrator@1 delegates to sub-agents; committee@1 discusses and votes. New flow types are new patterns, with no change to the spec or the adapters.
+description: How crew members interact is a versioned pattern, referenced like an extension and installed as a package of its own. Seven ship, covering every Agent Development Kit pattern, and they compose. New flow types are new patterns, with no change to the spec or the adapters.
 ---
 
 A pattern is a kind of interaction. The crew file names it by reference, and the pattern's manifest owns one top-level block of the crew file:
@@ -11,7 +11,24 @@ pattern: pattern://acme/blackboard@2   # from a registry
 pattern: file:./patterns/round-robin   # a local pattern
 ```
 
-The reference resolves, is pinned in `crew.lock`, and must have a runner registered in the runtime. Two patterns ship in the sample registry and in every adapter.
+The reference resolves, is pinned in `crew.lock`, and must have a strategy (a runner) in the runtime. Each pattern's strategy is a package of its own, `@agentspec/pattern-<id>` for TypeScript and `agentspec-pattern-<id>` for Python: installing the package adds the pattern, and a crew whose pattern is not installed fails to load with the package to install in the error. Seven ship in the sample registry:
+
+| Pattern | What it does | Agent Development Kit name |
+| --- | --- | --- |
+| [`orchestrator@1`](#orchestrator1) | A lead plans and delegates | Coordinator/Dispatcher |
+| [`committee@1`](#committee1) | Voters discuss in rounds, then vote | |
+| [`parallel@1`](#parallel1) | Branches run at once, results under their own keys, then gathered | Parallel Fan-Out and Gather |
+| [`hierarchy@1`](#hierarchy1) | Managers delegate down a tree | Hierarchical Task Decomposition |
+| [`review@1`](#review1) | A generator drafts, a critic reviews | Generate and Review |
+| [`loop@1`](#loop1) | Runs again until the result meets the bar | Iterative Refinement |
+| [`human@1`](#human1) | Pauses for a person to approve | Human-in-the-Loop |
+
+The ADK's Sequential Pipeline is `pipeline@1`, the [workflow](/workflows/overview/) pattern of `crew/v2`. `parallel@1`, `review@1`, `loop@1` and `human@1` [compose](#composition): wherever they take a member, they also take any other pattern.
+
+```sh
+npm install @agentspec/pattern-loop @agentspec/pattern-review   # TypeScript
+pip install agentspec-pattern-loop agentspec-pattern-review     # Python
+```
 
 ## orchestrator@1
 
@@ -70,6 +87,131 @@ outcome: { by: vote, report_by: chair }
 
 `voters` defaults to every member except the chair. `parallel: true` needs `parallel_sessions` on every voter, or the crew fails at load time.
 
+## parallel@1
+
+Fan-out and gather. Every branch works on the input at the same time; each result is kept under the branch's own key (in the result's `outputs`), then a member or a reducer gathers them.
+
+```yaml base=examples/parallel-review
+spec: crew/v1
+name: parallel-review
+pattern: parallel@1
+members:
+  security: { agent: file:./agents/security.yaml }
+  performance: { agent: file:./agents/performance.yaml }
+  docs: { agent: file:./agents/docs.yaml }
+  lead: { agent: file:./agents/lead.yaml }
+parallel:
+  branches:
+    - { key: security, run: security }
+    - { key: performance, run: performance, task: Assume the change ships to every user tomorrow. }
+    - { key: docs, run: docs }
+  gather: { member: lead }        # or { reducer: concat } (the default) or { reducer: json }
+```
+
+A branch's `run` is a member or a [nested pattern](#composition); `task` is sent ahead of the input. Running branches at once needs `parallel_sessions` on every member a branch may message, or the crew fails at load time.
+
+## hierarchy@1
+
+Hierarchical task decomposition. The input goes to the root manager, which breaks the work down and delegates to its reports; a report that manages others delegates further.
+
+```yaml base=examples/hierarchy-launch
+spec: crew/v1
+name: hierarchy-launch
+pattern: hierarchy@1
+members:
+  director: { agent: file:./agents/director.yaml }
+  engineering: { agent: file:./agents/eng-lead.yaml }
+  marketing: { agent: file:./agents/marketing-lead.yaml }
+  backend: { agent: file:./agents/backend.yaml }
+  frontend: { agent: file:./agents/frontend.yaml }
+hierarchy:
+  root: director
+  managers:
+    - { member: director, reports: [engineering, marketing] }
+    - { member: engineering, reports: [backend, frontend] }
+  max_depth: 2                    # a deeper tree fails at load time (default 3)
+  max_delegations: 8
+```
+
+Each manager gets one delegate tool per report, so every delegation is a message through the coordinator, guarded and recorded. The root's answer is the crew's.
+
+## review@1
+
+Generate and review. The generator drafts; the critic passes or fails the draft. The answer is the draft, the decision `pass` or `fail`, and `outputs` keep `draft` and `review` (the critique).
+
+```yaml base=examples/review-crew
+spec: crew/v1
+name: review-crew
+pattern: review@1
+members:
+  writer: { agent: file:./agents/writer.yaml }
+  editor: { agent: file:./agents/editor.yaml }
+review:
+  generator: writer
+  critic: editor
+  criteria: Accurate, under 150 words, and every breaking change has a migration step.
+```
+
+Either side may be a nested pattern: a committee as the critic, say, with `passes: [approve]`.
+
+## loop@1
+
+Iterative refinement. The body runs again, shown its previous result and the notes kept with it, until the result meets the bar, a guard escalates, or `max_iterations` runs out.
+
+```yaml base=examples/refine-crew
+spec: crew/v1
+name: refine-crew
+pattern: loop@1
+members:
+  writer: { agent: file:./agents/writer.yaml }
+  editor: { agent: file:./agents/editor.yaml }
+loop:
+  max_iterations: 3
+  until: { decision: pass }       # or { says: DONE }: the body escalates by saying it
+  body:
+    pattern: review@1
+    review: { generator: writer, critic: editor }
+```
+
+After each iteration `on_iteration_end` fires; a guard that denies it ends the loop, as the ADK's escalation does. When `until` is never met, the crew's status is `no-decision`.
+
+## human@1
+
+Human in the loop. The body prepares a result and the run pauses until it is decided, with the same verdicts as a [workflow gate](/workflows/overview/): `approve` continues to `then`, `fix` sends the body back with instructions, `deny` stops.
+
+```yaml base=examples/approval-crew
+spec: crew/v1
+name: approval-crew
+pattern: human@1
+members:
+  planner: { agent: file:./agents/planner.yaml }
+  runner: { agent: file:./agents/executor.yaml }
+human:
+  body: planner
+  question: Run this migration plan?
+  by: [human]                     # handler:<name> deciders may come first
+  max_fixes: 2
+  then: runner
+```
+
+The host passes the human channel (`createCrew(path, { adapter, human })`); a crew that asks a person without one fails at load time. `on_approval` fires after each decision, and a guard that denies it turns the decision into `deny`.
+
+## Composition
+
+A pattern that takes a member at one of its `pattern_fields` also takes a nested pattern there, written as at the top of a crew file: a `pattern` reference and that pattern's block. Nesting goes as deep as needed: a `parallel@1` whose branches are `loop@1`s around `review@1`s is a valid crew.
+
+```yaml check=skip
+parallel:
+  branches:
+    - { key: notes, run: { pattern: loop@1, loop: { max_iterations: 2, body: writer } } }
+    - key: verdict
+      run:
+        pattern: committee@1
+        committee: { vote: { options: [ship, hold] } }
+```
+
+The validator checks nested blocks as it does the crew's own, and the lock pins every nested pattern. At run time a nested pattern runs in its own scope, with member sessions that end when it does, and shares the run's transcript, limits, budget and guards.
+
 ## Writing a pattern
 
 A pattern is two things: a manifest that describes it, and a runner that implements it.
@@ -88,7 +230,7 @@ schema:
     order: { type: array, items: { type: string }, minItems: 1 }
     laps: { type: integer, minimum: 1 }
   additionalProperties: false
-member_fields: [order]
+member_fields: [order]            # field names, or JSON Pointers such as /branches/*/run
 outcomes: [last, judge]
 events:
   - name: on_lap_end
@@ -96,15 +238,16 @@ events:
 ```
 
 - `block` is the top-level key the pattern owns; the crew's block is validated against `schema`.
-- `member_fields` are block fields whose values must name members; the validator checks them.
+- `member_fields` are block fields (or JSON Pointers into the block, `*` for every item) whose values must name members; the validator checks them.
+- `pattern_fields` are JSON Pointers where a [nested pattern](#composition) may be written.
 - `requires` lists capabilities every member must have; `outcomes` lists the `outcome.by` values the pattern supports; `events` adds crew events hooks and guards may use.
 
-The runner is code the host registers for the pattern's id and major version. It works only through the coordinator, sending messages, starting sessions and firing events, so it runs the same on every harness and needs no change to any adapter:
+The strategy (the runner) is code the host registers for the pattern's id and major version. It works only through the coordinator, sending messages, starting sessions and firing events, so it runs the same on every harness and needs no change to any adapter:
 
 ```ts
-import { createCrew, PatternRegistry, standardPatterns, type PatternRunner } from '@agentspec/adapter';
+import { createCrew, standardPatterns, type PatternStrategy } from '@agentspec/adapter';
 
-const roundRobin: PatternRunner = {
+const roundRobin: PatternStrategy = {
   id: 'round-robin',
   major: 1,
   async run(crew) {
@@ -124,4 +267,6 @@ const roundRobin: PatternRunner = {
 const crew = await createCrew('crew.yaml', { adapter, patterns: standardPatterns().register(roundRobin) });
 ```
 
-A runner can also check a crew when it is loaded (`check`), returning capability requirements and problems, so a crew that cannot run fails before any member starts. A crew whose pattern has no registered runner fails to load.
+A strategy can also check a crew when it is loaded (`check`), returning capability requirements and problems, so a crew that cannot run fails before any member starts. A composite strategy runs what it was given with `crew.runUnit(value, input)`: a member is sent the input, a nested pattern runs in its own scope. A crew whose pattern has no strategy fails to load.
+
+To ship a pattern for others, publish its strategy as a package: `@agentspec/pattern-<id>` exporting `pattern` (and a `register` entry that calls `registerPattern(pattern)` for bundles), or for Python `agentspec-pattern-<id>` with an `agentspec.patterns` entry point named `<id>`. `createCrew` and `create_crew` then find it without the host registering anything.

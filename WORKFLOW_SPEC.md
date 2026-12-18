@@ -132,7 +132,7 @@ Before every run, `before_command` guards see `{ command, program, args, cwd, ke
 
 ## 7. Workflows
 
-A workflow is a named stage graph. Its `pattern` is `pipeline@1`, the only workflow pattern of this subset (and the default).
+A workflow is a named stage graph. Its `pattern` is `pipeline@1`, the only workflow pattern of this subset (and the default): the sequential pipeline of the Agent Development Kit's patterns (`crew/v1` §7.8).
 
 | Key | Meaning |
 | --- | --- |
@@ -229,13 +229,13 @@ A condition compares values; it is not a language. Exactly one form:
 
 ## 10. Crew patterns
 
-`pattern` names a `pattern/v1` manifest (`crew/v1` §6.2), resolved and locked the same way. For crew/v2 the manifest MAY list `step_fields`: JSON Pointers into its block whose values are step targets the crew must declare. A runtime registers a runner for the pattern's id and major version; loading a crew whose pattern has no runner MUST fail.
+`pattern` names a `pattern/v1` manifest (`crew/v1` §6.2), resolved and locked the same way. For crew/v2 the manifest MAY list `step_fields`: JSON Pointers into its block whose values are step targets the crew must declare. A runtime registers a runner for the pattern's id and major version; loading a crew whose pattern has no runner MUST fail. As for `crew/v1` (`crew/v1` §6.3), each crew pattern is a pattern package of its own, so installing the package adds the pattern; the reference runtime imports `@agentspec/pattern-<id>` (its `workflowPattern` export) when no runner is registered, and the error names the package when it is not installed.
 
 A trigger without `start` **wakes** the crew: the runtime runs the pattern's runner once. Wakes that arrive while a wake runs fold into one more run.
 
 ### 10.1 `supervisor@1`
 
-An always-on supervisor ([`registry/pattern/agentspec/supervisor/1.0.0`](registry/pattern/agentspec/supervisor/1.0.0/pattern.yaml)):
+An always-on supervisor ([`registry/pattern/agentspec/supervisor/1.0.0`](registry/pattern/agentspec/supervisor/1.0.0/pattern.yaml)), in the package [`@agentspec/pattern-supervisor`](packages/ts/pattern-supervisor):
 
 ```yaml
 supervisor:
@@ -350,6 +350,7 @@ A runtime additionally refuses, when it loads a crew: a pattern with no register
 | `store` | A `StateStore`; `FileStateStore(dir)` is durable. |
 | `params`, `secrets`, `env` | The crew's params, a secret resolver, and the environment commands start from. |
 | `onEvent` | Sees every event-log entry as it is written. |
+| `patterns` | Crew pattern runners by `<id>@<major>`, over the installed pattern packages. |
 
 `crew.start()` resumes unfinished instances, arms the schedule triggers and fires the immediate ones; `crew.deliver(message)` feeds the message triggers; `crew.run(workflow, input)` runs one instance to its end; `crew.stop()` stops every instance where it is, so the next `start()` resumes it. The Python adapter does not run crew/v2 yet, and the Python validator does not validate it yet.
 

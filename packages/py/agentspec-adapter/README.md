@@ -71,10 +71,13 @@ await crew.close()
 
 Every message passes through the coordinator, which runs the crew's `before_message` and
 `after_message` guards and hooks (`match: { from, to }`), records the transcript and
-enforces `limits`. The standard runners are `orchestrator@1` (the lead delegates through
-tools, or through the harness's own sub-agents when the adapter declares
-`crew["native_subagents"]`) and `committee@1` (rounds, visibility, a vote and a tie-break);
-register others in a `PatternRegistry`. Remote members and `remote:` agent tools are
+enforces `limits`. Patterns are strategies (`PatternStrategy`) in pattern packages of their
+own: installing `agentspec-pattern-<id>` registers it under the `agentspec.patterns` entry
+point group, and `create_crew` finds it there (`standard_patterns()`); a crew whose pattern is
+not installed fails to load and names the package. The standard ones are `orchestrator@1`,
+`committee@1`, `parallel@1`, `hierarchy@1`, `review@1`, `loop@1` and `human@1`; a composite
+pattern runs a member or a nested pattern with `CrewContext.run_unit`, and `human@1` asks the
+`human` channel passed to `create_crew`. Register others in a `PatternRegistry`. Remote members and `remote:` agent tools are
 reached by `connect_remote` over A2A (JSON-RPC, SSE streaming), MCP (Streamable HTTP) or
 plain HTTP; pass `RemoteOptions` to supply the HTTP or MCP client.
 

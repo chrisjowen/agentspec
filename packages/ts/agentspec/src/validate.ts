@@ -49,6 +49,8 @@ export interface ValidationResult {
   extensions: ExtensionInfo[];
   /** For a crew/v1 or crew/v2 document: the pattern, when it resolved and loaded. */
   pattern?: PatternInfo;
+  /** For a crew/v1 document: the patterns nested in its pattern's block (composition), by reference as written. */
+  nested?: Record<string, PatternInfo>;
   /** False when no handler catalogue was supplied, so handler names went unchecked. */
   handlersChecked: boolean;
 }

@@ -1,0 +1,56 @@
+description: >-
+  hierarchy@1: the root manager delegates to a report who manages a report of their own; each
+  delegation is a message through the coordinator, and the root's answer is the outcome.
+files:
+  agents/ceo.yaml: |
+    spec: agent/v1
+    name: ceo
+    description: Runs the company.
+    prompt: You are the CEO.
+  agents/cto.yaml: |
+    spec: agent/v1
+    name: cto
+    description: Runs engineering.
+    prompt: You are the CTO.
+  agents/dev.yaml: |
+    spec: agent/v1
+    name: dev
+    description: Writes the code.
+    prompt: You are a developer.
+crew:
+  spec: crew/v1
+  name: conformance-hierarchy
+  pattern: hierarchy@1
+  members:
+    ceo: { agent: file:./agents/ceo.yaml }
+    cto: { agent: file:./agents/cto.yaml }
+    dev: { agent: file:./agents/dev.yaml }
+  hierarchy:
+    root: ceo
+    managers:
+      - { member: ceo, reports: [cto] }
+      - { member: cto, reports: [dev] }
+    max_depth: 2
+  hooks:
+    before_message: [{ handler: record }]
+input: Ship the login page.
+model:
+  - tool_calls: [{ name: cto, args: { prompt: Get the login page built. } }]
+  - tool_calls: [{ name: dev, args: { prompt: Build the login page. } }]
+  - text: Built it.
+  - text: Engineering built it.
+  - text: The login page shipped.
+expect:
+  status: ok
+  text: The login page shipped.
+  messages:
+    - { from: user, to: ceo, contains: Ship the login page. }
+    - { from: ceo, to: cto, contains: Get the login page built. }
+    - { from: cto, to: dev, contains: Build the login page. }
+    - { from: dev, to: cto }
+    - { from: cto, to: ceo }
+    - { from: ceo, to: user }
+  records:
+    - 'conformance-hierarchy: before_message:user->ceo=allow'
+    - 'conformance-hierarchy: before_message:ceo->cto=allow'
+    - 'conformance-hierarchy: before_message:cto->dev=allow'

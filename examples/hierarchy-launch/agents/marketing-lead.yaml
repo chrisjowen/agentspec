@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: marketing-lead
+description: Owns the launch announcement.
+prompt: You lead marketing for the launch. Write the announcement plan yourself.
+model: { prefer: [claude-sonnet, gpt-5] }

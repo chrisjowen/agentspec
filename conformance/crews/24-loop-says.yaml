@@ -1,0 +1,31 @@
+description: >-
+  loop@1 with a member body that escalates by saying the word in until.says on its first
+  line; the second iteration says it, so the loop ends with the bar met.
+files:
+  agents/worker.yaml: |
+    spec: agent/v1
+    name: worker
+    prompt: You polish text until it is right, then say DONE.
+crew:
+  spec: crew/v1
+  name: conformance-loop-says
+  pattern: loop@1
+  members:
+    worker: { agent: file:./agents/worker.yaml }
+  loop:
+    max_iterations: 4
+    body: worker
+    until: { says: DONE }
+input: Polish "teh cat".
+model:
+  - text: the cat
+  - text: "DONE\nThe cat."
+expect:
+  status: ok
+  text: "DONE\nThe cat."
+  outputs: { iterations: '2' }
+  messages:
+    - { from: coordinator, to: worker }
+    - { from: worker, to: coordinator }
+    - { from: coordinator, to: worker, contains: "The previous result:\nthe cat" }
+    - { from: worker, to: coordinator }

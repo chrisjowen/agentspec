@@ -1,0 +1,39 @@
+description: >-
+  review@1: the generator drafts, the critic fails the draft with feedback; the answer is the
+  draft, the decision fail, and the draft and the critique are kept as outputs.
+files:
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    prompt: You write release notes.
+  agents/editor.yaml: |
+    spec: agent/v1
+    name: editor
+    prompt: You edit release notes.
+crew:
+  spec: crew/v1
+  name: conformance-review
+  pattern: review@1
+  members:
+    writer: { agent: file:./agents/writer.yaml }
+    editor: { agent: file:./agents/editor.yaml }
+  review:
+    generator: writer
+    critic: editor
+    criteria: Under twenty words.
+input: Write the release notes for 2.0.
+model:
+  - text: Version 2.0 brings a great many improvements to almost every single part of the product.
+  - text: "fail\nToo long: cut it to the headline."
+expect:
+  status: ok
+  decision: fail
+  text: Version 2.0 brings a great many improvements to almost every single part of the product.
+  outputs:
+    draft: Version 2.0 brings a great many improvements to almost every single part of the product.
+    review: "fail\nToo long: cut it to the headline."
+  messages:
+    - { from: coordinator, to: writer, contains: Write the release notes for 2.0. }
+    - { from: writer, to: coordinator }
+    - { from: coordinator, to: editor, contains: 'Under twenty words.' }
+    - { from: editor, to: coordinator }

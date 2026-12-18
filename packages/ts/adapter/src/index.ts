@@ -83,53 +83,24 @@ export {
 } from './runtime.ts';
 export { materializeSkills } from './skills.ts';
 export type * from './types.ts';
-export {
-  Crew,
-  CrewContext,
-  createCrew,
-  messageRefused,
-  type CrewEvent,
-  type CrewMember,
-  type CrewOptions,
-  type CrewResult,
-  type CrewRunOptions,
-  type Outgoing,
-} from './crew/runtime.ts';
+export { Crew, createCrew, type CrewEvent, type CrewMember, type CrewOptions, type CrewResult, type CrewRunOptions } from './crew/runtime.ts';
+export { CrewContext, type CrewRun, type Outgoing } from './crew/context.ts';
+export { messageRefused } from './crew/sessions.ts';
 export { loadCrew, type LoadCrewOptions } from './crew/load.ts';
-export {
-  committee,
-  nativeBlocker,
-  orchestrator,
-  parseVote,
-  PatternRegistry,
-  standardPatterns,
-  tally,
-  type CapabilityRequirement,
-  type PatternCheck,
-  type PatternOutcome,
-  type PatternRunner,
-} from './crew/patterns.ts';
+export type { CapabilityRequirement, PatternCheck, PatternCheckContext, PatternOutcome, PatternRunner, PatternStrategy } from './crew/strategy.ts';
+export { importPatternPackage, patternPackage, PatternRegistry, registerPattern, standardPatterns, type PatternRegistryOptions } from './crew/registry.ts';
+export { blockOf, crewViews, parseChoice, unitMembers, unitOf, viewOf, type Unit } from './crew/compose.ts';
+export type { HumanChannel, HumanRequest } from './human.ts';
 export { NO_CREW_CAPABILITIES } from './crew/types.ts';
 export type * from './crew/types.ts';
 export { connectRemote, RemoteAgentError, taskArgument, type CallOptions, type McpToolClient, type RemoteConnection, type RemoteEvent, type RemoteOptions, type RemoteReply } from './remote.ts';
-export {
-  createWorkflowCrew,
-  gatePrompt,
-  parseVerdict,
-  supervisor,
-  WorkflowCrew,
-  type AgentContext,
-  type CrewActivity,
-  type CrewMessage,
-  type CrewPatternRunner,
-  type HumanChannel,
-  type HumanRequest,
-  type PatternContext,
-  type WorkflowCrewOptions,
-} from './workflow/runtime.ts';
+export { WorkflowCrew } from './workflow/runtime.ts';
+export { createWorkflowCrew } from './workflow/create.ts';
+export { decideGate, gatePrompt, parseVerdict, type GateHost } from './workflow/gates.ts';
+export type { AgentContext, CrewActivity, CrewMessage, CrewPatternRunner, PatternContext, WorkflowCrewOptions, WorkflowPatternStrategy } from './workflow/options.ts';
 export { loadCrewV2, stepTarget } from './workflow/load.ts';
 export { commandArgv, CommandDeniedError, CommandFailedError, parseOutput, runCommand, type CommandResult, type CommandRunOptions } from './workflow/command.ts';
 export { FileStateStore, MemoryStateStore, type StateStore } from './workflow/state.ts';
 export { lookup, render, renderString, renderText, stringify, TemplateError, test as testCondition, type Condition, type Scope } from './workflow/template.ts';
-export { InstanceTimeout, instanceScope, runPipeline, type PipelineHost, type StepContext } from './workflow/pipeline.ts';
+export { InstanceTimeout, instanceScope, runPipeline, summarise, type PipelineHost, type StepContext } from './workflow/pipeline.ts';
 export type * from './workflow/types.ts';
