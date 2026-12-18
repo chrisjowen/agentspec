@@ -140,15 +140,23 @@ export class CrewContext {
   }
 
   /**
-   * Run one unit of a composite pattern on an input: a member is sent the input (from the
-   * coordinator) and its answer is the outcome; a nested pattern runs with {@link runNested}.
+   * Run one unit of a composite pattern on an input: its own fresh child context sends a
+   * member the input (from the coordinator) and its answer is the outcome, or a nested pattern
+   * runs with {@link runNested} — either way the unit starts with no standing memory of a
+   * previous call, since a composite pattern that calls this more than once (loop@1, human@1)
+   * rebuilds the context it needs into `input` itself.
    */
   async runUnit(value: unknown, input: string, options: Pick<Outgoing, 'round' | 'visibility'> = {}): Promise<PatternOutcome> {
     const unit = unitOf(value);
     if (!unit) throw new Error(`not a member or a nested pattern: ${JSON.stringify(value)}`);
     if ('nested' in unit) return this.runNested(unit.nested, input);
-    const reply = await this.send({ from: 'coordinator', to: unit.member, content: input, ...options });
-    return reply.status === 'ok' ? { status: 'ok', answer: reply.text } : { status: 'no-decision', answer: messageRefused(unit.member, reply) };
+    const child = new CrewContext(this.#run, this.crew, input, `${this.#scope}:${++this.#run.nestedRuns}`);
+    try {
+      const reply = await child.send({ from: 'coordinator', to: unit.member, content: input, ...options });
+      return reply.status === 'ok' ? { status: 'ok', answer: reply.text } : { status: 'no-decision', answer: messageRefused(unit.member, reply) };
+    } finally {
+      await child.stopAll();
+    }
   }
 
   /**

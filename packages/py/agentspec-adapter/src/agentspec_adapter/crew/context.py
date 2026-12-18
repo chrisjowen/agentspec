@@ -130,18 +130,26 @@ class CrewContext:
             await child.stop_all()
 
     async def run_unit(self, value: Any, input: str, *, round: int | None = None, visibility: Literal["crew", "private"] = "crew") -> PatternOutcome:
-        """Run one unit of a composite pattern on an input: a member is sent the input (from the
-        coordinator) and its answer is the outcome; a nested pattern runs with `run_nested`."""
+        """Run one unit of a composite pattern on an input: its own fresh child context sends a
+        member the input (from the coordinator) and its answer is the outcome, or a nested
+        pattern runs with `run_nested` — either way the unit starts with no standing memory of a
+        previous call, since a composite pattern that calls this more than once (loop@1, human@1)
+        rebuilds the context it needs into `input` itself."""
         unit = unit_of(value)
         if unit is None:
             raise ValueError(f"not a member or a nested pattern: {value!r}")
         if unit.nested is not None:
             return await self.run_nested(unit.nested, input)
         assert unit.member is not None
-        reply = await self.send(from_="coordinator", to=unit.member, content=input, round=round, visibility=visibility)
-        if reply.status == "ok":
-            return PatternOutcome("ok", answer=reply.text)
-        return PatternOutcome("no-decision", answer=message_refused(unit.member, reply))
+        self._run.nested_runs += 1
+        child = CrewContext(self._run, self.crew, input, f"{self._scope}:{self._run.nested_runs}")
+        try:
+            reply = await child.send(from_="coordinator", to=unit.member, content=input, round=round, visibility=visibility)
+            if reply.status == "ok":
+                return PatternOutcome("ok", answer=reply.text)
+            return PatternOutcome("no-decision", answer=message_refused(unit.member, reply))
+        finally:
+            await child.stop_all()
 
     async def start(self, name: str, *, tools: list[BoundTool] | None = None, subagents: list[SubAgentPlan] | None = None) -> None:
         """Start a local member's session with crew additions (a lead's delegate tools or native

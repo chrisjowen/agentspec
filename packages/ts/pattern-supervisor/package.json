@@ -29,8 +29,5 @@
   "devDependencies": {
     "@agentspec/adapter": "0.1.0",
     "agentspec": "0.1.0"
-  },
-  "dependencies": {
-    "@agentspec/adapter": "file:../adapter"
   }
 }
