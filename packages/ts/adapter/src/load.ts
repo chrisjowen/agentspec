@@ -137,7 +137,7 @@ async function resolveDocument(
   baseDir: string | undefined,
   stack: string[],
 ): Promise<ResolvedAgent> {
-  const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock });
+  const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock, ignoreEvals: true });
   if (!validation.valid) throw new AgentLoadError(file, validation.diagnostics);
   const agent = doc as Json;
   const state: ResolveState = {

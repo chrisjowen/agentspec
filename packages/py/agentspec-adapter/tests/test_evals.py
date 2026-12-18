@@ -17,6 +17,7 @@ from agentspec_adapter import (
     create_agent,
     holds,
     json_equal,
+    load_agent,
     lookup,
 )
 from agentspec_adapter.conformance import ScriptedModel
@@ -42,6 +43,17 @@ async def run_cli(*argv: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     status = await eval_main(list(argv), out, err)
     return status, out.getvalue(), err.getvalue()
+
+
+def test_runtimes_ignore_evals(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "spec: agent/v1\nname: a\nprompt: hi\nevals: [file:./evals.yaml, file:./missing.yaml]\n"
+    )
+    (tmp_path / "evals.yaml").write_text(
+        "spec: evals/v1\ncases: [{ id: a, input: hi, expect: [{ judge: { handler: llm-judge } }] }]\n"
+    )
+    agent = load_agent(tmp_path / "config.yaml", handlers=HandlerRegistry().catalog())
+    assert agent.name == "a"
 
 
 def test_judges_are_registered_with_the_judge_kind() -> None:

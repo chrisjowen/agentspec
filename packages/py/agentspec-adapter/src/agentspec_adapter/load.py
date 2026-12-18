@@ -150,7 +150,9 @@ def _resolve_document(
     base_dir: str | None,
     stack: list[str],
 ) -> ResolvedAgent:
-    validation = validate_agent(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
+    validation = validate_agent(
+        doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock, ignore_evals=True
+    )
     if not validation.valid:
         raise AgentLoadError(file, validation.diagnostics)
     state = _State(registry, handlers, lock, base_dir, file, stack)

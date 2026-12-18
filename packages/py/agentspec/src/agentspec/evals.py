@@ -302,11 +302,14 @@ def beside_diagnostics(
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
     evals_lock: Lock | None = None,
+    ignore_evals: bool = False,
 ) -> list[Diagnostic]:
     """What validating any agent or crew file adds for catalogue metadata (agent/v1 §3.1) and its eval suites (§3.2)."""
-    return [
-        *metadata_diagnostics(doc, base_dir=base_dir, lock=lock),
-        *evals_field_diagnostics(
+    evals = (
+        []
+        if ignore_evals
+        else evals_field_diagnostics(
             doc, base_dir=base_dir, registry=registry, handlers=handlers, evals_lock=evals_lock
-        ).diagnostics,
-    ]
+        ).diagnostics
+    )
+    return [*metadata_diagnostics(doc, base_dir=base_dir, lock=lock), *evals]

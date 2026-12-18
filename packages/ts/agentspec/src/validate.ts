@@ -36,6 +36,8 @@ export interface ValidateOptions {
   lock?: Lock | undefined;
   /** The eval lock (`<base>.evals.lock`), when one exists: registry eval suites resolve at their locked versions. */
   evalsLock?: Lock | undefined;
+  /** Leave the suites `evals` names unread, as a runtime does (EVALS_SPEC.md §1); the references are still checked for syntax. */
+  ignoreEvals?: boolean | undefined;
 }
 
 /** A declared extension that resolved and loaded. */

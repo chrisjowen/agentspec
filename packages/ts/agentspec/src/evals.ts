@@ -225,6 +225,7 @@ export function badEvalsPointers(doc: JsonObject): string[] {
 }
 
 /** What validating any agent or crew file adds for catalogue metadata (agent/v1 §3.1) and its eval suites (§3.2). */
-export async function besideDiagnostics(doc: JsonObject, options: EvalsFieldOptions & { lock?: Lock | undefined }): Promise<Diagnostic[]> {
-  return [...(await metadataDiagnostics(doc, options)), ...(await evalsFieldDiagnostics(doc, options)).diagnostics];
+export async function besideDiagnostics(doc: JsonObject, options: EvalsFieldOptions & { lock?: Lock | undefined; ignoreEvals?: boolean | undefined }): Promise<Diagnostic[]> {
+  const evals = options.ignoreEvals ? [] : (await evalsFieldDiagnostics(doc, options)).diagnostics;
+  return [...(await metadataDiagnostics(doc, options)), ...evals];
 }

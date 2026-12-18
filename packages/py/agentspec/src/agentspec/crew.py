@@ -108,6 +108,7 @@ def validate_crew(
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
     evals_lock: Lock | None = None,
+    ignore_evals: bool = False,
 ) -> ValidationResult:
     """Validate a parsed crew/v1 document (options as for validate_agent)."""
     diagnostics: list[Diagnostic] = []
@@ -339,7 +340,7 @@ def validate_crew(
     # Secrets.
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
-    diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock))
+    diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
 
     return result(pattern)
 

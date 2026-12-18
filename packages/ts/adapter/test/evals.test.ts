@@ -46,6 +46,17 @@ describe('A2A agent card', () => {
   });
 });
 
+describe('runtimes ignore evals', () => {
+  it('loads an agent whose suites name unknown judges or do not exist', async () => {
+    const dir = tempDir({
+      'config.yaml': 'spec: agent/v1\nname: a\nprompt: hi\nevals: [file:./evals.yaml, file:./missing.yaml]\n',
+      'evals.yaml': 'spec: evals/v1\ncases: [{ id: a, input: hi, expect: [{ judge: { handler: llm-judge } }] }]\n',
+    });
+    const agent = await loadAgent(join(dir, 'config.yaml'), { handlers: new HandlerRegistry().catalog() });
+    assert.equal(agent.name, 'a');
+  });
+});
+
 describe('eval building blocks', () => {
   it('publishes judges in the handler catalogue', () => {
     const handlers = new HandlerRegistry().judge('j', () => ({ pass: true })).guard('g', () => 'allow');

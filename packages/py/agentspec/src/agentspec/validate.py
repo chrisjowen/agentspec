@@ -91,6 +91,7 @@ def validate_agent(
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
     evals_lock: Lock | None = None,
+    ignore_evals: bool = False,
 ) -> ValidationResult:
     """Validate a parsed agent/v1 document.
 
@@ -101,6 +102,8 @@ def validate_agent(
       `file:` parts must match their locked hashes.
     * `evals_lock`: the eval lock (`<base>.evals.lock`), when one exists: registry eval suites
       resolve at their locked versions.
+    * `ignore_evals`: leave the suites `evals` names unread, as a runtime does (EVALS_SPEC.md §1);
+      the references are still checked for syntax.
     """
     diagnostics: list[Diagnostic] = []
 
@@ -270,7 +273,7 @@ def validate_agent(
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
 
-    diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock))
+    diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
     return result(extensions)
 
 

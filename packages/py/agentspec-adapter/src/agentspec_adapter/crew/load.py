@@ -78,7 +78,9 @@ def load_crew(
     if not isinstance(doc, dict) or doc.get("spec") != "crew/v1":
         raise AgentLoadError(file, [Diagnostic("schema", "/spec", "not a crew/v1 file")])
     base_dir = str(file_path.parent)
-    validation = validate_crew(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=used)
+    validation = validate_crew(
+        doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=used, ignore_evals=True
+    )
     if not validation.valid or validation.pattern is None:
         raise AgentLoadError(file, locate(validation.diagnostics))
     pattern = validation.pattern
