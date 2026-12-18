@@ -128,10 +128,15 @@ class AgentSession:
                 retries = self._output.spec.retries
                 reason = f"the answer did not match the declared output after {retries + 1} attempt{'s' if retries else ''}: {'; '.join(produced.errors)}"
                 return TurnResult("invalid", event="output", reason=reason, ended=self._ended, cost_usd=cost, usage=usage, code="output-invalid", errors=produced.errors)
+            final_parts = produced.parts if produced.parts is not None else response_parts
+            outside_final = check_parts(self._io.output, final_parts, "response (io.output)")
+            if outside_final:
+                await self._after_turn(text, None, cost, usage)
+                return TurnResult("withheld", event="io", reason="; ".join(outside_final), ended=self._ended)
             self._answers += 1
             shaped = await answer(self._output.spec, produced, self.policy, text, f"{self.id}:ui:{self._answers}")
-            # The declared output's text stands in for the text parts; any files the answer carried stay.
-            response_parts = [TextPart(shaped.text), *(p for p in response_parts if not isinstance(p, TextPart))]
+            # The declared output's text stands in for the text parts; any files the accepted turn carried stay.
+            response_parts = [TextPart(shaped.text), *(p for p in final_parts if not isinstance(p, TextPart))]
         response = shaped.text
         extra: dict[str, Any] = {}
         if shaped.output is not UNSET:

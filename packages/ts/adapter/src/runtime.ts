@@ -395,9 +395,15 @@ export class AgentSession {
           ...(usage !== undefined ? { usage } : {}),
         };
       }
+      const finalParts = produced.parts ?? responseParts;
+      const outsideFinal = checkParts(this.#rules.io.output, finalParts, 'response (io.output)');
+      if (outsideFinal.length > 0) {
+        await this.#afterTurn(text, undefined, costUsd, usage);
+        return { status: 'withheld', event: 'io', reason: outsideFinal.join('; '), ended: this.#ended };
+      }
       shaped = await answer(this.#output.spec, produced, this.policy, text, `${this.id}:ui:${++this.#answers}`);
-      // The declared output's text stands in for the text parts; any files the answer carried stay.
-      responseParts = [{ type: 'text', text: shaped.text }, ...fileParts(responseParts)];
+      // The declared output's text stands in for the text parts; any files the accepted turn carried stay.
+      responseParts = [{ type: 'text', text: shaped.text }, ...fileParts(finalParts)];
     }
     const responseText = shaped.text;
     const extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };

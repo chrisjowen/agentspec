@@ -2,6 +2,7 @@ import { compileForeignSchema } from 'agentspec';
 import type { ValidateFunction } from 'ajv/dist/2020.js';
 import type { BoundTool, HarnessSession, HarnessTurn } from './adapter.ts';
 import type { Support } from './capabilities.ts';
+import type { Part } from './media.ts';
 import type { Policy } from './policy.ts';
 import { textTool } from './tools.ts';
 import type { JsonSchema, OutputSpec } from './types.ts';
@@ -147,6 +148,8 @@ export interface Produced {
   /** Empty when `value` is valid (or absent and not required). */
   errors: string[];
   costUsd?: number;
+  /** The accepted turn's message parts, when it has files (agent/v1 §5.5). */
+  parts?: Part[];
 }
 
 /**
@@ -159,7 +162,9 @@ export async function produce(output: SessionOutput, harness: HarnessSession, fi
   for (let attempt = 0; ; attempt++) {
     const value = turn.output !== undefined ? turn.output : output.slot.take();
     const errors = value === undefined ? (output.spec.require ? ['no answer was given in the declared output'] : []) : outputErrors(output.spec, value);
-    if (errors.length === 0 || attempt >= output.spec.retries) return { text: turn.text, value, errors, ...(cost !== undefined ? { costUsd: cost } : {}) };
+    if (errors.length === 0 || attempt >= output.spec.retries) {
+      return { text: turn.text, value, errors, ...(turn.parts !== undefined ? { parts: turn.parts } : {}), ...(cost !== undefined ? { costUsd: cost } : {}) };
+    }
     turn = await harness.send(retryMessage(output, errors));
     if (turn.costUsd !== undefined) cost = (cost ?? 0) + turn.costUsd;
   }

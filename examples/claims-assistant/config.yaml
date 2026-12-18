@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../../schema/agent.schema.json
-# An agent that takes photos and voice notes and can answer by voice (agent/v1 §5.4).
+# An agent that takes photos and voice notes and can answer by voice (agent/v1 §5.5).
 spec: agent/v1
 name: claims-assistant
 version: 1.0.0
