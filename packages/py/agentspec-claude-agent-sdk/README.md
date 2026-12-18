@@ -55,6 +55,8 @@ temporary local plugin.
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the PreToolUse callback. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| `workspace` paths (`cwd`, `read`, `write`, `deny`) | emulated | The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies. |
+| `workspace.network.allow` | emulated | The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included. |
 <!-- capabilities:end -->
 
 ## Crews

@@ -100,6 +100,18 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         runs.append({"tool": "fail", "args": args})
         raise RuntimeError("boom")
 
+    def touch(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "touch", "args": args})
+        return f"touched: {args.get('path')}"
+
+    def fetch(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "fetch", "args": args})
+        return f"fetched: {args.get('url')}"
+
+    def show_secrets(args: dict[str, Any], ctx: ToolContext) -> str:
+        runs.append({"tool": "show_secrets", "args": args})
+        return f"secrets: {','.join(sorted(ctx.secrets)) or 'none'}"
+
     approve_answer = scenario.get("approve")
 
     def approve(_request: Any) -> bool:
@@ -147,11 +159,12 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             config,
             adapter,
             handlers=handlers,
-            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail},
+            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "touch": touch, "fetch": fetch, "show_secrets": show_secrets},
             approve=approve if approve_answer is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],
             on_hook_error=lambda failure: hook_failures.append(failure.handler),
+            workspace_root=directory,
         )
         create_error = None
     except Exception as error:
@@ -159,6 +172,9 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     if check_error("create", create_error):
         return
     assert agent is not None
+    if "notices" in expected:
+        notices = [f"{n.part} {n.pointer}" for n in agent.notices]
+        _check(notices == expected["notices"], f"notices {notices}, expected {expected['notices']}")
 
     try:
         session = await agent.start_session(params=(scenario.get("session") or {}).get("params") or {})

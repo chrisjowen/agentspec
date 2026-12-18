@@ -16,6 +16,9 @@ export const CORE_KEYS = [
   'skills',
   'hooks',
   'guards',
+  'workspace',
+  'secrets',
+  'environment',
 ] as const;
 
 /** Hook and guard events defined by agent/v1. Extensions may add more. */
@@ -30,7 +33,7 @@ export const CORE_EVENTS = [
 ] as const;
 
 /** The fixed top-level keys of crew/v1. */
-export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'hooks', 'guards'] as const;
+export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'hooks', 'guards', 'secrets', 'environment'] as const;
 
 /** Hook and guard events defined by crew/v1. Patterns may add more. */
 export const CREW_EVENTS = ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end'] as const;
@@ -52,6 +55,8 @@ export const CREW_V2_KEYS = [
   'limits',
   'hooks',
   'guards',
+  'secrets',
+  'environment',
 ] as const;
 
 /** Hook and guard events defined by crew/v2: crew/v1's, plus triggers, workflows, stages, commands and gates. Patterns may add more. */

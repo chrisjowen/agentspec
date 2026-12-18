@@ -6,9 +6,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypedDict
 
-from agentspec import Lock, OutcomeKind, PatternInfo
+from agentspec import EnvironmentNeed, Lock, OutcomeKind, PatternInfo, SecretNeed
 
-from ..types import HandlerEntry, RemoteSpec, ResolvedAgent
+from ..types import HandlerEntry, RemoteSpec, ResolvedAgent, WorkspaceSpec
 
 
 class CrewCapabilities(TypedDict):
@@ -112,6 +112,8 @@ class MemberOverrides:
 
     visibility: Literal["transcript", "own", "none"] = "transcript"
     prompt_append: str | None = None
+    #: Narrows the member's workspace for this crew (crew/v1 §4); intersected with the agent's own.
+    workspace: WorkspaceSpec | None = None
 
 
 @dataclass(slots=True)
@@ -184,6 +186,11 @@ class ResolvedCrew:
     version: str | None = None
     description: str | None = None
     lock: Lock | None = None
+    #: True when the crew file declares its secrets.
+    secrets_declared: bool = False
+    #: The secrets and environment values the crew file itself uses (crew/v1 §13).
+    secrets: dict[str, SecretNeed] = field(default_factory=dict)
+    environment: dict[str, EnvironmentNeed] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

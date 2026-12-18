@@ -24,6 +24,9 @@ CORE_KEYS: tuple[str, ...] = (
     "skills",
     "hooks",
     "guards",
+    "workspace",
+    "secrets",
+    "environment",
 )
 
 #: Hook and guard events defined by agent/v1. Extensions may add more.
@@ -49,6 +52,8 @@ CREW_KEYS: tuple[str, ...] = (
     "limits",
     "hooks",
     "guards",
+    "secrets",
+    "environment",
 )
 
 #: Hook and guard events defined by crew/v1. Patterns may add more.

@@ -8,6 +8,7 @@ import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentat
 import type { HumanChannel } from '../human.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from '../policy.ts';
 import { connectRemote, type RemoteConnection, type RemoteOptions } from '../remote.ts';
+import { assertCrewPreflight, type EnvironmentResolver } from '../preflight.ts';
 import { Agent, envSecrets, fillRemoteSecrets, type SecretResolver } from '../runtime.ts';
 import { crewViews } from './compose.ts';
 import { CrewContext } from './context.ts';
@@ -31,6 +32,10 @@ export interface CrewOptions {
   approve?: Approver | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
   secrets?: SecretResolver | undefined;
+  /** Supplies declared environment values (`${env:NAME}`). Defaults to environment variables, then the declared default. */
+  environment?: EnvironmentResolver | undefined;
+  /** The root local members' workspaces are relative to. Default the process's working directory. */
+  workspaceRoot?: string | undefined;
   extensions?: Record<string, ExtensionApplier> | undefined;
   ignoreExtensions?: string[] | undefined;
   onHookError?: ((failure: HookFailure) => void) | undefined;
@@ -109,6 +114,9 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
   const adapters = new Map<string, HarnessAdapter>();
   const connections = new Map<string, RemoteConnection>();
   const members: CrewMember[] = [];
+  // Pre-flight: the crew's own secrets and every local member's, all missing ones at once, before anything connects.
+  const local = crew.members.flatMap((m) => (m.kind === 'local' ? [{ name: m.name, agent: m.agent }] : []));
+  assertCrewPreflight(crew, local, { secrets: options.secrets ?? envSecrets, environment: options.environment ?? ((name) => process.env[name]) });
   try {
     for (const spec of crew.members) {
       if (spec.kind === 'local') {
@@ -119,6 +127,8 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           tools: { ...options.tools, ...options.memberTools?.[spec.name] },
           approve: options.approve,
           secrets: options.secrets,
+          environment: options.environment,
+          workspaceRoot: options.workspaceRoot,
           extensions: options.extensions,
           ignoreExtensions: options.ignoreExtensions,
           onHookError: options.onHookError,
@@ -130,7 +140,7 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
         adapters.set(spec.name, adapter);
         members.push({ name: spec.name, ...(spec.role ? { role: spec.role } : {}), description: spec.description, kind: 'local', capabilities: adapter.crew, runsOn: adapter.id, spec });
       } else {
-        const remote = fillRemoteSecrets(structuredClone(spec.remote), options.secrets ?? envSecrets, `remote member "${spec.name}"`);
+        const remote = fillRemoteSecrets(structuredClone(spec.remote), options.secrets ?? envSecrets, `remote member "${spec.name}"`, { environment: options.environment ?? ((name) => process.env[name]) }, crew.environment);
         const connection = await connectRemote(remote, options.remote);
         connections.set(spec.name, connection);
         const description = spec.description !== spec.name ? spec.description : (connection.description ?? spec.name);

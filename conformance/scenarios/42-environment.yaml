@@ -1,0 +1,21 @@
+description: A declared environment value fills ${env:NAME} from its default when the host has none.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use the fixture server.
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+      env: { FIXTURE_REGION: "${env:CONFORMANCE_REGION}" }
+      tools: [where]
+  environment:
+    CONFORMANCE_REGION: { description: A region the host does not set., default: eu-west-1 }
+turns:
+  - input: where are you
+    model:
+      - tool_calls: [{ name: where, mcp: fixture, args: {} }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  model_saw: ['region: eu-west-1']

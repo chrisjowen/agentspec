@@ -18,7 +18,9 @@ For one agent file, a validator checks:
 5. That every declared extension resolves to a valid manifest; ownership conflicts; each owned block against its schema; unknown top-level keys.
 6. Event names, against the core events plus the declared extensions' events.
 7. With a handler catalogue: handler names, hook or guard kind, and `with:` schemas.
-8. Secrets.
+8. [Secrets](/spec/secrets/): placeholders, credential-shaped keys and literal credentials.
+9. Declared [secrets and environment](/spec/secrets/#declaring-secrets), including the secrets catalogued handlers need.
+10. The [workspace](/spec/workspace/): `cwd` containment, path globs, and remote endpoints against `network.allow`.
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -27,6 +29,8 @@ Sub-agent files are agent files in their own right and are validated separately.
 Each problem has a stable code, a JSON Pointer into the document and, for files, a line and column.
 
 <SpecTable table="diagnostics" />
+
+A runtime additionally refuses, when it loads an agent, two things a validator cannot know: a [workspace](/spec/workspace/#enforcement) it cannot enforce at the strength asked for, naming each part, and, before a session starts, missing secrets and environment values (`secret-missing`, see [pre-flight](/spec/secrets/#pre-flight)).
 
 ## Handler catalogues
 
@@ -57,7 +61,7 @@ handlers:
     kinds: [guard]
 ```
 
-`kinds` is `hook`, `guard` or both (the default). `schema` is a JSON Schema for the entry's `with:`. A validator run without a catalogue cannot check handler names and must say so rather than report the file as fully checked; the CLI prints `note: handler names were not checked`.
+`kinds` is `hook`, `guard` or both (the default). `schema` is a JSON Schema for the entry's `with:`. `secrets` lists the secrets the handler's code needs, so a file that [declares its secrets](/spec/secrets/#handlers-that-need-secrets) must declare those too. A validator run without a catalogue cannot check handler names and must say so rather than report the file as fully checked; the CLI prints `note: handler names were not checked`.
 
 The adapter core builds this catalogue from your `HandlerRegistry`, so the same checks run when an agent loads.
 

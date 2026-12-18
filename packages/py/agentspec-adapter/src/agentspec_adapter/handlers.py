@@ -63,6 +63,10 @@ class PolicyEvent:
     #: For crew message events: the sender (`from`) and the recipient.
     from_: str | None = None
     to: str | None = None
+    #: For tool events: the path arguments the call names, relative to the workspace root (agent/v1 §6.6), as (path, access).
+    paths: list[tuple[str, Literal["read", "write"]]] | None = None
+    #: For tool events: the hosts of the URL arguments the call names.
+    hosts: list[str] | None = None
 
 
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]

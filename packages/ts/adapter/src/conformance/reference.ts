@@ -30,6 +30,8 @@ export const referenceCapabilities: CapabilityMatrix = {
   'events.extension': native('Dispatched by the host.'),
   'guards.ask': native('Resolved by the approver.'),
   extensions: native('Applied by the core.'),
+  'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments." },
+  'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments." },
 };
 
 /** The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too. */

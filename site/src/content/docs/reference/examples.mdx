@@ -13,6 +13,7 @@ import mcpHeavy from '../../../../../examples/mcp-heavy/config.yaml?raw';
 import handlers from '../../../../../examples/handlers.yaml?raw';
 import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import tieredSupport from '../../../../../examples/tiered-support/config.yaml?raw';
+import coder from '../../../../../examples/coder/config.yaml?raw';
 import telemetry from '../../../../../examples/telemetry/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
@@ -35,7 +36,7 @@ The smallest valid agent: a spec, a name and a prompt.
 
 ## support-desk
 
-The agent every harness adapter runs as its example: params, two function tools, a skill, an audit hook, an `ask` guard on refunds and a persona.
+The agent every harness adapter runs as its example: params, two function tools, a skill, an audit hook, an `ask` guard on refunds, a persona, and its declared secrets and environment values.
 
 <Code code={supportDesk} lang="yaml" title="examples/support-desk/config.yaml" />
 
@@ -60,6 +61,12 @@ A hotel concierge that declares the `persona@1` and `emoji@1` extensions and use
 A data desk wired to four MCP servers (remote, local stdio and registered), with allow-lists, secret placeholders, and guards matched by server and tool name.
 
 <Code code={mcpHeavy} lang="yaml" title="examples/mcp-heavy/config.yaml" />
+
+## coder
+
+A coding agent with a [workspace](/spec/workspace/): it works in a checkout the host provides, may write only under `src/`, `tests/` and `migrations/`, never touches `.git/` or key files, reaches only three hosts, and asks a person before writing a migration. Its tools mark their path and URL arguments, and its one secret is [declared](/spec/secrets/#declaring-secrets).
+
+<Code code={coder} lang="yaml" title="examples/coder/config.yaml" />
 
 ## remote-tool
 

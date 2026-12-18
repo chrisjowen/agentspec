@@ -41,19 +41,25 @@ expect:
     mcp: []
     skills: [house-style]
     tool_descriptions: { echo: Echo text for Acme. }
+  notices: [workspace.fs /mcp/fixture]          # what the agent reports to the operator: <part> <pointer>
 ```
 
 Every runner provides the same host:
 
 - **Tools:** `echo` returns `echo: <text>`, `add` returns `a + b`,
   `show_params` returns the session params, and `fail` always throws (so
-  `after_tool_call` sees a real failure: `:is_error` on its `record`).
+  `after_tool_call` sees a real failure: `:is_error` on its `record`). For the workspace
+  and secrets scenarios, `touch` returns `touched: <path>`, `fetch` returns
+  `fetched: <url>`, and `show_secrets` returns `secrets: <names>`, the secret names its
+  tool context exposes to it (or `none`).
+- **Workspace root:** the scenario's own directory, where `config.yaml` is written.
 - **Handlers:** `record` (hook), `boom-hook` (hook that throws), `allow`, `ask-on`,
   `deny-on` (takes `with.reason`) and `boom` (a guard that throws).
 - **Secrets:** `TEST_TOKEN` is `conformance-secret`.
 - **Fixtures:** `@@FIXTURES@@` in a scenario becomes the path of
   [`fixtures/`](fixtures). That directory holds `mcp-server.mjs`, a dependency-free
-  stdio MCP server with the tools `echo`, `shout` and `whoami`, and `a2a-server.mjs`, a
+  stdio MCP server with the tools `echo`, `shout`, `whoami` (its `FIXTURE_SECRET`) and
+  `where` (its `FIXTURE_REGION`), and `a2a-server.mjs`, a
   fake remote agent. A scenario with `remote: true` starts the latter, and `@@A2A@@`
   becomes its base URL.
 
@@ -101,7 +107,7 @@ expect:
 ```
 
 The host is the agent scenarios' (`record`, `allow`, `ask-on`, `deny-on`; `TEST_TOKEN`),
-plus the tool `search`. A `record` entry is `<agent or crew name>: <event>[:<from>-><to>
+plus the tools `search` and `touch`; the workspace root is the crew file's directory. A `record` entry is `<agent or crew name>: <event>[:<from>-><to>
 or :<tool>]=<verdict>`. [`fixtures/a2a-server.mjs`](fixtures/a2a-server.mjs) is a
 dependency-free fake remote agent: an A2A agent card, `message/send` and
 `message/stream`, a plain HTTP endpoint, and `/_received` to see what it was sent.

@@ -99,13 +99,13 @@ guards:
 
 <SpecTable table="match" />
 
-Each value is a glob or a list of globs; a list matches if any glob matches. A glob matches the whole name, case-sensitively:
+Each value except `access` is a glob or a list of globs; a list matches if any glob matches. A glob matches the whole name, case-sensitively:
 
 - `*` matches any run of characters, including none and including `.`;
 - `?` matches exactly one character;
 - every other character matches itself.
 
-An entry runs only if every key it gives matches. An entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
+An entry runs only if every key it gives matches. An entry whose `match` names something the event does not involve (for example `tool` on `before_turn`, or `path` on a call with no path arguments) does not run.
 
 ```yaml
 guards:
@@ -118,6 +118,27 @@ guards:
     - handler: redact-pii
       match: { mcp: [github, tickets] }
 ```
+
+### Paths and hosts
+
+`path`, `access` and `host` match what a tool call touches, as the [workspace](/spec/workspace/#path-and-url-arguments) sees it: the arguments a function tool marks `format: path` or `format: uri`, and the arguments an adapter describes for its harness's built-in tools.
+
+- **`path`** uses the workspace's path globs, not the name globs above: paths are relative to the workspace root, `*` and `?` stay within one `/`-separated segment, and `**` matches any number of whole segments.
+- **`access`** is `read` or `write`, and narrows `path` to the arguments read or written. `path` and `access` match when one path argument satisfies both.
+- **`host`** matches the hosts of the call's URL arguments, case-insensitively, with the name globs above.
+
+```yaml
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { path: "migrations/**", access: write }
+    - handler: deny-on
+      match: { path: ["**/*.lock", "**/package-lock.json"], access: write }
+    - handler: ask-on
+      match: { host: ["*.amazonaws.com", "*.googleapis.com"] }
+```
+
+These keys work with or without a `workspace` block. With one, the workspace guard has already denied anything outside the boundary, and these entries narrow what is left.
 
 ## Guard sets
 
@@ -144,6 +165,8 @@ For each event the runtime:
 
 A runtime may evaluate guard layers it owns, such as organisation-wide or user-level guards, before the agent's. A `deny` in any layer is final, and an agent file cannot weaken a layer outside it. The specification defines only the agent layer.
 
+A declared [workspace](/spec/workspace/#denials-are-guard-denials) is one such layer. On `before_tool_call` the runtime checks the call's paths and hosts against the boundary before the agent's own guards run; its `deny` is final, the model is told why, and the event's hooks see the denial.
+
 ## In the adapters
 
 The adapter core runs session, turn and response events around the harness, and each adapter reports tool calls from the harness's own interception point (middleware, a hook callback or an extension event), so guards also cover the harness's built-in tools.
@@ -151,5 +174,6 @@ The adapter core runs session, turn and response events around the harness, and 
 - `on_session_start` runs before the harness session opens; `on_session_end` after it closes.
 - Each user turn runs `before_turn`, then the harness, then `before_response`, then `after_turn`. A `before_turn` deny skips the turn, a `before_response` deny withholds the response, and an `after_turn` deny ends the session.
 - When a guard says `ask`, the host's `approve` callback is called once. With no approver configured, `ask` denies.
+- Where the harness has no sandbox, the core enforces a declared workspace as an emulated guard layer that runs first on every tool call.
 - A hook that throws is reported through `onHookError`, and the session carries on.
 - `session.dispatch(event, data)` fires extension-defined events, because only the host knows when they happen.

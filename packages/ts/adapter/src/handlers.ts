@@ -25,6 +25,10 @@ export interface PolicyEvent {
   stage?: string;
   gate?: string;
   trigger?: string;
+  /** For tool events: the path arguments the call names, relative to the workspace root (agent/v1 §6.6). */
+  paths?: { path: string; access: 'read' | 'write' }[];
+  /** For tool events: the hosts of the URL arguments the call names. */
+  hosts?: string[];
   /** Event payload: `input`, `args`, `result`, `response`, ... depending on the event. */
   data: Record<string, unknown>;
   session: SessionInfo;

@@ -6,7 +6,6 @@ import copy
 import inspect
 import json
 import os
-import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -14,7 +13,7 @@ from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
 
-from agentspec import Lock, RegistryResolver
+from agentspec import Lock, RegistryResolver, url_host
 
 from .adapter import (
     BoundTool,
@@ -22,6 +21,7 @@ from .adapter import (
     HarnessAdapter,
     HarnessSession,
     HarnessTurn,
+    PlanWorkspace,
     SessionPlan,
     SubAgentPlan,
     TokenUsage,
@@ -29,6 +29,7 @@ from .adapter import (
     ToolContext,
     ToolImplementation,
 )
+from .capabilities import unsupported_issues, workspace_notices
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
@@ -41,13 +42,20 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
-from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
+from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver, RuntimeVerdict
+from .preflight import (
+    EnvironmentResolver,
+    Needs,
+    SecretResolver,
+    assert_preflight,
+    exposed_to,
+    fill_remote_secrets,
+    fill_server,
+)
 from .remote import RemoteOptions, connect_remote
 from .session_agent import agent_for_session
-from .types import McpServerSpec, RemoteSpec, ResolvedAgent
-
-#: Looks up a secret by name; None when the secret is not available.
-SecretResolver = Callable[[str], "str | None"]
+from .types import RemoteSpec, ResolvedAgent, WorkspaceSpec
+from .workspace import CallTargets, ToolArguments, WorkspaceGuard, arguments_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,46 +88,6 @@ def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason
     return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
 
 
-_PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
-
-
-def _fill(value: str, secrets: SecretResolver, where: str) -> str:
-    def sub(match: re.Match[str]) -> str:
-        secret = secrets(match.group(1))
-        if secret is None:
-            raise BindingError(f"secret {match.group(1)} (used by {where}) is not available")
-        return secret
-
-    return _PLACEHOLDER.sub(sub, value)
-
-
-def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
-    where = f'mcp server "{server.name}"'
-    if server.transport == "http":
-        return replace(
-            server,
-            url=_fill(server.url or "", secrets, where),
-            headers={k: _fill(v, secrets, where) for k, v in server.headers.items()},
-        )
-    return replace(
-        server,
-        command=_fill(server.command or "", secrets, where),
-        args=[_fill(a, secrets, where) for a in server.args],
-        env={k: _fill(v, secrets, where) for k, v in server.env.items()},
-    )
-
-
-def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
-    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
-    return replace(
-        remote,
-        card=_fill(remote.card, secrets, where) if remote.card is not None else None,
-        url=_fill(remote.url, secrets, where) if remote.url is not None else None,
-        bearer=_fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
-        headers={k: _fill(v, secrets, where) for k, v in remote.headers.items()},
-    )
-
-
 def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:
     """Validate supplied params, applying defaults. A param without a `default` is required; undeclared params are rejected."""
     problems = [f'unknown param "{key}"' for key in supplied if key not in agent.params]
@@ -146,16 +114,35 @@ async def _maybe_await(value: Any) -> Any:
 
 @dataclass(slots=True)
 class _Gate:
+    """Reports a session's tool calls to its policy.
+
+    The workspace guard runs first, as a runtime layer: it reads the call's path and URL
+    arguments (from a function tool's `format: path` and `format: uri` parameters, or the
+    harness's description of a built-in) and its denial is final.
+    """
+
     policy: Policy
+    workspace: WorkspaceGuard
+    own: dict[str, ToolArguments]
+    builtins: dict[str, ToolArguments]
+
+    def _describe(self, call: ToolCallInfo) -> ToolArguments | None:
+        return (self.own.get(call.tool) if call.mcp is None else None) or self.builtins.get(call.harness_name) or self.builtins.get(call.tool)
+
+    def _subject(self, call: ToolCallInfo, targets: CallTargets) -> dict[str, Any]:
+        hosts = [h[0] for h in (url_host(u) for u in targets.urls) if h is not None]
+        return {"tool": call.tool, "mcp": call.mcp, "paths": [(p.path, p.access) for p in targets.paths if not p.outside], "hosts": hosts}
 
     async def before(self, call: ToolCallInfo) -> GateDecision:
-        d = await self.policy.evaluate("before_tool_call", {"args": call.args}, tool=call.tool, mcp=call.mcp)
+        described = self._describe(call)
+        targets = self.workspace.targets(call.args, described)
+        runtime = RuntimeVerdict("workspace", self.workspace.check(call.tool, targets, described))
+        d = await self.policy.evaluate("before_tool_call", {"args": call.args}, runtime=runtime, **self._subject(call, targets))
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
     async def after(self, call: ToolCallInfo, result: str, is_error: bool) -> GateDecision:
-        d = await self.policy.evaluate(
-            "after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, tool=call.tool, mcp=call.mcp
-        )
+        targets = self.workspace.targets(call.args, self._describe(call))
+        d = await self.policy.evaluate("after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, **self._subject(call, targets))
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
 
@@ -171,6 +158,12 @@ class AgentOptions:
     approve: Approver | None = None
     #: Fills `${secret:NAME}` placeholders. Defaults to environment variables.
     secrets: SecretResolver = os.environ.get
+    #: Supplies declared environment values (`${env:NAME}`, agent/v1 §10.2). Defaults to environment variables, then the declared default.
+    environment: EnvironmentResolver = os.environ.get
+    #: The secrets each function-tool binding needs, by tool name: the tool registry's half of agent/v1 §10.1.
+    tool_secrets: dict[str, list[str]] = field(default_factory=dict)
+    #: The root a declared workspace is relative to (a worktree, a temp dir). Default the process's working directory.
+    workspace_root: str | None = None
     #: Extension block appliers by block key, merged over the built-in `persona` and `emoji` ones.
     extensions: dict[str, ExtensionApplier] = field(default_factory=dict)
     #: Extension blocks the host deliberately ignores. Any other block without an applier is an error.
@@ -203,6 +196,9 @@ async def create_agent(
     remote: RemoteOptions | None = None,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    environment: EnvironmentResolver | None = None,
+    tool_secrets: dict[str, list[str]] | None = None,
+    workspace_root: str | os.PathLike[str] | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
@@ -225,6 +221,9 @@ async def create_agent(
         on_hook_error=on_hook_error,
         remote=remote,
         observe=observe,
+        environment=environment or os.environ.get,
+        tool_secrets=tool_secrets or {},
+        workspace_root=os.fspath(workspace_root) if workspace_root is not None else None,
     )
     definition = (
         source
@@ -245,9 +244,12 @@ class Agent:
         sub_agents: dict[str, Agent],
         appliers: dict[str, ExtensionApplier],
         observe: PolicyObserver | None = None,
+        notices: list[UnsupportedIssue] | None = None,
     ) -> None:
         self.definition = definition
         self.adapter = options.adapter
+        #: What the operator should know: workspace parts a `best_effort` workspace leaves unenforced, and parts an optional secret disabled.
+        self.notices = notices or []
         self._options = options
         self._sub_agents = sub_agents
         self._appliers = appliers
@@ -266,18 +268,15 @@ class Agent:
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
         ]
+        # A workspace the harness cannot enforce is refused here too, whatever the adapter's own prepare checks.
+        issues.extend(i for i in unsupported_issues(definition, options.adapter.capabilities) if i.part.startswith("workspace."))
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
         missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
         if missing:
-            raise BindingError(
-                f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
-            )
-        for server in definition.mcp:
-            _fill_secrets(server, options.secrets)
-        for tool in definition.tools:
-            if tool.kind == "remote":
-                fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
+            raise BindingError(f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}")
+        # Pre-flight: every required secret and environment value now, all missing ones at once. Sessions fill their own copies.
+        checked = assert_preflight(definition, _needs(options))
         options.adapter.prepare(definition)
         target = InstrumentedTarget(
             kind="agent",
@@ -290,7 +289,13 @@ class Agent:
         )
         instrumented = bind_instrumentation(options.instrumentation, target)
         sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
-        return cls(definition, options, sub_agents, appliers, compose_observers(options.observe, instrumented))
+        notices = [
+            *workspace_notices(definition, options.adapter.capabilities),
+            *(UnsupportedIssue(part, "/" + part.replace(".", "/", 1), f"disabled: {reason}") for part, reason in checked.disabled.items()),
+        ]
+        return cls(
+            definition, options, sub_agents, appliers, observe=compose_observers(options.observe, instrumented), notices=notices
+        )
 
     async def start_session(
         self,
@@ -301,12 +306,23 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        workspace_root: str | None = None,
+        boundaries: list[WorkspaceSpec] | None = None,
     ) -> AgentSession:
         """Validate params, run `on_session_start`, then open the harness session.
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent)
+        plan = self.plan(
+            params,
+            session_id,
+            prompt_append=prompt_append,
+            tools=tools,
+            subagents=subagents,
+            parent=parent,
+            workspace_root=workspace_root,
+            boundaries=boundaries,
+        )
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
@@ -322,6 +338,8 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        workspace_root: str | None = None,
+        boundaries: list[WorkspaceSpec] | None = None,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -330,12 +348,19 @@ class Agent:
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
-        started from, for telemetry.
+        started from, for telemetry. `workspace_root` and `boundaries` are where the session's
+        workspace is rooted and the boundaries a parent agent or a crew grants on top of the agent's
+        own: the effective boundary is their intersection (agent/v1 §6.6).
         """
+        # Pre-flight again, before on_session_start: a secret can go away between bind and session.
+        disabled = assert_preflight(self.definition, _needs(self._options)).disabled
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
         definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
+        own = [self.definition.workspace] if self.definition.workspace is not None else []
+        workspace = WorkspaceGuard(workspace_root or self._options.workspace_root or os.getcwd(), [*own, *(boundaries or [])])
+        bounded = bool(workspace.boundaries)
         policy = Policy(
             definition,
             SessionInfo(session_id, definition.name, params, parent),
@@ -345,23 +370,39 @@ class Agent:
             observe=self._observe,
         )
         prompt = self._prompt(definition, params)
+        bound = [*self._tools(definition, session_id, params, workspace, disabled), *(tools or [])]
+        servers = []
+        for server in definition.mcp:
+            if f"mcp.{server.name}" in disabled or (server.transport == "http" and bounded and not workspace.allows_url(server.url or "")):
+                continue
+            filled = fill_server(server, _needs(self._options), self.definition.environment)
+            servers.append(replace(filled, cwd=workspace.cwd) if filled.transport == "stdio" and bounded else filled)
         return SessionPlan(
             agent=definition,
             session_id=session_id,
             prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
             model=definition.model,
             params=params,
-            tools=[*self._tools(definition, session_id, params), *(tools or [])],
-            mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
+            tools=bound,
+            mcp=servers,
             skills=definition.skills,
-            gate=_Gate(policy),
+            gate=_Gate(policy, workspace, {t.name: arguments_of(t.parameters) for t in bound}, getattr(self.adapter, "tool_arguments", None) or {}),
             policy=policy,
             subagents=list(subagents or []),
+            workspace=PlanWorkspace(workspace.root, workspace.cwd) if bounded else None,
         )
 
-    async def run(self, text: str, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None) -> TurnResult:
+    async def run(
+        self,
+        text: str,
+        params: dict[str, Any] | None = None,
+        *,
+        parent: SessionParent | None = None,
+        workspace_root: str | None = None,
+        boundaries: list[WorkspaceSpec] | None = None,
+    ) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
-        session = await self.start_session(params, parent=parent)
+        session = await self.start_session(params, parent=parent, workspace_root=workspace_root, boundaries=boundaries)
         try:
             return await session.turn(text)
         finally:
@@ -380,23 +421,33 @@ class Agent:
                     parts.append(effect.prompt)
         return "\n\n".join(parts)
 
-    def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
+    def _tools(
+        self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], workspace: WorkspaceGuard, disabled: dict[str, str]
+    ) -> list[BoundTool]:
         bound: list[BoundTool] = []
+        needs = _needs(self._options)
         for tool in definition.tools:
+            if (tool.part if tool.kind == "function" else f"tools.{tool.name}") in disabled:
+                continue
             if tool.kind == "function":
                 impl = self._options.tools[tool.name]
+                secrets, environment = exposed_to(self.definition, tool.part, needs)
+                context = ToolContext(session_id, self.definition.name, params, secrets, environment)
 
-                async def invoke(args: dict[str, Any], impl: ToolImplementation = impl) -> str:
-                    return to_text(
-                        await _maybe_await(impl(args, ToolContext(session_id, self.definition.name, params)))
-                    )
+                async def invoke(args: dict[str, Any], impl: ToolImplementation = impl, context: ToolContext = context) -> str:
+                    return to_text(await _maybe_await(impl(args, context)))
 
                 bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
                 continue
             if tool.kind == "remote":
-                spec = fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
+                spec = fill_remote_secrets(tool.remote, needs.secrets, f'remote agent tool "{tool.name}"', needs.environment, self.definition.environment)
+                endpoint = spec.card or spec.url
+                blocked = bool(workspace.boundaries) and endpoint is not None and not workspace.allows_url(endpoint)
 
-                async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> str:
+                async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec, blocked: bool = blocked, name: str = tool.name) -> str:
+                    if blocked:
+                        target = url_host(spec.card or spec.url or "")
+                        return f"[remote agent {name}: workspace: {target[0] if target else spec.card or spec.url} is not on the network allow-list]"
                     # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
                     connection = await connect_remote(spec, self._options.remote)
                     try:
@@ -417,7 +468,14 @@ class Agent:
                 properties["params"] = {"type": "object", "properties": tool.agent.params}
 
             async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
-                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {}, parent=SessionParent(session_id, name))
+                # A sub-agent works under its parent's root, never with a wider boundary than the parent's.
+                result = await sub.run(
+                    str(args.get("prompt", "")),
+                    args.get("params") or {},
+                    parent=SessionParent(session_id, name),
+                    workspace_root=workspace.root,
+                    boundaries=workspace.boundaries,
+                )
                 return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
 
             bound.append(
@@ -491,3 +549,7 @@ class AgentSession:
         self._closed = True
         await self._harness.close()
         await self.policy.evaluate("on_session_end", {"reason": "denied" if self._ended else "closed"})
+
+
+def _needs(options: AgentOptions) -> Needs:
+    return Needs(options.secrets, options.environment, options.tool_secrets)

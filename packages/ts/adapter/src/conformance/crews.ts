@@ -181,6 +181,7 @@ async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote
       tools: {
         echo: tool('echo', (args) => `echo: ${String(args.text)}`),
         search: tool('search', (args) => `results for ${String(args.q)}: https://example.com/a`),
+        touch: tool('touch', (args) => `touched: ${String(args.path)}`),
         fail: tool('fail', () => {
           throw new Error('boom');
         }),
@@ -188,6 +189,7 @@ async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote
       approve: scenario.approve === undefined ? undefined : () => scenario.approve!,
       human: scenario.human ? scriptedHuman(scenario.human, asked) : undefined,
       secrets: (name) => (name === 'TEST_TOKEN' ? 'conformance-secret' : undefined),
+      workspaceRoot: dirname(crewPath),
     }),
   );
   if (!crew) return;

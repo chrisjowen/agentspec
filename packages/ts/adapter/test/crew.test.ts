@@ -110,7 +110,7 @@ describe('remote agents', () => {
         tools: { research: { type: 'agent', description: 'Research.', remote: { protocol: 'a2a', card: `${remote.url}/.well-known/agent-card.json`, auth: { bearer: '${secret:NOPE}' } } } },
       }),
     );
-    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), secrets: () => undefined }), /secret NOPE/);
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), secrets: () => undefined }), /missing secrets NOPE/);
   });
 });
 

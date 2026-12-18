@@ -9,7 +9,9 @@ import { parseReference, type Reference } from './reference.ts';
 import { ResolveError } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateCrewSchema, validatePatternSchema } from './schemas.ts';
 import { nestedSite, nestedSpecs, pointerValues } from './nested.ts';
+import { checkDeclarations } from './declarations.ts';
 import { findSecrets } from './secrets.ts';
+import { overrideDiagnostics } from './workspace.ts';
 import type { ValidateOptions, ValidationResult } from './validate.ts';
 
 /** The crew capabilities a pattern can require of its members. */
@@ -253,10 +255,12 @@ export async function validateCrew(doc: unknown, options: ValidateOptions = {}):
     }
   }
 
-  // Secrets.
+  // Secrets, declared secrets and environment, and members' workspace overrides.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);
+  const checked = checkDeclarations(doc, options.handlers);
+  for (const d of [...checked.diagnostics, ...overrideDiagnostics(doc)]) add(d.code, d.pointer, d.message);
 
-  return result(pattern);
+  return { ...result(pattern), declarations: checked.declarations };
 }
 
 /** Resolve a pattern reference and read its pattern/v1 manifest. */

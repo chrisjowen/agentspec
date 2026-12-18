@@ -7,6 +7,7 @@ import { parseHandlerCatalog, type HandlerCatalog } from './handlers.ts';
 import { createLock, parseLock, serializeLock, type Lock } from './lock.ts';
 import { registryChainFrom } from './registry-chain.ts';
 import { DirectoryRegistry, type RegistryResolver } from './resolver.ts';
+import { effectiveSet, type EffectiveEntry } from './secret-set.ts';
 import { validateDocument, validateFile, type ValidationResult } from './validate.ts';
 import { parseYaml } from './yaml.ts';
 
@@ -15,6 +16,7 @@ const USAGE = `agentspec - validate agent/v1 and crew/v1 files and resolve their
 Usage:
   agentspec validate <config.yaml | crew.yaml>... [options]
   agentspec lock <config.yaml | crew.yaml> [options] [--check | --update]
+  agentspec secrets <config.yaml | crew.yaml> [options]   the secrets and environment to provision
 
 Options:
   --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
@@ -22,7 +24,7 @@ Options:
   --registries <file>       registries file mapping registry names to directories and remote
                             registries (tokens named as secrets, read from the environment)
   --handlers <file>         handlers/v1 catalogue of the runtime's hook/guard handlers
-  --json                    print results as JSON (validate)
+  --json                    print results as JSON (validate, secrets)
   --check                   fail if the lock file is missing or out of date (lock)
   --update                  re-resolve registry references to the newest matching versions (lock)
   -h, --help                show this help
@@ -120,6 +122,10 @@ async function runValidate(files: string[], options: Options): Promise<number> {
     for (const { file, result } of results) {
       if (result.valid) process.stdout.write(`ok ${file}\n`);
       for (const d of result.diagnostics) process.stdout.write(`${formatDiagnostic(file, d)}\n`);
+      const derived = Object.keys(result.declarations?.secrets ?? {});
+      if (result.declarations && !result.declarations.declared && derived.length > 0) {
+        process.stdout.write(`note: ${file} does not declare its secrets; derived from its placeholders: ${derived.sort().join(', ')}\n`);
+      }
     }
     if (!handlers) process.stdout.write('note: handler names were not checked; pass --handlers to check them\n');
   }
@@ -166,6 +172,35 @@ async function runLock(files: string[], options: Options): Promise<number> {
   return 0;
 }
 
+function formatEntries(title: string, entries: Record<string, EffectiveEntry>, secret: boolean): string[] {
+  const names = Object.keys(entries).sort();
+  if (names.length === 0) return [`${title}: none`];
+  return [
+    `${title}:`,
+    ...names.map((name) => {
+      const e = entries[name]!;
+      const need = secret ? (e.optional ? 'optional' : 'required') : e.default !== undefined ? `default ${JSON.stringify(e.default)}` : e.optional ? 'optional' : 'required';
+      return `  ${name}  ${need}${e.users.length > 0 ? `  used by ${e.users.join(', ')}` : ''}`;
+    }),
+  ];
+}
+
+async function runSecrets(files: string[], options: Options): Promise<number> {
+  if (files.length !== 1) throw new UsageError('secrets takes exactly one config file');
+  const file = files[0]!;
+  readText(file);
+  const set = await effectiveSet(file, { registry: registryFrom(options), handlers: handlersFrom(options), lock: readLock(file) });
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify({ file, ...set }, null, 2)}\n`);
+  } else {
+    const lines = [...formatEntries('secrets', set.secrets, true), ...formatEntries('environment', set.environment, false)];
+    if (!set.declared) lines.push('note: secrets are undeclared in at least one file; the set above is derived from its placeholders');
+    for (const d of set.diagnostics) lines.push(formatDiagnostic(file, d));
+    process.stdout.write(`${lines.join('\n')}\n`);
+  }
+  return set.diagnostics.length === 0 ? 0 : 1;
+}
+
 async function main(argv: string[]): Promise<number> {
   let parsed;
   try {
@@ -196,6 +231,7 @@ async function main(argv: string[]): Promise<number> {
   try {
     if (command === 'validate') return await runValidate(files, values);
     if (command === 'lock') return await runLock(files, values);
+    if (command === 'secrets') return await runSecrets(files, values);
     throw new UsageError(`unknown command "${command}"`);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;

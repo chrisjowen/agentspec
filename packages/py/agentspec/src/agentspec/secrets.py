@@ -19,6 +19,9 @@ class SecretFinding:
 
 #: `${secret:NAME}`; NAME is upper-case letters, digits and underscores.
 _PLACEHOLDER = js_regex(r"\$\{secret:([^}]*)\}")
+#: `${env:NAME}`, a non-secret value declared under `environment`.
+_ENV_PLACEHOLDER = js_regex(r"\$\{env:([^}]*)\}")
+_ENV_USE = js_regex(r"\$\{env:")
 _SECRET_NAME = js_regex(r"^[A-Z][A-Z0-9_]*$")
 
 #: Header/env keys whose values are credentials.
@@ -28,7 +31,8 @@ _SENSITIVE_KEY = js_regex(
 )
 #: Authentication scheme words allowed around a placeholder, e.g. `Bearer ${secret:X}`.
 _AUTH_SCHEMES = js_regex(r"\b(bearer|basic|token|digest)\b", ignore_case=True)
-_UNRESOLVED = js_regex(r"\$\{(?!secret:)[^}]*\}")
+_UNRESOLVED = js_regex(r"\$\{(?!secret:|env:)[^}]*\}")
+_UNRESOLVED_BEARER = js_regex(r"\$\{(?!secret:)[^}]*\}")
 
 #: Well-known credential shapes. The message names the shape, never the value.
 _TOKEN_PATTERNS = [
@@ -95,6 +99,15 @@ def find_secrets(doc: Any) -> list[SecretFinding]:
 
     def visit(value: str, path: list[str | int]) -> None:
         ptr = pointer(path)
+        for match in _ENV_PLACEHOLDER.finditer(value):
+            if not _SECRET_NAME.search(match.group(1) or ""):
+                findings.append(
+                    SecretFinding(
+                        "invalid-secret-placeholder",
+                        ptr,
+                        f'environment placeholder "{match.group(0)}" must name a value as ${{env:NAME}} (NAME is A-Z, 0-9 and _)',
+                    )
+                )
         for match in _PLACEHOLDER.finditer(value):
             if not _SECRET_NAME.search(match.group(1) or ""):
                 findings.append(
@@ -104,7 +117,7 @@ def find_secrets(doc: Any) -> list[SecretFinding]:
                         f'secret placeholder "{match.group(0)}" must name a secret as ${{secret:NAME}} (NAME is A-Z, 0-9 and _)',
                     )
                 )
-        stripped = _PLACEHOLDER.sub("", value)
+        stripped = _ENV_PLACEHOLDER.sub("", _PLACEHOLDER.sub("", value))
         for name, pattern in _TOKEN_PATTERNS:
             if pattern.search(stripped):
                 findings.append(
@@ -125,11 +138,20 @@ def find_secrets(doc: Any) -> list[SecretFinding]:
                     SecretFinding(
                         "invalid-secret-placeholder",
                         ptr,
-                        f'"{unresolved.group(0)}" is not {_spec_of(doc)} placeholder; secrets are written ${{secret:NAME}}',
+                        f'"{unresolved.group(0)}" is not {_spec_of(doc)} placeholder; secrets are written ${{secret:NAME}} and environment values ${{env:NAME}}',
                     )
                 )
                 continue
-            literal = js_trim(_AUTH_SCHEMES.sub("", _PLACEHOLDER.sub("", value)))
+            if _SENSITIVE_KEY.search(str(key)) and _ENV_USE.search(value):
+                findings.append(
+                    SecretFinding(
+                        "invalid-secret-placeholder",
+                        ptr,
+                        f'{section} value for "{key}" is a credential; use ${{secret:NAME}}, not ${{env:NAME}}',
+                    )
+                )
+                continue
+            literal = js_trim(_AUTH_SCHEMES.sub("", _ENV_PLACEHOLDER.sub("", _PLACEHOLDER.sub("", value))))
             if _SENSITIVE_KEY.search(str(key)) and literal != "" and not any(f.pointer == ptr for f in findings):
                 findings.append(
                     SecretFinding(
@@ -146,7 +168,7 @@ def find_secrets(doc: Any) -> list[SecretFinding]:
             continue
         bearer: str = auth["bearer"]
         ptr = pointer([*path, "auth", "bearer"])
-        unresolved = _UNRESOLVED.search(bearer)
+        unresolved = _UNRESOLVED_BEARER.search(bearer)
         if unresolved:
             findings.append(
                 SecretFinding(

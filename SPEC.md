@@ -2,9 +2,9 @@
 
 Status: draft · internal
 
-This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
+This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, tools, MCP servers, skills, workspace, hooks, guards, extensions and the secrets it needs, and how external parts are referenced and locked.
 
-`agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. A *runtime* (the platform that reads these files) owns all of that.
+`agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. An agent file can *state* what it needs (the boundary it works within, the secrets it uses) so a runtime can check and enforce it. A *runtime* (the platform that reads these files) owns all of that.
 
 The JSON Schema [`schema/agent.schema.json`](schema/agent.schema.json) is the source of truth for the document's shape. This document adds the rules that JSON Schema cannot express. The reference validator in this repository implements both.
 
@@ -49,10 +49,13 @@ prompt: You are a careful reviewer.   # or prompt_ref
 model: { prefer: [claude-opus], reasoning: high }
 params: { repo: { type: string } }
 tools: {}
-mcp: {}
+mcp: { github: { url: https://mcp.example.com/github, headers: { Authorization: "Bearer ${secret:GITHUB_TOKEN}" } } }
 skills: []
 hooks: {}
 guards: {}
+workspace: { write: ["src/**"], network: { allow: [mcp.example.com] } }
+secrets: { GITHUB_TOKEN: { description: Reads issues. } }
+environment: { AWS_REGION: { description: Docs bucket region, default: eu-west-1 } }
 persona: { name: Aunty Chan }  # owned by the persona extension
 ```
 
@@ -72,6 +75,9 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `skills` | sequence of skill references | no | §6.5 |
 | `hooks` | mapping | no | §7 |
 | `guards` | mapping | no | §7 |
+| `workspace` | mapping | no | §6.6 |
+| `secrets` | mapping of secret name to declaration | no | §10.1 |
+| `environment` | mapping of name to declaration | no | §10.2 |
 
 `name` is the agent's stable identifier. `version` versions the agent definition itself and is independent of `spec`.
 
@@ -292,7 +298,7 @@ mcp:
 
 Every form MAY also have `when:` (§5.3), and a remote server's `headers` values are templates (§5.2). A server entry MUST match exactly one form; mixing keys of two forms is an error. `tools`, when present, is an allow-list: the runtime MUST expose only the listed tools of that server, and MUST fail to load the agent if a listed tool does not exist on the server.
 
-Credentials in `headers` and `env` MUST be written as secret placeholders (§10).
+Credentials in `headers` and `env` MUST be written as secret placeholders (§10); non-secret host values MAY be written as `${env:NAME}` placeholders (§10.2). A local server starts in the agent's workspace `cwd` when it declares a workspace (§6.6).
 
 An MCP server part is a YAML document (`server.yaml` in a directory part):
 
@@ -316,6 +322,39 @@ skills:
 ```
 
 A skill part is a directory. Its contents are defined by the skill registry (for example a `SKILL.md` with front matter); `agent/v1` only references skills and does not define their format.
+
+### 6.6 Workspace
+
+```yaml
+workspace:
+  cwd: ./                                          # relative to the root the host provides
+  read: ["**"]                                     # default ["**"]
+  write: ["src/**", "tests/**", package.json]      # default []: read-only
+  deny: [".git/**", "**/.env", "**/*.pem"]         # wins over read and write
+  network:
+    allow: [api.github.com, "*.npmjs.org", "registry.npmjs.org:443"]   # default []: no egress
+  enforce: required                                # default; or best_effort
+```
+
+`workspace` states where the agent works and what it may touch. The agent *declares* the boundary; the runtime enforces it, with the host's sandbox where the harness has one and with a guard on every tool call where it does not. The mechanism stays the runtime's (Appendix A); the requirement becomes checkable and portable. A file without `workspace` is unbounded, as every file was before this block existed.
+
+**Root and `cwd`.** The host provides the root (a worktree, a temporary directory, a mounted volume); the file never names it. `cwd` (default `./`) is relative to the root and follows the `file:` rules of §9.5: `/`-separated, not absolute, not starting with `~` or a drive letter, and after normalisation inside the root (it may be the root itself). Symbolic links are resolved before any check, so a link cannot lead out of the root. A bad `cwd` is an error (`workspace-escape`).
+
+**Path globs.** `read`, `write` and `deny` are path globs relative to the root. They are `/`-separated; `*` matches any run of characters within one segment and `?` one character within a segment; `**`, which MUST be a whole segment, matches zero or more segments, so `src/**` matches `src` and everything below it. There are no character classes, and dot files are not special. A glob that is absolute, starts with `~` or a drive letter, contains `\`, has an empty, `.` or `..` segment, or uses `**` inside a segment is an error (`workspace-glob`). These are not the name globs of §7.3, whose `*` crosses `/`.
+
+**Access.** A path is resolved against `cwd` and its symbolic links, then: a path outside the root is denied; a path any `deny` glob matches is denied; a write needs a `write` glob; a read needs a `read` or a `write` glob.
+
+**Network.** `network.allow` lists the hosts the agent may reach. Each entry is a DNS name, optionally prefixed with `*.` (any subdomain, not the name itself), an IPv4 address or a bracketed IPv6 address, with an optional `:port` compared with the URL's port or its scheme's default. IP ranges are not supported. Anything that is not an `http`, `https`, `ws` or `wss` URL is not a host the list can allow. The list governs the agent's tool calls, its remote MCP servers and remote agent tools, and the traffic of its local MCP servers where the host can bound it; the runtime's own model traffic is not governed. A runtime that follows redirects MUST check every hop. A remote MCP server or remote agent whose endpoint the list leaves out is an error (`workspace-egress`).
+
+**Path and URL arguments.** The runtime knows which tool arguments are paths and URLs. For a function tool they are its top-level string properties (or arrays of strings) with `format: path` (read; with `x-access: write`, a write) or `format: uri`. For a harness's built-in tools the adapter describes them. A tool that reaches files or the network in ways its arguments do not show, such as a shell, cannot be checked by a guard.
+
+**Enforcement.** Adapters declare two capability rows, `workspace.fs` and `workspace.network`: `native` (the host's sandbox), `emulated` (a runtime guard checks every tool call's path and URL arguments) or `unsupported`. With `enforce: required`, the default, a runtime MUST refuse to load an agent whose boundary it cannot enforce, naming each part: a row that is `unsupported`, and a local MCP server when the boundary is only emulated (a guard on tool calls cannot see what a server process does on its own). At call time an emulated guard denies a built-in tool it cannot check. With `enforce: best_effort` the runtime runs the agent and MUST report to the operator each part it does not enforce. A runtime MUST NOT treat `workspace` as advisory without saying so.
+
+**Denials are guard denials.** The workspace check is a runtime guard layer (§7.4): it runs on `before_tool_call` before the agent's own guards, its `deny` is final and the model is told why, and hooks see the denial. The event carries the call's paths and hosts, so the agent's own guards can narrow further with the `path`, `access` and `host` match keys (§7.3), for example asking before any write under `migrations/**`.
+
+**Sub-agents and crews.** A sub-agent (`type: agent` with `ref`) works under its parent's root, and its effective boundary is the intersection of its own `workspace` and its parent's: it never reaches further than its parent. A crew member's effective boundary is the intersection of its agent's `workspace` and the crew's `overrides.workspace` ([`CREW_SPEC.md`](CREW_SPEC.md) §4), so a crew can narrow a member but never widen it.
+
+`read` and `write` bound what the agent touches through tools, not the parts the runtime loads for it (prompts, skills), which §9 governs. Secret files are kept out of reach with `deny` globs; secrets themselves are §10's.
 
 ## 7. Hooks and guards
 
@@ -381,8 +420,11 @@ A guard entry MAY instead be `use: <guard set reference>` with no other keys tha
 | `tool` | The tool's name: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes. |
 | `mcp` | The MCP server's key under `mcp`, for MCP tools. |
 | `skill` | The skill's name, for events caused by a skill. |
+| `path` | The tool call's path arguments, relative to the workspace root, with the path globs of §6.6. |
+| `access` | `read` or `write`: narrows `path` to arguments read or written. |
+| `host` | The hosts of the tool call's URL arguments, case-insensitively. |
 
-Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
+Each value except `access` is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. `path` uses path globs instead (§6.6). `path` and `access` match when one path argument satisfies both, and `host` when one URL argument's host matches. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`, or `path` on a call with no path arguments) does not run.
 
 ### 7.4 Evaluation
 
@@ -391,7 +433,7 @@ For each event the runtime:
 1. Evaluates the agent's guards in the order written, with guard sets expanded in place. The first `deny` ends evaluation and the action is denied. If no guard denies and at least one returned `ask`, the runtime asks once. Otherwise the action is allowed.
 2. Runs the event's hooks in the order written. Hooks see the final verdict.
 
-A runtime MAY evaluate further guard layers it owns (for example organisation-wide and user-level guards) before the agent's guards. A `deny` in any layer is final; an agent file cannot weaken a layer outside it. This specification defines only the agent layer.
+A runtime MAY evaluate further guard layers it owns (for example organisation-wide and user-level guards, or the workspace guard of §6.6) before the agent's guards. A `deny` in any layer is final; an agent file cannot weaken a layer outside it. This specification defines only the agent layer.
 
 A guard that fails (throws, times out) MUST be treated as `deny`. Checks fail closed.
 
@@ -602,11 +644,64 @@ env:
 
 A runtime MUST NOT log placeholder values after substitution. An agent file names secrets; it never carries them.
 
+### 10.1 Declared secrets
+
+```yaml
+secrets:
+  GITHUB_TOKEN:
+    description: Reads issues for order context.        # used by mcp.github, through its placeholder
+  STRIPE_API_KEY:
+    description: Issues refunds.
+    used_by: [tools.refund_order]                       # used out of sight, by the tool's binding
+  SENTRY_DSN:
+    description: Error reporting from the audit-log hook.
+    optional: true
+    used_by: [handlers.audit-log]
+```
+
+`secrets` names every secret the agent needs, up front, by name and never by value. Each key is a secret NAME and each entry has `description` (REQUIRED), `optional` (default `false`) and `used_by`: the parts that use it, as `mcp.<server>`, `tools.<tool>` (for a tool set, the `use` entry's key), `handlers.<handler>` or `extensions.<block>`.
+
+The block is optional, and stays optional in `agent/v1`. When it is present it MUST be complete:
+
+- every `${secret:NAME}` in the file is declared (`undeclared-secret`);
+- every secret a handler the file names needs, by the runtime's handler catalogue (§12.2), is declared (`undeclared-secret`);
+- every declared secret is used, by a placeholder, a `used_by` entry or a catalogued handler (`unused-secret`);
+- `used_by` names parts the file has and, when written, lists every part whose placeholders use the name (`used-by`). The validator finds the parts a placeholder shows; `used_by` adds the ones it cannot see, such as a function tool's binding.
+
+When the block is absent, the set is derived from the file's placeholders and a validator says the file's secrets are undeclared. A runtime's tool registry MAY publish the secrets each function-tool binding needs; a runtime MUST refuse a file that declares its secrets and leaves one of those out.
+
+Params are values the caller supplies; secrets are values the runtime supplies. A param MUST NOT carry a secret.
+
+### 10.2 Environment
+
+```yaml
+environment:
+  AWS_REGION: { description: Region for the docs bucket, default: eu-west-1 }
+mcp:
+  docs: { command: npx, args: [-y, "@acme/docs-mcp"], env: { AWS_REGION: "${env:AWS_REGION}" } }
+```
+
+`environment` names the non-secret host values the agent needs. Each entry has `description` (REQUIRED), an optional string `default` and `used_by` (as for secrets). They are read as `${env:NAME}` placeholders (NAME as for secrets) wherever a secret placeholder may appear, and every one MUST be declared (`undeclared-environment`). A credential is never an environment value: a value whose key names a credential (§10) MUST NOT use `${env:...}`. There is no pass-through: only declared names are read, and the host's environment never reaches a part wholesale.
+
+### 10.3 Pre-flight and exposure
+
+Before `on_session_start`, and so before any session event fires, the runtime resolves every environment value without a default and every secret the file needs: for a file that declares its secrets, every declared secret that is not optional; for one that does not, every secret the runtime fills itself (in MCP servers and remote agents), as before declarations existed. An extension or handler that reads a placeholder from its own block in an undeclared file decides what a missing value means. If any is missing the session does not start: the runtime refuses with one error that lists every missing name and the parts that use it (`secret-missing`).
+
+```text
+support-desk: cannot start: missing secrets STRIPE_API_KEY (tools.refund_order), GITHUB_TOKEN (mcp.github)
+```
+
+A missing optional secret disables the parts that use it, with a reason the operator can see: an MCP server whose placeholders name it is not connected, and a tool that uses it is not offered. A placeholder is never sent as literal text.
+
+A runtime exposes to each part only the secrets and environment values that part uses: an MCP server receives what its own `headers` and `env` name, a function tool's binding the names whose users include it, and a local MCP server does not inherit the host's environment beyond what it needs to start. Declaring a name never makes it available to a part that does not use it. Traces and session records carry secret names, never values.
+
+Per-user delegated credentials (a tool acting for the user with OAuth scopes) are not part of this minor version; for remote MCP servers, MCP's own authorisation applies.
+
 ## 11. Versioning
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; and `{{params...}}` templates (§5.2) and `when:` conditions (§5.3). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); the `workspace` block and the `path`, `access` and `host` match keys (§6.6, §7.3); and declared `secrets` and `environment`, `${env:NAME}` placeholders and pre-flight (§10.1–§10.3), with a `secrets` list on handler catalogue entries (§12.2). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -623,6 +718,8 @@ A conforming validator MUST check, for one agent file:
 7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2). A `with:` that holds a template is checked when a session fills it instead (§5.2).
 8. Secrets (§10).
 9. Templates and conditions (§5.2, §5.3): each `{{params...}}` hole is a dotted path naming a declared param; each `when:` is a well-formed condition whose paths name declared params; and each guard with `when:` is marked `optional: true`. The text a `prompt_ref` resolves to is checked when it is resolved.
+10. Declared secrets and environment (§10.1, §10.2), including the secrets catalogued handlers need.
+11. The workspace: `cwd` containment, path globs, and remote endpoints against `network.allow` (§6.6).
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -649,11 +746,20 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `handler-kind` | Hook-only handler used as a guard, or the reverse. |
 | `handler-with` | `with:` fails the handler's schema. |
 | `literal-secret` | A credential written literally. |
-| `invalid-secret-placeholder` | Malformed or non-secret placeholder. |
+| `invalid-secret-placeholder` | Malformed placeholder, a placeholder that is neither `${secret:NAME}` nor `${env:NAME}`, or a credential read from `${env:NAME}`. |
 | `interpolation` | A `{{params...}}` hole holds something other than a dotted path. |
 | `unknown-param` | A template or condition reads a param the agent does not declare, or a condition reads something other than `params`. |
 | `condition` | A `when:` string is not one comparison of the allowed forms. |
 | `required-guard` | A guard has `when:` but is not marked `optional: true`. |
+| `undeclared-secret` | With a `secrets` block: a placeholder, or a catalogued handler, needs a secret the block does not declare. |
+| `unused-secret` | A declared secret nothing uses. |
+| `used-by` | A `used_by` entry names a part the file does not have, or leaves out a part whose placeholder uses the name. |
+| `undeclared-environment` | An `${env:NAME}` the `environment` block does not declare. |
+| `workspace-escape` | A workspace `cwd` that is absolute or leaves the root. |
+| `workspace-glob` | A malformed workspace path glob. |
+| `workspace-egress` | A remote MCP server or remote agent whose endpoint `network.allow` leaves out. |
+
+A runtime additionally refuses, when it loads an agent: a workspace it cannot enforce at the strength asked for (§6.6, naming each part), and, before a session starts, missing secrets and environment values (`secret-missing`, §10.3).
 
 `crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15).
 
@@ -670,6 +776,9 @@ handlers:
       type: object
       required: [max_usd]
       properties: { max_usd: { type: number, exclusiveMinimum: 0 } }
+  audit-log:
+    kinds: [hook]
+    secrets: [SENTRY_DSN]        # secrets the handler's code needs (§10.1)
 ```
 
 A validator run without a catalogue cannot check handler names and MUST say so in its output rather than report the file as fully checked.
@@ -719,8 +828,9 @@ A sub-agent file is locked by its content hash in the parent's lock file; its ow
 - **Fail closed.** Unknown keys, events, handlers and extensions are errors; guard failures deny; unresolved extensions invalidate the file.
 - **Containment.** `file:` references cannot read outside the agent file's directory, including through symbolic links.
 - **Supply chain.** Registry parts are pinned by version and hash in the lock file and can be pinned inline with `#sha256-`.
-- **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee.
+- **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee. Declared secrets are checked before a session starts, and each part sees only the secrets it uses.
 - **Params are data, not code.** Templates and conditions only read and compare values; a param can never run code, name a secret, or remove a guard that is not marked `optional: true`.
+- **Workspace.** A declared boundary is enforced by the host or a runtime guard, never by the model, and a boundary that cannot be enforced is refused rather than weakened. Sub-agents and crew members never get a wider boundary than they are granted.
 
 ## Appendix A. What we borrowed from Omnigent, and what we did not
 
@@ -748,7 +858,7 @@ A sub-agent file is locked by its content hash in the parent's lock file; its ow
 | `executor` (`harness`, `model`, `auth`) and harness-specific `config` | Choosing providers, harnesses and credentials is the runtime's job. `agent/v1` keeps model *preferences* only. |
 | Python import paths for function tools (`callable:`) and policies (`handler: my_package.policies.pii_guard`) | Ties the spec to one language and one runtime. Handlers and functions are opaque names the runtime registers. |
 | CEL policy expressions in the config | A policy language inside the config is a second language for every author and every runtime. A runtime can still register a `cel` guard handler that takes `with: { expr: … }`. |
-| `os_env`, sandboxes, terminals, TCP egress, credential proxy | Operating-system access and isolation are runtime concerns. |
+| `os_env`, sandboxes, terminals, TCP egress, credential proxy | Operating-system access and isolation are runtime concerns. An agent file may *state* its boundary (`workspace`, §6.6) and the secrets and environment values it needs (§10.1, §10.2); how they are enforced and supplied stays the runtime's. |
 | `tool_groups`, `async`, `cancellable`, `timers` | Toggles for Omnigent's own built-in tools; meaningless outside Omnigent. |
 | `inherit` and `spec: self` for sub-agents | No inheritance in `agent/v1`; share only by reference so every file reads on its own. |
 | Policies as one combined mechanism | Split into hooks (observe, cannot block) and guards (verdict), so a reader knows which entries can stop an action. |

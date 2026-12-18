@@ -35,6 +35,8 @@ export const CAPABILITY_PARTS = [
   'events.extension',
   'guards.ask',
   'extensions',
+  'workspace.fs',
+  'workspace.network',
 ] as const;
 
 export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
@@ -63,7 +65,12 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'events.extension': 'extension-defined events',
   'guards.ask': 'guard verdict `ask`',
   extensions: 'extension blocks',
+  'workspace.fs': '`workspace` paths (`cwd`, `read`, `write`, `deny`)',
+  'workspace.network': '`workspace.network.allow`',
 };
+
+/** The workspace parts; with `enforce: best_effort` an unsupported one is reported, not refused. */
+const WORKSPACE_PARTS = ['workspace.fs', 'workspace.network'] as const;
 
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
 export function capabilityTable(matrix: CapabilityMatrix): string {
@@ -125,14 +132,44 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   for (const ext of agent.extensions) {
     for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
   }
+  if (agent.workspace) for (const part of WORKSPACE_PARTS) used.push({ part, pointer: '/workspace' });
   return used;
 }
 
-/** Every use of a part the matrix marks unsupported. */
+/**
+ * Where a workspace cannot be enforced at the strength it asks for: an unsupported workspace
+ * part, and a local MCP server when the harness only emulates the boundary (the emulated
+ * guard sees tool calls, not what a server process does on its own).
+ */
+function workspaceGaps(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  if (!agent.workspace) return [];
+  const gaps: UnsupportedIssue[] = WORKSPACE_PARTS.filter((part) => matrix[part].support === 'unsupported').map((part) => ({
+    part,
+    pointer: '/workspace',
+    message: matrix[part].note,
+  }));
+  const emulated = WORKSPACE_PARTS.filter((part) => matrix[part].support === 'emulated');
+  for (const server of agent.mcp) {
+    if (server.transport !== 'stdio' || emulated.length === 0) continue;
+    gaps.push({ part: emulated[0]!, pointer: `/mcp/${server.name}`, message: "a local MCP server's own file and network access is outside the emulated workspace guard" });
+  }
+  return gaps;
+}
+
+/** Every use of a part the matrix marks unsupported, and every workspace gap a `required` workspace cannot accept. */
 export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
-  return partsUsed(agent)
-    .filter(({ part }) => matrix[part].support === 'unsupported')
-    .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note }));
+  const workspace: readonly string[] = WORKSPACE_PARTS;
+  return [
+    ...partsUsed(agent)
+      .filter(({ part }) => !workspace.includes(part) && matrix[part].support === 'unsupported')
+      .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note })),
+    ...(agent.workspace?.enforce === 'required' ? workspaceGaps(agent, matrix) : []),
+  ];
+}
+
+/** What a `best_effort` workspace leaves unenforced on this harness, for the operator (agent/v1 §6.6). */
+export function workspaceNotices(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  return agent.workspace?.enforce === 'best_effort' ? workspaceGaps(agent, matrix).map((gap) => ({ ...gap, message: `not enforced: ${gap.message}` })) : [];
 }
 
 /** Throw {@link UnsupportedFeatureError} if the agent uses anything the harness cannot carry. */

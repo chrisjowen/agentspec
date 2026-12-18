@@ -184,6 +184,7 @@ class CrewContext:
             tools=tools,
             subagents=subagents,
             parent=SessionParent(self.run_id),
+            boundaries=[spec.overrides.workspace] if spec.overrides.workspace is not None else None,
         )
         return LocalMemberSession(name, session)
 
@@ -330,6 +331,7 @@ class CrewContext:
             f"{self.run_id}:{to}{self._scope}",
             prompt_append=spec.overrides.prompt_append,
             parent=SessionParent(self.run_id),
+            boundaries=[spec.overrides.workspace] if spec.overrides.workspace is not None else None,
         )
         delegate = NativeDelegate(to, plan.policy, plan.params)
         self._native[to] = delegate

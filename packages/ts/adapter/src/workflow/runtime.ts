@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { BoundTool } from '../adapter.ts';
 import { BindingError, SessionDeniedError } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
 import { globMatch, Policy, type PolicyObserver, type Subject } from '../policy.ts';
 import { envSecrets, type Agent } from '../runtime.ts';
+import { SecretsMissingError } from '../preflight.ts';
 import { bindAgent, Slots, type LiveSession } from './agents.ts';
+import { instanceMissing, needsFor } from './preflight.ts';
 import { runCommand, type CommandResult } from './command.ts';
 import { decideGate } from './gates.ts';
 import type { AgentContext, CrewActivity, CrewMessage, CrewPatternRunner, PatternContext, WorkflowCrewOptions } from './options.ts';
@@ -229,10 +231,12 @@ export class WorkflowCrew {
       updatedAt: now,
       ...(parent ? { parent: { workflow: parent.workflow, key: parent.key } } : {}),
     };
-    const start = await this.#policy.evaluate('on_workflow_start', { workflow, key, input }, { workflow });
-    if (start.verdict === 'deny') {
+    // Pre-flight (crew/v2 §14): every secret its commands use, before the first stage and before on_workflow_start.
+    const missing = instanceMissing(this.definition, spec, needsFor(this.#options));
+    const start = missing.length > 0 ? undefined : await this.#policy.evaluate('on_workflow_start', { workflow, key, input }, { workflow });
+    if (!start || start.verdict === 'deny') {
       record.status = 'failed';
-      record.error = `on_workflow_start refused it: ${start.reason ?? 'denied'}`;
+      record.error = start ? `on_workflow_start refused it: ${start.reason ?? 'denied'}` : new SecretsMissingError(`${this.definition.name} workflow ${workflow}`, missing).message;
       record.cursor = { phase: 'end', status: 'failed', error: record.error };
       record.endedAt = now;
       await this.store.save(record);
@@ -307,6 +311,7 @@ export class WorkflowCrew {
         policy: this.#policy,
         subject: {},
         secrets: this.#options.secrets ?? envSecrets,
+        environment: { resolve: needsFor(this.#options).environment, declared: this.definition.environment },
         env: this.#options.env,
         signal: this.#controller.signal,
       });
@@ -346,6 +351,7 @@ export class WorkflowCrew {
             policy: this.#policy,
             subject,
             secrets: this.#options.secrets ?? envSecrets,
+            environment: { resolve: needsFor(this.#options).environment, declared: this.definition.environment },
             data: { key: record.key, gates: record.gates },
             env: this.#options.env,
             signal: context.signal,
@@ -420,11 +426,15 @@ export class WorkflowCrew {
     const commands = (member ? this.definition.memberCommands[name] : template?.commands) ?? [];
     try {
       const promptAppend = member?.kind === 'local' ? member.overrides.promptAppend : template?.promptAppend;
+      const narrow = member?.kind === 'local' ? member.overrides.workspace : template?.workspace;
+      const root = cwd !== undefined ? resolve(this.#baseDir(), cwd) : (this.#options.workspaceRoot ?? this.#baseDir());
+      const within = spec.workspace || narrow ? root : undefined;
       const session = await agent.startSession({
         params: (member?.kind === 'local' ? member.params : template?.params) ?? {},
         parent: { id: this.#policy.session.id },
         ...(promptAppend !== undefined ? { promptAppend } : {}),
-        tools: commands.map((command) => this.#commandTool(command, record)),
+        tools: commands.map((command) => this.#commandTool(command, record, within)),
+        workspace: { root, boundaries: narrow ? [narrow] : [] },
       });
       const live: LiveSession = { session, instance: `${record.workflow}\0${record.key}`, ...(slot ? { slot } : {}) };
       this.#sessions.set(id, live);
@@ -437,7 +447,7 @@ export class WorkflowCrew {
   }
 
   /** A declared command as an agent tool: its params are the tool's parameters, and the call passes `before_command` like any step. */
-  #commandTool(name: string, record: InstanceRecord): BoundTool {
+  #commandTool(name: string, record: InstanceRecord, within: string | undefined): BoundTool {
     const command = this.definition.commands[name]!;
     return {
       name,
@@ -452,6 +462,8 @@ export class WorkflowCrew {
           policy: this.#policy,
           subject: { workflow: record.workflow },
           secrets: this.#options.secrets ?? envSecrets,
+          environment: { resolve: needsFor(this.#options).environment, declared: this.definition.environment },
+          within,
           data: { key: record.key, gates: record.gates, tool: true },
           env: this.#options.env,
           signal,

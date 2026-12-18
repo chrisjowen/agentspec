@@ -14,6 +14,7 @@ from .handlers import HandlerCatalog, parse_handler_catalog
 from .lock import Lock, create_lock, parse_lock, serialize_lock
 from .registry_chain import registry_chain_from
 from .resolver import DirectoryRegistry, RegistryResolver
+from .secret_set import EffectiveEntry, effective_set
 from .validate import ValidationResult, read_text, validate_document, validate_file
 from .yaml_load import parse_yaml
 
@@ -22,6 +23,7 @@ USAGE = """agentspec - validate agent/v1 and crew/v1 files and resolve their ref
 Usage:
   agentspec validate <config.yaml | crew.yaml>... [options]
   agentspec lock <config.yaml | crew.yaml> [options] [--check | --update]
+  agentspec secrets <config.yaml | crew.yaml> [options]   the secrets and environment to provision
 
 Options:
   --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
@@ -29,7 +31,7 @@ Options:
   --registries <file>       registries file mapping registry names to directories and remote
                             registries (tokens named as secrets, read from the environment)
   --handlers <file>         handlers/v1 catalogue of the runtime's hook/guard handlers
-  --json                    print results as JSON (validate)
+  --json                    print results as JSON (validate, secrets)
   --check                   fail if the lock file is missing or out of date (lock)
   --update                  re-resolve registry references to the newest matching versions (lock)
   -h, --help                show this help
@@ -201,6 +203,9 @@ def _run_validate(files: list[str], options: Options, out: TextIO) -> int:
                 out.write(f"ok {file}\n")
             for d in result.diagnostics:
                 out.write(format_diagnostic(file, d) + "\n")
+            derived = sorted(result.declarations.secrets) if result.declarations else []
+            if result.declarations and not result.declarations.declared and derived:
+                out.write(f"note: {file} does not declare its secrets; derived from its placeholders: {', '.join(derived)}\n")
         if handlers is None:
             out.write("note: handler names were not checked; pass --handlers to check them\n")
     return 0 if all(result.valid for _, result in results) else 1
@@ -248,6 +253,41 @@ def _run_lock(files: list[str], options: Options, out: TextIO, err: TextIO) -> i
     return 0
 
 
+def _format_entries(title: str, entries: dict[str, EffectiveEntry], secret: bool) -> list[str]:
+    names = sorted(entries)
+    if not names:
+        return [f"{title}: none"]
+    lines = [f"{title}:"]
+    for name in names:
+        e = entries[name]
+        if secret:
+            need = "optional" if e.optional else "required"
+        elif e.default is not None:
+            need = f"default {json.dumps(e.default, ensure_ascii=False)}"
+        else:
+            need = "optional" if e.optional else "required"
+        used = f"  used by {', '.join(e.users)}" if e.users else ""
+        lines.append(f"  {name}  {need}{used}")
+    return lines
+
+
+def _run_secrets(files: list[str], options: Options, out: TextIO) -> int:
+    if len(files) != 1:
+        raise UsageError("secrets takes exactly one config file")
+    file = files[0]
+    _read_text(file)
+    found = effective_set(file, registry=_registry_from(options), handlers=_handlers_from(options), lock=_read_lock(file))
+    if options.json:
+        out.write(json.dumps({"file": file, **found.to_json()}, indent=2, ensure_ascii=False) + "\n")
+    else:
+        lines = [*_format_entries("secrets", found.secrets, True), *_format_entries("environment", found.environment, False)]
+        if not found.declared:
+            lines.append("note: secrets are undeclared in at least one file; the set above is derived from its placeholders")
+        lines.extend(format_diagnostic(file, d) for d in found.diagnostics)
+        out.write("\n".join(lines) + "\n")
+    return 0 if not found.diagnostics else 1
+
+
 def run(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = None) -> int:
     """Run the CLI with explicit arguments and streams; returns the exit status."""
     out = out or sys.stdout
@@ -266,6 +306,8 @@ def run(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = Non
             return _run_validate(files, options, out)
         if command == "lock":
             return _run_lock(files, options, out, err)
+        if command == "secrets":
+            return _run_secrets(files, options, out)
         raise UsageError(f'unknown command "{command}"')
     except UsageError as error:
         err.write(f"agentspec: {error}\n")

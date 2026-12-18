@@ -28,6 +28,7 @@ from ..errors import AgentLoadError
 from ..load import AUTO, load_agent, lock_path_for
 from ..specs import handler_entry, parse_duration, remote_spec
 from ..types import HandlerEntry, ResolvedAgent
+from ..workspace import workspace_spec
 from .types import LimitsSpec, LocalMemberSpec, MemberOverrides, MemberSpec, OutcomeSpec, RemoteMemberSpec, ResolvedCrew
 
 
@@ -90,6 +91,7 @@ def load_crew(
         member_overrides = MemberOverrides(
             visibility=overrides.get("visibility") or "transcript",
             prompt_append=overrides["prompt_append"] if isinstance(overrides.get("prompt_append"), str) else None,
+            workspace=workspace_spec(overrides["workspace"]) if isinstance(overrides.get("workspace"), dict) else None,
         )
         role = entry["role"] if isinstance(entry.get("role"), str) else None
         description = entry["description"] if isinstance(entry.get("description"), str) else None
@@ -147,6 +149,9 @@ def load_crew(
         version=doc["version"] if isinstance(doc.get("version"), str) else None,
         description=doc["description"] if isinstance(doc.get("description"), str) else None,
         lock=used,
+        secrets_declared=validation.declarations.declared if validation.declarations else False,
+        secrets=validation.declarations.secrets if validation.declarations else {},
+        environment=validation.declarations.environment if validation.declarations else {},
     )
 
 

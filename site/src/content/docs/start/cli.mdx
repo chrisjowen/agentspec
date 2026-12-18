@@ -36,9 +36,10 @@ uv run agentspec-py --help
 ```text
 agentspec validate <config.yaml>... [options]
 agentspec lock <config.yaml> [options] [--check | --update]
+agentspec secrets <config.yaml | crew.yaml> [options]
 ```
 
-`validate` checks one or more agent files. `lock` resolves one agent file's references and writes `config.lock` next to it (`config.yaml` locks into `config.lock`).
+`validate` checks one or more agent files. `lock` resolves one agent file's references and writes `config.lock` next to it (`config.yaml` locks into `config.lock`). `secrets` prints the secrets and environment values one agent or crew needs; see [below](#agentspec-secrets).
 
 | Option | Meaning |
 | --- | --- |
@@ -46,7 +47,7 @@ agentspec lock <config.yaml> [options] [--check | --update]
 | `--default-registry <name>` | The registry that bare references such as `persona@1` resolve against. Needs `--registry`. |
 | `--registries <file>` | A registries file mapping registry names to directories (`dir:`) and remote HTTP registries (`url:`, with an optional `token: { secret: NAME }` read from the environment). Replaces `--registry` and `--default-registry`; set `default:` in the file instead. |
 | `--handlers <file>` | The runtime's `handlers/v1` catalogue. Without it, handler names are not checked, and the output says so. |
-| `--json` | Print results as JSON (`validate`). |
+| `--json` | Print results as JSON (`validate`, `secrets`). |
 | `--check` | Fail if the lock file is missing or out of date (`lock`). |
 | `--update` | Re-resolve registry references to the newest matching versions (`lock`). Without it, locked versions are kept. |
 
@@ -69,6 +70,24 @@ note: handler names were not checked; pass --handlers to check them
 ```
 
 The codes are stable, so CI scripts and editors can match on them. [Validation](/spec/validation/#diagnostic-codes) lists every code.
+
+## `agentspec secrets`
+
+`secrets` prints the *effective set* of one agent or crew file: every secret and environment value a host must provision to run it, whether each is required, optional or has a default, and the parts that use it. For a crew, the set includes every local member's agent file and their sub-agents, each user named through the member that brings it in.
+
+```sh
+npx agentspec secrets examples/support-desk/config.yaml \
+  --registry registry --default-registry agentspec --handlers examples/handlers.yaml
+```
+
+```text
+secrets:
+  SENTRY_DSN  optional  used by handlers.audit-log
+environment:
+  ORDERS_API_URL  default "https://orders.example.com"  used by tools.lookup_order, tools.refund_order
+```
+
+When a file has no [`secrets` block](/spec/secrets/#declaring-secrets), the set is derived from its placeholders and the output ends with a note saying so. With `--handlers`, the secrets the catalogue says each handler needs are included. `--json` prints `{ file, declared, secrets, environment, diagnostics }` for a provisioning script. The exit status is `1` when a file in the set (the file itself, a member or a sub-agent) cannot be read or resolved, so the set is incomplete; the problems are printed after it.
 
 ## In CI
 

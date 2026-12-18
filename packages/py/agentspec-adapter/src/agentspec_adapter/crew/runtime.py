@@ -27,6 +27,7 @@ from ..instrumentation import (
 )
 from ..load import AUTO
 from ..policy import Approver, HookFailure, Policy, PolicyObserver
+from ..preflight import EnvironmentResolver, Needs, assert_crew_preflight
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
 from ..runtime import Agent, AgentOptions, SecretResolver, fill_remote_secrets
 from .compose import crew_views
@@ -62,6 +63,8 @@ async def create_crew(
     lock: Lock | bool | str = AUTO,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    environment: EnvironmentResolver | None = None,
+    workspace_root: str | os.PathLike[str] | None = None,
 ) -> Crew:
     """Load (if given a path), validate and bind a crew.
 
@@ -73,7 +76,8 @@ async def create_crew(
     * `handlers`: hook and guard handlers, for the crew and for every local member.
     * `tools`: function tool implementations shared by every local member; `member_tools`: for one
       member, by member name then tool name, merged over `tools`.
-    * `approve`, `secrets`, `extensions`, `ignore_extensions`, `on_hook_error`: as for `create_agent`.
+    * `approve`, `secrets`, `environment`, `extensions`, `ignore_extensions`, `on_hook_error`: as for `create_agent`.
+    * `workspace_root`: the root local members' workspaces are relative to (default the working directory).
     * `patterns`: the pattern strategies the host provides (default: `standard_patterns()`, which
       finds installed pattern packages).
     * `human`: reaches a person, for patterns that ask one (human@1).
@@ -84,11 +88,15 @@ async def create_crew(
     """
     handlers = handlers or HandlerRegistry()
     secrets = secrets or os.environ.get
+    environment = environment or os.environ.get
     crew = (
         source
         if isinstance(source, ResolvedCrew)
         else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
     )
+    # Pre-flight: the crew's own secrets and every local member's, all missing ones at once, before anything connects.
+    local = [(m.name, m.agent) for m in crew.members if m.kind == "local"]
+    assert_crew_preflight(crew.name, crew.secrets, crew.environment, local, Needs(secrets, environment), crew.secrets_declared)
     registry_ = patterns or standard_patterns()
     # The strategy for the crew's pattern and for every pattern nested in its block.
     strategies: dict[str, PatternStrategy] = {}
@@ -123,6 +131,8 @@ async def create_crew(
                         tools={**(tools or {}), **(member_tools or {}).get(spec.name, {})},
                         approve=approve,
                         secrets=secrets,
+                        environment=environment,
+                        workspace_root=os.fspath(workspace_root) if workspace_root is not None else None,
                         extensions=extensions or {},
                         ignore_extensions=ignore_extensions or [],
                         on_hook_error=on_hook_error,
@@ -144,7 +154,7 @@ async def create_crew(
                     )
                 )
             else:
-                filled = fill_remote_secrets(spec.remote, secrets, f'remote member "{spec.name}"')
+                filled = fill_remote_secrets(spec.remote, secrets, f'remote member "{spec.name}"', environment, crew.environment)
                 connection = await connect_remote(filled, remote)
                 connections[spec.name] = connection
                 description = (

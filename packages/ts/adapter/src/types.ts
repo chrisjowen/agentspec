@@ -24,6 +24,8 @@ export interface FunctionToolSpec {
   source: string;
   /** The tool is part of a session only when this holds over its params (a tool set's `when:` applies to each of its tools). */
   when?: Condition;
+  /** The part that declares it, as `used_by` names it: `tools.<key under tools>` (for a tool set, the `use` entry's key). */
+  part: string;
 }
 
 /** A `type: agent` tool: a complete, independent sub-agent the model calls as a tool. */
@@ -86,6 +88,8 @@ export interface LocalMcpServer extends McpServerBase {
   command: string;
   args: string[];
   env: Record<string, string>;
+  /** Where the server starts: the agent's workspace `cwd`, when it declares a workspace (§6.6). */
+  cwd?: string;
 }
 
 /** An MCP server entry. Strings may still hold `${secret:NAME}` placeholders until a session fills them. */
@@ -116,6 +120,36 @@ export interface Match {
   stage?: string[];
   gate?: string[];
   trigger?: string[];
+  /** Path globs (workspace rules) over the call's path arguments, relative to the workspace root. */
+  path?: string[];
+  /** Narrows `path` to arguments read or written. */
+  access?: 'read' | 'write';
+  /** Host patterns over the hosts of the call's URL arguments. */
+  host?: string[];
+}
+
+/** A `workspace` block with its defaults applied (agent/v1 §6.6). */
+export interface WorkspaceSpec {
+  /** Relative to the host-provided root. */
+  cwd: string;
+  read: string[];
+  write: string[];
+  deny: string[];
+  /** `network.allow`. */
+  allow: string[];
+  enforce: 'required' | 'best_effort';
+}
+
+/** One secret an agent needs (agent/v1 §10.1): whether it may be missing, and the parts that use it. */
+export interface SecretNeed {
+  optional: boolean;
+  users: string[];
+}
+
+/** One environment value an agent needs (agent/v1 §10.2). */
+export interface EnvironmentNeed {
+  default?: string;
+  users: string[];
 }
 
 /** A hook or guard entry, with guard sets already expanded in place. */
@@ -164,6 +198,14 @@ export interface ResolvedAgent {
   extensions: ExtensionSpec[];
   /** Every event hooks and guards may use: the core events plus those of declared extensions. */
   events: string[];
+  /** Where the agent works and what it may touch, when it declares a workspace. */
+  workspace?: WorkspaceSpec;
+  /** True when the file declares its secrets; otherwise `secrets` is derived from its placeholders. */
+  secretsDeclared: boolean;
+  /** Every secret the agent needs, by name. */
+  secrets: Record<string, SecretNeed>;
+  /** Every environment value the agent needs, by name. */
+  environment: Record<string, EnvironmentNeed>;
   /** The lock the references were held to, if there was one. */
   lock?: Lock;
 }

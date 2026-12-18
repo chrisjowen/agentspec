@@ -21,6 +21,10 @@ class ToolContext:
     session_id: str
     agent: str
     params: dict[str, Any]
+    #: The secrets this tool uses (by `used_by`, or its binding's published secrets), and nothing else (agent/v1 §10.3).
+    secrets: dict[str, str] = field(default_factory=dict)
+    #: The declared environment values this tool uses.
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 #: A host implementation of a function tool. Its return value is sent to the model (strings as-is, anything else as JSON).
@@ -94,6 +98,14 @@ class DelegationGate(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class PlanWorkspace:
+    """A session's workspace, absolute, when a boundary applies: the harness's working directory is `cwd`."""
+
+    root: str
+    cwd: str
+
+
 @dataclass(slots=True)
 class SessionPlan:
     """Everything an adapter needs to start one harness session, with all host bindings applied."""
@@ -115,6 +127,8 @@ class SessionPlan:
     #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
     #: `crew["native_subagents"]` and a crew's pattern asked for them.
     subagents: list[SubAgentPlan] = field(default_factory=list)
+    #: The session's workspace, when a boundary applies (agent/v1 §6.6).
+    workspace: PlanWorkspace | None = None
 
 
 @dataclass(slots=True)
@@ -174,6 +188,9 @@ class HarnessAdapter(Protocol):
     capabilities: CapabilityMatrix
     #: What this harness can do for a crew (crew/v1). Optional: an adapter without it has no crew capabilities.
     crew: CrewCapabilities
+    # Optional: `tool_arguments: dict[str, ToolArguments]`, the path and URL arguments of the harness's
+    # built-in tools by harness tool name, for the emulated workspace guard (agent/v1 §6.6). A built-in
+    # marked `unbounded` (a shell) is denied while a required workspace applies.
 
     def prepare(self, agent: ResolvedAgent) -> None:
         """Check the agent before any session starts (UnsupportedFeatureError, BindingError)."""

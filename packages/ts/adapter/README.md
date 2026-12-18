@@ -40,14 +40,30 @@ await session.close();
    reference against the lock file next to the agent file: prompts, skills, tool
    sets, guard sets, MCP definitions, sub-agents and extensions. The result is a
    `ResolvedAgent`. Tool sets and guard sets are expanded in place.
-2. **Bind.** It finds a host implementation for every function tool. It fills the
-   `${secret:NAME}` placeholders in MCP servers from `secrets` (environment
-   variables by default). Each extension block must have an applier, or be listed
-   in `ignoreExtensions`. Each `type: agent` tool becomes a tool that runs the
-   sub-agent on the same adapter.
+2. **Bind.** It finds a host implementation for every function tool. **Pre-flight**
+   resolves every secret and environment value the agent needs (agent/v1 §10.3) from
+   `secrets` and `environment` (environment variables by default; `toolSecrets` adds
+   what each tool binding needs) and throws `SecretsMissingError` listing every
+   missing name and its users at once. A missing optional secret disables the parts
+   that use it instead, and `agent.notices` says so. Each extension block must have
+   an applier, or be listed in `ignoreExtensions`. Each `type: agent` tool becomes a
+   tool that runs the sub-agent on the same adapter.
 3. **Check the harness.** `adapter.prepare(agent)` throws `UnsupportedFeatureError`,
    listing every part the harness cannot carry, rather than dropping any of them. It
-   throws `BindingError` when none of the `model.prefer` families can be served.
+   throws `BindingError` when none of the `model.prefer` families can be served. A
+   `required` workspace the harness cannot enforce (an `unsupported` `workspace.*`
+   row, or a local MCP server when the boundary is only emulated) is refused here
+   too; a `best_effort` one runs and lands in `agent.notices`.
+
+A declared `workspace` (agent/v1 §6.6) is rooted at `workspaceRoot` (default the
+process's working directory). Every tool call passes the core's workspace guard
+before the agent's own guards: it reads path arguments (`format: path`, `x-access:
+write`) and URL arguments (`format: uri`) from function tools' schemas, and the
+adapter's `toolArguments` describe the harness's built-ins. Its denials are guard
+denials that hooks see. Sub-agents and crew members get the intersection of their
+own boundary and what their parent or crew grants (`overrides.workspace`). A tool
+implementation's `context.secrets` and `context.environment` hold only the values
+that tool uses.
 
 Each session then runs the agent/v1 events around the harness:
 
@@ -156,12 +172,14 @@ export const myHarness: HarnessAdapter = {
   id: 'my-harness',
   capabilities, // a CapabilityMatrix: native | emulated | unsupported for every part
   crew: { native_subagents: false, parallel_sessions: true, structured_output: false, streaming: false, cost_reporting: false },
+  toolArguments: { read_file: { paths: { path: 'read' } }, shell: { unbounded: true } }, // the built-ins' paths and URLs
   prepare(agent) {
     assertSupported('my-harness', agent, capabilities);
   },
   async createSession(plan) {
     // plan.prompt, plan.model, plan.tools (bound), plan.mcp (secrets filled), plan.skills,
-    // plan.gate (report tool calls), plan.params, plan.sessionId, and plan.subagents
+    // plan.gate (report tool calls), plan.params, plan.sessionId, plan.workspace (the
+    // working directory to use, when a workspace applies), and plan.subagents
     // (crew delegates, only when crew.native_subagents is true)
     return { send: async (input) => ({ text: '...' }), close: async () => {} };
   },

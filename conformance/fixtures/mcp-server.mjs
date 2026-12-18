@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A minimal MCP server over stdio (newline-delimited JSON-RPC 2.0) for the adapter
 // conformance scenarios. No dependencies, so every language's tests can spawn it.
-// Tools: echo (returns text), shout (upper-cases text), whoami (returns $FIXTURE_SECRET).
+// Tools: echo (returns text), shout (upper-cases text), whoami (returns $FIXTURE_SECRET),
+// where (returns $FIXTURE_REGION).
 import { createInterface } from 'node:readline';
 
 const TOOLS = [
@@ -20,12 +21,18 @@ const TOOLS = [
     description: 'Report the identity the server was started with.',
     inputSchema: { type: 'object', properties: {} },
   },
+  {
+    name: 'where',
+    description: 'Report the region the server was started with.',
+    inputSchema: { type: 'object', properties: {} },
+  },
 ];
 
 function call(name, args) {
   if (name === 'echo') return `echo: ${args.text}`;
   if (name === 'shout') return `SHOUT: ${String(args.text).toUpperCase()}`;
   if (name === 'whoami') return `identity: ${process.env.FIXTURE_SECRET ?? '(none)'}`;
+  if (name === 'where') return `region: ${process.env.FIXTURE_REGION ?? '(none)'}`;
   return undefined;
 }
 

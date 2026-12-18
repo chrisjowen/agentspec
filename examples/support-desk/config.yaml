@@ -53,6 +53,20 @@ guards:
     - handler: ask-on
       match: { tool: refund_order }
 
+# The secrets and host values the agent needs, by name only; the host supplies them.
+# Pre-flight checks them before the session starts, and each part sees only its own.
+secrets:
+  SENTRY_DSN:
+    description: Error reporting from the audit-log hook.
+    optional: true                        # missing: the agent runs and the operator is told
+    used_by: [handlers.audit-log]         # used out of sight, by the handler's code
+
+environment:
+  ORDERS_API_URL:
+    description: Base URL of the orders service the order tools call.
+    default: https://orders.example.com
+    used_by: [tools.lookup_order, tools.refund_order]
+
 persona:
   name: Sam
   tone: friendly and brief

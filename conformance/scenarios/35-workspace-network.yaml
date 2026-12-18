@@ -1,0 +1,23 @@
+description: The workspace guard allows URLs whose host is on `network.allow` and denies the rest.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Fetch pages.
+  workspace:
+    network: { allow: [api.example.com, "*.docs.example.com"] }
+  tools:
+    fetch:
+      type: function
+      description: Fetch a URL.
+      parameters: { type: object, properties: { url: { type: string, format: uri } }, required: [url] }
+turns:
+  - input: fetch some pages
+    model:
+      - tool_calls: [{ name: fetch, args: { url: "https://api.example.com/v1/items" } }]
+      - tool_calls: [{ name: fetch, args: { url: "https://eu.docs.example.com/guide" } }]
+      - tool_calls: [{ name: fetch, args: { url: "https://evil.example.net/steal" } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: fetch, args: { url: "https://api.example.com/v1/items" } }, { tool: fetch, args: { url: "https://eu.docs.example.com/guide" } }]
+  model_saw: ['workspace: evil.example.net is not on the network allow-list']

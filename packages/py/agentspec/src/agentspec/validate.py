@@ -11,6 +11,7 @@ from jsonschema.protocols import Validator
 
 from .agent_templates import check_agent_templates, has_param_template
 from .content import content_file
+from .declarations import Declarations, check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .handlers import HandlerCatalog, handler_with_validator
 from .locations import CORE_EVENTS, CORE_KEYS, handler_sites, is_object, pointer, reference_sites, suggest
@@ -25,6 +26,7 @@ from .schemas import (
     validate_issues,
 )
 from .secrets import find_secrets
+from .workspace import egress_diagnostics, workspace_diagnostics
 from .yaml_load import parse_yaml
 
 if TYPE_CHECKING:
@@ -56,6 +58,8 @@ class ValidationResult:
     pattern: PatternInfo | None = None
     #: For a crew/v1 document: the patterns nested in its pattern's block (composition), by reference as written.
     nested: dict[str, PatternInfo] | None = None
+    #: The secrets and environment values the file needs, declared or derived from its placeholders (§10.1).
+    declarations: Declarations | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The JSON shape the TypeScript validator prints."""
@@ -69,6 +73,8 @@ class ValidationResult:
             out["pattern"] = self.pattern.to_json()
         if self.nested:
             out["nested"] = {ref: info.to_json() for ref, info in self.nested.items()}
+        if self.declarations is not None:
+            out["declarations"] = self.declarations.to_json()
         return out
 
 
@@ -261,11 +267,15 @@ def validate_agent(
     # Templates and when: conditions.
     check_agent_templates(doc, add)
 
-    # Secrets.
+    # Secrets, declared secrets and environment, and the workspace.
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
+    declarations, declared = check_declarations(doc, handlers)
+    diagnostics.extend([*declared, *workspace_diagnostics(doc.get("workspace"), ["workspace"]), *egress_diagnostics(doc)])
 
-    return result(extensions)
+    out = result(extensions)
+    out.declarations = declarations
+    return out
 
 
 @dataclass(frozen=True, slots=True)

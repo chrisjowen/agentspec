@@ -1,0 +1,22 @@
+description: A best_effort workspace runs where a required one would be refused, and reports what it leaves unenforced.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use the fixture server.
+  workspace:
+    write: ["out/**"]
+    enforce: best_effort
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+      tools: [echo]
+turns:
+  - input: use the server
+    model:
+      - tool_calls: [{ name: echo, mcp: fixture, args: { text: still-works } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  notices: [workspace.fs /mcp/fixture]
+  model_saw: ['echo: still-works']

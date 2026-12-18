@@ -1,0 +1,184 @@
+---
+title: Workspace
+description: State where an agent works and what it may touch. A working directory under a root the host provides, read, write and deny path globs, a network allow-list, and how runtimes enforce the boundary or refuse to run.
+---
+
+An agent file can state the boundary it works within: which directory it starts in, which paths it may read and write, and which hosts it may reach. The file *declares* the boundary and the runtime *enforces* it, with the host's sandbox where the harness has one and with a guard on every tool call where it does not. How the boundary is enforced stays the runtime's business, but the requirement is now written down, portable and checkable.
+
+```yaml
+workspace:
+  cwd: ./                                          # relative to the root the host provides
+  read: ["**"]                                     # default ["**"]
+  write: ["src/**", "tests/**", package.json]      # default []: read-only
+  deny: [".git/**", "**/.env", "**/*.pem"]         # wins over read and write
+  network:
+    allow: [api.github.com, "*.npmjs.org", "registry.npmjs.org:443"]   # default []: no egress
+  enforce: required                                # default; or best_effort
+```
+
+A file without `workspace` is unbounded, as every file was before the block existed. Once a file has a `workspace` block, every key takes its default: everything is readable, nothing is writable and no host is reachable.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `cwd` | `./` | The working directory, relative to the root. |
+| `read` | `["**"]` | Path globs the agent may read. |
+| `write` | `[]` | Path globs the agent may write. A path it may write it may also read. |
+| `deny` | `[]` | Path globs the agent may neither read nor write. `deny` wins over `read` and `write`. |
+| `network.allow` | `[]` | Hosts the agent may reach. |
+| `enforce` | `required` | `required` refuses to run an agent whose boundary the runtime cannot enforce; `best_effort` runs it and reports what is not enforced. |
+
+## The root and `cwd`
+
+The host provides the root: a git worktree, a temporary directory, a mounted volume. The file never names it, so the same agent runs in any checkout. `cwd` is relative to the root and follows the rules of [`file:` references](/spec/references/#file-references): `/`-separated, not absolute, not starting with `~` or a drive letter, and inside the root after normalisation (it may be the root itself). Symbolic links are resolved before any check, so a link cannot lead out of the root.
+
+```yaml expect=workspace-escape
+workspace:
+  cwd: ../other-repo
+```
+
+## Path globs
+
+`read`, `write` and `deny` are path globs relative to the root, not to `cwd`:
+
+- they are `/`-separated;
+- `*` matches any run of characters within one segment, and `?` exactly one character within a segment;
+- `**`, which must be a whole segment, matches zero or more segments, so `src/**` matches `src` itself and everything below it;
+- there are no character classes, and dot files are not special.
+
+| Glob | Matches | Does not match |
+| --- | --- | --- |
+| `src/**` | `src`, `src/app.ts`, `src/lib/db/pool.ts` | `srcs/app.ts`, `test/src/app.ts` |
+| `**/.env` | `.env`, `services/api/.env` | `.env.local` |
+| `**/*.pem` | `key.pem`, `certs/prod/key.pem` | `key.pem.bak` |
+| `*.md` | `README.md`, `.notes.md` | `docs/guide.md` |
+| `docs/*.md` | `docs/guide.md` | `docs/api/ref.md` |
+| `src/?.ts` | `src/a.ts` | `src/ab.ts` |
+| `package.json` | `package.json` | `web/package.json` |
+
+These are not the name globs of [`match`](/spec/hooks-and-guards/#match), whose `*` crosses `/`. A glob that is absolute, starts with `~` or a drive letter, contains `\`, has an empty, `.` or `..` segment, or uses `**` inside a segment is an error:
+
+```yaml expect=workspace-glob
+workspace:
+  write: ["src/**.ts", "../shared/**"]
+```
+
+### How a path is checked
+
+A path in a tool call is resolved against `cwd` and its symbolic links, then:
+
+1. a path outside the root is denied;
+2. a path any `deny` glob matches is denied;
+3. a write needs a `write` glob;
+4. a read needs a `read` or a `write` glob.
+
+`read` and `write` bound what the agent touches through its tools. They do not govern the parts the runtime loads for it, such as its prompt and skills, which [`file:` containment](/spec/references/#file-references) already covers. Keep secret files out of reach with `deny` globs; secrets themselves are named with [placeholders](/spec/secrets/).
+
+## Network
+
+`network.allow` lists the hosts the agent may reach. Each entry is:
+
+- a DNS name (`api.github.com`), or `*.` and a name for any subdomain of it, not the name itself (`*.npmjs.org` matches `registry.npmjs.org` but not `npmjs.org`);
+- an IPv4 address, or a bracketed IPv6 address (`[2001:db8::1]`);
+- optionally followed by `:port`, compared with the URL's port or its scheme's default (`registry.npmjs.org:443` allows `https://registry.npmjs.org/…` but not `http://registry.npmjs.org/…`).
+
+IP ranges are not supported. Anything that is not an `http`, `https`, `ws` or `wss` URL is not a host the list can allow. A runtime that follows redirects checks every hop.
+
+The list governs the agent's tool calls, its remote MCP servers and remote agent tools, and the traffic of its local MCP servers where the host can bound it. The runtime's own traffic to the model is not governed. A remote MCP server or remote agent whose endpoint the list leaves out can never work, so the validator rejects it:
+
+```yaml expect=workspace-egress
+mcp:
+  github:
+    url: https://mcp.example.com/github
+    headers:
+      Authorization: "Bearer ${secret:GITHUB_TOKEN}"
+workspace:
+  network:
+    allow: [api.github.com]
+```
+
+## Path and URL arguments
+
+A guard on tool calls needs to know which arguments are paths and which are URLs. For a function tool, they are its top-level string properties, or arrays of strings, with:
+
+| Annotation | Checked as |
+| --- | --- |
+| `format: path` | A read of that path. |
+| `format: path` with `x-access: write` | A write of that path. |
+| `format: uri` | A request to that URL's host. |
+
+```yaml
+tools:
+  write_file:
+    type: function
+    description: Write a file in the workspace.
+    parameters:
+      type: object
+      properties:
+        path: { type: string, format: path, x-access: write }
+        content: { type: string }
+      required: [path, content]
+  fetch_docs:
+    type: function
+    description: Fetch a documentation page.
+    parameters:
+      type: object
+      properties:
+        url: { type: string, format: uri }
+      required: [url]
+```
+
+For a harness's built-in tools (a file editor, a web fetch), the adapter describes which arguments are paths and URLs. A tool that reaches files or the network in ways its arguments do not show, such as a shell, cannot be checked by a guard, only by a sandbox.
+
+## Enforcement
+
+Adapters declare two rows in their [capability matrix](/harnesses/overview/#every-part-every-adapter):
+
+| Row | Covers |
+| --- | --- |
+| `workspace.fs` | `cwd`, `read`, `write` and `deny`. |
+| `workspace.network` | `network.allow`. |
+
+Each is `native` (the host's sandbox enforces it), `emulated` (a runtime guard checks the path and URL arguments of every tool call) or `unsupported`.
+
+- **`enforce: required`** (the default): the runtime refuses to load an agent whose boundary it cannot enforce, naming each part. That is a row that is `unsupported`, and a local MCP server when the boundary is only emulated, since a guard on tool calls cannot see what a server process does on its own. At call time an emulated guard denies a built-in tool it cannot check.
+- **`enforce: best_effort`**: the runtime runs the agent and reports to the operator each part it does not enforce.
+
+A runtime never treats `workspace` as advisory without saying so.
+
+## Denials are guard denials
+
+The workspace check is a [guard layer the runtime owns](/spec/hooks-and-guards/#evaluation). It runs on `before_tool_call` before the agent's own guards, its `deny` is final, the model is told why, and hooks see the denial like any other.
+
+The `before_tool_call` event carries the call's paths and hosts, so the agent's own guards can narrow the boundary further with the `path`, `access` and `host` [match keys](/spec/hooks-and-guards/#match). This agent may write anywhere under `migrations/`, but only after a person says yes:
+
+```yaml
+workspace:
+  write: ["src/**", "migrations/**"]
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { path: "migrations/**", access: write }
+```
+
+## Sub-agents and crews
+
+A boundary only ever narrows as it is handed down.
+
+- A **sub-agent** (`type: agent` with `ref`) works under its parent's root, and its effective boundary is the intersection of its own `workspace` and its parent's. It never reaches further than its parent.
+- A **crew member**'s effective boundary is the intersection of its agent's `workspace` and the crew's [`overrides.workspace`](/crews/members/#narrowing-a-members-workspace). A crew can narrow a member, never widen it.
+
+In an intersection a path or host is allowed only if both boundaries allow it, and `required` in either wins.
+
+## In the adapters
+
+The TypeScript adapter core enforces the boundary as an emulated guard where the harness has no sandbox. Pass the root when you create the agent; it defaults to the process's working directory:
+
+```ts
+const agent = await createAgent('config.yaml', {
+  adapter,
+  workspaceRoot: '/work/checkouts/orders-1234',
+});
+console.log(agent.notices); // with best_effort: each part left unenforced
+```
+
+A session can be rooted elsewhere with `startSession({ workspace: { root } })`. With `enforce: required`, an unenforceable boundary fails `createAgent` with `UnsupportedFeatureError` naming `workspace.fs`, `workspace.network` or the local MCP server, before any session starts. A local MCP server starts in the workspace `cwd`. See the [`coder` example](/reference/examples/#coder) for a complete agent.

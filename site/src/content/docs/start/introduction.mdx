@@ -5,7 +5,7 @@ description: agent/v1 is a declarative, harness-neutral YAML format for an AI ag
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-`agent/v1` is a declarative format for describing an AI agent in one YAML file, conventionally named `config.yaml`. The file says what the agent is: its prompt, the models it prefers, the inputs it takes, its tools and MCP servers, the skills it loads, the hooks that observe it, the guards that constrain it, and any extensions it carries. Anything shared between agents (prompts, skills, extensions, tool sets, guard sets and MCP server definitions) is pulled in by reference and pinned in a lock file.
+`agent/v1` is a declarative format for describing an AI agent in one YAML file, conventionally named `config.yaml`. The file says what the agent is: its prompt, the models it prefers, the inputs it takes, its tools and MCP servers, the skills it loads, the hooks that observe it, the guards that constrain it, the workspace it may touch, the secrets it needs, and any extensions it carries. Anything shared between agents (prompts, skills, extensions, tool sets, guard sets and MCP server definitions) is pulled in by reference and pinned in a lock file.
 
 ```yaml title="config.yaml"
 spec: agent/v1

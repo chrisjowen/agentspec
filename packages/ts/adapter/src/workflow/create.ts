@@ -10,6 +10,8 @@ import type { CrewPatternRunner, WorkflowCrewOptions, WorkflowPatternStrategy } 
 import { WorkflowCrew } from './runtime.ts';
 import { MemoryStateStore } from './state.ts';
 import type { ResolvedCrewV2 } from './types.ts';
+import { assertCrewPreflight } from '../preflight.ts';
+import { crewWideNeeds, needsFor } from './preflight.ts';
 
 /** The crew pattern an installed pattern package provides (its `workflowPattern` export), if any. */
 async function installedWorkflowPattern(id: string, major: number): Promise<CrewPatternRunner | undefined> {
@@ -49,6 +51,9 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
   const instrumentation = await resolveInstrumentation(options.instrumentation, allBlocks);
   const crewTarget = { kind: 'crew' as const, name: crew.name, blocks: Object.assign({}, ...allBlocks), ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets };
   const bound = { ...options, handlers, instrumentation };
+  // Pre-flight: the crew-wide secrets and every member's and template's, all missing ones at once. Commands' are per instance.
+  const agentsOf = [...crew.members.flatMap((m) => (m.kind === 'local' ? [{ name: m.name, agent: m.agent }] : [])), ...crew.templates];
+  assertCrewPreflight({ name: crew.name, secretsDeclared: crew.secretsDeclared, ...crewWideNeeds(crew) }, agentsOf, needsFor(options));
   // Bind every member and template once now, so an agent its harness cannot carry fails here, before anything runs.
   const agents = new Map<string, Agent>();
   for (const member of crew.members) {

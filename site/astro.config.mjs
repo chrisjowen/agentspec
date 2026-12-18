@@ -49,6 +49,7 @@ export default defineConfig({
             'spec/mcp',
             'spec/skills',
             'spec/hooks-and-guards',
+            'spec/workspace',
             'spec/extensions',
             'spec/references',
             'spec/secrets',

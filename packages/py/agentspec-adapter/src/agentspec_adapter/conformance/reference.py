@@ -12,6 +12,8 @@ _native = Capability("native", "Handled by the reference loop or the core.")
 _none = Capability("unsupported", "The reference harness has no MCP client.")
 
 CAPABILITIES = {part: (_none if part.startswith("mcp.") else _native) for part in CAPABILITY_PARTS}
+CAPABILITIES["workspace.fs"] = Capability("emulated", "The core's workspace guard checks every tool call's path arguments.")
+CAPABILITIES["workspace.network"] = Capability("emulated", "The core's workspace guard checks every tool call's URL arguments.")
 
 #: The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too.
 CREW: CrewCapabilities = {

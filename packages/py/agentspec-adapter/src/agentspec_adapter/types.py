@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeAlias
 
-from agentspec import Condition, Lock
+from agentspec import Condition, EnvironmentNeed, Lock, SecretNeed
 
 JsonSchema: TypeAlias = dict[str, Any]
 Reasoning: TypeAlias = Literal["low", "medium", "high", "xhigh"]
@@ -31,6 +31,8 @@ class FunctionToolSpec:
     parameters: JsonSchema
     #: JSON Pointer of the declaring entry, or the tool set reference that added it.
     source: str
+    #: The part that declares it, as `used_by` names it: `tools.<key under tools>` (for a tool set, the `use` entry's key).
+    part: str = ""
     kind: Literal["function"] = "function"
     #: Part of a session only when this holds over its params (see `agent_for_session`).
     when: Condition | None = None
@@ -101,6 +103,8 @@ class McpServerSpec:
     ref: str | None = None
     #: Part of a session only when this holds over its params (see `agent_for_session`).
     when: Condition | None = None
+    #: Where a local server starts: the agent's workspace `cwd`, when it declares a workspace (§6.6).
+    cwd: str | None = None
 
 
 @dataclass(slots=True)
@@ -127,6 +131,26 @@ class Match:
     skill: list[str] | None = None
     from_: list[str] | None = None
     to: list[str] | None = None
+    #: Path globs (workspace rules) over the call's path arguments, relative to the workspace root.
+    path: list[str] | None = None
+    #: Narrows `path` to arguments read or written.
+    access: Literal["read", "write"] | None = None
+    #: Host patterns over the hosts of the call's URL arguments.
+    host: list[str] | None = None
+
+
+@dataclass(slots=True)
+class WorkspaceSpec:
+    """A `workspace` block with its defaults applied (agent/v1 §6.6)."""
+
+    #: Relative to the host-provided root.
+    cwd: str = "."
+    read: list[str] = field(default_factory=lambda: ["**"])
+    write: list[str] = field(default_factory=list)
+    deny: list[str] = field(default_factory=list)
+    #: `network.allow`.
+    allow: list[str] = field(default_factory=list)
+    enforce: Literal["required", "best_effort"] = "required"
 
 
 @dataclass(slots=True)
@@ -180,3 +204,11 @@ class ResolvedAgent:
     lock: Lock | None = None
     #: The `prompt_ref` the prompt was read from, when the file gives one.
     prompt_ref: str | None = None
+    #: Where the agent works and what it may touch, when it declares a workspace.
+    workspace: WorkspaceSpec | None = None
+    #: True when the file declares its secrets; otherwise `secrets` is derived from its placeholders.
+    secrets_declared: bool = False
+    #: Every secret the agent needs, by name.
+    secrets: dict[str, SecretNeed] = field(default_factory=dict)
+    #: Every environment value the agent needs, by name.
+    environment: dict[str, EnvironmentNeed] = field(default_factory=dict)

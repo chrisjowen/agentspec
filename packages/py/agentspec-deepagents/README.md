@@ -52,6 +52,8 @@ connect through `langchain-mcp-adapters`.
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the middleware (no checkpoint interrupt). |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| `workspace` paths (`cwd`, `read`, `write`, `deny`) | emulated | The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's. |
+| `workspace.network.allow` | emulated | The core's workspace guard checks every tool call's URL arguments in the middleware. |
 <!-- capabilities:end -->
 
 ## Crews

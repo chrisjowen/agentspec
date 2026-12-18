@@ -53,7 +53,7 @@ def test_prints_json_with_json() -> None:
     assert run.status == 0
     [result] = json.loads(run.stdout)
     assert result["valid"] is True
-    assert list(result) == ["file", "valid", "diagnostics", "extensions", "handlersChecked"]
+    assert list(result) == ["file", "valid", "diagnostics", "extensions", "handlersChecked", "declarations"]
 
 
 def test_exits_2_on_usage_errors() -> None:

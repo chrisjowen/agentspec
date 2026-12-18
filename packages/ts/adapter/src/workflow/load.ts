@@ -5,7 +5,7 @@ import { CREW_V2_EVENTS, parseLock, parseYaml, ResolveError, validateCrewV2, typ
 import { handlerSection, loadMemberAgent, type LoadCrewOptions } from '../crew/load.ts';
 import type { MemberSpec } from '../crew/types.ts';
 import { AgentLoadError } from '../errors.ts';
-import { lockPathFor, parseDuration, remoteSpec } from '../load.ts';
+import { lockPathFor, parseDuration, remoteSpec, workspaceSpec } from '../load.ts';
 import type { JsonSchema } from '../types.ts';
 import type { Condition } from './template.ts';
 import type {
@@ -94,6 +94,7 @@ export async function loadCrewV2(path: string, options: LoadCrewOptions = {}): P
       overrides: {
         visibility: (overrides.visibility as 'transcript' | 'own' | 'none' | undefined) ?? 'transcript',
         ...(typeof overrides.prompt_append === 'string' ? { promptAppend: overrides.prompt_append } : {}),
+        ...(isObject(overrides.workspace) ? { workspace: workspaceSpec(overrides.workspace) } : {}),
       },
     };
     memberCommands[name] = list(entry.commands).map(String);
@@ -125,6 +126,7 @@ export async function loadCrewV2(path: string, options: LoadCrewOptions = {}): P
     };
     if (typeof entry.max === 'number') template.max = entry.max;
     if (typeof overrides.prompt_append === 'string') template.promptAppend = overrides.prompt_append;
+    if (isObject(overrides.workspace)) template.workspace = workspaceSpec(overrides.workspace);
     templates.push(template);
   }
   if (diagnostics.length > 0) throw new AgentLoadError(file, locate(diagnostics));
@@ -160,6 +162,9 @@ export async function loadCrewV2(path: string, options: LoadCrewOptions = {}): P
     hooks: handlerSection(doc.hooks, 'hooks'),
     guards: handlerSection(doc.guards, 'guards'),
     events: [...CREW_V2_EVENTS, ...pattern.events],
+    secretsDeclared: validation.declarations?.declared ?? false,
+    secrets: validation.declarations?.secrets ?? {},
+    environment: validation.declarations?.environment ?? {},
   };
   if (typeof doc.version === 'string') crew.version = doc.version;
   if (typeof doc.description === 'string') crew.description = doc.description;

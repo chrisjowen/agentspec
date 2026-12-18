@@ -46,6 +46,8 @@ CAPABILITY_PARTS = (
     "events.extension",
     "guards.ask",
     "extensions",
+    "workspace.fs",
+    "workspace.network",
 )
 
 CapabilityMatrix: TypeAlias = dict[str, Capability]
@@ -72,7 +74,12 @@ _LABELS = {
     "events.extension": "extension-defined events",
     "guards.ask": "guard verdict `ask`",
     "extensions": "extension blocks",
+    "workspace.fs": "`workspace` paths (`cwd`, `read`, `write`, `deny`)",
+    "workspace.network": "`workspace.network.allow`",
 }
+
+#: The workspace parts; with `enforce: best_effort` an unsupported one is reported, not refused.
+_WORKSPACE_PARTS = ("workspace.fs", "workspace.network")
 
 
 def capability_table(matrix: CapabilityMatrix) -> str:
@@ -148,12 +155,46 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
                 used.append(("events.extension", pointer))
     for ext in agent.extensions:
         used.extend(("extensions", f"/{key}") for key in ext.blocks)
+    if agent.workspace is not None:
+        used.extend((part, "/workspace") for part in _WORKSPACE_PARTS)
     return used
 
 
+def _workspace_gaps(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
+    """Where a workspace cannot be enforced at the strength it asks for.
+
+    An unsupported workspace part, and a local MCP server when the harness only emulates the
+    boundary (the emulated guard sees tool calls, not what a server process does on its own).
+    """
+    if agent.workspace is None:
+        return []
+    gaps = [UnsupportedIssue(part, "/workspace", matrix[part].note) for part in _WORKSPACE_PARTS if matrix[part].support == "unsupported"]
+    emulated = [part for part in _WORKSPACE_PARTS if matrix[part].support == "emulated"]
+    for server in agent.mcp:
+        if server.transport == "stdio" and emulated:
+            gaps.append(
+                UnsupportedIssue(emulated[0], f"/mcp/{server.name}", "a local MCP server's own file and network access is outside the emulated workspace guard")
+            )
+    return gaps
+
+
 def unsupported_issues(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
-    """Every use of a part the matrix marks unsupported."""
-    return [UnsupportedIssue(part, pointer, matrix[part].note) for part, pointer in parts_used(agent) if matrix[part].support == "unsupported"]
+    """Every use of a part the matrix marks unsupported, and every workspace gap a `required` workspace cannot accept."""
+    issues = [
+        UnsupportedIssue(part, pointer, matrix[part].note)
+        for part, pointer in parts_used(agent)
+        if part not in _WORKSPACE_PARTS and matrix[part].support == "unsupported"
+    ]
+    if agent.workspace is not None and agent.workspace.enforce == "required":
+        issues.extend(_workspace_gaps(agent, matrix))
+    return issues
+
+
+def workspace_notices(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
+    """What a `best_effort` workspace leaves unenforced on this harness, for the operator (agent/v1 §6.6)."""
+    if agent.workspace is None or agent.workspace.enforce != "best_effort":
+        return []
+    return [UnsupportedIssue(g.part, g.pointer, f"not enforced: {g.message}") for g in _workspace_gaps(agent, matrix)]
 
 
 def assert_supported(harness: str, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: list[UnsupportedIssue] | None = None) -> None:
