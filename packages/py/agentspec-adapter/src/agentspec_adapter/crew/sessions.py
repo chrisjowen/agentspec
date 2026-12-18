@@ -121,6 +121,7 @@ class NativeDelegate:
         self._params = params
         self._meter = meter
         self._state: Literal["new", "open", "refused", "ended"] = "new"
+        self._cost_before = 0.0
 
     async def before(self, task: str) -> MemberReply | None:
         if self._state == "new":
@@ -137,6 +138,7 @@ class NativeDelegate:
             if self._meter.session_ended:
                 self._state = "ended"
             return MemberReply("limit-exceeded", reason=str(error))
+        self._cost_before = self._meter.counters.cost_usd
         before = await self._policy.evaluate("before_turn", {"input": task})
         return MemberReply("denied", reason=before.reason or "denied") if before.verdict == "deny" else None
 
@@ -147,7 +149,9 @@ class NativeDelegate:
             self._state = "ended"
         if response.verdict == "deny":
             return MemberReply("withheld", reason=response.reason or "withheld")
-        return MemberReply("ok", text=text)
+        # What this delegation cost counts against the calling session too (§7.5), as a coordinated reply's does.
+        cost_usd = self._meter.counters.cost_usd - self._cost_before
+        return MemberReply("ok", text=text, cost_usd=cost_usd if cost_usd > 0 else None)
 
     async def stop(self) -> None:
         if self._state in ("new", "refused"):

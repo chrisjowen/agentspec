@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +130,87 @@ class TestLimitsInTheRuntime:
         plan = agent.plan(limits={"max_turns": 9, "max_steps": 1, "max_tool_calls": 2})
         assert plan.limits.spec is not None
         assert plan.limits.spec.caps == {"max_turns": 5, "max_steps": 1, "max_tool_calls": 2}
+
+    async def test_counts_a_sub_agents_spend_even_when_its_own_before_response_guard_withholds_the_answer(
+        self, tmp_path: Path
+    ) -> None:
+        config = write(
+            tmp_path,
+            {
+                "config.yaml": "\n".join(
+                    [
+                        "spec: agent/v1",
+                        "name: parent",
+                        "prompt: Delegate.",
+                        "tools:",
+                        "  helper: { type: agent, description: Helps., ref: file:./helper.yaml }",
+                    ]
+                ),
+                "helper.yaml": "spec: agent/v1\nname: helper\nprompt: Help.\nguards:\n  before_response: [{ handler: deny }]\n",
+            },
+        )
+        model = ScriptedModel()
+        handlers = HandlerRegistry().guard("deny", lambda _event, _config: "deny")
+        agent = await create_agent(config, ReferenceAdapter(model), handlers=handlers)
+        session = await agent.start_session()
+        model.push([{"tool_calls": [{"name": "helper", "args": {"prompt": "Go."}}]}, {"text": "never seen", "usage": {"cost_usd": 0.2}}, {"text": "Done."}])
+        result = await session.turn("Go.")
+        assert result.status == "ok"
+        # The sub-agent's own answer was withheld, but what it cost still rolled into the parent.
+        assert session.usage.cost_usd == 0.2
+        await session.close()
+
+    async def test_a_wall_clock_limit_cancels_an_in_flight_sub_agents_own_tool_call_too(self, tmp_path: Path) -> None:
+        config = write(
+            tmp_path,
+            {
+                "config.yaml": "\n".join(
+                    [
+                        "spec: agent/v1",
+                        "name: parent",
+                        "prompt: Delegate.",
+                        "limits: { turn_timeout: 50ms }",
+                        "tools:",
+                        "  helper: { type: agent, description: Helps., ref: file:./helper.yaml }",
+                    ]
+                ),
+                "helper.yaml": "\n".join(
+                    [
+                        "spec: agent/v1",
+                        "name: helper",
+                        "prompt: Sleep.",
+                        "tools:",
+                        "  sleep: { type: function, description: Sleeps., parameters: { type: object, properties: { ms: { type: number } }, required: [ms] } }",
+                    ]
+                ),
+            },
+        )
+        cancelled = False
+
+        async def sleep(args: dict[str, Any], _ctx: ToolContext) -> str:
+            nonlocal cancelled
+            try:
+                await asyncio.sleep(float(args["ms"]) / 1000)
+            except asyncio.CancelledError:
+                cancelled = True
+                raise
+            return "slept"
+
+        model = ScriptedModel()
+        agent = await create_agent(config, ReferenceAdapter(model), tools={"sleep": sleep})
+        session = await agent.start_session()
+        model.push(
+            [
+                {"tool_calls": [{"name": "helper", "args": {"prompt": "Go."}}]},
+                {"tool_calls": [{"name": "sleep", "args": {"ms": 5000}}]},
+                {"text": "never reached"},
+                {"text": "never reached"},
+            ]
+        )
+        result = await session.turn("Go.")
+        assert (result.status, result.limit) == ("limit-exceeded", "turn_timeout")
+        assert cancelled is True
+        await session.close()
 
 
 class TestContextPolicyInTheRuntime:

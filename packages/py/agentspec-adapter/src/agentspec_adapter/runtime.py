@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import inspect
 import json
@@ -336,11 +337,11 @@ class Agent:
             context=ContextManager(model.context, policy, self._options.summarizers) if model and model.context else None,
         )
 
-    async def run(self, text: str, params: dict[str, Any] | None = None) -> TurnResult:
+    async def run(self, text: str, params: dict[str, Any] | None = None, *, cancelled: asyncio.Event | None = None) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
         session = await self.start_session(params)
         try:
-            return await session.turn(text)
+            return await session.turn(text, cancelled=cancelled)
         finally:
             await session.close()
 
@@ -380,7 +381,8 @@ class Agent:
                     # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
                     connection = await connect_remote(spec, self._options.remote)
                     try:
-                        return (await connection.send(str(args.get("prompt", "")))).text
+                        # A wall-clock limit cancels the call, wherever the harness runs it.
+                        return (await meter.cancellable(connection.send(str(args.get("prompt", ""))))).text
                     finally:
                         await connection.close()
 
@@ -397,7 +399,8 @@ class Agent:
                 properties["params"] = {"type": "object", "properties": tool.agent.params}
 
             async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
-                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {})
+                # A wall-clock limit cancels the sub-agent's run too.
+                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {}, cancelled=meter.cancelled)
                 # What a sub-agent spends counts against the calling session too (§7.5).
                 if result.usage is not None:
                     meter.add_spend(result.usage)

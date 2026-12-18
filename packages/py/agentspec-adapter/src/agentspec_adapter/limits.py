@@ -205,23 +205,36 @@ class SessionMeter:
         self._tool_calls += 1
         return None
 
-    async def run(self, work: Callable[[], Awaitable[T]]) -> T:
+    async def run(self, work: Callable[[], Awaitable[T]], external: asyncio.Event | None = None) -> T:
         """Run a turn under the wall-clock limits.
 
         When one trips (and `on_limit` does not extend it) the task running the turn is
         cancelled and the turn ends with that limit. A turn that does not wind down within a
-        grace period ends the session.
+        grace period ends the session. `external`, when given and already set or set while
+        the turn runs, also cancels the task, so a calling session's own wall clock cancels
+        a sub-agent's turn too.
         """
-        if self._next_deadline() is None:
+        if self._next_deadline() is None and external is None:
             # No wall clock to watch: the turn runs in the caller's task, as it would without limits.
             return await work()
         task: asyncio.Future[T] = asyncio.ensure_future(work())
+        stop = asyncio.ensure_future(external.wait()) if external is not None else None
         try:
             while True:
                 deadline = self._next_deadline()
-                done, _ = await asyncio.wait({task}, timeout=None if deadline is None else max(0.0, deadline[1] - _now()) / 1000)
+                waiting = {task} | ({stop} if stop is not None else set())
+                done, _ = await asyncio.wait(
+                    waiting, timeout=None if deadline is None else max(0.0, deadline[1] - _now()) / 1000, return_when=asyncio.FIRST_COMPLETED
+                )
                 if task in done:
                     return task.result()
+                if stop is not None and stop in done:
+                    self._cancelled.set()
+                    task.cancel()
+                    done, _ = await asyncio.wait({task}, timeout=GRACE_S)
+                    if not done:
+                        self.session_ended = True
+                    raise asyncio.CancelledError("cancelled by the calling session's wall clock")
                 assert deadline is not None
                 limit = deadline[0]
                 since = self._started if limit == "timeout" else self._turn_started
@@ -239,6 +252,8 @@ class SessionMeter:
         finally:
             if not task.done():
                 task.cancel()
+            if stop is not None and not stop.done():
+                stop.cancel()
 
     async def cancellable(self, work: Awaitable[T]) -> T:
         """Await `work` (a tool call), cancelling it when a limit ends the turn."""

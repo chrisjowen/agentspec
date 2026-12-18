@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { BindingError, createAgent, HandlerRegistry, UnsupportedFeatureError, type PolicyEvent } from '../src/index.ts';
+import { BindingError, createAgent, HandlerRegistry, UnsupportedFeatureError, type PolicyEvent, type ToolContext } from '../src/index.ts';
 import { ScriptedModel } from '../src/conformance/index.ts';
 import { referenceAdapter } from './reference-adapter.ts';
 import { tempDir } from './helpers.ts';
@@ -82,6 +82,73 @@ describe('limits in the runtime', () => {
     const adapter = { ...referenceAdapter(new ScriptedModel()), crew: { ...referenceAdapter(new ScriptedModel()).crew, cost_reporting: false } };
     const agent = await createAgent(join(dir, 'config.yaml'), { adapter });
     assert.throws(() => agent.plan({ limits: { budget_usd: 1 } }), UnsupportedFeatureError);
+  });
+
+  it('counts a sub-agent\'s spend even when its own before_response guard withholds the answer', async () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: parent',
+        'prompt: Delegate.',
+        'tools:',
+        '  helper: { type: agent, description: Helps., ref: file:./helper.yaml }',
+      ].join('\n'),
+      'helper.yaml': ['spec: agent/v1', 'name: helper', 'prompt: Help.', 'guards:', '  before_response: [{ handler: deny }]'].join('\n'),
+    });
+    const model = new ScriptedModel();
+    const handlers = new HandlerRegistry().guard('deny', () => 'deny');
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(model), handlers });
+    const session = await agent.startSession();
+    model.push([{ tool_calls: [{ name: 'helper', args: { prompt: 'Go.' } }] }, { text: 'never seen', usage: { cost_usd: 0.2 } }, { text: 'Done.' }]);
+    const result = await session.turn('Go.');
+    assert.equal(result.status, 'ok');
+    // The sub-agent's own answer was withheld, but what it cost still rolled into the parent.
+    assert.equal(session.usage.costUsd, 0.2);
+    await session.close();
+  });
+
+  it("a wall-clock limit cancels an in-flight sub-agent's own tool call too", async () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: parent',
+        'prompt: Delegate.',
+        'limits: { turn_timeout: 50ms }',
+        'tools:',
+        '  helper: { type: agent, description: Helps., ref: file:./helper.yaml }',
+      ].join('\n'),
+      'helper.yaml': [
+        'spec: agent/v1',
+        'name: helper',
+        'prompt: Sleep.',
+        'tools:',
+        '  sleep: { type: function, description: Sleeps., parameters: { type: object, properties: { ms: { type: number } }, required: [ms] } }',
+      ].join('\n'),
+    });
+    let cancelled = false;
+    const sleep = (args: Record<string, unknown>, context: ToolContext) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, Number(args.ms));
+        context.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          cancelled = true;
+          reject(new Error('cancelled'));
+        });
+      });
+    const model = new ScriptedModel();
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(model), tools: { sleep } });
+    const session = await agent.startSession();
+    model.push([
+      { tool_calls: [{ name: 'helper', args: { prompt: 'Go.' } }] },
+      { tool_calls: [{ name: 'sleep', args: { ms: 5000 } }] },
+      { text: 'never reached' },
+      { text: 'never reached' },
+    ]);
+    const result = await session.turn('Go.');
+    assert.equal(result.status, 'limit-exceeded');
+    assert.equal(result.status === 'limit-exceeded' ? result.limit : undefined, 'turn_timeout');
+    assert.equal(cancelled, true);
+    await session.close();
   });
 });
 

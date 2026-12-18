@@ -124,6 +124,20 @@ class SlowDelegatingAdapter(ReferenceAdapter):
         return session
 
 
+async def test_a_native_delegates_own_spend_counts_against_the_crew_run_too(tmp_path: Path) -> None:
+    path = write_crew(
+        tmp_path,
+        {"pattern": "orchestrator@1", "members": {"lead": {"agent": "file:./lead.yaml"}, "helper": {"agent": "file:./helper.yaml"}}, "orchestrator": {"lead": "lead"}},
+        {"lead": "Lead.", "helper": "Helper."},
+    )
+    model = ScriptedModel()
+    model.push([{"tool_calls": [{"name": "helper", "args": {"prompt": "one"}}]}, {"text": "Helped.", "usage": {"cost_usd": 0.3}}, {"text": "Done."}])
+    crew = await create_crew(path, ReferenceAdapter(model), registry=REGISTRY)
+    result = await crew.run("Go")
+    assert result.text == "Done."
+    assert result.cost_usd == 0.3
+
+
 async def test_a_crew_past_its_timeout_starts_no_further_delegate(tmp_path: Path) -> None:
     path = write_crew(
         tmp_path,

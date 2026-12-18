@@ -54,6 +54,8 @@ export interface AgentOptions {
 export interface SessionOptions {
   params?: Record<string, unknown>;
   sessionId?: string;
+  /** Aborts the turn, e.g. a calling session's own wall-clock limit, for a sub-agent run. */
+  signal?: AbortSignal;
 }
 
 /** What a crew adds to a member's session. */
@@ -186,7 +188,7 @@ export class Agent {
   async run(input: string, options: SessionOptions = {}): Promise<TurnResult> {
     const session = await this.startSession(options);
     try {
-      return await session.turn(input);
+      return await session.turn(input, { signal: options.signal });
     } finally {
       await session.close();
     }
@@ -230,7 +232,8 @@ export class Agent {
             // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
             const connection = await connectRemote(spec, remoteOptions);
             try {
-              return (await connection.send(String(args.prompt ?? ''), { signal })).text;
+              // A wall-clock limit cancels the call as well as the harness's own signal.
+              return (await connection.send(String(args.prompt ?? ''), { signal: signal ? AbortSignal.any([signal, meter.signal]) : meter.signal })).text;
             } finally {
               await connection.close();
             }
@@ -251,8 +254,10 @@ export class Agent {
           },
           required: ['prompt'],
         },
-        invoke: async (args) => {
-          const result = await sub.run(String(args.prompt ?? ''), { params: (args.params as Record<string, unknown> | undefined) ?? {} });
+        invoke: async (args, signal) => {
+          // A wall-clock limit cancels the sub-agent's run too, as well as the harness's own signal.
+          const combined = signal ? AbortSignal.any([signal, meter.signal]) : meter.signal;
+          const result = await sub.run(String(args.prompt ?? ''), { params: (args.params as Record<string, unknown> | undefined) ?? {}, signal: combined });
           // What a sub-agent spends counts against the calling session too (§7.5).
           if ('usage' in result) meter.addSpend(result.usage);
           return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;

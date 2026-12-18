@@ -174,9 +174,14 @@ export class SessionMeter implements LimitGate {
   /**
    * Run a turn under the wall-clock limits: when one trips (and `on_limit` does not extend
    * it) the turn's signal aborts and the turn ends with that limit. A turn that does not
-   * wind down within a grace period ends the session.
+   * wind down within a grace period ends the session. `external`, when given, also aborts
+   * the turn's signal, so a calling session's own wall clock cancels a sub-agent's turn too.
    */
-  async run<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  async run<T>(work: (signal: AbortSignal) => Promise<T>, external?: AbortSignal): Promise<T> {
+    if (external) {
+      if (external.aborted) this.#controller.abort(external.reason);
+      else external.addEventListener('abort', () => this.#controller.abort(external.reason), { once: true });
+    }
     const pending = work(this.#controller.signal);
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;

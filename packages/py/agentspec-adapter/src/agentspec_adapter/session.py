@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -32,7 +33,7 @@ class TurnResult:
     ended: bool = False
     #: What the turn cost, when the harness reports it (`ok` turns only).
     cost_usd: float | None = None
-    #: The session's counters after the turn (§7.5); not on `denied` or `withheld` turns.
+    #: The session's counters after the turn (§7.5); not on `denied` turns, which never reach the harness.
     usage: Usage | None = None
     #: The model family that answered (§5.4), when the adapter reports it (`ok` turns only).
     model: str | None = None
@@ -81,7 +82,7 @@ class AgentSession:
         """The model family in use, and every switch so far (§5.4)."""
         return SessionModel(self._fallback.current, list(self._fallback.switches))
 
-    async def turn(self, text: str) -> TurnResult:
+    async def turn(self, text: str, *, cancelled: asyncio.Event | None = None) -> TurnResult:
         if self._ended is not None or self._closed:
             raise SessionDeniedError("after_turn", "the session has ended")
         try:
@@ -94,7 +95,7 @@ class AgentSession:
             return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
 
         try:
-            sent = await self._meter.run(lambda: self._harness.send(text))
+            sent = await self._meter.run(lambda: self._harness.send(text), cancelled)
         except Exception as error:
             if self._meter.tripped is not None:
                 return self._limited(self._meter.tripped)
@@ -119,7 +120,7 @@ class AgentSession:
             self._ended = "denied"
         if decision.verdict == "deny":
             return TurnResult(
-                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self.ended
+                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self.ended, usage=self._meter.counters
             )
         switches = self._fallback.turn_switches
         return TurnResult(

@@ -218,6 +218,15 @@ describe('crews', () => {
     assert.ok(model.seen.some((s) => s.includes("[helper: message denied: the crew's message limit (1) is reached]")), model.seen.join('\n'));
   });
 
+  it("counts a native delegate's own spend against the crew run too", async () => {
+    const model = new ScriptedModel();
+    model.push([{ tool_calls: [{ name: 'helper', args: { prompt: 'one' } }] }, { text: 'Helped.', usage: { cost_usd: 0.3 } }, { text: 'Done.' }]);
+    const crew = await createCrew(orchestrator(), { adapter: referenceAdapter(model), registry });
+    const result = await crew.run('Go');
+    assert.equal(result.text, 'Done.');
+    assert.equal(result.costUsd, 0.3);
+  });
+
   it('stops a run at its timeout and still ends every session', async () => {
     const model = new ScriptedModel();
     const records: string[] = [];

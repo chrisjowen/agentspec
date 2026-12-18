@@ -79,6 +79,7 @@ export class NativeDelegate {
   readonly #params: Record<string, unknown>;
   readonly #meter: SessionMeter;
   #state: 'new' | 'open' | 'refused' | 'ended' = 'new';
+  #costBefore = 0;
 
   constructor(name: string, policy: Policy, params: Record<string, unknown>, meter: SessionMeter) {
     this.#name = name;
@@ -102,6 +103,7 @@ export class NativeDelegate {
       if (this.#meter.sessionEnded) this.#state = 'ended';
       return { status: 'limit-exceeded', reason: error.message };
     }
+    this.#costBefore = this.#meter.counters.costUsd;
     const before = await this.#policy.evaluate('before_turn', { input: task });
     return before.verdict === 'deny' ? { status: 'denied', reason: before.reason ?? 'denied' } : undefined;
   }
@@ -111,7 +113,9 @@ export class NativeDelegate {
     const after = await this.#policy.evaluate('after_turn', { input: task, response: response.verdict === 'allow' ? text : undefined });
     if (after.verdict === 'deny') this.#state = 'ended';
     if (response.verdict === 'deny') return { status: 'withheld', reason: response.reason ?? 'withheld' };
-    return { status: 'ok', text };
+    // What this delegation cost counts against the calling session too (§7.5), as a coordinated reply's does.
+    const costUsd = this.#meter.counters.costUsd - this.#costBefore;
+    return { status: 'ok', text, ...(costUsd > 0 ? { costUsd } : {}) };
   }
 
   async stop(): Promise<void> {

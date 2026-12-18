@@ -20,7 +20,7 @@ export type TurnResult =
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
   /** A `before_response` guard withheld the response. */
-  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean }
+  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean; usage: Usage }
   /** A limit ended the turn (§7.5): `reason` is `limit-exceeded: <limit>`. */
   | { status: 'limit-exceeded'; limit: LimitCap; reason: string; ended: boolean; usage: Usage }
   /** The model failed and fallback (§5.4) could not recover. */
@@ -59,7 +59,7 @@ export class AgentSession {
   }
 
   /** Process one user turn through the limits, `before_turn`, the harness, `before_response` and `after_turn`. */
-  async turn(input: string): Promise<TurnResult> {
+  async turn(input: string, options: { signal?: AbortSignal } = {}): Promise<TurnResult> {
     if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
     try {
       await this.#meter.beginTurn();
@@ -73,7 +73,7 @@ export class AgentSession {
 
     let turn: HarnessTurn;
     try {
-      turn = await this.#meter.run((signal) => this.#harness.send(input, { signal }));
+      turn = await this.#meter.run((signal) => this.#harness.send(input, { signal }), options.signal);
     } catch (error) {
       if (this.#meter.tripped) return this.#limited(this.#meter.tripped);
       if (error instanceof LimitExceededError) return this.#limited(error);
@@ -89,7 +89,7 @@ export class AgentSession {
     const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined });
     if (after.verdict === 'deny') this.#ended = 'denied';
     if (response.verdict === 'deny') {
-      return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.ended };
+      return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.ended, usage: this.#meter.counters };
     }
     const switches = this.#fallback.turnSwitches;
     return {
