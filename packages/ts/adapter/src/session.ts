@@ -19,8 +19,8 @@ export type TurnResult =
     }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
-  /** A `before_response` guard withheld the response. */
-  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean; usage: Usage }
+  /** A `before_response` guard withheld the response; `costUsd` is what the call cost regardless. */
+  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean; usage: Usage; costUsd?: number }
   /** A limit ended the turn (§7.5): `reason` is `limit-exceeded: <limit>`. */
   | { status: 'limit-exceeded'; limit: LimitCap; reason: string; ended: boolean; usage: Usage }
   /** The model failed and fallback (§5.4) could not recover. */
@@ -89,7 +89,7 @@ export class AgentSession {
     const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined });
     if (after.verdict === 'deny') this.#ended = 'denied';
     if (response.verdict === 'deny') {
-      return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.ended, usage: this.#meter.counters };
+      return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.ended, usage: this.#meter.counters, ...(costUsd !== undefined ? { costUsd } : {}) };
     }
     const switches = this.#fallback.turnSwitches;
     return {

@@ -112,6 +112,7 @@ export const crewCapabilities: CrewCapabilities = {
   structured_output: false,
   streaming: false,
   cost_reporting: true,
+  delegate_usage_reporting: false,
 };
 
 /** The harness name agent/v1 MCP tools get: `mcp__<server>__<tool>`. */

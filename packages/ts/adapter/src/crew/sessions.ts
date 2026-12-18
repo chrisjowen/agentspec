@@ -26,7 +26,8 @@ export class LocalMemberSession implements MemberSession {
     if (result.status === 'ok') {
       return { status: 'ok', text: result.text, ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}), ...(result.switches ? { switches: result.switches } : {}) };
     }
-    return { status: result.status, reason: result.reason };
+    // What the call cost (real spend before the turn was withheld) still counts (§7.5).
+    return { status: result.status, reason: result.reason, ...('costUsd' in result && result.costUsd !== undefined ? { costUsd: result.costUsd } : {}) };
   }
 
   async *stream(message: Envelope): AsyncIterable<SessionEvent> {
@@ -72,20 +73,28 @@ export class RemoteMemberSession implements MemberSession {
  * A delegate the lead's harness runs as a native sub-agent. The harness runs the model;
  * this runs the delegate's own session and turn events around each delegation, as an
  * agent session would.
+ *
+ * The lead's own turn cost already includes what its native delegates spent (§7.5), so a
+ * delegation's reply never carries `costUsd`: adding it on top of the lead's own reply
+ * would double it. When the lead's harness can attribute a delegate's own usage separately
+ * (`reportsUsage`), that usage is still reported informationally as `reportedCostUsd`; when
+ * it cannot, `reportedCostUsd` is `null` (unknown, never a misleading `0`).
  */
 export class NativeDelegate {
   readonly #name: string;
   readonly #policy: Policy;
   readonly #params: Record<string, unknown>;
   readonly #meter: SessionMeter;
+  readonly #reportsUsage: boolean;
   #state: 'new' | 'open' | 'refused' | 'ended' = 'new';
   #costBefore = 0;
 
-  constructor(name: string, policy: Policy, params: Record<string, unknown>, meter: SessionMeter) {
+  constructor(name: string, policy: Policy, params: Record<string, unknown>, meter: SessionMeter, reportsUsage: boolean) {
     this.#name = name;
     this.#policy = policy;
     this.#params = params;
     this.#meter = meter;
+    this.#reportsUsage = reportsUsage;
   }
 
   async before(task: string): Promise<Exclude<MemberReply, { status: 'ok' }> | undefined> {
@@ -112,10 +121,9 @@ export class NativeDelegate {
     const response = await this.#policy.evaluate('before_response', { input: task, response: text });
     const after = await this.#policy.evaluate('after_turn', { input: task, response: response.verdict === 'allow' ? text : undefined });
     if (after.verdict === 'deny') this.#state = 'ended';
-    if (response.verdict === 'deny') return { status: 'withheld', reason: response.reason ?? 'withheld' };
-    // What this delegation cost counts against the calling session too (§7.5), as a coordinated reply's does.
-    const costUsd = this.#meter.counters.costUsd - this.#costBefore;
-    return { status: 'ok', text, ...(costUsd > 0 ? { costUsd } : {}) };
+    const reportedCostUsd = this.#reportsUsage ? this.#meter.counters.costUsd - this.#costBefore : null;
+    if (response.verdict === 'deny') return { status: 'withheld', reason: response.reason ?? 'withheld', reportedCostUsd };
+    return { status: 'ok', text, reportedCostUsd };
   }
 
   async stop(): Promise<void> {

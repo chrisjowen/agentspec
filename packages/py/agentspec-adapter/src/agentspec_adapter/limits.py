@@ -234,7 +234,9 @@ class SessionMeter:
                     done, _ = await asyncio.wait({task}, timeout=GRACE_S)
                     if not done:
                         self.session_ended = True
-                    raise asyncio.CancelledError("cancelled by the calling session's wall clock")
+                    error = LimitExceededError("turn_timeout", self.counters)
+                    self.tripped = error
+                    raise error
                 assert deadline is not None
                 limit = deadline[0]
                 since = self._started if limit == "timeout" else self._turn_started

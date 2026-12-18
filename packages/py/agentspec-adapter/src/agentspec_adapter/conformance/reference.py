@@ -33,6 +33,7 @@ CREW: CrewCapabilities = {
     "structured_output": False,
     "streaming": False,
     "cost_reporting": True,
+    "delegate_usage_reporting": True,
 }
 
 
@@ -134,14 +135,18 @@ async def _loop(
                     result, is_error = delegation.reason or "denied", True
                 else:
                     model.saw_system_prompt(sub.plan.prompt)
+                    sub_convo = _Conversation()
                     try:
-                        answer = await _loop(model, sub.plan, sub.plan.tools, sub.plan.gate, _Conversation(), serves_from(model))
+                        answer = await _loop(model, sub.plan, sub.plan.tools, sub.plan.gate, sub_convo, serves_from(model))
                     except LimitExceededError as error:
                         # A limit ends the delegate's turn, not the lead's: the lead is told why.
                         result, is_error = f"[{sub.name}: {error}]", True
                     else:
                         replied = await sub.delegation.after(task, answer)
                         result, is_error = replied.text, not replied.allowed
+                    finally:
+                        # The lead's own turn cost includes what its native delegates spent (§7.5).
+                        convo.cost_usd += sub_convo.cost_usd
             else:
                 assert tool is not None
                 try:

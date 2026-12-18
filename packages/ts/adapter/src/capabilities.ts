@@ -1,4 +1,4 @@
-import { CREW_CAPABILITIES } from 'agentspec';
+import { CREW_CAPABILITIES, type CrewCapability } from 'agentspec';
 import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import type { ResolvedAgent } from './types.ts';
@@ -79,7 +79,7 @@ export function capabilityTable(matrix: CapabilityMatrix): string {
   return ['| Part | Support | How |', '| --- | --- | --- |', ...rows].join('\n');
 }
 
-const CREW_LABELS: Record<keyof CrewCapabilities, string> = {
+const CREW_LABELS: Record<CrewCapability, string> = {
   native_subagents: 'Runs crew delegates as the harness\'s own sub-agents (orchestrator@1).',
   parallel_sessions: 'Runs several sessions at once (committee@1 `parallel`).',
   structured_output: 'Returns output that follows a JSON Schema.',
@@ -90,6 +90,9 @@ const CREW_LABELS: Record<keyof CrewCapabilities, string> = {
 /** The crew capability flags as a Markdown table, as each adapter's README shows it. */
 export function crewCapabilityTable(crew: CrewCapabilities): string {
   const rows = CREW_CAPABILITIES.map((c) => `| \`${c}\` | ${crew[c] ? 'yes' : 'no'} | ${CREW_LABELS[c]} |`);
+  rows.push(
+    `| \`delegate_usage_reporting\` | ${crew.delegate_usage_reporting ? 'yes' : 'no'} | Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |`,
+  );
   return ['| Capability | Supported | Meaning |', '| --- | --- | --- |', ...rows].join('\n');
 }
 

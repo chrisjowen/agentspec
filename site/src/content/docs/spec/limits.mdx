@@ -88,6 +88,8 @@ limits: { max_messages: 12, timeout: 15m }
 
 A crew can never loosen an agent: an `overrides.limits` value above the agent's own is the error `limit-widened`. A member turn that trips a limit answers its message with the status `limit-exceeded`, and the sender is told so like any refused message.
 
+A native sub-agent's own spend is already part of the lead's own reported turn cost, so it never counts against `budget_usd` a second time. Attributing a native delegate's own usage separately needs the adapter's `delegate_usage_reporting` crew capability (CREW_SPEC.md §12); a local delegate with its own `limits` (including its own `budget_usd`) cannot be delegated natively without it — `orchestrator.mode: native` fails the crew at load time, and `mode: auto` falls back to coordinated for it.
+
 ## Not limits
 
 Caps that span sessions or users (concurrent sessions of one agent, per-user or per-day quotas, rate limits on a tool with real-world effects) are runtime policy. Write them as guard handlers with `with:`, for example a `rate-limit` guard on `before_tool_call`.

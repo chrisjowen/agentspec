@@ -188,7 +188,7 @@ export class Agent {
   async run(input: string, options: SessionOptions = {}): Promise<TurnResult> {
     const session = await this.startSession(options);
     try {
-      return await session.turn(input, { signal: options.signal });
+      return await session.turn(input, options.signal ? { signal: options.signal } : {});
     } finally {
       await session.close();
     }

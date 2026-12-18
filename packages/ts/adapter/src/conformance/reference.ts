@@ -46,6 +46,7 @@ export const referenceCrew: CrewCapabilities = {
   structured_output: false,
   streaming: false,
   cost_reporting: true,
+  delegate_usage_reporting: true,
 };
 
 /** Whether the scenario's model families (all, when it names none) can serve a fallback candidate. */
@@ -137,8 +138,9 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
           isError = true;
         } else {
           model.sawSystemPrompt(sub.plan.prompt);
+          const subConvo = newConversation();
           try {
-            const answer = await loop(model, sub.plan, sub.plan.tools, sub.plan.gate, newConversation(), servesFrom(model));
+            const answer = await loop(model, sub.plan, sub.plan.tools, sub.plan.gate, subConvo, servesFrom(model));
             const after = await sub.delegation.after(task, answer);
             result = after.text;
             isError = !after.allowed;
@@ -147,6 +149,9 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
             if (!(error instanceof LimitExceededError)) throw error;
             result = `[${sub.name}: ${error.message}]`;
             isError = true;
+          } finally {
+            // The lead's own turn cost includes what its native delegates spent (§7.5).
+            convo.costUsd += subConvo.costUsd;
           }
         }
       } else {

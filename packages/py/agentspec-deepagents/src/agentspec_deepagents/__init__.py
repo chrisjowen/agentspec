@@ -88,6 +88,7 @@ CREW_CAPABILITIES: CrewCapabilities = {
     "structured_output": False,
     "streaming": False,
     "cost_reporting": False,
+    "delegate_usage_reporting": False,
 }
 
 #: The deepagents tool that runs a sub-agent.

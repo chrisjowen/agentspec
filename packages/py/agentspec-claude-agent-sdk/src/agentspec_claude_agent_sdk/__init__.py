@@ -99,6 +99,8 @@ CREW_CAPABILITIES: CrewCapabilities = {
     "structured_output": False,
     "streaming": False,
     "cost_reporting": True,
+    # The SDK reports total_cost_usd for the lead's whole turn, not a native delegate's own share.
+    "delegate_usage_reporting": False,
 }
 
 #: Claude Code's tool for running a sub-agent (`Task` in older releases).

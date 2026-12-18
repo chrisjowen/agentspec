@@ -73,6 +73,7 @@ Pi has no sub-agents, so in an `orchestrator@1` crew the coordinator gives the l
 | `structured_output` | no | Returns output that follows a JSON Schema. |
 | `streaming` | no | Streams a reply as it is produced. |
 | `cost_reporting` | yes | Reports what each turn cost (crew `limits.budget_usd`). |
+| `delegate_usage_reporting` | no | Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |
 <!-- crew-capabilities:end -->
 
 ## Tests and example

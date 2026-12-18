@@ -106,6 +106,8 @@ export const crewCapabilities: CrewCapabilities = {
   structured_output: false,
   streaming: false,
   cost_reporting: true,
+  // The SDK reports total_cost_usd for the lead's whole turn, not a native delegate's own share.
+  delegate_usage_reporting: false,
 };
 
 /** Claude Code's tool for running a sub-agent (`Task` in older releases). */

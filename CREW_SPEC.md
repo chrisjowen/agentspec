@@ -198,7 +198,7 @@ The user's input is the first message, from `user` to the lead. The lead answers
 - **Native**: when the lead's harness has native sub-agents and a local delegate runs on the same harness and uses no MCP servers or skills, the delegate runs as one of the harness's own sub-agents (Deep Agents' `task` tool, the Claude Agent SDK's `agents`). The harness's delegation is still reported under the delegate's name and still passes through the coordinator, so the lead's tool guards, the crew's message guards and the delegate's own turn events run exactly as on the coordinated path.
 - **Coordinated**: every other delegate, including every remote member, is a tool the coordinator gives the lead.
 
-`mode: auto` is native wherever it can be. `mode: native` requires it: a local delegate that cannot run natively makes the crew fail at load time. `mode: coordinated` never uses native sub-agents.
+`mode: auto` is native wherever it can be. `mode: native` requires it: a local delegate that cannot run natively makes the crew fail at load time. `mode: coordinated` never uses native sub-agents. A local delegate with its own limits (`agent/v1` §7.5, including its own or an override's `budget_usd`) cannot run natively on a harness that does not report a native sub-agent's own usage separately (`delegate_usage_reporting`, §12): `mode: auto` falls back to coordinated for it, `mode: native` fails the crew at load time instead, naming the delegate and telling the author to use `mode: coordinated`.
 
 ### 7.2 `committee@1`
 
@@ -335,7 +335,9 @@ A run's result has a status (`ok`, or `no-decision` when a vote decided nothing 
 | `timeout` | A duration for one run. A run past it stops, every session it started is ended, and the run fails. |
 | `budget_usd` | Spend allowed in one run. Further messages are refused once the members' reported cost reaches it. Every member MUST have `cost_reporting` (§12). |
 
-Crew limits bound the whole run; a member agent's own limits (`agent/v1` §7.5), tightened by `overrides.limits`, bound each of its sessions inside it. Both apply, and the stricter wins. A member turn that trips one of its limits answers its message with the status `limit-exceeded`, and the sender is told so like any refused message. A model switch inside a member's session (`agent/v1` §5.4) is recorded on its turn, and the coordinator records it on the member's answer in the transcript.
+Crew limits bound the whole run; a member agent's own limits (`agent/v1` §7.5), tightened by `overrides.limits`, bound each of its sessions inside it. Both apply, and the stricter wins. A member turn that trips one of its limits answers its message with the status `limit-exceeded`, and the sender is told so like any refused message. A model switch inside a member's session (`agent/v1` §5.4) is recorded on its turn, and the coordinator records it on the member's answer in the transcript. What a message cost counts against `budget_usd` even when the answer was withheld.
+
+A native sub-agent's own spend is already part of the lead's own reported turn cost, which the lead's own message already counts against `budget_usd`: a native delegation's answer never adds its cost a second time. When the lead's harness can attribute a native delegate's own usage separately (`delegate_usage_reporting`, §12), that usage is reported informationally on the delegation, never added to the run's cost on top of the lead's own.
 
 ## 11. Hooks and guards
 
@@ -365,6 +367,7 @@ A harness adapter declares what it can do for a crew, and a remote member's capa
 | `structured_output` | Returns output that follows a JSON Schema. |
 | `streaming` | Streams an answer as it is produced. |
 | `cost_reporting` | Reports what each turn cost. |
+| `delegate_usage_reporting` | Attributes a native sub-agent's own usage separately from the lead's total turn (informational only: never double-counted against `budget_usd`, §10). Without it, a native delegate's own usage is unknown, never `0`, and a local delegate with its own limits cannot run natively (§7.1). |
 
 **Unsupported means refused, at load time.** When a crew needs a capability a member lacks (because the pattern's manifest `requires` it, because the block asks for it, such as `committee.parallel` or `orchestrator.mode: native`, or because of `limits.budget_usd`), the runtime MUST refuse to load the crew, naming each member and capability. It MUST NOT degrade silently, for example by running a parallel committee one voter at a time.
 

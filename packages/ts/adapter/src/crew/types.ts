@@ -6,8 +6,13 @@ import type { HandlerEntry, RemoteSpec, ResolvedAgent } from '../types.ts';
 /**
  * What a member's harness (or remote agent) can do for a crew. Patterns read these to
  * choose a native path or to refuse a crew at load time; nothing degrades silently.
+ *
+ * `delegate_usage_reporting` (optional; not one of `agentspec`'s `CrewCapability` rows) is
+ * whether the harness can attribute a native sub-agent's own usage separately from the
+ * lead's total turn. Absent or `false`: a native delegate's own usage is unknown, and a
+ * member with its own `limits` cannot be delegated natively (CREW_SPEC.md §12).
  */
-export type CrewCapabilities = Record<CrewCapability, boolean>;
+export type CrewCapabilities = Record<CrewCapability, boolean> & { delegate_usage_reporting?: boolean };
 
 /** No crew capabilities at all. */
 export const NO_CREW_CAPABILITIES: CrewCapabilities = {
@@ -49,12 +54,14 @@ export interface Envelope {
 
 /** A member's answer to one message. */
 export type MemberReply =
-  | { status: 'ok'; text: string; costUsd?: number; switches?: ModelSwitch[] }
+  | { status: 'ok'; text: string; costUsd?: number; switches?: ModelSwitch[]; reportedCostUsd?: number | null }
   /**
    * The crew's or the member's own guards stopped the message or its answer, one of the
    * member's limits ended its turn (agent/v1 §7.5), or its model failed past fallback (§5.4).
+   * `costUsd` and `reportedCostUsd` carry real spend the member made before withholding its
+   * answer, the same as on an `ok` reply.
    */
-  | { status: 'denied' | 'withheld' | 'limit-exceeded' | 'failed'; reason: string };
+  | { status: 'denied' | 'withheld' | 'limit-exceeded' | 'failed'; reason: string; costUsd?: number; reportedCostUsd?: number | null };
 
 /** What a member session streams while it answers. */
 export type SessionEvent = { type: 'delta'; text: string } | { type: 'reply'; reply: MemberReply };

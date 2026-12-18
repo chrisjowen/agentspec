@@ -241,8 +241,9 @@ export class CrewContext {
   }
 
   async #replied(envelope: Envelope, reply: MemberReply): Promise<MemberReply> {
-    if (reply.status !== 'ok') return reply;
+    // What a reply cost (even a withheld one) counts against the crew's budget (§7.5).
     this.#run.costUsd += reply.costUsd ?? 0;
+    if (reply.status !== 'ok') return reply;
     const answer = this.#envelope({ from: envelope.to, to: envelope.from, content: reply.text, visibility: envelope.visibility, replyTo: envelope.id, ...(envelope.round !== undefined ? { round: envelope.round } : {}) });
     // The coordinator records a member's model switches on its answer (crew/v1 §10).
     if (reply.switches) answer.switches = reply.switches;
@@ -281,7 +282,8 @@ export class CrewContext {
     if (member.spec.kind !== 'local') throw new Error(`member "${to}" is remote and cannot be a native sub-agent`);
     const spec: LocalMemberSpec = member.spec;
     const plan = this.#run.agents.get(to)!.plan({ params: spec.params, sessionId: `${this.runId}:${to}${this.#scope}`, promptAppend: spec.overrides.promptAppend, limits: spec.overrides.limits });
-    const delegate = new NativeDelegate(to, plan.policy, plan.params, plan.limits);
+    const reportsUsage = this.#run.agents.get(from)!.adapter.crew.delegate_usage_reporting === true;
+    const delegate = new NativeDelegate(to, plan.policy, plan.params, plan.limits, reportsUsage);
     this.#native.set(to, delegate);
     let pending: Envelope | undefined;
     return {

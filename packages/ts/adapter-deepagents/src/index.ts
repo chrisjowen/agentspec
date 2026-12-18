@@ -107,6 +107,7 @@ export const crewCapabilities: CrewCapabilities = {
   structured_output: false,
   streaming: false,
   cost_reporting: false,
+  delegate_usage_reporting: false,
 };
 
 /** The deepagents tool that runs a sub-agent. */

@@ -247,9 +247,10 @@ class CrewContext:
         return await self._replied(envelope, reply)
 
     async def _replied(self, envelope: Envelope, reply: MemberReply) -> MemberReply:
+        # What a reply cost (even a withheld one) counts against the crew's budget (§7.5).
+        self._run.cost_usd += reply.cost_usd or 0
         if reply.status != "ok":
             return reply
-        self._run.cost_usd += reply.cost_usd or 0
         answer = self._envelope(envelope.to, envelope.from_, reply.text, visibility=envelope.visibility, reply_to=envelope.id, round=envelope.round)
         # The coordinator records a member's model switches on its answer (crew/v1 §10).
         if reply.switches:
@@ -285,7 +286,8 @@ class CrewContext:
         plan = self._run.agents[to].plan(
             spec.params, f"{self.run_id}:{to}{self._scope}", prompt_append=spec.overrides.prompt_append, limits=spec.overrides.limits
         )
-        delegate = NativeDelegate(to, plan.policy, plan.params, plan.limits)
+        reports_usage = self._run.agents[from_].adapter.crew.get("delegate_usage_reporting", False)
+        delegate = NativeDelegate(to, plan.policy, plan.params, plan.limits, reports_usage)
         self._native[to] = delegate
         return SubAgentPlan(to, member.description, plan, Delegation(self, from_, to, delegate, guard))
 

@@ -75,7 +75,8 @@ class LocalMemberSession:
         result = await self._session.turn(message.content)
         if result.status == "ok":
             return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd, switches=result.switches)
-        return MemberReply(result.status, reason=result.reason)
+        # What the call cost (real spend before the turn was withheld) still counts (§7.5).
+        return MemberReply(result.status, reason=result.reason, cost_usd=result.cost_usd)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
         yield SessionEvent("reply", reply=await self.send(message))
@@ -113,13 +114,21 @@ class RemoteMemberSession:
 
 class NativeDelegate:
     """A delegate the lead's harness runs as a native sub-agent. The harness runs the model; this
-    runs the delegate's own session and turn events around each delegation, as an agent session would."""
+    runs the delegate's own session and turn events around each delegation, as an agent session would.
 
-    def __init__(self, name: str, policy: Policy, params: dict[str, Any], meter: SessionMeter) -> None:
+    The lead's own turn cost already includes what its native delegates spent (§7.5), so a
+    delegation's reply never carries `cost_usd`: adding it on top of the lead's own reply
+    would double it. When the lead's harness can attribute a delegate's own usage separately
+    (`reports_usage`), that usage is still reported informationally as `reported_cost_usd`;
+    when it cannot, `reported_cost_usd` is `None` (unknown, never a misleading `0`).
+    """
+
+    def __init__(self, name: str, policy: Policy, params: dict[str, Any], meter: SessionMeter, reports_usage: bool) -> None:
         self._name = name
         self._policy = policy
         self._params = params
         self._meter = meter
+        self._reports_usage = reports_usage
         self._state: Literal["new", "open", "refused", "ended"] = "new"
         self._cost_before = 0.0
 
@@ -147,11 +156,10 @@ class NativeDelegate:
         after = await self._policy.evaluate("after_turn", {"input": task, "response": text if response.verdict == "allow" else None})
         if after.verdict == "deny":
             self._state = "ended"
+        reported_cost_usd = (self._meter.counters.cost_usd - self._cost_before) if self._reports_usage else None
         if response.verdict == "deny":
-            return MemberReply("withheld", reason=response.reason or "withheld")
-        # What this delegation cost counts against the calling session too (§7.5), as a coordinated reply's does.
-        cost_usd = self._meter.counters.cost_usd - self._cost_before
-        return MemberReply("ok", text=text, cost_usd=cost_usd if cost_usd > 0 else None)
+            return MemberReply("withheld", reason=response.reason or "withheld", reported_cost_usd=reported_cost_usd)
+        return MemberReply("ok", text=text, reported_cost_usd=reported_cost_usd)
 
     async def stop(self) -> None:
         if self._state in ("new", "refused"):

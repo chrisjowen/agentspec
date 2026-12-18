@@ -178,9 +178,14 @@ export class SessionMeter implements LimitGate {
    * the turn's signal, so a calling session's own wall clock cancels a sub-agent's turn too.
    */
   async run<T>(work: (signal: AbortSignal) => Promise<T>, external?: AbortSignal): Promise<T> {
+    let externallyCancelled = false;
     if (external) {
-      if (external.aborted) this.#controller.abort(external.reason);
-      else external.addEventListener('abort', () => this.#controller.abort(external.reason), { once: true });
+      const onAbort = () => {
+        externallyCancelled = true;
+        this.#controller.abort(external.reason);
+      };
+      if (external.aborted) onAbort();
+      else external.addEventListener('abort', onAbort, { once: true });
     }
     const pending = work(this.#controller.signal);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -205,6 +210,13 @@ export class SessionMeter implements LimitGate {
     try {
       return await Promise.race([pending, clock]);
     } catch (error) {
+      if (externallyCancelled && !(error instanceof LimitExceededError)) {
+        const settled = await Promise.race([pending.then(() => true, () => true), sleep(GRACE_MS).then(() => false)]);
+        if (!settled) this.sessionEnded = true;
+        const limitError = new LimitExceededError('turn_timeout', this.counters);
+        this.tripped = limitError;
+        throw limitError;
+      }
       if (error instanceof LimitExceededError && this.#controller.signal.aborted) {
         const settled = await Promise.race([pending.then(() => true, () => true), sleep(GRACE_MS).then(() => false)]);
         if (!settled) this.sessionEnded = true;

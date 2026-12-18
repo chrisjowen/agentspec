@@ -120,7 +120,12 @@ class AgentSession:
             self._ended = "denied"
         if decision.verdict == "deny":
             return TurnResult(
-                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self.ended, usage=self._meter.counters
+                "withheld",
+                event="before_response",
+                reason=decision.reason or "withheld",
+                ended=self.ended,
+                usage=self._meter.counters,
+                cost_usd=turn.cost_usd,
             )
         switches = self._fallback.turn_switches
         return TurnResult(

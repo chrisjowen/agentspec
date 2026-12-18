@@ -11,18 +11,25 @@ from agentspec_adapter import (
     BindingError,
     CrewEvent,
     CrewLimitError,
+    HandlerRegistry,
     HarnessTurn,
     McpCallResult,
     McpTool,
+    Policy,
     PatternRegistry,
     RemoteAgentError,
     RemoteOptions,
     RemoteSpec,
+    ReportedUsage,
+    SessionInfo,
+    SessionMeter,
     SessionPlan,
+    UnsupportedFeatureError,
     connect_remote,
     create_crew,
     crew_capability_table,
     parse_duration,
+    parse_limits,
     pattern_package,
     register_pattern,
     remote_spec,
@@ -30,6 +37,7 @@ from agentspec_adapter import (
     task_argument,
 )
 from agentspec_adapter.conformance import REGISTRY_DIR, ScriptedModel, start_fake_remote
+from agentspec_adapter.crew.sessions import NativeDelegate
 from reference_adapter import CREW, ReferenceAdapter, ReferenceSession
 
 REGISTRY = DirectoryRegistry(REGISTRY_DIR, default_registry="agentspec")
@@ -75,7 +83,8 @@ def test_task_argument() -> None:
 def test_crew_capability_table() -> None:
     table = crew_capability_table(CREW)
     assert table.splitlines()[2] == "| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |"
-    assert len(table.splitlines()) == 7
+    assert table.splitlines()[-1].startswith("| `delegate_usage_reporting` | yes |")
+    assert len(table.splitlines()) == 8
 
 
 def write_crew(tmp_path: Path, crew: dict[str, Any], agents: dict[str, str]) -> Path:
@@ -136,6 +145,56 @@ async def test_a_native_delegates_own_spend_counts_against_the_crew_run_too(tmp_
     result = await crew.run("Go")
     assert result.text == "Done."
     assert result.cost_usd == 0.3
+
+
+class NoDelegateUsageAdapter(ReferenceAdapter):
+    crew = {**CREW, "delegate_usage_reporting": False}
+
+
+async def test_refuses_mode_native_for_a_delegate_with_its_own_limits_without_delegate_usage_reporting(tmp_path: Path) -> None:
+    (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: Lead.\n", encoding="utf-8")
+    (tmp_path / "helper.yaml").write_text("spec: agent/v1\nname: helper\nprompt: Helper.\nlimits: { max_turns: 3 }\n", encoding="utf-8")
+    path = tmp_path / "crew.yaml"
+    path.write_text(
+        json.dumps(
+            {
+                "spec": "crew/v1",
+                "name": "test-crew",
+                "pattern": "orchestrator@1",
+                "members": {"lead": {"agent": "file:./lead.yaml"}, "helper": {"agent": "file:./helper.yaml"}},
+                "orchestrator": {"lead": "lead", "mode": "native"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(UnsupportedFeatureError, match="delegate_usage_reporting"):
+        await create_crew(path, NoDelegateUsageAdapter(ScriptedModel()), registry=REGISTRY)
+
+
+async def test_a_withheld_replys_real_cost_still_counts_toward_the_crews_cost_total(tmp_path: Path) -> None:
+    (tmp_path / "lead.yaml").write_text(
+        "spec: agent/v1\nname: lead\nprompt: Lead.\nguards:\n  before_response: [{ handler: deny }]\n", encoding="utf-8"
+    )
+    path = tmp_path / "crew.yaml"
+    path.write_text(
+        json.dumps(
+            {
+                "spec": "crew/v1",
+                "name": "test-crew",
+                "pattern": "orchestrator@1",
+                "members": {"lead": {"agent": "file:./lead.yaml"}},
+                "orchestrator": {"lead": "lead"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    model = ScriptedModel()
+    model.push([{"text": "quiet answer", "usage": {"cost_usd": 0.4}}])
+    handlers = HandlerRegistry().guard("deny", lambda _event, _config: "deny")
+    crew = await create_crew(path, ReferenceAdapter(model), registry=REGISTRY, handlers=handlers)
+    result = await crew.run("Go")
+    assert "denied by guard" in result.text
+    assert result.cost_usd == 0.4
 
 
 async def test_a_crew_past_its_timeout_starts_no_further_delegate(tmp_path: Path) -> None:
@@ -304,3 +363,28 @@ def test_loads_the_example_crews() -> None:
     assert (review.outcome.by, review.outcome.report_by, review.limits.max_rounds, review.limits.timeout_ms) == ("vote", "chair", 4, 900_000)
     mixed = load_crew(root / "examples/mixed-crew/crew.yaml", registry=REGISTRY, handlers=handlers)
     assert [m.kind for m in mixed.members] == ["local", "remote", "remote"]
+
+
+def _native_delegate(reports_usage: bool) -> NativeDelegate:
+    from types import SimpleNamespace
+
+    session = SessionInfo(id="s", agent="helper", params={})
+    policy = Policy(SimpleNamespace(hooks={}, guards={}), session, HandlerRegistry())
+    meter = SessionMeter(parse_limits({}), policy)
+    return NativeDelegate("helper", policy, {}, meter, reports_usage)
+
+
+async def test_a_native_delegate_reports_its_own_cost_informationally_never_on_the_budget_counted_field() -> None:
+    delegate = _native_delegate(reports_usage=True)
+    assert await delegate.before("task") is None
+    delegate._meter.usage(ReportedUsage(cost_usd=0.3))
+    reply = await delegate.after("task", "answer")
+    assert (reply.status, reply.text, reply.cost_usd, reply.reported_cost_usd) == ("ok", "answer", None, 0.3)
+
+
+async def test_a_native_delegate_reports_unknown_never_0_when_the_harness_cannot_attribute_its_usage() -> None:
+    delegate = _native_delegate(reports_usage=False)
+    assert await delegate.before("task") is None
+    delegate._meter.usage(ReportedUsage(cost_usd=0.3))
+    reply = await delegate.after("task", "answer")
+    assert (reply.status, reply.text, reply.cost_usd, reply.reported_cost_usd) == ("ok", "answer", None, None)

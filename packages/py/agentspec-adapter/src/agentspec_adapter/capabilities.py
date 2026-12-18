@@ -102,6 +102,11 @@ _CREW_LABELS = {
 def crew_capability_table(crew: CrewCapabilities) -> str:
     """The crew capability flags as a Markdown table, as each adapter's README shows it."""
     rows = [f"| `{c}` | {'yes' if crew[c] else 'no'} | {_CREW_LABELS[c]} |" for c in CREW_CAPABILITIES]
+    delegate_usage_reporting = crew.get("delegate_usage_reporting", False)
+    rows.append(
+        f"| `delegate_usage_reporting` | {'yes' if delegate_usage_reporting else 'no'} | "
+        "Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |"
+    )
     return "\n".join(["| Capability | Supported | Meaning |", "| --- | --- | --- |", *rows])
 
 
