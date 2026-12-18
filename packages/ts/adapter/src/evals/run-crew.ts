@@ -62,8 +62,9 @@ export async function runCrewAttempt(crew: ResolvedCrew, c: EvalCase, host: Eval
   recorder.turn(c.input);
   let run: CrewResult | undefined;
   let failure: unknown;
+  let bound: Awaited<ReturnType<typeof createCrew>> | undefined;
   try {
-    const bound = await createCrew(
+    bound = await createCrew(
       { ...crew, members },
       {
         adapter,
@@ -86,6 +87,8 @@ export async function runCrewAttempt(crew: ResolvedCrew, c: EvalCase, host: Eval
   } catch (error) {
     failure = error;
     recorder.note('error', { message: (error as Error).message ?? String(error) });
+  } finally {
+    await bound?.close();
   }
   const output = outputOf(run?.text);
   const rounds = Math.max(0, ...(run?.transcript ?? []).map((m) => m.round ?? 0));

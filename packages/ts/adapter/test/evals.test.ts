@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { validateEvalReportSchema } from 'agentspec';
 import { agentCard, localize } from '../src/a2a-card.ts';
+import { ScriptedModel } from '../src/conformance/scripted.ts';
 import { HumanScript, toolDouble } from '../src/evals/doubles.ts';
 import { referenceHost } from '../src/evals/host.ts';
 import { junitXml } from '../src/evals/report.ts';
@@ -12,6 +13,7 @@ import { runEvals } from '../src/evals/run.ts';
 import { HandlerRegistry } from '../src/handlers.ts';
 import { loadAgent } from '../src/load.ts';
 import { registry, tempDir } from './helpers.ts';
+import { referenceAdapter } from './reference-adapter.ts';
 
 const ROOT = join(import.meta.dirname, '../../../..');
 const SUPPORT_DESK = join(ROOT, 'examples/support-desk/config.yaml');
@@ -114,6 +116,49 @@ describe('agentspec eval', () => {
     assert.equal(status, 1);
     assert.match(stdout, /^FAIL wrong \(0\/1 attempts passed\)$/m);
     assert.match(stdout, /expect\[0\] text: text "hello" does not contain "goodbye"/);
+  });
+
+  it('fails a judge expectation that runs past its timeout, rather than hanging or silently passing', async () => {
+    const dir = tempDir({
+      'config.yaml': 'spec: agent/v1\nname: a\nprompt: hi\nevals: [file:./evals.yaml]\n',
+      'evals.yaml': 'spec: evals/v1\ncases: [{ id: a, input: hi, script: [{ text: hi }], expect: [{ judge: { handler: slow-judge } }] }]\n',
+    });
+    const handlers = new HandlerRegistry().judge('slow-judge', () => new Promise<never>(() => {}));
+    const report = await runEvals(join(dir, 'config.yaml'), { host: { adapter: (model) => referenceAdapter(model), handlers }, judgeTimeoutMs: 20 });
+    const expectation = report.cases[0]?.attempts[0]?.expectations[0]!;
+    assert.equal(expectation.passed, false);
+    assert.match(expectation.message ?? '', /judge "slow-judge" timed out after 20ms/);
+  });
+
+  it('fails an attempt a limit stopped, even when its expectations and caps otherwise hold', async () => {
+    const slow = referenceAdapter(new ScriptedModel());
+    const stuck = {
+      ...slow,
+      async createSession(plan: Parameters<typeof slow.createSession>[0]) {
+        const session = await slow.createSession(plan);
+        return { ...session, send: () => new Promise<never>(() => {}) };
+      },
+    };
+    const dir = tempDir({
+      'crew.yaml': [
+        'spec: crew/v1',
+        'name: stuck-crew',
+        'pattern: orchestrator@1',
+        'members: { lead: { agent: file:./lead.yaml }, helper: { agent: file:./helper.yaml } }',
+        'orchestrator: { lead: lead }',
+        'limits: { timeout: 50ms }',
+        'evals: [file:./evals.yaml]',
+        '',
+      ].join('\n'),
+      'lead.yaml': 'spec: agent/v1\nname: lead\nprompt: You are lead.\n',
+      'helper.yaml': 'spec: agent/v1\nname: helper\nprompt: You are helper.\n',
+      'evals.yaml': ['spec: evals/v1', 'cases:', '  - id: stuck', '    input: Go', '    limits: { max_turns: 100 }', '    expect: [{ outcome: { status: error } }]', ''].join('\n'),
+    });
+    const report = await runEvals(join(dir, 'crew.yaml'), { host: { adapter: stuck, registry } });
+    const attempt = report.cases[0]?.attempts[0]!;
+    assert.equal(attempt.expectations[0]?.passed, true);
+    assert.equal(attempt.limits?.within, false);
+    assert.equal(attempt.passed, false);
   });
 
   it('exits 2 for usage errors, an invalid subject and an unknown case', () => {

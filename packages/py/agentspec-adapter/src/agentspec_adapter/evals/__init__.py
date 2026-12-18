@@ -17,7 +17,7 @@ from .doubles import (
     member_double_adapter,
     tool_double,
 )
-from .expect import ExpectContext, check, exceeded_limits
+from .expect import DEFAULT_JUDGE_TIMEOUT_MS, ExpectContext, check, exceeded_limits
 from .host import keyword_judge, reference_host, sample_handlers
 from .record import Recorder
 from .report import failures, junit_xml
@@ -28,6 +28,7 @@ from .suite import EvalInputError, EvalPlan, load_eval_plan, merge_fixtures
 from .types import AttemptOutcome, Double, EvalCase, EvalHost, Expectation, Fixtures, HumanAnswer, zero_usage
 
 __all__ = [
+    "DEFAULT_JUDGE_TIMEOUT_MS",
     "USAGE",
     "Answer",
     "AttemptOutcome",

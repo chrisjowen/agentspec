@@ -70,6 +70,7 @@ async def run_evals(
     repeat: int | None = None,
     model: list[str] | None = None,
     on_case: Callable[[dict[str, Any]], None] | None = None,
+    judge_timeout_ms: float | None = None,
 ) -> dict[str, Any]:
     """Run a subject's eval suites (EVALS_SPEC.md): every case `repeat` times on the host's harness,
     tools doubled, guards real, each expectation checked, every attempt reported.
@@ -77,6 +78,7 @@ async def run_evals(
     * `cases`: run only these cases, by id. `repeat`: attempts per case, over every case's own.
     * `model`: model preferences for every case, over the cases' own.
     * `on_case`: called with each case's report, for progress output.
+    * `judge_timeout_ms`: how long a `judge` expectation waits for its handler, over the host's.
 
     Returns the eval-report/v1 document. Raises EvalInputError when the subject or a suite is
     invalid, before anything runs.
@@ -103,9 +105,13 @@ async def run_evals(
             adapter_id = adapter_id or adapter.id
             begun = time.monotonic()
             outcome = await _attempt(subject, c, host, handlers, adapter)
-            expectations = [await check(e, i, ExpectContext(c, outcome, handlers)) for i, e in enumerate(c.expect)]
+            timeout_ms = judge_timeout_ms if judge_timeout_ms is not None else host.judge_timeout_ms
+            expectations = [await check(e, i, ExpectContext(c, outcome, handlers, timeout_ms)) for i, e in enumerate(c.expect)]
             exceeded = exceeded_limits(c, outcome)
-            attempt: dict[str, Any] = {"attempt": n, "passed": all(e["passed"] for e in expectations) and not exceeded}
+            attempt: dict[str, Any] = {
+                "attempt": n,
+                "passed": all(e["passed"] for e in expectations) and not exceeded and not outcome.limit_stopped,
+            }
             if outcome.error is not None:
                 attempt["error"] = outcome.error
             attempt.update(duration_ms=_ms(begun), model=outcome.model, usage=outcome.usage)

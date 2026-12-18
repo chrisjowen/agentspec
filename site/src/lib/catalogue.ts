@@ -71,6 +71,22 @@ function iconOf(icon: unknown, entry: string): Catalogue['icon'] {
   return undefined;
 }
 
+function ownerOf(owner: unknown): Catalogue['owner'] {
+  if (!isObject(owner) || typeof owner.name !== 'string') return undefined;
+  return {
+    name: owner.name,
+    ...(typeof owner.url === 'string' ? { url: owner.url } : {}),
+    ...(typeof owner.email === 'string' ? { email: owner.email } : {}),
+  };
+}
+
+function linksOf(links: unknown): Catalogue['links'] {
+  if (!isObject(links)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(links)) if (typeof value === 'string') out[key] = value;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /**
  * The catalogue view of the entry document the page is editing, for before the runner has
  * answered (or while it is away). The same rules as the runner's: localised strings in `locale`,
@@ -89,6 +105,9 @@ export function catalogueOf(doc: unknown, entry: string, locale?: string): Catal
     locale: locale ?? defaultLocale,
     tags: Array.isArray(m.tags) ? m.tags.filter((t): t is string => typeof t === 'string') : [],
     ...(typeof m.maturity === 'string' && MATURITY.has(m.maturity) ? { maturity: m.maturity as NonNullable<Catalogue['maturity']> } : {}),
+    ...(ownerOf(m.owner) ? { owner: ownerOf(m.owner) } : {}),
+    ...(typeof m.license === 'string' ? { license: m.license } : {}),
+    ...(linksOf(m.links) ? { links: linksOf(m.links) } : {}),
     ...(icon ? { icon } : {}),
     starterPrompts: starters.flatMap((s: unknown, index) => {
       if (!isObject(s)) return [];

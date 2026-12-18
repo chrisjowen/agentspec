@@ -77,6 +77,8 @@ class EvalHost:
     patterns: PatternRegistry | None = None
     remote: RemoteOptions | None = None
     registry: RegistryResolver | None = None
+    #: How long a `judge` expectation waits for its handler before failing it (EVALS_SPEC.md §6.4; default 60000ms).
+    judge_timeout_ms: float | None = None
 
 
 @dataclass(slots=True)

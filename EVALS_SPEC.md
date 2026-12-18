@@ -160,7 +160,7 @@ Conditions are those of crew/v2 ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §9.2): 
 
 ### 6.4 Judges
 
-A judge is a handler the runtime registers with kind `judge` (`SPEC.md` §12.2), named by `handler`; `with` is validated against the handler's schema like any `with:`. It receives the case, the attempt's input, result and transcript, and its `with`, and returns `{ pass, score?, label?, reason? }`: `pass` decides the expectation, and `score` (a number), `label` (a string) and `reason` are reported. A judge that throws, times out or is not registered **fails** the expectation; it is never a silent pass. Judge prompts and scoring models belong to the handler, never to the eval file.
+A judge is a handler the runtime registers with kind `judge` (`SPEC.md` §12.2), named by `handler`; `with` is validated against the handler's schema like any `with:`. It receives the case, the attempt's input, result and transcript, and its `with`, and returns `{ pass, score?, label?, reason? }`: `pass` decides the expectation, and `score` (a number), `label` (a string) and `reason` are reported. A judge that throws, times out or is not registered **fails** the expectation; it is never a silent pass. The runtime bounds every judge call with a timeout (default 60000ms, configurable on the eval host or the run), and a judge that runs past it fails the expectation with a message saying it timed out. Judge prompts and scoring models belong to the handler, never to the eval file.
 
 ## 7. The report
 

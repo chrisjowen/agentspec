@@ -7,7 +7,7 @@ import sys
 import types
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import pytest
 
@@ -229,16 +229,17 @@ def test_reports_a_literal_secret_in_a_suite() -> None:
     assert "literal-secret" in codes(validate_document(doc))
 
 
-def test_delegates_eval_to_the_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[list[str]] = []
+def test_delegates_eval_to_the_adapter_with_its_streams(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[list[str], TextIO, TextIO]] = []
 
-    def eval_main(argv: list[str]) -> int:
-        seen.append(argv)
+    def eval_main(argv: list[str], out: TextIO, err: TextIO) -> int:
+        seen.append((argv, out, err))
         return 0
 
     monkeypatch.setitem(sys.modules, "agentspec_adapter.evals", types.SimpleNamespace(eval_main=eval_main))
-    assert run(["eval", "config.yaml", "--case", "refund"]) == 0
-    assert seen == [["config.yaml", "--case", "refund"]]
+    out, err = io.StringIO(), io.StringIO()
+    assert run(["eval", "config.yaml", "--case", "refund"], out=out, err=err) == 0
+    assert seen == [(["config.yaml", "--case", "refund"], out, err)]
 
 
 def test_says_eval_needs_the_adapter_package(monkeypatch: pytest.MonkeyPatch) -> None:

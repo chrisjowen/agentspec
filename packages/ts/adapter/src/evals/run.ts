@@ -23,6 +23,8 @@ export interface RunEvalsOptions {
   model?: string[] | undefined;
   /** Called after each case, for progress output. */
   onCase?: ((report: CaseReport) => void) | undefined;
+  /** How long a `judge` expectation waits for its handler before failing it, over the host's. */
+  judgeTimeoutMs?: number | undefined;
 }
 
 /** The harness for one attempt: a fixed adapter, or one built around a fresh scripted model loaded with the case's script. */
@@ -77,12 +79,13 @@ export async function runEvals(path: string, options: RunEvalsOptions): Promise<
       adapterId ??= adapter.id;
       const begun = Date.now();
       const outcome = await attempt(subject, c, host, handlers, adapter);
+      const judgeTimeoutMs = options.judgeTimeoutMs ?? host.judgeTimeoutMs;
       const expectations = [];
-      for (const [i, expectation] of c.expect.entries()) expectations.push(await check(expectation, i, { case: c, outcome, handlers }));
+      for (const [i, expectation] of c.expect.entries()) expectations.push(await check(expectation, i, { case: c, outcome, handlers, judgeTimeoutMs }));
       const exceeded = exceededLimits(c, outcome);
       attempts.push({
         attempt: n,
-        passed: expectations.every((e) => e.passed) && exceeded.length === 0,
+        passed: expectations.every((e) => e.passed) && exceeded.length === 0 && !outcome.limitStopped,
         ...(outcome.error !== undefined ? { error: outcome.error } : {}),
         duration_ms: Date.now() - begun,
         model: outcome.model,

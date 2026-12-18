@@ -55,6 +55,26 @@ describe('catalogueOf', () => {
     assert.equal(localized({ fr: 'Bonjour' }, 'de', 'en'), undefined);
   });
 
+  it('reads owner, license and links, like the runner', () => {
+    const doc = {
+      name: 'support-desk',
+      metadata: {
+        owner: { name: 'Acme', url: 'https://acme.example', email: 'team@acme.example' },
+        license: 'MIT',
+        links: { homepage: 'https://acme.example', repository: 'https://github.com/acme/support-desk' },
+      },
+    };
+    const catalogue = catalogueOf(doc, 'config.yaml');
+    assert.deepEqual(catalogue?.owner, { name: 'Acme', url: 'https://acme.example', email: 'team@acme.example' });
+    assert.equal(catalogue?.license, 'MIT');
+    assert.deepEqual(catalogue?.links, { homepage: 'https://acme.example', repository: 'https://github.com/acme/support-desk' });
+  });
+
+  it('omits owner and links that are not given as expected, rather than showing a partial value', () => {
+    assert.equal(catalogueOf({ name: 'a', metadata: { owner: { url: 'https://x.example' } } }, 'config.yaml')?.owner, undefined);
+    assert.equal(catalogueOf({ name: 'a', metadata: { links: { homepage: 1 } } }, 'config.yaml')?.links, undefined);
+  });
+
   it('resolves a file: icon against the entry file, like the runner', () => {
     assert.deepEqual(catalogueOf({ name: 'a', metadata: { icon: 'file:../shared/icon.svg' } }, 'agents/a.yaml')?.icon, { file: 'shared/icon.svg' });
     assert.deepEqual(catalogueOf({ name: 'a', metadata: { icon: 'https://example.com/a.svg' } }, 'config.yaml')?.icon, { url: 'https://example.com/a.svg' });

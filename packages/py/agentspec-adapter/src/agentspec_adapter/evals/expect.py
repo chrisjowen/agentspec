@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import re
@@ -15,6 +16,9 @@ from ..handlers import HandlerRegistry, JudgeRequest, JudgeResult
 from .types import AttemptOutcome, EvalCase, Expectation
 
 _SUBJECT_FIELDS = ("tool", "mcp", "from", "to", "command", "workflow", "stage", "gate")
+
+#: A `judge` expectation's default timeout (EVALS_SPEC.md §6.4), when the host sets none.
+DEFAULT_JUDGE_TIMEOUT_MS = 60_000
 
 
 def js(value: Any) -> str:
@@ -45,6 +49,8 @@ class ExpectContext:
     case: EvalCase
     outcome: AttemptOutcome
     handlers: HandlerRegistry
+    #: How long a `judge` expectation waits for its handler before failing it (EVALS_SPEC.md §6.4; default 60000ms).
+    judge_timeout_ms: float | None = None
 
 
 def _compare_text(text: str, spec: dict[str, Any]) -> str | None:
@@ -186,10 +192,13 @@ async def _judge(spec: dict[str, Any], context: ExpectContext, done: Any) -> dic
     c = context.case
     case = {"id": c.id, "suite": c.suite, **({"description": c.description} if c.description is not None else {})}
     request = JudgeRequest(case, c.input, context.outcome.result, context.outcome.transcript)
+    timeout_ms = context.judge_timeout_ms if context.judge_timeout_ms is not None else DEFAULT_JUDGE_TIMEOUT_MS
     try:
         verdict = handler(request, spec["with"] if isinstance(spec.get("with"), dict) else {})
         if inspect.isawaitable(verdict):
-            verdict = await verdict
+            verdict = await asyncio.wait_for(verdict, timeout_ms / 1000)
+    except TimeoutError:
+        return done(f'judge "{name}" timed out after {js_number(timeout_ms)}ms')
     except Exception as error:
         return done(f'judge "{name}" failed: {error}')
     if isinstance(verdict, JudgeResult):

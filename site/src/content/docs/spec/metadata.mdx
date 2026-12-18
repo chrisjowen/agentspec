@@ -200,6 +200,20 @@ const card = agentCard(agent, {
 });
 ```
 
+The Python adapter core builds the same card with `agent_card`:
+
+```python
+from agentspec_adapter import agent_card, load_agent
+
+agent = load_agent("examples/support-desk/config.yaml", registry=registry)
+card = agent_card(
+    agent,
+    "https://agents.example.com/support-desk",
+    icon_url="https://agents.example.com/support-desk/icon.svg",  # where you serve the file: icon
+    locale="en",                                                  # default: metadata.default_locale
+)
+```
+
 For [`examples/support-desk`](/reference/examples/#support-desk) that gives:
 
 ```json title="agent-card.json"

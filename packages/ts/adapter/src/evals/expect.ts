@@ -30,7 +30,12 @@ export interface ExpectContext {
   case: EvalCase;
   outcome: AttemptOutcome;
   handlers: HandlerRegistry;
+  /** How long a `judge` expectation waits for its handler before failing it (EVALS_SPEC.md §6.4; default 60000ms). */
+  judgeTimeoutMs?: number | undefined;
 }
+
+/** A `judge` expectation's default timeout (EVALS_SPEC.md §6.4), when the host sets none. */
+export const DEFAULT_JUDGE_TIMEOUT_MS = 60_000;
 
 const SUBJECT_FIELDS = ['tool', 'mcp', 'from', 'to', 'command', 'workflow', 'stage', 'gate'];
 
@@ -135,15 +140,41 @@ export async function check(expectation: Expectation, index: number, context: Ex
   }
 }
 
+class JudgeTimeoutError extends Error {}
+
+/** `promise`, or a rejection once `ms` elapses without it settling. */
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new JudgeTimeoutError(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error as Error);
+      },
+    );
+  });
+}
+
 async function judge(spec: Json, context: ExpectContext, done: (failure: string | undefined, extra?: Partial<ExpectationResult>) => ExpectationResult): Promise<ExpectationResult> {
   const name = String(spec.handler);
   const handler = context.handlers.getJudge(name);
   if (!handler) return done(`judge "${name}" is not registered`);
+  const timeoutMs = context.judgeTimeoutMs ?? DEFAULT_JUDGE_TIMEOUT_MS;
   try {
     const c = context.case;
-    const verdict = await handler(
-      { case: { id: c.id, suite: c.suite, ...(c.description !== undefined ? { description: c.description } : {}) }, input: c.input, result: context.outcome.result, transcript: context.outcome.transcript },
-      isObject(spec.with) ? spec.with : {},
+    const verdict = await withTimeout(
+      Promise.resolve(
+        handler(
+          { case: { id: c.id, suite: c.suite, ...(c.description !== undefined ? { description: c.description } : {}) }, input: c.input, result: context.outcome.result, transcript: context.outcome.transcript },
+          isObject(spec.with) ? spec.with : {},
+        ),
+      ),
+      timeoutMs,
+      `judge "${name}" timed out after ${timeoutMs}ms`,
     );
     if (!isObject(verdict) || typeof verdict.pass !== 'boolean') return done(`judge "${name}" returned no pass verdict`);
     const extra: Partial<ExpectationResult> = {};
@@ -152,7 +183,7 @@ async function judge(spec: Json, context: ExpectContext, done: (failure: string 
     if (typeof verdict.reason === 'string') extra.reason = verdict.reason;
     return done(verdict.pass ? undefined : `judge "${name}" failed the attempt${verdict.reason ? `: ${verdict.reason}` : ''}`, extra);
   } catch (error) {
-    return done(`judge "${name}" failed: ${(error as Error).message ?? String(error)}`);
+    return done(error instanceof JudgeTimeoutError ? error.message : `judge "${name}" failed: ${(error as Error).message ?? String(error)}`);
   }
 }
 

@@ -1,6 +1,6 @@
 export { evalMain, hostFrom } from './cli.ts';
 export { answer, DoubleFailure, HumanScript, isLive, memberDoubleAdapter, toolDouble, type Answer } from './doubles.ts';
-export { check, exceededLimits, jsonEqual, type ExpectContext } from './expect.ts';
+export { check, DEFAULT_JUDGE_TIMEOUT_MS, exceededLimits, jsonEqual, type ExpectContext } from './expect.ts';
 export { keywordJudge, referenceHost, sampleHandlers } from './host.ts';
 export { Recorder } from './record.ts';
 export { failures, junitXml } from './report.ts';

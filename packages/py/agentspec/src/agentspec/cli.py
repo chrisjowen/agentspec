@@ -265,7 +265,7 @@ def _run_lock(files: list[str], options: Options, out: TextIO, err: TextIO) -> i
     return 0
 
 
-def _run_eval(argv: list[str], err: TextIO) -> int:
+def _run_eval(argv: list[str], out: TextIO, err: TextIO) -> int:
     """`agentspec eval` runs a file's eval suites (EVALS_SPEC.md §8).
 
     Running agents needs the harness adapter core, so the validator only loads it when asked,
@@ -276,7 +276,7 @@ def _run_eval(argv: list[str], err: TextIO) -> int:
     except ImportError as error:
         err.write(f"agentspec: eval needs the agentspec-adapter package ({error})\n")
         return 2
-    status = evals.eval_main(argv)
+    status = evals.eval_main(argv, out, err)
     # The adapter core is asyncio-based: accept a coroutine as well as a plain exit status.
     return int(asyncio.run(status) if inspect.iscoroutine(status) else status)
 
@@ -286,7 +286,7 @@ def run(argv: Sequence[str], out: TextIO | None = None, err: TextIO | None = Non
     out = out or sys.stdout
     err = err or sys.stderr
     if argv and argv[0] == "eval":
-        return _run_eval(list(argv[1:]), err)
+        return _run_eval(list(argv[1:]), out, err)
     try:
         options, positionals = _parse_args(argv)
     except _ArgumentError as error:

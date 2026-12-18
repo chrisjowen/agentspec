@@ -79,6 +79,8 @@ export interface EvalHost {
   workflowPatterns?: Record<string, CrewPatternRunner> | undefined;
   remote?: RemoteOptions | undefined;
   registry?: RegistryResolver | undefined;
+  /** How long a `judge` expectation waits for its handler before failing it (EVALS_SPEC.md §6.4; default 60000ms). */
+  judgeTimeoutMs?: number | undefined;
 }
 
 /** One tool call as the guards saw it. */

@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import xml.etree.ElementTree as ET
@@ -6,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from agentspec import validate_eval_report_schema
+from agentspec import DirectoryRegistry, validate_eval_report_schema
 from agentspec.cli import run as agentspec_cli
 from agentspec_adapter import (
     MISSING,
@@ -14,27 +15,31 @@ from agentspec_adapter import (
     JudgeRequest,
     JudgeResult,
     PolicyTrace,
+    SessionPlan,
     create_agent,
     holds,
     json_equal,
     load_agent,
     lookup,
 )
-from agentspec_adapter.conformance import ScriptedModel
+from agentspec_adapter.conformance import REGISTRY_DIR, ScriptedModel
 from agentspec_adapter.evals import (
     EvalCase,
+    EvalHost,
     ExpectContext,
     check,
     eval_main,
     keyword_judge,
     merge_fixtures,
     output_of,
+    run_evals,
     sample_handlers,
 )
 from agentspec_adapter.evals.types import AttemptOutcome, zero_usage
-from reference_adapter import ReferenceAdapter
+from reference_adapter import ReferenceAdapter, ReferenceSession
 
 ROOT = Path(__file__).resolve().parents[4]
+DIR_REGISTRY = DirectoryRegistry(REGISTRY_DIR, default_registry="agentspec")
 DESK = str(ROOT / "examples/support-desk/config.yaml")
 REGISTRY = ["--registry", str(ROOT / "registry"), "--default-registry", "agentspec"]
 
@@ -138,6 +143,21 @@ async def test_judges_fail_closed_and_report_their_scores() -> None:
     }
     request = JudgeRequest({"id": "c", "suite": "s"}, "hi", {"text": None}, [])
     assert keyword_judge(request, {}) == JudgeResult(True, score=1)
+
+
+async def test_a_judge_that_runs_past_its_timeout_fails_the_expectation_rather_than_hanging() -> None:
+    case = EvalCase("file:./e.yaml", "c", "hi", {}, {}, [], 1, 1, [])
+    outcome = AttemptOutcome({"status": "ok", "text": "hi"}, [], [], zero_usage(), 1)
+
+    async def slow(_request: JudgeRequest, _config: dict[str, Any]) -> Any:
+        await asyncio.sleep(5)
+        return {"pass": True}
+
+    handlers = sample_handlers().judge("slow", slow)
+    context = ExpectContext(case, outcome, handlers, judge_timeout_ms=20)
+    result = await check({"judge": {"handler": "slow"}}, 0, context)
+    assert result["passed"] is False
+    assert result["message"] == 'judge "slow" timed out after 20ms'
 
 
 async def test_policy_observers_see_every_event() -> None:
@@ -281,6 +301,46 @@ async def test_the_cli_runs_a_crew_with_doubled_members() -> None:
     report = json.loads(out)
     assert status == 0 and validate_eval_report_schema(report) == []
     assert (report["subject"]["spec"], report["summary"]["passed"], report["summary"]["cases"]) == ("crew/v1", 2, 2)
+
+
+async def test_an_attempt_a_limit_stopped_fails_even_when_its_expectations_and_caps_otherwise_hold(tmp_path: Path) -> None:
+    (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: Lead.\n", encoding="utf-8")
+    (tmp_path / "evals.yaml").write_text(
+        "spec: evals/v1\ncases:\n  - id: stuck\n    input: Go\n    limits: { max_turns: 100 }\n    expect: [{ outcome: { status: error } }]\n",
+        encoding="utf-8",
+    )
+    crew_path = tmp_path / "crew.yaml"
+    crew_path.write_text(
+        json.dumps(
+            {
+                "spec": "crew/v1",
+                "name": "stuck-crew",
+                "pattern": "orchestrator@1",
+                "members": {"lead": {"agent": "file:./lead.yaml"}},
+                "orchestrator": {"lead": "lead"},
+                "limits": {"timeout": "50ms"},
+                "evals": ["file:./evals.yaml"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class SlowAdapter(ReferenceAdapter):
+        async def create_session(self, plan: SessionPlan) -> ReferenceSession:
+            session = await super().create_session(plan)
+
+            async def send(text: str) -> str:
+                await asyncio.sleep(5)
+                return "late"
+
+            session.send = send  # type: ignore[method-assign]
+            return session
+
+    report = await run_evals(crew_path, EvalHost(adapter=SlowAdapter(ScriptedModel()), registry=DIR_REGISTRY))
+    attempt = report["cases"][0]["attempts"][0]
+    assert attempt["expectations"][0]["passed"] is True
+    assert attempt["limits"]["within"] is False
+    assert attempt["passed"] is False
 
 
 def test_agentspec_eval_runs_through_the_validator_cli(capsys: pytest.CaptureFixture[str]) -> None:
