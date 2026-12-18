@@ -89,7 +89,7 @@ class LocalMemberSession:
 def reply_events(reply: MemberReply) -> list[SessionEvent]:
     """The events that close a member's answer: its typed output and ui tree, when it has them, then the reply."""
     events: list[SessionEvent] = []
-    if reply.status == "ok" and reply.output is not None:
+    if reply.status == "ok" and reply.output is not UNSET:
         events.append(SessionEvent("output", output=reply.output))
     if reply.status == "ok" and reply.ui is not None:
         events.append(SessionEvent("ui", ui=reply.ui))
@@ -97,7 +97,7 @@ def reply_events(reply: MemberReply) -> list[SessionEvent]:
 
 
 def _remote_reply(reply: RemoteReply) -> MemberReply:
-    return MemberReply("ok", text=reply.text, output=reply.output)
+    return MemberReply("ok", text=reply.text, output=reply.output if reply.output is not None else UNSET)
 
 
 class RemoteMemberSession:
@@ -177,7 +177,7 @@ class NativeDelegate:
             self._state = "ended"
         if response.verdict == "deny":
             return MemberReply("withheld", reason=response.reason or "withheld")
-        return MemberReply("ok", text=text, output=output if output is not UNSET else None, ui=ui)
+        return MemberReply("ok", text=text, output=output, ui=ui)
 
     async def stop(self) -> None:
         if self._state in ("new", "refused"):

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from ..adapter import BoundTool, HarnessAdapter, SubAgentPlan
+from ..adapter import UNSET, BoundTool, HarnessAdapter, SubAgentPlan
 from ..handlers import HandlerRegistry, SessionParent
 from ..human import HumanChannel
 from ..policy import Decision, Policy
@@ -156,7 +156,7 @@ class CrewContext:
                 from_="coordinator", to=unit.member, content=input, round=round, visibility=visibility
             )
             if reply.status == "ok":
-                return PatternOutcome("ok", answer=reply.text, output=reply.output)
+                return PatternOutcome("ok", answer=reply.text, output=reply.output if reply.output is not UNSET else None)
             return PatternOutcome("no-decision", answer=message_refused(unit.member, reply))
         finally:
             await child.stop_all()

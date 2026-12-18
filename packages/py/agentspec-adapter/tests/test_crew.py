@@ -215,6 +215,27 @@ async def test_native_subagent_always_uses_the_emulated_respond_tool_even_when_i
     assert not any("withheld" in s for s in model.seen), model.seen
 
 
+async def test_a_crew_member_answering_null_yields_an_output_event_with_output_none(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text("spec: agent/v1\nname: a\nprompt: A.\noutput:\n  schema: { type: [object, 'null'] }\n", encoding="utf-8")
+    path = write_crew(
+        tmp_path,
+        {"pattern": "committee@1", "members": {"a": {"agent": "file:./a.yaml"}}, "committee": {"rounds": 1}, "outcome": {"by": "last"}},
+        {},
+    )
+    model = ScriptedModel()
+    model.push([{"tool_calls": [{"name": "respond", "args": {"value": None}}]}, {"text": "Done."}])
+    crew = await create_crew(path, ReferenceAdapter(model), registry=REGISTRY)
+    events: list[CrewEvent] = []
+    try:
+        result = await crew.run("go", on_event=events.append)
+    finally:
+        await crew.close()
+    assert result.status == "ok"
+    output_events = [e for e in events if e.type == "output"]
+    assert len(output_events) == 1
+    assert output_events[0].output is None
+
+
 class CostlyAdapter(ReferenceAdapter):
     crew = {**CREW, "cost_reporting": True}
 

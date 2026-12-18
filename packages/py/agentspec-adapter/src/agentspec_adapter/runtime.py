@@ -69,7 +69,8 @@ class TurnResult:
     #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
     usage: TokenUsage | None = None
     #: The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree.
-    output: Any = None
+    #: `UNSET` (the default) when the turn has no output at all; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
     #: For kind ui: the tree as the `ui` stream event, next to its text fallback.
     ui: UiEvent | None = None
     #: For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead.
@@ -446,14 +447,13 @@ class AgentSession:
             self._ended = True
         if decision.verdict == "deny":
             return TurnResult("withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended)
-        output = shaped.output if shaped.output is not UNSET else None
         return TurnResult(
             "ok",
             text=response,
             ended=self._ended,
             cost_usd=cost,
             usage=usage,
-            output=output,
+            output=shaped.output,
             ui=shaped.ui,
             ui_withheld=shaped.ui_withheld,
         )

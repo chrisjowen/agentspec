@@ -8,6 +8,7 @@ from typing import Any, Literal, Protocol, TypedDict
 
 from agentspec import Lock, OutcomeKind, PatternInfo
 
+from ..adapter import UNSET
 from ..types import HandlerEntry, RemoteSpec, ResolvedAgent
 from ..ui import UiEvent
 
@@ -79,7 +80,8 @@ class MemberReply:
     reason: str | None = None
     cost_usd: float | None = None
     #: The member's validated structured output (its declared `output`, or a remote agent's data part).
-    output: Any = None
+    #: `UNSET` (the default) when the member gave no output at all; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
     #: The member's ui@1 tree, as the `ui` event.
     ui: UiEvent | None = None
 

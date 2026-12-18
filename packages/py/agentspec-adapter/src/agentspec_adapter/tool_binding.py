@@ -8,7 +8,7 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from .adapter import BoundTool, ToolContext, ToolImplementation
+from .adapter import UNSET, BoundTool, ToolContext, ToolImplementation
 from .errors import BindingError
 from .handlers import SessionParent
 from .output import json_text
@@ -130,7 +130,7 @@ def bind_tools(
             if result.status != "ok":
                 return f"[sub-agent {name}: {result.reason}]"
             # A sub-agent's declared output is its tool result, as JSON.
-            return json_text(result.output) if result.output is not None else result.text or ""
+            return json_text(result.output) if result.output is not UNSET else result.text or ""
 
         bound.append(
             BoundTool(

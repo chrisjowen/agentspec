@@ -8,6 +8,7 @@ through `agentspec_adapter.evals`. See packages/py/agentspec-adapter/README.md.
 
 from .a2a_card import agent_card, localize
 from .adapter import (
+    UNSET,
     BoundTool,
     DelegationGate,
     DelegationResult,
@@ -210,6 +211,7 @@ __all__ = [
     "NO_CREW_CAPABILITIES",
     "RESPOND_TOOL",
     "TASK_ARGUMENTS",
+    "UNSET",
     "Agent",
     "AgentLoadError",
     "AgentSession",

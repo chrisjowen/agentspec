@@ -126,6 +126,29 @@ async def test_a_legitimate_null_answer_from_the_respond_tool_validates_instead_
     assert "output" in seen[0] and seen[0]["output"] is None
 
 
+async def test_a_sub_agent_that_answers_null_gives_the_literal_json_null_as_its_tool_result(tmp_path: Path) -> None:
+    (tmp_path / "reviewer.yaml").write_text(
+        "spec: agent/v1\nname: reviewer\nprompt: Review.\noutput:\n  schema: { type: [object, 'null'] }\n", encoding="utf-8"
+    )
+    (tmp_path / "config.yaml").write_text(
+        'spec: agent/v1\nname: a\nprompt: Delegate.\ntools:\n  review: { type: agent, description: Reviews., ref: "file:./reviewer.yaml" }\n',
+        encoding="utf-8",
+    )
+    model = ScriptedModel()
+    model.push(
+        [
+            {"tool_calls": [{"name": "review", "args": {"prompt": "review it"}}]},
+            {"tool_calls": [{"name": "respond", "args": {"value": None}}]},
+            {"text": "Reviewed."},
+            {"text": "Done."},
+        ]
+    )
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model))
+    result = await agent.run("go")
+    assert result.status == "ok"
+    assert "null" in model.seen
+
+
 def test_inlines_local_references_leaving_deep_recursion_open() -> None:
     node = {"type": "object", "properties": {"kids": {"type": "array", "items": {"$ref": "#/$defs/node"}}}}
     inlined = inline_refs({"$ref": "#/$defs/node", "$defs": {"node": node}})
