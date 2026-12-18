@@ -23,7 +23,7 @@ from agentspec_adapter import (
 )
 from agentspec_adapter.conformance import ScriptedModel, session_store_conformance_test, turn_record
 from agentspec_adapter.sessions import file as file_store
-from agentspec_adapter.sessions.file import LOCK_STALE_S, hold_lock
+from agentspec_adapter.sessions.file import LOCK_STALE_S, file_name, hold_lock
 from reference_adapter import CAPABILITIES, ReferenceAdapter
 
 test_memory_store_conformance = session_store_conformance_test(MemorySessionStore)
@@ -56,6 +56,21 @@ async def test_lays_sessions_out_one_line_per_turn(tmp_path: Path) -> None:
     assert json.loads(lines[0])["id"] == "s1"
     assert json.loads(lines[1])["index"] == 0
     assert (tmp_path / "@ids" / "s1").read_text("utf-8") == "desk"
+
+
+async def test_keeps_session_ids_that_differ_only_in_case_in_different_files(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    await store.create({"id": "Abc", "agent": "desk", "params": {}})
+    await store.create({"id": "abc", "agent": "desk", "params": {}})
+    await store.append_turn("Abc", turn_record(0, input="upper"))
+    await store.append_turn("abc", turn_record(0, input="lower"))
+    assert file_name("Abc").lower() != file_name("abc").lower()
+    names = sorted(p.name for p in (tmp_path / "desk").iterdir() if p.name.endswith(".jsonl"))
+    assert names == sorted([f"{file_name('Abc')}.jsonl", "abc.jsonl"])
+    loaded_upper = await store.load("Abc")
+    loaded_lower = await store.load("abc")
+    assert loaded_upper is not None and loaded_upper.turns[0]["input"] == "upper"
+    assert loaded_lower is not None and loaded_lower.turns[0]["input"] == "lower"
 
 
 async def test_reserves_an_id_across_agents_a_session_file_no_reservation_names_is_not_found_by_it(tmp_path: Path) -> None:

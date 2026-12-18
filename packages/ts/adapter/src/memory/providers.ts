@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { KnowledgeDocument } from '../types.ts';
-import { withLock } from '../sessions/file.ts';
+import { fileName, withLock } from '../sessions/file.ts';
 import { passages, rank } from './lexical.ts';
 import type { KnowledgeHit, KnowledgeProvider, MemoryItem, MemoryProvider, MemoryRequest, ScopeKey } from './types.ts';
 
@@ -82,14 +82,7 @@ interface Row {
   scope?: ScopeKey;
 }
 
-/**
- * A file name for a memory name or scope id that no two values share, even on a case-insensitive
- * file system: percent-encoded as `encodeURIComponent` does, with every upper-case letter
- * percent-encoded too, so `UserA` (`%55ser%41`) and `usera` never fold onto the same file.
- */
-export function fileName(value: string): string {
-  return encodeURIComponent(value).replace(/%[0-9A-F]{2}|[A-Z]/g, (match) => (match.length === 3 ? match : `%${match.charCodeAt(0).toString(16).toUpperCase()}`));
-}
+export { fileName } from '../sessions/file.ts';
 
 /**
  * Keeps each memory's items for one scope id in a JSON Lines file,

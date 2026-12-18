@@ -8,6 +8,7 @@ import copy
 import errno
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -39,6 +40,15 @@ LOCK_REFRESH_S = 10.0
 _IDS = "@ids"
 
 
+def file_name(value: str) -> str:
+    """A file name for a session id or agent name that no two values share, even on a case-insensitive file system.
+
+    Percent-encoded as JavaScript's `encodeURIComponent` does, with every upper-case letter
+    percent-encoded too, so `UserA` (`%55ser%41`) and `usera` never fold onto the same file.
+    """
+    return re.sub(r"%[0-9A-F]{2}|[A-Z]", lambda m: m.group(0) if len(m.group(0)) == 3 else f"%{ord(m.group(0)):02X}", encode_component(value))
+
+
 class FileSessionStore:
     """Keeps each session as a JSON Lines file, `<dir>/<agent>/<id>.jsonl` (names percent-encoded).
 
@@ -67,7 +77,7 @@ class FileSessionStore:
         except FileExistsError:
             raise SessionStoreError("conflict", f"session {id} already exists") from None
         try:
-            (self.dir / encode_component(session["agent"])).mkdir(parents=True, exist_ok=True)
+            (self.dir / file_name(session["agent"])).mkdir(parents=True, exist_ok=True)
             with self._file(session["agent"], id).open("x", encoding="utf-8", newline="") as out:
                 out.write(dumps(_header(record)) + "\n")
         except FileExistsError:
@@ -109,7 +119,7 @@ class FileSessionStore:
     async def list(self, *, agent: str | None = None, before: str | None = None, limit: int | None = None) -> list[SessionRecord]:
         records: list[SessionRecord] = []
         for folder in _entries(self.dir):
-            if folder == _IDS or (agent is not None and folder != encode_component(agent)):
+            if folder == _IDS or (agent is not None and folder != file_name(agent)):
                 continue
             for name in _entries(self.dir / folder):
                 if name.endswith(".jsonl"):
@@ -129,10 +139,10 @@ class FileSessionStore:
             self._reservation(id).unlink(missing_ok=True)
 
     def _file(self, agent: str, id: str) -> Path:
-        return self.dir / encode_component(agent) / f"{encode_component(id)}.jsonl"
+        return self.dir / file_name(agent) / f"{file_name(id)}.jsonl"
 
     def _reservation(self, id: str) -> Path:
-        return self.dir / _IDS / encode_component(id)
+        return self.dir / _IDS / file_name(id)
 
     def _find(self, id: str) -> Path | None:
         """The file of session `id`, from its reservation, or None when no agent holds the id."""

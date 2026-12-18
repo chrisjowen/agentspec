@@ -11,6 +11,15 @@ export const LOCK_REFRESH_MS = 10_000;
 const IDS = '@ids';
 
 /**
+ * A file name for a session id or agent name that no two values share, even on a case-insensitive
+ * file system: percent-encoded as `encodeURIComponent` does, with every upper-case letter
+ * percent-encoded too, so `UserA` (`%55ser%41`) and `usera` never fold onto the same file.
+ */
+export function fileName(value: string): string {
+  return encodeURIComponent(value).replace(/%[0-9A-F]{2}|[A-Z]/g, (match) => (match.length === 3 ? match : `%${match.charCodeAt(0).toString(16).toUpperCase()}`));
+}
+
+/**
  * Keeps each session as a JSON Lines file, `<dir>/<agent>/<id>.jsonl` (names percent-encoded):
  * the first line is the session record, each further line one turn. `<dir>/@ids/<id>`, created
  * exclusively and holding the agent's name, reserves an id across agents, so two agents can never
@@ -41,7 +50,7 @@ export class FileSessionStore implements SessionStore {
       throw error;
     }
     try {
-      await mkdir(join(this.dir, encodeURIComponent(session.agent)), { recursive: true });
+      await mkdir(join(this.dir, fileName(session.agent)), { recursive: true });
       await writeFile(this.#file(session.agent, id), `${JSON.stringify(header(record))}\n`, { flag: 'wx' });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new SessionStoreError('conflict', `session ${id} already exists`);
@@ -81,7 +90,7 @@ export class FileSessionStore implements SessionStore {
   async list(filter?: SessionFilter): Promise<SessionRecord[]> {
     const records: SessionRecord[] = [];
     for (const agent of await entries(this.dir)) {
-      if (agent === IDS || (filter?.agent !== undefined && agent !== encodeURIComponent(filter.agent))) continue;
+      if (agent === IDS || (filter?.agent !== undefined && agent !== fileName(filter.agent))) continue;
       for (const name of await entries(join(this.dir, agent))) {
         if (!name.endsWith('.jsonl')) continue;
         records.push((await readSession(join(this.dir, agent, name), decodeURIComponent(name.slice(0, -'.jsonl'.length)))).session);
@@ -103,11 +112,11 @@ export class FileSessionStore implements SessionStore {
   }
 
   #file(agent: string, id: string): string {
-    return join(this.dir, encodeURIComponent(agent), `${encodeURIComponent(id)}.jsonl`);
+    return join(this.dir, fileName(agent), `${fileName(id)}.jsonl`);
   }
 
   #reservation(id: string): string {
-    return join(this.dir, IDS, encodeURIComponent(id));
+    return join(this.dir, IDS, fileName(id));
   }
 
   /** The file of session `id`, from its reservation, or undefined when no agent holds the id. */

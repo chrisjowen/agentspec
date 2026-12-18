@@ -5,7 +5,6 @@ from __future__ import annotations
 import inspect
 import json
 import os
-import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -13,8 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from ..clock import encode_component, epoch_ms, iso, utc_now
-from ..sessions.file import hold_lock
+from ..clock import epoch_ms, iso, utc_now
+from ..sessions.file import file_name, hold_lock
 from ..types import KnowledgeDocument
 from .lexical import passages, rank
 from .types import KnowledgeHit, KnowledgeRequest, MemoryItem, MemoryRequest, ScopeKey
@@ -87,15 +86,6 @@ class InMemoryMemoryProvider(_Extracting):
 
     def _of(self, request: MemoryRequest) -> list[MemoryItem]:
         return [item for memory, item in self._items if memory == request.memory and item.scope == request.scope]
-
-
-def file_name(value: str) -> str:
-    """A file name for a memory name or scope id that no two values share, even on a case-insensitive file system.
-
-    Percent-encoded as JavaScript's `encodeURIComponent` does, with every upper-case letter
-    percent-encoded too, so `UserA` (`%55ser%41`) and `usera` never fold onto the same file.
-    """
-    return re.sub(r"%[0-9A-F]{2}|[A-Z]", lambda m: m.group(0) if len(m.group(0)) == 3 else f"%{ord(m.group(0)):02X}", encode_component(value))
 
 
 def _line(row: dict[str, Any]) -> str:

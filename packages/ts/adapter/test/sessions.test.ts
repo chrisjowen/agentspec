@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -8,7 +8,7 @@ import { referenceAdapter, referenceCapabilities } from '../src/conformance/refe
 import { ScriptedModel } from '../src/conformance/scripted.ts';
 import type { HarnessAdapter } from '../src/adapter.ts';
 import { createAgent } from '../src/runtime.ts';
-import { FileSessionStore, LOCK_REFRESH_MS, LOCK_STALE_MS, withLock } from '../src/sessions/file.ts';
+import { FileSessionStore, fileName, LOCK_REFRESH_MS, LOCK_STALE_MS, withLock } from '../src/sessions/file.ts';
 import { MemorySessionStore } from '../src/sessions/memory.ts';
 import { tempDir } from './helpers.ts';
 
@@ -42,6 +42,22 @@ describe('FileSessionStore', () => {
     assert.equal(JSON.parse(lines[0]!).id, 's1');
     assert.equal(JSON.parse(lines[1]!).index, 0);
     assert.equal(readFileSync(join(dir, '@ids', 's1'), 'utf8'), 'desk');
+  });
+
+  it('keeps session ids that differ only in case in different files, each loading its own turns', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    await store.create({ id: 'Abc', agent: 'desk', params: {} });
+    await store.create({ id: 'abc', agent: 'desk', params: {} });
+    await store.appendTurn('Abc', turnRecord(0, { input: 'upper' }));
+    await store.appendTurn('abc', turnRecord(0, { input: 'lower' }));
+    assert.notEqual(fileName('Abc').toLowerCase(), fileName('abc').toLowerCase());
+    assert.deepEqual(
+      readdirSync(join(dir, 'desk')).filter((name) => name.endsWith('.jsonl')).sort(),
+      [`${fileName('Abc')}.jsonl`, 'abc.jsonl'].sort(),
+    );
+    assert.equal((await store.load('Abc'))!.turns[0]!.input, 'upper');
+    assert.equal((await store.load('abc'))!.turns[0]!.input, 'lower');
   });
 
   it('reserves an id across agents: a session file no reservation names is not found by it', async () => {
