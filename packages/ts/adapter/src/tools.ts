@@ -42,7 +42,7 @@ export interface ToolBinding {
  * so the model is told rather than silently losing it.
  */
 export function boundTool(
-  spec: { name: string; description: string; parameters: JsonSchema; kind: BoundTool['kind']; mcp?: string | undefined },
+  spec: { name: string; description: string; parameters: JsonSchema; kind: BoundTool['kind']; mcp?: string },
   run: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<Part[]>,
   io: IoSpec,
   fetchMedia: MediaFetcher | undefined,
