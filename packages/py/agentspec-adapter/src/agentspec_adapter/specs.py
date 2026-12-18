@@ -92,7 +92,7 @@ def _normalise_match(match: Any) -> Match | None:
     if not isinstance(match, dict):
         return None
     out = Match()
-    for key, attr in (("tool", "tool"), ("mcp", "mcp"), ("skill", "skill"), ("from", "from_"), ("to", "to")):
+    for key, attr in (("tool", "tool"), ("mcp", "mcp"), ("skill", "skill"), ("from", "from_"), ("to", "to"), ("media", "media")):
         value = match.get(key)
         if isinstance(value, str):
             setattr(out, attr, [value])

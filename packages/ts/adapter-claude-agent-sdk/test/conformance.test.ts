@@ -2,5 +2,10 @@ import { runConformance, runCrewConformance } from '@agentspec/adapter/conforman
 import { scriptedClaudeAdapter } from '../src/testing.ts';
 
 const adapter = (script: Parameters<typeof scriptedClaudeAdapter>[0]) => scriptedClaudeAdapter(script, { onNotice: () => {} });
-runConformance({ name: 'claude-agent-sdk (ts)', adapter });
+const textOnly = 'Claude Code answers with text only, so a model cannot answer with a file';
+runConformance({
+  name: 'claude-agent-sdk (ts)',
+  adapter,
+  skip: { '45-io-output-refused': textOnly },
+});
 runCrewConformance({ name: 'claude-agent-sdk (ts)', adapter });

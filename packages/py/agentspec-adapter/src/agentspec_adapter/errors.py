@@ -71,3 +71,13 @@ class CrewLimitError(Exception):
     def __init__(self, limit: Literal["timeout"], message: str) -> None:
         super().__init__(message)
         self.limit = limit
+
+
+class MediaError(Exception):
+    """A message part is outside what the agent's `io` declares (agent/v1 §5.4), or cannot be
+    carried: a turn's input, a tool result, or a URL part with no host to fetch it. Nothing is
+    sent; media is never dropped silently."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__(problems[0] if len(problems) == 1 else "media refused:\n" + "\n".join(f"- {p}" for p in problems))
+        self.problems = problems

@@ -9,19 +9,29 @@ tools and guards belong to its owner.
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import base64
 import json
 import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
-from datetime import timedelta
+from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 from urllib.parse import urljoin
 
 import httpx
 
 from .crew.types import CrewCapabilities
+from .media import (
+    FilePart,
+    Part,
+    TextPart,
+    TurnInput,
+    file_parts,
+    normalise_input,
+    parts_from_json,
+    parts_to_json,
+    text_of,
+)
 from .types import RemoteSpec
 
 
@@ -42,6 +52,8 @@ class McpTool:
 class McpCallResult:
     text: str
     is_error: bool = False
+    #: The result's image, audio and embedded resource content, as file parts (see `mcp_files`).
+    files: list[FilePart] = field(default_factory=list)
 
 
 class McpToolClient(Protocol):
@@ -73,6 +85,8 @@ class RemoteReply:
     text: str
     #: The conversation the remote agent keeps (A2A `contextId`, HTTP `context_id`); send it back to continue.
     context_id: str | None = None
+    #: The whole reply as message parts, when it has files (A2A file parts, HTTP `parts`); `text` is its text parts joined.
+    parts: list[Part] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,9 +108,11 @@ class RemoteConnection(Protocol):
     name: str | None
     description: str | None
 
-    async def send(self, text: str, *, context_id: str | None = None) -> RemoteReply: ...
+    async def send(self, input: TurnInput, *, context_id: str | None = None) -> RemoteReply:
+        """Send a message: text, or message parts with files (A2A file parts, HTTP `parts`; an MCP remote takes text only)."""
+        ...
 
-    def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
+    def stream(self, input: TurnInput, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
         """Stream the reply. Without streaming on the remote side this yields only the final `done`."""
         ...
 
@@ -130,7 +146,9 @@ async def connect_remote(spec: RemoteSpec, options: RemoteOptions | None = None)
     if spec.protocol == "a2a":
         return await _A2AConnection.connect(spec, options)
     if spec.protocol == "mcp":
-        return await _McpConnection.connect(spec, options)
+        from .remote_mcp import McpConnection
+
+        return await McpConnection.connect(spec, options)
     return _HttpConnection(spec, options)
 
 
@@ -156,6 +174,45 @@ def _parts_text(parts: Any) -> str:
     return "\n".join(out)
 
 
+def _parts_files(parts: Any) -> list[FilePart]:
+    """The file parts of A2A parts: `{"kind": "file", "file": {"bytes" | "uri", "mimeType", "name"}}`."""
+    files: list[FilePart] = []
+    for part in parts if isinstance(parts, list) else []:
+        file = part.get("file") if isinstance(part, dict) and part.get("kind") == "file" else None
+        if not isinstance(file, dict) or not (isinstance(file.get("bytes"), str) or isinstance(file.get("uri"), str)):
+            continue
+        media_type = file["mimeType"] if isinstance(file.get("mimeType"), str) else "application/octet-stream"
+        name = file["name"] if isinstance(file.get("name"), str) else None
+        if isinstance(file.get("bytes"), str):
+            files.append(FilePart(media_type, data=base64.b64decode(file["bytes"]), name=name))
+        else:
+            files.append(FilePart(media_type, url=file["uri"], name=name))
+    return files
+
+
+def _reply_parts(text: str, files: list[FilePart]) -> list[Part] | None:
+    """A reply's parts: its text, then its files; None when it has no files."""
+    return [TextPart(text), *files] if files else None
+
+
+def _a2a_parts(input: TurnInput) -> list[dict[str, Any]]:
+    """Message parts as A2A parts."""
+    out: list[dict[str, Any]] = []
+    for p in normalise_input(input):
+        if isinstance(p, TextPart):
+            out.append({"kind": "text", "text": p.text})
+            continue
+        file: dict[str, Any] = {"mimeType": p.media_type}
+        if p.data is not None:
+            file["bytes"] = base64.b64encode(p.data).decode("ascii")
+        else:
+            file["uri"] = p.url
+        if p.name is not None:
+            file["name"] = p.name
+        out.append({"kind": "file", "file": file})
+    return out
+
+
 _TERMINAL = {"completed", "failed", "canceled", "rejected", "input-required", "auth-required", "unknown"}
 _FAILED = {"failed", "rejected", "canceled"}
 
@@ -166,6 +223,7 @@ class _Read:
     state: str | None = None
     context_id: str | None = None
     task_id: str | None = None
+    files: list[FilePart] = field(default_factory=list)
 
 
 def _result_text(result: Any) -> _Read:
@@ -174,12 +232,13 @@ def _result_text(result: Any) -> _Read:
         return _Read("")
     context_id = result.get("contextId") or None
     if result.get("kind") == "message" or (result.get("role") is not None and result.get("parts") is not None):
-        return _Read(_parts_text(result.get("parts")), context_id=context_id)
-    artifacts = result.get("artifacts")
-    artifact_text = "\n".join(t for t in (_parts_text(a.get("parts")) for a in artifacts if isinstance(a, dict)) if t) if isinstance(artifacts, list) else ""
+        return _Read(_parts_text(result.get("parts")), context_id=context_id, files=_parts_files(result.get("parts")))
+    artifacts = [a for a in result["artifacts"] if isinstance(a, dict)] if isinstance(result.get("artifacts"), list) else []
+    artifact_text = "\n".join(t for t in (_parts_text(a.get("parts")) for a in artifacts) if t)
     status = result.get("status") if isinstance(result.get("status"), dict) else {}
     message = status.get("message") if isinstance(status.get("message"), dict) else {}
-    return _Read(artifact_text or _parts_text(message.get("parts")), status.get("state"), context_id, result.get("id") or None)
+    files = [f for a in artifacts for f in _parts_files(a.get("parts"))] if artifacts else _parts_files(message.get("parts"))
+    return _Read(artifact_text or _parts_text(message.get("parts")), status.get("state"), context_id, result.get("id") or None, files)
 
 
 async def _sse_data(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -229,8 +288,8 @@ class _A2AConnection:
             raise
         return cls(spec, client, owned, card)
 
-    def _message(self, text: str, context_id: str | None) -> dict[str, Any]:
-        message: dict[str, Any] = {"kind": "message", "role": "user", "messageId": str(uuid.uuid4()), "parts": [{"kind": "text", "text": text}]}
+    def _message(self, input: TurnInput, context_id: str | None) -> dict[str, Any]:
+        message: dict[str, Any] = {"kind": "message", "role": "user", "messageId": str(uuid.uuid4()), "parts": _a2a_parts(input)}
         if context_id:
             message["contextId"] = context_id
         return message
@@ -252,8 +311,8 @@ class _A2AConnection:
             raise RemoteAgentError(f"A2A {method} failed: {error.get('message') if isinstance(error, dict) and error.get('message') else json.dumps(error)}")
         return body.get("result")
 
-    async def send(self, text: str, *, context_id: str | None = None) -> RemoteReply:
-        params = {"message": self._message(text, context_id), "configuration": {"blocking": True, "acceptedOutputModes": ["text/plain", "application/json"]}}
+    async def send(self, input: TurnInput, *, context_id: str | None = None) -> RemoteReply:
+        params = {"message": self._message(input, context_id), "configuration": {"blocking": True, "acceptedOutputModes": ["text/plain", "application/json"]}}
         read = _result_text(await self._call("message/send", params))
         # A server may answer before the task finishes; poll it to the end.
         i = 0
@@ -263,14 +322,15 @@ class _A2AConnection:
             i += 1
         if read.state in _FAILED:
             raise RemoteAgentError(f"the remote agent's task {read.state}{f': {read.text}' if read.text else ''}")
-        return RemoteReply(read.text, read.context_id)
+        return RemoteReply(read.text, read.context_id, _reply_parts(read.text, read.files))
 
-    async def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
+    async def stream(self, input: TurnInput, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
         if not self.capabilities["streaming"]:
-            yield RemoteEvent("done", reply=await self.send(text, context_id=context_id))
+            yield RemoteEvent("done", reply=await self.send(input, context_id=context_id))
             return
-        body = self._body("message/stream", {"message": self._message(text, context_id)})
+        body = self._body("message/stream", {"message": self._message(input, context_id)})
         artifacts: dict[str, str] = {}
+        files: list[FilePart] = []
         context: str | None = None
         status = ""
         state: str | None = None
@@ -292,6 +352,7 @@ class _A2AConnection:
                     artifact = event.get("artifact") if isinstance(event.get("artifact"), dict) else {}
                     artifact_id = str(artifact.get("artifactId") or "")
                     chunk = _parts_text(artifact.get("parts"))
+                    files.extend(_parts_files(artifact.get("parts")))
                     artifacts[artifact_id] = (artifacts.get(artifact_id, "") if event.get("append") else "") + chunk
                     if chunk:
                         yield RemoteEvent("delta", text=chunk)
@@ -309,142 +370,20 @@ class _A2AConnection:
         if state in _FAILED:
             raise RemoteAgentError(f"the remote agent's task {state}{f': {status}' if status else ''}")
         out = "\n".join(artifacts.values()) if artifacts else status
-        yield RemoteEvent("done", reply=RemoteReply(out, context))
+        yield RemoteEvent("done", reply=RemoteReply(out, context, _reply_parts(out, files)))
 
     async def close(self) -> None:
         if self._owned:
             await self._client.aclose()
 
 
-# --------------------------------------------------------------------------- MCP
-
-#: The argument names a remote agent's MCP tool is most likely to take its task in.
-TASK_ARGUMENTS = ("prompt", "input", "task", "query", "question", "message", "text")
-
-
-def task_argument(schema: dict[str, Any] | None) -> str | None:
-    """Which argument of an MCP tool takes the task: its only required string, or a conventional name."""
-    schema = schema or {}
-    properties = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
-    required = [str(k) for k in schema["required"]] if isinstance(schema.get("required"), list) else []
-    strings = [k for k, p in properties.items() if (p.get("type") if isinstance(p, dict) else None) in ("string", None)]
-    required_strings = [k for k in required if k in strings]
-    if len(required_strings) == 1:
-        return required_strings[0]
-    if len(required) > 1:
-        return None
-    return next((name for name in TASK_ARGUMENTS if name in strings), None) or (strings[0] if len(strings) == 1 else None)
-
-
-class _SdkMcpClient:
-    """The `mcp` package's Streamable HTTP client. One background task owns the transport, so the
-    connection can be opened and closed from different tasks (anyio requires a context to be
-    exited in the task that entered it)."""
-
-    def __init__(self, session: Any, closed: asyncio.Event, runner: asyncio.Task[None]) -> None:
-        self._session = session
-        self._closed = closed
-        self._runner = runner
-
-    @classmethod
-    async def open(cls, url: str, headers: dict[str, str]) -> _SdkMcpClient:
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamable_http_client
-
-        ready: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        closed = asyncio.Event()
-
-        async def run() -> None:
-            try:
-                async with (
-                    httpx.AsyncClient(headers=headers, timeout=httpx.Timeout(30.0, read=300.0)) as http,
-                    streamable_http_client(url, http_client=http) as (read, write, _),
-                    ClientSession(read, write) as session,
-                ):
-                    await session.initialize()
-                    ready.set_result(session)
-                    await closed.wait()
-            except BaseException as error:
-                if not ready.done():
-                    ready.set_exception(error if isinstance(error, Exception) else RuntimeError(str(error)))
-                if not isinstance(error, Exception):
-                    raise
-
-        runner = asyncio.create_task(run())
-        session = await ready
-        return cls(session, closed, runner)
-
-    async def list_tools(self) -> list[McpTool]:
-        result = await self._session.list_tools()
-        return [McpTool(t.name, t.description, t.inputSchema) for t in result.tools]
-
-    async def call_tool(self, name: str, args: dict[str, Any], timeout: float | None = None) -> McpCallResult:
-        result = await self._session.call_tool(name, args, read_timeout_seconds=timedelta(seconds=timeout) if timeout is not None else None)
-        text = "\n".join(getattr(c, "text", "") if getattr(c, "type", None) == "text" else f"[{getattr(c, 'type', 'content')}]" for c in result.content or [])
-        return McpCallResult(text, result.isError is True)
-
-    async def close(self) -> None:
-        self._closed.set()
-        with contextlib.suppress(Exception):
-            await self._runner
-
-
-async def _sdk_mcp_client(url: str, headers: dict[str, str]) -> McpToolClient:
-    return await _SdkMcpClient.open(url, headers)
-
-
-class _McpConnection:
-    protocol: Literal["mcp"] = "mcp"
-    name: str | None = None
-
-    def __init__(self, spec: RemoteSpec, client: McpToolClient, argument: str, description: str | None) -> None:
-        self._spec = spec
-        self._client = client
-        self._argument = argument
-        self.capabilities: CrewCapabilities = _none()
-        self.description = description
-
-    @classmethod
-    async def connect(cls, spec: RemoteSpec, options: RemoteOptions) -> _McpConnection:
-        try:
-            client = await (options.mcp or _sdk_mcp_client)(spec.url or "", _headers_of(spec))
-        except Exception as error:
-            raise RemoteAgentError(f"cannot connect to the MCP server at {spec.url}: {error}") from error
-        try:
-            tools = await client.list_tools()
-            tool = next((t for t in tools if t.name == spec.tool), None)
-            if tool is None:
-                raise RemoteAgentError(f'the MCP server at {spec.url} has no tool "{spec.tool}" (it has {", ".join(t.name for t in tools) or "none"})')
-            argument = task_argument(tool.input_schema)
-            if argument is None:
-                raise RemoteAgentError(
-                    f'cannot tell which argument of the MCP tool "{spec.tool}" takes the task; it needs one required string argument or one named {", ".join(TASK_ARGUMENTS)}'
-                )
-        except BaseException:
-            await client.close()
-            raise
-        return cls(spec, client, argument, tool.description)
-
-    async def send(self, text: str, *, context_id: str | None = None) -> RemoteReply:
-        timeout = self._spec.timeout_ms / 1000 if self._spec.timeout_ms is not None else None
-        result = await asyncio.wait_for(self._client.call_tool(self._spec.tool or "", {self._argument: text}, timeout), timeout)
-        if result.is_error:
-            raise RemoteAgentError(f'the MCP tool "{self._spec.tool}" failed: {result.text}')
-        return RemoteReply(result.text)
-
-    async def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
-        yield RemoteEvent("done", reply=await self.send(text, context_id=context_id))
-
-    async def close(self) -> None:
-        await self._client.close()
-
-
 # --------------------------------------------------------------------------- HTTP
 
 
 class _HttpConnection:
-    """The generic fallback: POST `{"input": <text>, "context_id": <id or null>}` as JSON and read
-    `{"output": <text>, "context_id"?: <id>}`, or a plain-text body."""
+    """The generic fallback: POST `{"input": <text>, "context_id": <id or null>, "parts"?: [<file parts>]}`
+    as JSON and read `{"output": <text>, "context_id"?: <id>, "parts"?: [<file parts>]}`, or a
+    plain-text body. File parts are in their JSON form (base64 `data`, or `url`)."""
 
     protocol: Literal["http"] = "http"
     name: str | None = None
@@ -455,12 +394,15 @@ class _HttpConnection:
         self._client, self._owned = _http(spec, options)
         self.capabilities: CrewCapabilities = _none()
 
-    async def send(self, text: str, *, context_id: str | None = None) -> RemoteReply:
+    async def send(self, input: TurnInput, *, context_id: str | None = None) -> RemoteReply:
         url = self._spec.url or ""
+        parts = normalise_input(input)
+        files = file_parts(parts)
+        payload: dict[str, Any] = {"input": text_of(parts), "context_id": context_id, **({"parts": parts_to_json(files)} if files else {})}
         try:
             response = await self._client.post(
                 url,
-                json={"input": text, "context_id": context_id},
+                json=payload,
                 headers={"Content-Type": "application/json", "Accept": "application/json, text/plain", **_headers_of(self._spec)},
                 timeout=_timeout(self._spec),
             )
@@ -473,10 +415,12 @@ class _HttpConnection:
         body = response.json()
         if not isinstance(body, dict) or not isinstance(body.get("output"), str):
             raise RemoteAgentError(f'the remote agent at {url} answered JSON without an "output" string')
-        return RemoteReply(body["output"], body["context_id"] if isinstance(body.get("context_id"), str) else None)
+        returned = file_parts(parts_from_json(body["parts"])) if isinstance(body.get("parts"), list) else []
+        context = body["context_id"] if isinstance(body.get("context_id"), str) else None
+        return RemoteReply(body["output"], context, _reply_parts(body["output"], returned))
 
-    async def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
-        yield RemoteEvent("done", reply=await self.send(text, context_id=context_id))
+    async def stream(self, input: TurnInput, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
+        yield RemoteEvent("done", reply=await self.send(input, context_id=context_id))
 
     async def close(self) -> None:
         if self._owned:

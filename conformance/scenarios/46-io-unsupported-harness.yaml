@@ -1,0 +1,9 @@
+description: An agent whose io needs a modality the harness cannot carry is refused at load time.
+harness_lacks: [io.input.image]
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Describe images.
+  io: { input: { image: true } }
+expect:
+  error: { at: create, type: UnsupportedFeatureError, message_contains: io.input.image }

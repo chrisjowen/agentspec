@@ -25,6 +25,8 @@ export interface PolicyEvent {
   stage?: string;
   gate?: string;
   trigger?: string;
+  /** Media types of the event's file parts (agent/v1 §5.4): a turn's input, a response, a tool's file arguments or result. */
+  media?: string[];
   /** Event payload: `input`, `args`, `result`, `response`, ... depending on the event. */
   data: Record<string, unknown>;
   session: SessionInfo;

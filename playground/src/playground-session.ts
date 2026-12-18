@@ -2,10 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import {
   CrewLimitError,
+  MediaError,
   SessionDeniedError,
   type Agent,
   type AgentSession,
   type Crew,
+  type FilePart,
   type HandlerRegistry,
   type HumanChannel,
   type PolicyTrace,
@@ -14,6 +16,7 @@ import { registerKest } from '@agentspec/kest';
 import { findStarter, type Catalogue, type StarterView } from './catalogue.ts';
 import type { HarnessId } from './harness.ts';
 import type { KestSidecar } from './kest.ts';
+import { replyParts, turnInput } from './media.ts';
 import type { PlaygroundModel } from './models.ts';
 import type { Usage } from './proxy.ts';
 import { LIMITS, RequestError } from './sandbox.ts';
@@ -209,16 +212,19 @@ export class PlaygroundSession {
 
   /**
    * Run one turn. `params` (a starter prompt's) are the agent's params for its session, so they
-   * apply only on the turn that starts it; a crew has no params.
+   * apply only on the turn that starts it; a crew has no params. `files` are the visitor's
+   * attachments, already held to the upload limits (src/media.ts).
    */
-  async turn(text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined } = {}): Promise<void> {
+  async turn(text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined; files?: FilePart[] } = {}): Promise<void> {
     if (this.#closed) throw new RequestError('this session has ended; start a new one', 410);
     if (this.busy) throw new RequestError('a turn is already running in this session', 409);
     const params = options.params;
+    const files = options.files ?? [];
     if (params !== undefined && this.#kind === 'crew') throw new RequestError('a crew has no params');
     if (params !== undefined && this.#agentSession) throw new RequestError("this starter prompt sets the agent's params, which apply when its session starts; start a new session to use it", 409);
-    if (typeof text !== 'string' || text.trim() === '') throw new RequestError('say something');
+    if (typeof text !== 'string' || (text.trim() === '' && files.length === 0)) throw new RequestError('say something');
     if (text.length > LIMITS.messageChars) throw new RequestError(`messages are limited to ${LIMITS.messageChars} characters`);
+    if (files.length > 0 && this.#kind === 'crew') throw new RequestError('the playground attaches files to single agents only; a crew takes text');
     if (this.#turns >= LIMITS.turnsPerSession) throw new RequestError(`a session has at most ${LIMITS.turnsPerSession} turns; start a new one`, 429);
     if (!this.#options.ledger.open) throw new RequestError("the playground has spent today's budget; it reopens at 00:00 UTC", 402);
     this.busy = true;
@@ -232,12 +238,14 @@ export class PlaygroundSession {
       } else {
         // The params are validated here, against the agent's `params`, like any session's.
         this.#agentSession ??= await this.#agent!.startSession(params !== undefined ? { params } : {});
-        const result = await this.#agentSession.turn(text);
-        if (result.status === 'ok') emit({ type: 'reply', at: Date.now(), status: 'ok', text: result.text, ended: result.ended });
-        else emit({ type: 'reply', at: Date.now(), status: result.status, text: '', reason: result.reason, ended: result.ended });
+        const result = await this.#agentSession.turn(turnInput(text, files));
+        if (result.status === 'ok') emit({ type: 'reply', at: Date.now(), status: 'ok', text: result.text, ...replyParts(result.parts), ended: result.ended });
+        else emit({ type: 'reply', at: Date.now(), status: result.status, event: result.event, text: '', reason: result.reason, ended: result.ended });
       }
     } catch (error) {
-      emit({ type: 'error', at: Date.now(), message: describe(error) });
+      // A part outside the agent's io.input: refused before the harness saw the turn.
+      if (error instanceof MediaError) emit({ type: 'reply', at: Date.now(), status: 'refused', event: 'io', text: '', reason: error.problems.join('; '), ended: false });
+      else emit({ type: 'error', at: Date.now(), message: describe(error) });
     } finally {
       for (const settle of this.#asks.values()) settle(false);
       await this.#reportLineages(emit);

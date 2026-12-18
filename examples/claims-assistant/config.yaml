@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# An agent that takes photos and voice notes and can answer by voice (agent/v1 §5.4).
+spec: agent/v1
+name: claims-assistant
+version: 1.0.0
+description: Assesses car damage from the customer's photos, and answers by voice when asked.
+
+prompt: |
+  You help customers with car insurance claims. Assess the damage in the customer's photos,
+  call estimate_repair for each damaged part you can see, and say plainly what the policy
+  covers. Answer by voice only when the customer asks you to.
+
+model:
+  prefer: [claude-sonnet, gpt-5]
+
+io:
+  input:
+    text: true
+    image: { types: [image/png, image/jpeg], max_bytes: 10mb, max_parts: 5 }
+    audio: { types: [audio/*] }
+  output:
+    text: true
+    audio: { types: [audio/mpeg] }
+
+params:
+  policy_document:
+    type: [string, "null"]
+    description: The customer's policy, as a PDF.
+    contentMediaType: application/pdf
+    contentEncoding: base64
+    default: null
+
+tools:
+  estimate_repair:
+    type: function
+    description: Estimate a repair from a photo of the damaged part.
+    parameters:
+      type: object
+      properties:
+        photo: { type: string, contentMediaType: "image/*", contentEncoding: base64 }
+        part: { type: string, description: "The damaged part, such as front bumper." }
+      required: [photo]
+    # Only offered when the customer's policy was given, so there is something to estimate against.
+    when: "params.policy_document != null"
+
+hooks:
+  before_turn:
+    - handler: audit-log
+      match: { media: ["image/*", "audio/*"] }

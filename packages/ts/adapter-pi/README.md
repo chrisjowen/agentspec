@@ -20,6 +20,7 @@ const agent = await createAgent('config.yaml', { adapter: new PiAdapter(), tools
 | `modelRuntime` | Pi's model and auth runtime, or a factory for it. Defaults to `ModelRuntime.create()` (Pi's own `auth.json` and `models.json`). |
 | `cwd` | Working directory for Pi's built-in tools. |
 | `builtinTools` | Pi built-in tools to enable. Default: none, except `read` when the agent has skills, because Pi needs it to open `SKILL.md`. |
+| `autoResizeImages` | Whether Pi resizes and re-encodes a turn's images (Pi's `images.autoResize`, default true). |
 | `onNotice` | Operator-visible notices; defaults to `console.warn`. |
 
 Each session gets an in-memory session and settings manager and a temporary agent
@@ -28,6 +29,20 @@ agent. The system prompt replaces Pi's. MCP servers are connected with
 `@earendil-works/pi-mcp`, not Pi's MCP extension. That gives the adapter control of the
 allow-list, which it checks up front, and calls still go through Pi's tool pipeline, so
 the guard extension sees them.
+
+## Media
+
+Pi messages carry text and images only, so `io.input.image` is the one native modality. A
+turn's images go to `session.prompt` as `images`, which Pi places after the turn's text
+(text and images are not interleaved). Pi resizes them first unless `autoResizeImages` is
+false, and leaves out, with a note to the model, an image it cannot process; a model
+without image input gets a placeholder instead. Tool results carry images as Pi `image`
+content: function, sub-agent and remote tools return them from their parts, and MCP image
+content (and image blob resources) arrives through `pi-mcp`'s `toLlmContent`. The guard
+extension passes a result's images to `after_tool_call` and replaces a result whose images
+`io.input` does not accept, built-ins and MCP tools included, with an error. Pi answers
+with text only, so every `io.output` modality is unsupported; the conformance scenarios
+whose script answers with a file are skipped for that reason.
 
 ## Capability matrix
 
@@ -55,6 +70,14 @@ the guard extension sees them.
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the `tool_call` handler. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| io: image input | native | Passed as Pi `images` on the prompt (after its text) and as `image` content in tool results. |
+| io: audio input | unsupported | Pi messages carry text and images only. |
+| io: video input | unsupported | Pi messages carry text and images only. |
+| io: file input | unsupported | Pi messages carry text and images only. |
+| io: image output | unsupported | Pi assistant messages carry text only. |
+| io: audio output | unsupported | Pi assistant messages carry text only. |
+| io: video output | unsupported | Pi assistant messages carry text only. |
+| io: file output | unsupported | Pi assistant messages carry text only. |
 <!-- capabilities:end -->
 
 ## Crews

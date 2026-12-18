@@ -43,9 +43,9 @@ export interface Envelope {
   replyTo?: string;
 }
 
-/** A member's answer to one message. */
+/** A member's answer to one message. `attachments` are the file parts of its answer. */
 export type MemberReply =
-  | { status: 'ok'; text: string; costUsd?: number }
+  | { status: 'ok'; text: string; costUsd?: number; attachments?: Attachment[] }
   /** The crew's or the member's own guards stopped the message or its answer. */
   | { status: 'denied' | 'withheld'; reason: string };
 

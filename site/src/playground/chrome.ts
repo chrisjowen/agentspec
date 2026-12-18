@@ -6,6 +6,8 @@ import { HARNESSES } from './harnesses.ts';
 import { BREAKERS, PRESETS } from './presets.ts';
 import { hlLine } from './render-text.ts';
 import { mainDoc } from './parse.ts';
+import { renderAttachments } from './media.ts';
+import { renderIo } from './io.ts';
 
 /* ===================================================================== rendering: chrome */
 
@@ -165,6 +167,8 @@ export function renderChatHead(): void {
   ($('sendBtn') as HTMLButtonElement).disabled = !canRun() || S.busy;
   ($('input') as HTMLTextAreaElement).disabled = !canRun() && !S.busy;
   renderStarters(c);
+  renderIo();
+  renderAttachments();
 }
 
 /** The file's starter prompts, as one-click chips above the message box. */

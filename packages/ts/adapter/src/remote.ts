@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { CrewCapabilities } from './crew/types.ts';
+import { fileParts, normaliseInput, partsFromJson, partsToJson, textOf, type FilePart, type Part, type TurnInput, type WirePart } from './media.ts';
 import type { RemoteSpec } from './types.ts';
 
 /** A remote agent failed, timed out or answered with something we cannot read. */
@@ -20,7 +21,8 @@ export class RemoteAgentError extends Error {
 /** A connected MCP tool: what the remote adapter needs from an MCP client. */
 export interface McpToolClient {
   listTools(): Promise<{ name: string; description?: string; inputSchema?: Record<string, unknown> }[]>;
-  callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean }>;
+  /** `files` are the result's image, audio and embedded resource content, as file parts. */
+  callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; isError: boolean; files?: FilePart[] }>;
   close(): Promise<void>;
 }
 
@@ -33,6 +35,8 @@ export interface RemoteOptions {
 
 export interface RemoteReply {
   text: string;
+  /** The whole reply as message parts, when it has files (A2A file parts, HTTP `parts`); `text` is its text parts joined. */
+  parts?: Part[];
   /** The conversation the remote agent keeps (A2A `contextId`, HTTP `context_id`); send it back to continue. */
   contextId?: string;
 }
@@ -52,9 +56,10 @@ export interface RemoteConnection {
   /** The remote agent's own name and description, when the protocol publishes them. */
   readonly name?: string;
   readonly description?: string;
-  send(text: string, options?: CallOptions): Promise<RemoteReply>;
+  /** Send a message: text, or message parts with files (A2A file parts, HTTP `parts`; an MCP remote takes text only). */
+  send(input: TurnInput, options?: CallOptions): Promise<RemoteReply>;
   /** Stream the reply. Without streaming on the remote side this yields only the final `done`. */
-  stream(text: string, options?: CallOptions): AsyncIterable<RemoteEvent>;
+  stream(input: TurnInput, options?: CallOptions): AsyncIterable<RemoteEvent>;
   close(): Promise<void>;
 }
 
@@ -90,17 +95,46 @@ function partsText(parts: unknown): string {
     .join('\n');
 }
 
+/** The file parts of A2A parts: `{ kind: 'file', file: { bytes | uri, mimeType, name } }`. */
+function partsFiles(parts: unknown): FilePart[] {
+  if (!Array.isArray(parts)) return [];
+  return parts
+    .filter((p: Json) => p?.kind === 'file' && (typeof p.file?.bytes === 'string' || typeof p.file?.uri === 'string'))
+    .map((p: Json): FilePart => ({
+      type: 'file',
+      media_type: typeof p.file.mimeType === 'string' ? p.file.mimeType : 'application/octet-stream',
+      ...(typeof p.file.bytes === 'string' ? { data: new Uint8Array(Buffer.from(p.file.bytes, 'base64')) } : { url: p.file.uri }),
+      ...(typeof p.file.name === 'string' ? { name: p.file.name } : {}),
+    }));
+}
+
+/** A reply's parts: its text, then its files; none when it has no files. */
+function replyParts(text: string, files: FilePart[]): { parts?: Part[] } {
+  return files.length > 0 ? { parts: [{ type: 'text', text }, ...files] } : {};
+}
+
+/** Message parts as A2A parts. */
+function a2aParts(input: TurnInput): Json[] {
+  return normaliseInput(input).map((p) =>
+    p.type === 'text'
+      ? { kind: 'text', text: p.text }
+      : { kind: 'file', file: { mimeType: p.media_type, ...(p.data ? { bytes: Buffer.from(p.data).toString('base64') } : { uri: p.url }), ...(p.name !== undefined ? { name: p.name } : {}) } },
+  );
+}
+
 const TERMINAL = new Set(['completed', 'failed', 'canceled', 'rejected', 'input-required', 'auth-required', 'unknown']);
 
 /** The reply text of an A2A `Message` or `Task` result. */
-function resultText(result: Json): { text: string; state?: string; contextId?: string; taskId?: string } {
+function resultText(result: Json): { text: string; files: FilePart[]; state?: string; contextId?: string; taskId?: string } {
   if (result.kind === 'message' || (result.role !== undefined && result.parts !== undefined)) {
-    return { text: partsText(result.parts), ...(result.contextId ? { contextId: result.contextId } : {}) };
+    return { text: partsText(result.parts), files: partsFiles(result.parts), ...(result.contextId ? { contextId: result.contextId } : {}) };
   }
-  const artifacts = Array.isArray(result.artifacts) ? result.artifacts.map((a: Json) => partsText(a.parts)).filter(Boolean).join('\n') : '';
+  const list: Json[] = Array.isArray(result.artifacts) ? result.artifacts : [];
+  const artifacts = list.map((a: Json) => partsText(a.parts)).filter(Boolean).join('\n');
   const status = partsText(result.status?.message?.parts);
   return {
     text: artifacts || status,
+    files: list.length > 0 ? list.flatMap((a: Json) => partsFiles(a.parts)) : partsFiles(result.status?.message?.parts),
     state: result.status?.state,
     ...(result.contextId ? { contextId: result.contextId } : {}),
     ...(result.id ? { taskId: result.id } : {}),
@@ -141,8 +175,8 @@ class A2AConnection implements RemoteConnection {
     return new A2AConnection(spec, fetchImpl, card);
   }
 
-  #message(text: string, contextId: string | undefined): Json {
-    return { kind: 'message', role: 'user', messageId: randomUUID(), parts: [{ kind: 'text', text }], ...(contextId ? { contextId } : {}) };
+  #message(input: TurnInput, contextId: string | undefined): Json {
+    return { kind: 'message', role: 'user', messageId: randomUUID(), parts: a2aParts(input), ...(contextId ? { contextId } : {}) };
   }
 
   async #rpc(method: string, params: Json, signal: AbortSignal | undefined, accept = 'application/json'): Promise<Response> {
@@ -162,8 +196,8 @@ class A2AConnection implements RemoteConnection {
     return body.result as Json;
   }
 
-  async send(text: string, options: CallOptions = {}): Promise<RemoteReply> {
-    let result = await this.#call('message/send', { message: this.#message(text, options.contextId), configuration: { blocking: true, acceptedOutputModes: ['text/plain', 'application/json'] } }, options.signal);
+  async send(input: TurnInput, options: CallOptions = {}): Promise<RemoteReply> {
+    let result = await this.#call('message/send', { message: this.#message(input, options.contextId), configuration: { blocking: true, acceptedOutputModes: ['text/plain', 'application/json'] } }, options.signal);
     let read = resultText(result);
     // A server may answer before the task finishes; poll it to the end.
     for (let i = 0; read.state !== undefined && !TERMINAL.has(read.state) && read.taskId; i++) {
@@ -174,16 +208,17 @@ class A2AConnection implements RemoteConnection {
     if (read.state === 'failed' || read.state === 'rejected' || read.state === 'canceled') {
       throw new RemoteAgentError(`the remote agent's task ${read.state}${read.text ? `: ${read.text}` : ''}`);
     }
-    return { text: read.text, ...(read.contextId ? { contextId: read.contextId } : {}) };
+    return { text: read.text, ...replyParts(read.text, read.files), ...(read.contextId ? { contextId: read.contextId } : {}) };
   }
 
-  async *stream(text: string, options: CallOptions = {}): AsyncIterable<RemoteEvent> {
+  async *stream(input: TurnInput, options: CallOptions = {}): AsyncIterable<RemoteEvent> {
     if (!this.capabilities.streaming) {
-      yield { type: 'done', reply: await this.send(text, options) };
+      yield { type: 'done', reply: await this.send(input, options) };
       return;
     }
-    const response = await this.#rpc('message/stream', { message: this.#message(text, options.contextId) }, options.signal, 'text/event-stream');
+    const response = await this.#rpc('message/stream', { message: this.#message(input, options.contextId) }, options.signal, 'text/event-stream');
     const artifacts = new Map<string, string>();
+    const files: FilePart[] = [];
     let contextId: string | undefined;
     let status = '';
     let state: string | undefined;
@@ -195,6 +230,7 @@ class A2AConnection implements RemoteConnection {
       if (event?.kind === 'artifact-update') {
         const id = String(event.artifact?.artifactId ?? '');
         const chunk = partsText(event.artifact?.parts);
+        files.push(...partsFiles(event.artifact?.parts));
         artifacts.set(id, (event.append ? (artifacts.get(id) ?? '') : '') + chunk);
         if (chunk) yield { type: 'delta', text: chunk };
       } else if (event?.kind === 'status-update') {
@@ -209,7 +245,7 @@ class A2AConnection implements RemoteConnection {
     }
     if (state === 'failed' || state === 'rejected' || state === 'canceled') throw new RemoteAgentError(`the remote agent's task ${state}${status ? `: ${status}` : ''}`);
     const textOut = artifacts.size > 0 ? [...artifacts.values()].join('\n') : status;
-    yield { type: 'done', reply: { text: textOut, ...(contextId ? { contextId } : {}) } };
+    yield { type: 'done', reply: { text: textOut, ...replyParts(textOut, files), ...(contextId ? { contextId } : {}) } };
   }
 
   async close(): Promise<void> {}
@@ -263,11 +299,29 @@ async function sdkMcpClient(url: string, headers: Record<string, string>): Promi
     },
     async callTool(name, args, signal) {
       const result = await client.callTool({ name, arguments: args }, undefined, signal ? { signal } : {});
-      const content = (result.content ?? []) as { type: string; text?: string }[];
-      return { text: content.map((c) => (c.type === 'text' ? (c.text ?? '') : `[${c.type}]`)).join('\n'), isError: result.isError === true };
+      const content = (result.content ?? []) as Json[];
+      const files = mcpFiles(content);
+      return {
+        text: content.filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n'),
+        isError: result.isError === true,
+        ...(files.length > 0 ? { files } : {}),
+      };
     },
     close: () => client.close(),
   };
+}
+
+/** MCP image, audio and embedded blob resource content as file parts. */
+export function mcpFiles(content: readonly Json[]): FilePart[] {
+  const files: FilePart[] = [];
+  for (const c of content) {
+    if ((c.type === 'image' || c.type === 'audio') && typeof c.data === 'string') {
+      files.push({ type: 'file', media_type: String(c.mimeType ?? 'application/octet-stream'), data: new Uint8Array(Buffer.from(c.data, 'base64')) });
+    } else if (c.type === 'resource' && typeof c.resource?.blob === 'string') {
+      files.push({ type: 'file', media_type: String(c.resource.mimeType ?? 'application/octet-stream'), data: new Uint8Array(Buffer.from(c.resource.blob, 'base64')), name: String(c.resource.uri ?? '') });
+    }
+  }
+  return files;
 }
 
 class McpConnection implements RemoteConnection {
@@ -306,14 +360,16 @@ class McpConnection implements RemoteConnection {
     return new McpConnection(spec, client, argument, tool.description);
   }
 
-  async send(text: string, options: CallOptions = {}): Promise<RemoteReply> {
-    const result = await this.#client.callTool(this.#spec.tool!, { [this.#argument]: text }, withTimeout(this.#spec, options.signal));
+  async send(input: TurnInput, options: CallOptions = {}): Promise<RemoteReply> {
+    const parts = normaliseInput(input);
+    if (fileParts(parts).length > 0) throw new RemoteAgentError(`the MCP tool "${this.#spec.tool}" takes text only; it cannot be sent files`);
+    const result = await this.#client.callTool(this.#spec.tool!, { [this.#argument]: textOf(parts) }, withTimeout(this.#spec, options.signal));
     if (result.isError) throw new RemoteAgentError(`the MCP tool "${this.#spec.tool}" failed: ${result.text}`);
-    return { text: result.text };
+    return { text: result.text, ...replyParts(result.text, result.files ?? []) };
   }
 
-  async *stream(text: string, options: CallOptions = {}): AsyncIterable<RemoteEvent> {
-    yield { type: 'done', reply: await this.send(text, options) };
+  async *stream(input: TurnInput, options: CallOptions = {}): AsyncIterable<RemoteEvent> {
+    yield { type: 'done', reply: await this.send(input, options) };
   }
 
   close(): Promise<void> {
@@ -324,8 +380,9 @@ class McpConnection implements RemoteConnection {
 // ------------------------------------------------------------------------- HTTP
 
 /**
- * The generic fallback: POST `{ "input": <text>, "context_id": <id or null> }` as JSON and
- * read `{ "output": <text>, "context_id"?: <id> }`, or a plain-text body.
+ * The generic fallback: POST `{ "input": <text>, "context_id": <id or null>, "parts"?: [<file parts>] }`
+ * as JSON and read `{ "output": <text>, "context_id"?: <id>, "parts"?: [<file parts>] }`, or a
+ * plain-text body. File parts are in their JSON form (base64 `data`, or `url`).
  */
 class HttpConnection implements RemoteConnection {
   readonly protocol = 'http' as const;
@@ -338,13 +395,16 @@ class HttpConnection implements RemoteConnection {
     this.#fetch = options.fetch ?? fetch;
   }
 
-  async send(text: string, options: CallOptions = {}): Promise<RemoteReply> {
+  async send(input: TurnInput, options: CallOptions = {}): Promise<RemoteReply> {
+    const parts = normaliseInput(input);
+    const text = textOf(parts);
+    const files = fileParts(parts);
     let response: Response;
     try {
       response = await this.#fetch(this.#spec.url!, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/plain', ...headersOf(this.#spec) },
-        body: JSON.stringify({ input: text, context_id: options.contextId ?? null }),
+        body: JSON.stringify({ input: text, context_id: options.contextId ?? null, ...(files.length > 0 ? { parts: partsToJson(files) } : {}) }),
         signal: withTimeout(this.#spec, options.signal) ?? null,
       });
     } catch (error) {
@@ -355,11 +415,12 @@ class HttpConnection implements RemoteConnection {
     if (!(response.headers.get('content-type') ?? '').includes('json')) return { text: body };
     const json = JSON.parse(body) as Json;
     if (typeof json.output !== 'string') throw new RemoteAgentError(`the remote agent at ${this.#spec.url} answered JSON without an "output" string`);
-    return { text: json.output, ...(typeof json.context_id === 'string' ? { contextId: json.context_id } : {}) };
+    const returned = Array.isArray(json.parts) ? fileParts(partsFromJson(json.parts as WirePart[])) : [];
+    return { text: json.output, ...replyParts(json.output, returned), ...(typeof json.context_id === 'string' ? { contextId: json.context_id } : {}) };
   }
 
-  async *stream(text: string, options: CallOptions = {}): AsyncIterable<RemoteEvent> {
-    yield { type: 'done', reply: await this.send(text, options) };
+  async *stream(input: TurnInput, options: CallOptions = {}): AsyncIterable<RemoteEvent> {
+    yield { type: 'done', reply: await this.send(input, options) };
   }
 
   async close(): Promise<void> {}

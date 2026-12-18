@@ -1,0 +1,11 @@
+description: A file param whose base64 does not decode is refused when the session starts.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Read the policy.
+  params:
+    policy_document: { type: string, contentMediaType: application/pdf, contentEncoding: base64 }
+session:
+  params: { policy_document: 'not base64!' }
+expect:
+  error: { at: session, type: ParamsError, message_contains: policy_document }

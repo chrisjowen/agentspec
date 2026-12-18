@@ -1,0 +1,21 @@
+description: A valid file param reaches tools; the prompt never inlines its content.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Read the policy.
+  params:
+    policy_document: { type: string, contentMediaType: application/pdf, contentEncoding: base64 }
+  tools:
+    show_params:
+      type: function
+      description: Show the params.
+session:
+  params: { policy_document: JVBERg== }
+turns:
+  - input: show
+    model:
+      - tool_calls: [{ name: show_params, args: {} }]
+      - text: Shown.
+    expect: { status: ok, text: Shown. }
+expect:
+  model_saw: ['"policy_document":"JVBERg=="']

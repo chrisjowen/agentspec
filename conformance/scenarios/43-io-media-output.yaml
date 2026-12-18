@@ -1,0 +1,18 @@
+description: Image, video and document outputs come back as parts.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Make things.
+  io:
+    output:
+      image: true
+      video: true
+      file: { types: [application/pdf] }
+turns:
+  - input: make them
+    model:
+      - parts:
+          - { type: file, media_type: image/png, data: iVBORw== }
+          - { type: file, media_type: video/mp4, data: AAAA }
+          - { type: file, media_type: application/pdf, data: JVBERg== }
+    expect: { status: ok, text: '', parts: [image/png, video/mp4, application/pdf] }

@@ -2,7 +2,7 @@
 
 Status: draft · internal
 
-This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
+This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, the media it accepts and produces, typed parameters, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
 
 `agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. A *runtime* (the platform that reads these files) owns all of that.
 
@@ -20,6 +20,7 @@ The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are
 - **Part**: anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition or sub-agent file.
 - **Registry**: a service that serves parts by name and version. This specification defines how parts are named, not how a registry is implemented (see §9.6).
 - **Handler**: a named piece of runtime code that a hook or guard invokes.
+- **Message part**: one piece of a message between the user, the agent and its tools: text, or a file (a **file part**) with a media type (§5.4). Unrelated to parts pulled in by reference.
 
 A conforming runtime MUST reject any agent file that a conforming validator rejects. Every rule in this specification that makes a file invalid is an error; `agent/v1` has no warnings. Nothing in an invalid file is loaded.
 
@@ -47,6 +48,7 @@ description: Reviews pull requests for correctness and tests.
 extensions: [persona@1]
 prompt: You are a careful reviewer.   # or prompt_ref
 model: { prefer: [claude-opus], reasoning: high }
+io: { input: { image: true } }
 params: { repo: { type: string } }
 tools: {}
 mcp: {}
@@ -68,6 +70,7 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `prompt` | non-empty string | one of `prompt`, `prompt_ref` | §4 |
 | `prompt_ref` | prompt reference | one of `prompt`, `prompt_ref` | §4 |
 | `model` | mapping | no | §5 |
+| `io` | mapping | no | §5.4 |
 | `params` | mapping | no | §5.1 |
 | `tools` | mapping | no | §6 |
 | `mcp` | mapping | no | §6.4 |
@@ -182,6 +185,19 @@ params:
 
 The runtime validates supplied values against these schemas before the agent starts; a param that is not supplied takes its `default`, and one with no `default` is required. Params reach the agent file itself in two ways, both worked out once when a session is set up: templates (§5.2) fill text with them, and conditions (§5.3) decide which tools, sub-agents, MCP servers, skills and guards the session has. How they reach tool implementations and handlers otherwise is runtime-defined.
 
+A param whose schema has `contentMediaType` is a **file param**:
+
+```yaml
+params:
+  policy_document: { type: string, contentMediaType: application/pdf, contentEncoding: base64 }
+  photo: { type: string, contentMediaType: "image/*", format: uri }      # a URL
+```
+
+`contentMediaType` MUST be a media type or pattern (§5.4); `contentEncoding`, when present, MUST be `base64`, and without it the value is a URL. The runtime MUST check at session start that a base64 value decodes and that a file the host supplies with a media type matches `contentMediaType`.
+
+A file param's content never reaches text. Templates (§5.2), conditions (§5.3), extension appliers and guards see a description of the file in its place: `{ type: file, media_type, size }` (with `name` when the host gave one, and `url` instead of `size` for a URL). So `{{params.policy_document.size}}` and `{ path: params.photo.media_type, equals: image/png }` read the file's size and type, and `{ path: params.policy_document, exists: true }` whether one was given. A hole that names a file param itself (`{{params.policy_document}}`) MUST be rejected (`io`): it would put a file into text. Tool implementations receive the value itself.
+
+
 ### 5.2 Templates
 
 A template is a string with `{{params.<name>}}` holes, the template syntax of `crew/v2` ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §9.1) with `params` as its only root:
@@ -253,6 +269,42 @@ Values compare as JSON: objects and lists structurally, numbers by value, and `t
 Conditions are decided once, when a session is set up, after its params are validated and defaults applied. An entry whose condition does not hold is not part of that session at all: the harness is not given it, the model never sees it, and calling it is calling a tool that does not exist. Every entry, held or not, is still validated, resolved and recorded in the lock file (§12.3), and a runtime still binds every function tool's implementation when the agent is bound; `when:` changes what a session sees, not what the agent file is.
 
 A guard constrains the agent, so `when:` never removes one by accident: a guard entry with `when:` MUST also say `optional: true`, or the file fails to load (`required-guard`). A guard without `when:` is always part of the session. Hooks cannot block and take no `when:`.
+
+### 5.4 Input and output (`io`)
+
+`io` declares the **modalities** a session accepts from the user and produces in its responses. A message is a sequence of **message parts** (§1), each text or a file part with a media type; `io` says which files may appear.
+
+```yaml
+io:
+  input:
+    text: true
+    image: { types: [image/png, image/jpeg], max_bytes: 10mb, max_parts: 5 }
+    audio: { types: [audio/*] }
+  output:
+    text: true
+    audio: { types: [audio/mpeg] }
+```
+
+`io.input` and `io.output` each take `text` (a boolean, default `true`) and any of the modalities `image`, `audio`, `video` and `file`. A modality is `true` (any media type of that modality), `false` or absent (not carried), or a mapping:
+
+| Key | Meaning |
+| --- | --- |
+| `types` | Media type patterns accepted: `type/subtype` or `type/*`, lowercase. |
+| `max_bytes` | Largest part, in bytes: an integer, or a number with `b`, `kb`, `mb` or `gb` (decimal: `1kb` = 1,000 bytes). |
+| `max_parts` | Most parts of this modality in one message: a turn's input, a response, or one tool result. |
+
+A file part's modality comes from its media type: `image/*` is `image`, `audio/*` is `audio`, `video/*` is `video`, and anything else is `file`. An `image`, `audio` or `video` pattern MUST name that top-level type, and a `file` pattern MUST NOT name one of them. An absent `io` means text in and text out, which is how an agent without `io` has always behaved; an absent `io.input` or `io.output` means text only in that direction.
+
+The agent file declares modalities only. Media content arrives at run time, never in the agent file, its lock file or its prompt. A runtime:
+
+- MUST refuse to load an agent whose `io` names a modality the harness cannot carry in that direction, rather than drop, describe or transcribe the media. Emulating a modality (for example speech-to-text in front of a text-only model) is a tool's job, not the harness's.
+- MUST refuse, before the harness sees it, a turn with a part outside `io.input` (a modality it does not accept, a media type no pattern matches, a part over `max_bytes` or more parts than `max_parts`), and MUST NOT deliver a response with a part outside `io.output`.
+- MUST check each file part of a tool result against `io.input`, since the model reads tool results, and tell the model when a part is refused.
+- MUST NOT fetch a URL part unless the host allows it, and only after the `before_turn` guards have seen the URL. Hosts MAY enforce stricter limits than the agent file's.
+
+Hooks and guards see a file part as its media type, size, name and URL; they do not see its bytes. Events that carry file parts (`before_turn`, `before_response`, `before_tool_call` with file arguments, `after_tool_call`) list them in their data, and `match: { media: … }` narrows an entry to them (§7.3).
+
+A function tool's `parameters` declare file arguments the same way as file params: a property with `contentMediaType` and `contentEncoding: base64`. A tool implementation MAY return message parts instead of text.
 
 ## 6. Tools, MCP servers and skills
 
@@ -453,6 +505,7 @@ A guard entry MAY instead be `use: <guard set reference>` with no other keys tha
 | `tool` | The tool's name: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes. |
 | `mcp` | The MCP server's key under `mcp`, for MCP tools. |
 | `skill` | The skill's name, for events caused by a skill. |
+| `media` | The media types of the event's file parts (§5.4). It matches when any part's media type matches; an event with no file parts does not match. |
 
 Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
 
@@ -681,7 +734,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); catalogue `metadata` (§3.1); and `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); `io`, file params and `match: { media: … }` (§5.4, §5.1, §7.3); catalogue `metadata` (§3.1); and `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -698,8 +751,9 @@ A conforming validator MUST check, for one agent file:
 7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2). A `with:` that holds a template is checked when a session fills it instead (§5.2).
 8. Secrets (§10).
 9. Templates and conditions (§5.2, §5.3): each `{{params...}}` hole is a dotted path naming a declared param; each `when:` is a well-formed condition whose paths name declared params; and each guard with `when:` is marked `optional: true`. The text a `prompt_ref` resolves to is checked when it is resolved.
-10. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params` (§3.1).
-11. Eval suites named in `evals`, when they resolve (§3.2).
+10. Media: `io` patterns belong to their modality; file params have a media type pattern and only `base64` as an encoding; and no template hole names a file param itself (§5.1, §5.4).
+11. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params` (§3.1).
+12. Eval suites named in `evals`, when they resolve (§3.2).
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -731,6 +785,7 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `unknown-param` | A template or condition reads a param the agent does not declare, or a condition reads something other than `params`. |
 | `condition` | A `when:` string is not one comparison of the allowed forms. |
 | `required-guard` | A guard has `when:` but is not marked `optional: true`. |
+| `io` | An `io` media type pattern under the wrong modality, a malformed file param, or a template that would inline one. |
 | `metadata-license` | `metadata.license` is not a valid SPDX license expression. |
 | `metadata-icon` | `metadata.icon` has the wrong type or size, or is an unsafe SVG. |
 | `metadata-locale` | A localised string lacks `metadata.default_locale`. |
@@ -805,6 +860,7 @@ A `file:` icon (§3.1.1) is locked like any reference. Eval suites (§3.2) are n
 - **Supply chain.** Registry parts are pinned by version and hash in the lock file and can be pinned inline with `#sha256-`.
 - **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee.
 - **Params are data, not code.** Templates and conditions only read and compare values; a param can never run code, name a secret, or remove a guard that is not marked `optional: true`.
+- **Media.** A harness that cannot carry a modality refuses the agent instead of dropping media; URL parts are fetched only with the host's say, after guards have seen them; guards see media types and sizes, not bytes.
 
 ## Appendix A. What we borrowed from Omnigent, and what we did not
 

@@ -24,7 +24,7 @@ class PolicySource(Protocol):
 
 
 #: The event fields `match:` can narrow on: the Match attribute and the PolicyEvent attribute.
-_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to")
+_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "media")
 
 
 def glob_match(glob: str, name: str) -> bool:
@@ -34,7 +34,10 @@ def glob_match(glob: str, name: str) -> bool:
 
 
 def matches(match: Match | None, event: PolicyEvent) -> bool:
-    """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches."""
+    """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches.
+
+    `media` lists the event's file parts and matches when any of them does.
+    """
     if match is None:
         return True
     for key in _MATCH_KEYS:
@@ -42,7 +45,8 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
         if globs is None:
             continue
         value = getattr(event, key)
-        if value is None or not any(glob_match(g, value) for g in globs):
+        values = [] if value is None else value if isinstance(value, list) else [value]
+        if not any(glob_match(g, v) for v in values for g in globs):
             return False
     return True
 
@@ -144,10 +148,19 @@ class Policy:
         skill: str | None = None,
         from_: str | None = None,
         to: str | None = None,
+        media: list[str] | None = None,
     ) -> Decision:
-        """Evaluate guards and run hooks for one event."""
+        """Evaluate guards and run hooks for one event. `media` is the media types of the event's file parts."""
         event = PolicyEvent(
-            name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill, from_=from_, to=to
+            name=name,
+            data=data or {},
+            session=self.session,
+            tool=tool,
+            mcp=mcp,
+            skill=skill,
+            from_=from_,
+            to=to,
+            media=media,
         )
         trace = PolicyTrace(event, Decision("allow"))
         trace.decision = decision = await self._guards(event, self.agent.guards.get(name, []), trace)

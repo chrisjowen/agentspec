@@ -2,30 +2,27 @@
 
 from __future__ import annotations
 
-import copy
 import os
+import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
-
-from jsonschema import Draft202012Validator
 
 from agentspec import Lock, RegistryResolver
 
 from .adapter import (
     BoundTool,
-    GateDecision,
     HarnessAdapter,
     HarnessSession,
     HarnessTurn,
     SessionPlan,
     SubAgentPlan,
     TokenUsage,
-    ToolCallInfo,
     ToolImplementation,
 )
-from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
+from .capabilities import IO_PARTS, unsupported_issues
+from .errors import BindingError, MediaError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
 from .instrumentation import (
@@ -37,11 +34,27 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
+from .media import (
+    MediaFetcher,
+    Part,
+    TextPart,
+    TurnInput,
+    check_parts,
+    fetch_parts,
+    file_parts,
+    media_of,
+    normalise_input,
+    text_of,
+)
+from .params import describe_params
+from .params import validate_params as validate_params
 from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions
 from .session_agent import agent_for_session
-from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
-from .types import ResolvedAgent
+from .tools import ToolBinding, bind_tools, tool_gate
+from .tools import denied_message as denied_message
+from .tools import to_text as to_text
+from .types import IoSpec, McpServerSpec, RemoteSpec, ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
@@ -49,8 +62,10 @@ SecretResolver = Callable[[str], "str | None"]
 
 @dataclass(frozen=True, slots=True)
 class TurnResult:
-    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld the response.
+    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard
+    #: withheld the response (`event="before_response"`) or it had a part outside `io.output` (`event="io"`).
     status: Literal["ok", "denied", "withheld"]
+    #: For `ok`: the response's text parts joined.
     text: str | None = None
     event: str | None = None
     reason: str | None = None
@@ -60,47 +75,48 @@ class TurnResult:
     cost_usd: float | None = None
     #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
     usage: TokenUsage | None = None
+    #: For `ok`: the whole response as message parts, in order (agent/v1 §5.4).
+    parts: list[Part] | None = None
 
 
-def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
-    """The message a model receives in place of a denied call or withheld result."""
-    reason = reason or "denied by policy"
-    return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
+_PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
 
 
-def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:
-    """Validate supplied params, applying defaults. A param without a `default` is required; undeclared params are rejected."""
-    problems = [f'unknown param "{key}"' for key in supplied if key not in agent.params]
-    params: dict[str, Any] = {}
-    for key, schema in agent.params.items():
-        if key in supplied:
-            params[key] = supplied[key]
-        elif "default" in schema:
-            params[key] = copy.deepcopy(schema["default"])
-        else:
-            problems.append(f'param "{key}" is required')
-            continue
-        for error in Draft202012Validator(schema).iter_errors(params[key]):
-            where = "".join(f"/{p}" for p in error.absolute_path)
-            problems.append(f'param "{key}"{where}: {error.message}')
-    if problems:
-        raise ParamsError(problems)
-    return params
+def _fill(value: str, secrets: SecretResolver, where: str) -> str:
+    def sub(match: re.Match[str]) -> str:
+        secret = secrets(match.group(1))
+        if secret is None:
+            raise BindingError(f"secret {match.group(1)} (used by {where}) is not available")
+        return secret
+
+    return _PLACEHOLDER.sub(sub, value)
 
 
-@dataclass(slots=True)
-class _Gate:
-    policy: Policy
-
-    async def before(self, call: ToolCallInfo) -> GateDecision:
-        d = await self.policy.evaluate("before_tool_call", {"args": call.args}, tool=call.tool, mcp=call.mcp)
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
-
-    async def after(self, call: ToolCallInfo, result: str, is_error: bool) -> GateDecision:
-        d = await self.policy.evaluate(
-            "after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, tool=call.tool, mcp=call.mcp
+def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
+    where = f'mcp server "{server.name}"'
+    if server.transport == "http":
+        return replace(
+            server,
+            url=_fill(server.url or "", secrets, where),
+            headers={k: _fill(v, secrets, where) for k, v in server.headers.items()},
         )
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
+    return replace(
+        server,
+        command=_fill(server.command or "", secrets, where),
+        args=[_fill(a, secrets, where) for a in server.args],
+        env={k: _fill(v, secrets, where) for k, v in server.env.items()},
+    )
+
+
+def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
+    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
+    return replace(
+        remote,
+        card=_fill(remote.card, secrets, where) if remote.card is not None else None,
+        url=_fill(remote.url, secrets, where) if remote.url is not None else None,
+        bearer=_fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
+        headers={k: _fill(v, secrets, where) for k, v in remote.headers.items()},
+    )
 
 
 @dataclass
@@ -131,6 +147,9 @@ class AgentOptions:
     observe: PolicyObserver | None = None
     #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
     instrumentation: list[Instrumentation] = field(default_factory=list)
+    #: Fetches URL parts (agent/v1 §5.4), after `before_turn` guards have seen the URL. Without one, a
+    #: URL part in a turn or a tool result is refused with MediaError.
+    fetch_media: MediaFetcher | None = None
 
 
 async def create_agent(
@@ -151,6 +170,7 @@ async def create_agent(
     remote: RemoteOptions | None = None,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    fetch_media: MediaFetcher | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
@@ -174,6 +194,7 @@ async def create_agent(
         on_hook_error=on_hook_error,
         remote=remote,
         observe=observe,
+        fetch_media=fetch_media,
     )
     definition = (
         source
@@ -215,6 +236,8 @@ class Agent:
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
         ]
+        # The core enforces io itself, so no adapter can drop media it cannot carry.
+        issues.extend(issue for issue in unsupported_issues(definition, options.adapter.capabilities) if issue.part in IO_PARTS)
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
         missing = [
@@ -268,7 +291,7 @@ class Agent:
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness)
+        return AgentSession(plan.session_id, plan.policy, harness, io=self.definition.io, harness_id=self.adapter.id, fetch_media=self._options.fetch_media)
 
     def plan(
         self,
@@ -289,38 +312,44 @@ class Agent:
         harness to run as native sub-agents; `parent` is the session or crew run this one is
         started from, for telemetry.
         """
-        params = validate_params(self.definition, params or {})
+        supplied = params or {}
+        params = validate_params(self.definition, supplied)
+        # File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
+        described = describe_params(self.definition, params, supplied)
         # Templates filled and when: applied once, here: the harness only ever sees this view.
-        definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
+        definition = agent_for_session(self.definition, described, self._options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
         policy = Policy(
             definition,
-            SessionInfo(session_id, definition.name, params, parent),
+            SessionInfo(session_id, definition.name, described, parent),
             self._options.handlers,
             self._options.approve,
             self._options.on_hook_error,
             observe=self._observe,
         )
-        prompt = self._prompt(definition, params)
+        prompt = self._prompt(definition, described)
+        bound = [*self._tools(definition, session_id, params), *(tools or [])]
         return SessionPlan(
             agent=definition,
             session_id=session_id,
             prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
             model=definition.model,
             params=params,
-            tools=[*self._tools(definition, session_id, params), *(tools or [])],
-            mcp=[fill_secrets(server, self._options.secrets) for server in definition.mcp],
+            tools=bound,
+            mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
             skills=definition.skills,
-            gate=_Gate(policy),
+            gate=tool_gate(policy, bound),
             policy=policy,
             subagents=list(subagents or []),
         )
 
-    async def run(self, text: str, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None) -> TurnResult:
-        """Run one prompt in a fresh session and close it."""
+    async def run(
+        self, input: TurnInput, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None
+    ) -> TurnResult:
+        """Run one prompt (text, or message parts) in a fresh session and close it."""
         session = await self.start_session(params, parent=parent)
         try:
-            return await session.turn(text)
+            return await session.turn(input)
         finally:
             await session.close()
 
@@ -338,23 +367,55 @@ class Agent:
         return "\n\n".join(parts)
 
     def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
+        remotes = {
+            tool.name: fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
+            for tool in definition.tools
+            if tool.kind == "remote" and tool.name not in self._options.doubles
+        }
+
+        async def run_sub_agent(name: str, prompt: str, sub_params: dict[str, Any]) -> list[Part]:
+            result = await self._sub_agents[name].run(prompt, sub_params, parent=SessionParent(session_id, name))
+            if result.status == "ok":
+                return list(result.parts) if result.parts is not None else [TextPart(result.text or "")]
+            return [TextPart(f"[sub-agent {name}: {result.reason}]")]
+
         return bind_tools(
-            definition,
-            session_id,
-            params,
-            agent_name=self.definition.name,
-            options=self._options,
-            sub_agents=self._sub_agents,
+            definition.tools,
+            ToolBinding(
+                agent=self.definition.name,
+                session_id=session_id,
+                params=params,
+                io=self.definition.io,
+                implementations=self._options.tools,
+                run_sub_agent=run_sub_agent,
+                remotes=remotes,
+                remote=self._options.remote,
+                fetch_media=self._options.fetch_media,
+                doubles=self._options.doubles,
+            ),
         )
 
 
 class AgentSession:
     """One session: turns pass through before_turn, the harness, before_response and after_turn."""
 
-    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession) -> None:
+    def __init__(
+        self,
+        session_id: str,
+        policy: Policy,
+        harness: HarnessSession,
+        *,
+        io: IoSpec | None = None,
+        harness_id: str = "harness",
+        fetch_media: MediaFetcher | None = None,
+    ) -> None:
+        """`io` is what turns are held to (default: text in, text out); `harness_id` names the adapter in errors."""
         self.id = session_id
         self.policy = policy
         self._harness = harness
+        self._io = io or IoSpec()
+        self._harness_id = harness_id
+        self._fetch_media = fetch_media
         self._ended = False
         self._closed = False
 
@@ -363,30 +424,63 @@ class AgentSession:
         """True once an after_turn guard has denied: no further turns run."""
         return self._ended
 
-    async def turn(self, text: str) -> TurnResult:
+    async def turn(self, input: TurnInput) -> TurnResult:
+        """Process one user turn (text, or message parts) through before_turn, the harness, before_response and after_turn.
+
+        A part outside `io.input` raises MediaError before anything runs (agent/v1 §5.4).
+        """
         if self._ended or self._closed:
             raise SessionDeniedError("after_turn", "the session has ended")
-        before = await self.policy.evaluate("before_turn", {"input": text})
+        where = "turn input (io.input)"
+        parts = normalise_input(input)
+        refused = check_parts(self._io.input, parts, where)
+        if refused:
+            raise MediaError(refused)
+        text = text_of(parts)
+        sent_data, sent_media = media_of(parts)
+        before = await self.policy.evaluate("before_turn", {"input": text, **sent_data}, media=sent_media)
         if before.verdict == "deny":
             return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
-        sent = await self._harness.send(text)
-        response, cost, usage = (sent.text, sent.cost_usd, sent.usage) if isinstance(sent, HarnessTurn) else (sent, None, None)
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
+        # URL parts are fetched only now, after the guards have seen them, and checked again.
+        fetched = await fetch_parts(parts, self._fetch_media, where)
+        if fetched is not parts:
+            oversized = check_parts(self._io.input, fetched, where)
+            if oversized:
+                raise MediaError(oversized)
+            parts = fetched
+        sent = await self._send_parts(parts) if file_parts(parts) else await self._harness.send(text)
+        turn = sent if isinstance(sent, HarnessTurn) else HarnessTurn(sent)
+        response_parts: list[Part] = list(turn.parts) if turn.parts is not None else [TextPart(turn.text)]
+        response = text_of(turn.parts) if turn.parts is not None else turn.text
+        outside = check_parts(self._io.output, response_parts, "response (io.output)")
+        if outside:
+            await self._after_turn(text, None, turn.cost_usd, turn.usage)
+            return TurnResult("withheld", event="io", reason="; ".join(outside), ended=self._ended)
+
+        out_data, out_media = media_of(response_parts)
+        decision = await self.policy.evaluate("before_response", {"input": text, "response": response, **out_data}, media=out_media)
+        await self._after_turn(text, response if decision.verdict == "allow" else None, turn.cost_usd, turn.usage)
+        if decision.verdict == "deny":
+            return TurnResult("withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended)
+        return TurnResult("ok", text=response, ended=self._ended, cost_usd=turn.cost_usd, usage=turn.usage, parts=response_parts)
+
+    async def _after_turn(
+        self, text: str, response: str | None, cost_usd: float | None = None, usage: TokenUsage | None = None
+    ) -> None:
         spent: dict[str, Any] = {}
-        if cost is not None:
-            spent["cost_usd"] = cost
+        if cost_usd is not None:
+            spent["cost_usd"] = cost_usd
         if usage is not None:
             spent["usage"] = usage
-        after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
-        )
+        after = await self.policy.evaluate("after_turn", {"input": text, "response": response, **spent})
         if after.verdict == "deny":
             self._ended = True
-        if decision.verdict == "deny":
-            return TurnResult(
-                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended
-            )
-        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost, usage=usage)
+
+    async def _send_parts(self, parts: list[Part]) -> str | HarnessTurn:
+        send_parts = getattr(self._harness, "send_parts", None)
+        if send_parts is None:
+            raise MediaError([f"{self._harness_id}: this harness session cannot take file parts (no send_parts)"])
+        return await send_parts(parts)
 
     async def dispatch(
         self,

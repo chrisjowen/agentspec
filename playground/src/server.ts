@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { checkLocale } from './catalogue.ts';
 import { HARNESSES, isHarness } from './harness.ts';
 import { MODELS } from './models.ts';
+import { uploadedParts } from './media.ts';
 import { LIMITS, RequestError } from './sandbox.ts';
 import type { Playground, RunRequest, StreamEvent } from './session.ts';
 
@@ -13,14 +14,15 @@ function send(res: ServerResponse, status: number, body: unknown): void {
   res.end(text);
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(req: IncomingMessage, limit: number = LIMITS.bodyBytes): Promise<Record<string, unknown>> {
+  const tooLarge = () => new RequestError(limit >= 1024 * 1024 ? `requests are limited to ${Math.round(limit / (1024 * 1024))} MB` : `requests are limited to ${limit / 1024} KB`, 413);
   const declared = Number(req.headers['content-length'] ?? 0);
-  if (declared > LIMITS.bodyBytes) throw new RequestError(`requests are limited to ${LIMITS.bodyBytes / 1024} KB`, 413);
+  if (declared > limit) throw tooLarge();
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > LIMITS.bodyBytes) throw new RequestError(`requests are limited to ${LIMITS.bodyBytes / 1024} KB`, 413);
+    if (size > limit) throw tooLarge();
     chunks.push(chunk as Buffer);
   }
   try {
@@ -52,8 +54,8 @@ function runRequest(body: Record<string, unknown>): RunRequest {
  *   POST   /check                           validate and bind a file set; nothing runs. The answer
  *                                           carries the entry's `catalogue` (title, tags, starter prompts)
  *   POST   /sessions                        open a session (422 with the problems when it cannot run)
- *   POST   /sessions/:id/turns              run one turn, `{ text }` or `{ starter: id | index }` (a
- *                                           starter prompt, sent as an ordinary user turn with its
+ *   POST   /sessions/:id/turns              run one turn, `{ text, parts? }` or `{ starter: id | index }`
+ *                                           (a starter prompt, sent as an ordinary user turn with its
  *                                           params); the response streams NDJSON events
  *   POST   /sessions/:id/approvals/:ask     answer a guard's ask
  *   DELETE /sessions/:id                    close a session (also POST /sessions/:id/close, for sendBeacon)
@@ -88,7 +90,7 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
       capUsd: ledger.capUsd,
       models: MODELS,
       harnesses: HARNESSES,
-      limits: { messageChars: LIMITS.messageChars, files: LIMITS.files, fileBytes: LIMITS.fileBytes, turnsPerSession: LIMITS.turnsPerSession, searchesPerTurn: LIMITS.searchesPerTurn, crew: LIMITS.crew },
+      limits: { messageChars: LIMITS.messageChars, files: LIMITS.files, fileBytes: LIMITS.fileBytes, turnsPerSession: LIMITS.turnsPerSession, searchesPerTurn: LIMITS.searchesPerTurn, crew: LIMITS.crew, media: LIMITS.media },
     });
   }
   if (method === 'POST' && path === `${PREFIX}/check`) {
@@ -118,12 +120,14 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
     return send(res, 200, { answered: true });
   }
   if (method === 'POST' && parts.length === 3 && parts[2] === 'turns') {
-    const body = await readJson(req);
+    const body = await readJson(req, LIMITS.turnBodyBytes);
     // A starter prompt is an ordinary user turn: its prompt is the text, and its params (if any)
     // are the agent's params, validated when the agent's session starts.
     const starter = body.starter !== undefined ? session.starter(body.starter) : undefined;
-    const text = starter ? starter.prompt : body.text;
+    const text = starter ? starter.prompt : (body.text ?? '');
     if (typeof text !== 'string') throw new RequestError('text must be a string');
+    // Attached files are checked against the upload limits here, before the agent runs.
+    const files = uploadedParts(body.parts);
     let started = false;
     const heartbeat = setInterval(() => started && res.write('{"type":"ping"}\n'), 15_000);
     const emit = (event: StreamEvent) => {
@@ -134,7 +138,7 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
       if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
     };
     try {
-      await playground.turn(session, text, emit, { params: starter?.params });
+      await playground.turn(session, text, emit, { params: starter?.params, files });
     } finally {
       clearInterval(heartbeat);
     }

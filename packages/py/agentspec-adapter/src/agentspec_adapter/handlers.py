@@ -63,6 +63,8 @@ class PolicyEvent:
     #: For crew message events: the sender (`from`) and the recipient.
     from_: str | None = None
     to: str | None = None
+    #: Media types of the event's file parts (agent/v1 §5.4): a turn's input, a response, a tool's file arguments or result.
+    media: list[str] | None = None
 
 
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]

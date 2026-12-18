@@ -306,10 +306,12 @@ Every message between crew parties is an envelope that passes through the coordi
 | `visibility` | `crew` (members may be shown it in their transcript) or `private` (only its sender and recipient). |
 | `round` | The pattern's round, when it has rounds. |
 | `content` | The text. |
-| `attachments` | Files sent with the message: name, media type and content. |
+| `attachments` | Files sent with the message: name, media type and content (text for `text/*`, base64 otherwise). |
 | `reply_to` | The message this one answers. |
 
 For each message the coordinator, in order: enforces the limits (§10); runs `before_message`; records the message in the run's transcript; starts the recipient's session if it has none yet; delivers the message and waits for the answer; runs `after_message` on the answer; records the answer. A member's own guards (its `before_turn` and `before_response`) can also refuse a message or withhold an answer. Whoever sent a message that was refused or whose answer was withheld is told so, with the reason.
+
+A member receives a message's attachments as file parts after its text, in order, so they are held to its `io.input` (agent/v1 §5.4) like any other turn; the file parts of its answer come back as the reply's attachments. A pattern can so pass an image from one member to another.
 
 `crew/v1` defines coordinated messaging only: members never address each other directly, so every message is guarded, recorded and bounded. A pattern in which members message each other freely is a pattern like any other, built on the same coordinator.
 

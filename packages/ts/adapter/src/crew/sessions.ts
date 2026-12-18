@@ -1,6 +1,8 @@
+import { MediaError } from '../errors.ts';
 import type { Policy } from '../policy.ts';
 import type { RemoteConnection } from '../remote.ts';
 import type { AgentSession } from '../runtime.ts';
+import { attachmentsOf, messageInput } from './attachments.ts';
 import type { Envelope, MemberReply, MemberSession, SessionEvent } from './types.ts';
 
 /** The text a sender is shown in place of a reply that did not come. */
@@ -20,8 +22,15 @@ export class LocalMemberSession implements MemberSession {
 
   async send(message: Envelope): Promise<MemberReply> {
     if (this.#session.ended) return { status: 'denied', reason: `${this.member}'s session has ended` };
-    const result = await this.#session.turn(message.content);
-    if (result.status === 'ok') return { status: 'ok', text: result.text, ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}) };
+    let result;
+    try {
+      result = await this.#session.turn(messageInput(message));
+    } catch (error) {
+      // An attachment outside the member's io.input refuses the message, like a guard would.
+      if (error instanceof MediaError) return { status: 'denied', reason: error.message };
+      throw error;
+    }
+    if (result.status === 'ok') return { status: 'ok', text: result.text, ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}), ...attachmentsOf(result.parts) };
     return { status: result.status, reason: result.reason };
   }
 
@@ -46,17 +55,17 @@ export class RemoteMemberSession implements MemberSession {
   }
 
   async send(message: Envelope, signal?: AbortSignal): Promise<MemberReply> {
-    const reply = await this.#connection.send(message.content, { contextId: this.#contextId, signal });
+    const reply = await this.#connection.send(messageInput(message), { contextId: this.#contextId, signal });
     if (reply.contextId) this.#contextId = reply.contextId;
-    return { status: 'ok', text: reply.text };
+    return { status: 'ok', text: reply.text, ...attachmentsOf(reply.parts) };
   }
 
   async *stream(message: Envelope, signal?: AbortSignal): AsyncIterable<SessionEvent> {
-    for await (const event of this.#connection.stream(message.content, { contextId: this.#contextId, signal })) {
+    for await (const event of this.#connection.stream(messageInput(message), { contextId: this.#contextId, signal })) {
       if (event.type === 'delta') yield event;
       else {
         if (event.reply.contextId) this.#contextId = event.reply.contextId;
-        yield { type: 'reply', reply: { status: 'ok', text: event.reply.text } };
+        yield { type: 'reply', reply: { status: 'ok', text: event.reply.text, ...attachmentsOf(event.reply.parts) } };
       }
     }
   }

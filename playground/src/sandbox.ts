@@ -7,11 +7,15 @@ import type { HarnessAdapter, ResolvedAgent, ResolvedCrew, SessionPlan, ToolCall
 export const LIMITS = {
   /** Largest JSON body the API reads, in bytes. */
   bodyBytes: 96 * 1024,
+  /** Largest turn body: the attached files' base64 and the message. */
+  turnBodyBytes: 17 * 1024 * 1024,
   files: 16,
   fileBytes: 24 * 1024,
   totalBytes: 64 * 1024,
   messageChars: 4000,
   turnsPerSession: 30,
+  /** Files attached to one turn (decimal megabytes, as `io.max_bytes` counts them). */
+  media: { parts: 4, partBytes: 5_000_000, turnBytes: 12_000_000 },
   /** Real web searches (OpenRouter's web plugin) per turn, across the whole crew. */
   searchesPerTurn: 6,
   /** Crew limits are clamped to these, whatever the file says. */
@@ -160,7 +164,7 @@ export function sandboxed(inner: HarnessAdapter, onRefusal: (info: ToolCallInfo,
         }
         return plan.gate.before(info);
       },
-      after: (info, result, isError) => plan.gate.after(info, result, isError),
+      after: (info, result, isError, parts) => plan.gate.after(info, result, isError, parts),
     };
     return { ...plan, gate, subagents: plan.subagents.map((s) => ({ ...s, plan: wrap(s.plan) })) };
   };

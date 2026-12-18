@@ -1,0 +1,21 @@
+description: An image in a turn reaches the model as a file part, and guards see it by media type.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Describe images.
+  io: { input: { image: { types: [image/png], max_bytes: 1kb } } }
+  hooks:
+    before_turn: [{ handler: record, match: { media: image/* } }]
+turns:
+  - input: what is this?
+    parts: [{ type: file, media_type: image/png, data: iVBORw==, name: dot.png }]
+    model:
+      - text: A tiny PNG.
+    expect: { status: ok, text: A tiny PNG. }
+  - input: and now just text
+    model:
+      - text: Just text.
+    expect: { status: ok, text: Just text. }
+expect:
+  records: [before_turn=allow]
+  model_saw_media: [image/png]

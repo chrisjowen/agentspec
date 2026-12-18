@@ -76,6 +76,8 @@ class MemberReply:
     text: str = ""
     reason: str | None = None
     cost_usd: float | None = None
+    #: The file parts of an `ok` answer, as attachments.
+    attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)

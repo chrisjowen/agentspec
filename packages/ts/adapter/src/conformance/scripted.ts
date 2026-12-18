@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HarnessAdapter } from '../adapter.ts';
+import { partsFromJson, type Part, type WirePart } from '../media.ts';
 
 export interface ScriptedToolCall {
   name: string;
@@ -11,10 +12,16 @@ export interface ScriptedToolCall {
   args: Record<string, unknown>;
 }
 
-/** One model response: final text, or tool calls. */
+/** One model response: final text, final message parts (with files, base64 `data`), or tool calls. */
 export interface ScriptStep {
   text?: string;
+  parts?: WirePart[];
   tool_calls?: ScriptedToolCall[];
+}
+
+/** A final step's response as message parts: its `parts`, or its text. */
+export function stepParts(step: ScriptStep): Part[] {
+  return step.parts ? partsFromJson(step.parts) : [{ type: 'text', text: step.text ?? '' }];
 }
 
 /**
@@ -32,6 +39,8 @@ export class ScriptedModel {
   readonly systemPrompts: string[] = [];
   /** Skills the harness made visible to the model. */
   readonly skills = new Set<string>();
+  /** Media types of the files the model was shown: in a turn, or in a tool result. */
+  readonly media: string[] = [];
 
   push(steps: ScriptStep[]): void {
     this.#steps.push(...steps);
@@ -63,6 +72,10 @@ export class ScriptedModel {
   sawSkill(name: string): void {
     this.skills.add(name);
   }
+
+  sawMedia(mediaType: string): void {
+    this.media.push(mediaType);
+  }
 }
 
 export interface ConformanceTarget {
@@ -86,8 +99,8 @@ export const CONFORMANCE_DIR = resolve(HERE, '../../../../../conformance');
 export interface FakeRemote {
   /** Its base URL; the agent card is at `<url>/.well-known/agent-card.json`. */
   url: string;
-  /** What it was sent so far. */
-  received(): Promise<{ method: string; text: string; auth: string | null; contextId: string }[]>;
+  /** What it was sent so far; `files` are the media types of the file parts a message carried. */
+  received(): Promise<{ method: string; text: string; auth: string | null; contextId: string; files?: string[] }[]>;
   stop(): void;
 }
 

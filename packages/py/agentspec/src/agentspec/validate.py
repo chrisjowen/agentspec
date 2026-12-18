@@ -14,6 +14,7 @@ from .content import content_file
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .evals import bad_evals_pointers, beside_diagnostics, validate_evals
 from .handlers import HandlerCatalog, handler_with_validator
+from .io import io_issues
 from .locations import CORE_EVENTS, CORE_KEYS, handler_sites, is_object, pointer, reference_sites, suggest
 from .lock import Lock, resolve_pinned
 from .reference import FileReference, Reference, ReferenceParseError, RegistryReference
@@ -268,6 +269,10 @@ def validate_agent(
 
     # Templates and when: conditions.
     check_agent_templates(doc, add)
+
+    # Media (io and file params).
+    for issue in io_issues(doc):
+        add("io", issue.pointer, issue.message)
 
     # Secrets.
     for finding in find_secrets(doc):

@@ -19,6 +19,10 @@ For each message the coordinator:
 
 The recipient's own guards run too: its `before_turn` can refuse the message and its `before_response` can withhold the answer. Whoever sent a refused message, or one whose answer was withheld, is told so with the reason; a lead sees it as the result of its delegate tool.
 
+### Attachments
+
+A message's `attachments` each have a name, a media type and content (text for `text/*`, base64 otherwise). A member receives them as [file parts](/spec/media/#message-parts) after the message's text, in one turn, so they are held to that member's `io.input` like any other turn. The file parts of the member's answer come back as the reply's attachments. A pattern can so pass an image from one member to another: a researcher's chart to a writer, say, when the writer's `io.input` takes `image`. A remote member gets them as parts too (A2A `file` parts, or the parts of an HTTP JSON request).
+
 ## Crew events, hooks and guards
 
 Crew `hooks` and `guards` work like an agent's: hooks observe, guards return `allow`, `deny` or `ask`, the first `deny` is final, and a guard that fails denies. They name handlers the runtime registers, checked against its catalogue.

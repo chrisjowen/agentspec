@@ -11,6 +11,7 @@ import {
   UnsupportedFeatureError,
   type Agent,
   type Crew,
+  type FilePart,
   type HandlerRegistry,
   type HarnessAdapter,
   type Metadata,
@@ -121,9 +122,10 @@ export class Playground {
 
   /**
    * Run one turn, unless too many are running already. `params` (a starter prompt's) apply when
-   * the agent's session starts, so only on its first turn.
+   * the agent's session starts, so only on its first turn. `files` are already held to the
+   * upload limits.
    */
-  async turn(session: PlaygroundSession, text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined } = {}): Promise<void> {
+  async turn(session: PlaygroundSession, text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined; files?: FilePart[] } = {}): Promise<void> {
     if (this.#activeTurns >= (this.#options.maxActiveTurns ?? 3)) throw new RequestError('the playground is busy; try again in a minute', 503);
     this.#activeTurns++;
     try {

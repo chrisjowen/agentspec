@@ -81,3 +81,17 @@ export class CrewLimitError extends Error {
     this.limit = limit;
   }
 }
+
+/**
+ * A message part is outside what the agent's `io` declares (agent/v1 §5.4), or cannot be
+ * carried: a turn's input, a tool result, or a URL part with no host to fetch it.
+ * Nothing is sent; media is never dropped silently.
+ */
+export class MediaError extends Error {
+  readonly problems: string[];
+  constructor(problems: string[]) {
+    super(problems.length === 1 ? problems[0]! : `media refused:\n${problems.map((p) => `- ${p}`).join('\n')}`);
+    this.name = 'MediaError';
+    this.problems = problems;
+  }
+}

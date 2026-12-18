@@ -7,9 +7,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import DelegationResult, GateDecision
+from ..errors import MediaError
 from ..policy import Policy
 from ..remote import RemoteConnection
 from ..runtime import AgentSession
+from .attachments import attachments_of, message_input
 from .types import Envelope, MemberReply, SessionEvent
 
 if TYPE_CHECKING:
@@ -69,9 +71,13 @@ class LocalMemberSession:
     async def send(self, message: Envelope) -> MemberReply:
         if self._session.ended:
             return MemberReply("denied", reason=f"{self.member}'s session has ended")
-        result = await self._session.turn(message.content)
+        try:
+            result = await self._session.turn(message_input(message))
+        except MediaError as error:
+            # An attachment outside the member's io.input refuses the message, like a guard would.
+            return MemberReply("denied", reason=str(error))
         if result.status == "ok":
-            return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd)
+            return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd, attachments=attachments_of(result.parts))
         return MemberReply(result.status, reason=result.reason)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
@@ -90,19 +96,20 @@ class RemoteMemberSession:
         self._context_id: str | None = None
 
     async def send(self, message: Envelope) -> MemberReply:
-        reply = await self._connection.send(message.content, context_id=self._context_id)
+        reply = await self._connection.send(message_input(message), context_id=self._context_id)
         if reply.context_id:
             self._context_id = reply.context_id
-        return MemberReply("ok", text=reply.text)
+        return MemberReply("ok", text=reply.text, attachments=attachments_of(reply.parts))
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
-        async for event in self._connection.stream(message.content, context_id=self._context_id):
+        async for event in self._connection.stream(message_input(message), context_id=self._context_id):
             if event.type == "delta":
                 yield SessionEvent("delta", text=event.text)
             elif event.reply is not None:
                 if event.reply.context_id:
                     self._context_id = event.reply.context_id
-                yield SessionEvent("reply", reply=MemberReply("ok", text=event.reply.text))
+                reply = MemberReply("ok", text=event.reply.text, attachments=attachments_of(event.reply.parts))
+                yield SessionEvent("reply", reply=reply)
 
     async def stop(self) -> None:
         pass

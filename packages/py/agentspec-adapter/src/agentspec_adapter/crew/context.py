@@ -15,10 +15,11 @@ from ..human import HumanChannel
 from ..policy import Decision, Policy
 from ..remote import RemoteConnection
 from ..runtime import Agent
+from ..tools import text_tool
 from .compose import unit_of, view_of
 from .sessions import Delegation, LocalMemberSession, NativeDelegate, RemoteMemberSession, message_refused
 from .strategy import PatternOutcome, PatternStrategy
-from .types import CrewEvent, CrewMember, CrewResult, Envelope, MemberReply, MemberSession, ResolvedCrew
+from .types import Attachment, CrewEvent, CrewMember, CrewResult, Envelope, MemberReply, MemberSession, ResolvedCrew
 
 if TYPE_CHECKING:
     from .runtime import Crew
@@ -225,6 +226,7 @@ class CrewContext:
         round: int | None = None,
         visibility: Literal["crew", "private"] = "crew",
         reply_to: str | None = None,
+        attachments: list[Attachment] | None = None,
     ) -> Envelope:
         return Envelope(
             id=str(uuid.uuid4()),
@@ -233,6 +235,7 @@ class CrewContext:
             content=content,
             visibility=visibility,
             round=round,
+            attachments=list(attachments or []),
             reply_to=reply_to,
         )
 
@@ -250,12 +253,14 @@ class CrewContext:
         round: int | None = None,
         visibility: Literal["crew", "private"] = "crew",
         reply_to: str | None = None,
+        attachments: list[Attachment] | None = None,
     ) -> MemberReply:
-        """Send a message through the coordinator and wait for the member's reply."""
+        """Send a message through the coordinator and wait for the member's reply. ``attachments``
+        reach the recipient as file parts after the text (crew/v1 §8)."""
         limit = self._limit_reached()
         if limit:
             return MemberReply("denied", reason=limit)
-        envelope = self._envelope(from_, to, content, round=round, visibility=visibility, reply_to=reply_to)
+        envelope = self._envelope(from_, to, content, round=round, visibility=visibility, reply_to=reply_to, attachments=attachments)
         self._run.messages += 1
         before = await self._run.policy.evaluate(
             "before_message", {"message": envelope}, from_=envelope.from_, to=envelope.to
@@ -290,6 +295,7 @@ class CrewContext:
             visibility=envelope.visibility,
             reply_to=envelope.id,
             round=envelope.round,
+            attachments=reply.attachments,
         )
         after = await self._run.policy.evaluate(
             "after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to
@@ -316,7 +322,7 @@ class CrewContext:
             "properties": {"prompt": {"type": "string", "description": f"The task for {to}."}},
             "required": ["prompt"],
         }
-        return BoundTool(to, member.description, parameters, "agent", invoke)
+        return text_tool(to, member.description, parameters, "agent", invoke)
 
     def native_subagent(self, from_: str, to: str, guard: Callable[[], str | None] | None = None) -> SubAgentPlan:
         """A local delegate for `from_`'s harness to run as a native sub-agent. The returned plan's

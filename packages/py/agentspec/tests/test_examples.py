@@ -28,6 +28,7 @@ EXAMPLES = [
     "remote-tool",
     "tiered-support",
     "telemetry",
+    "claims-assistant",
 ]
 LOCKED = [name for name in EXAMPLES if (ROOT / "examples" / name / "config.lock").exists()]
 

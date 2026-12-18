@@ -46,6 +46,7 @@ import kestLead from '../../../examples/kest-crew/agents/lead.yaml?raw';
 import kestOperator from '../../../examples/kest-crew/agents/operator.yaml?raw';
 import kestCommands from '../../../examples/kest-crew/policies/commands.rego?raw';
 import kestMessages from '../../../examples/kest-crew/policies/messages.cedar?raw';
+import claimsConfig from '../../../examples/claims-assistant/config.yaml?raw';
 
 // The repository's own examples, minus the editor-only schema comment. Each preset carries every
 // file its entry names (skills, a file: icon, eval suites), or the runner cannot load it.
@@ -55,6 +56,7 @@ const files = (entries: Record<string, string>) => Object.fromEntries(Object.ent
 const presets = {
   support: { files: files({ 'config.yaml': supportConfig, 'skills/refund-policy/SKILL.md': refundPolicy, 'icon.svg': supportIcon, 'evals/refunds.yaml': supportEvals }) },
   persona: { files: files({ 'config.yaml': personaConfig }) },
+  claims: { files: files({ 'config.yaml': claimsConfig }) },
   research: { files: files({ 'crew.yaml': researchCrew, 'agents/lead.yaml': researchLead, 'agents/researcher.yaml': researcher, 'agents/writer.yaml': researchWriter }) },
   committee: { files: files({ 'crew.yaml': reviewCrew, 'agents/ux.yaml': reviewUx, 'agents/product.yaml': reviewProduct, 'agents/chair.yaml': reviewChair, 'evals/decisions.yaml': reviewEvals }) },
   parallel: { files: files({ 'crew.yaml': parallelCrew, 'agents/security.yaml': parallelSecurity, 'agents/performance.yaml': parallelPerformance, 'agents/docs.yaml': parallelDocs, 'agents/lead.yaml': parallelLead }) },
@@ -176,7 +178,11 @@ const pageData = JSON.stringify({ presets, rows }).replace(/</g, '\\u003c');
         <div class="log" id="log" aria-live="polite"></div>
         <div class="composer">
           <div class="starters" id="starters" hidden></div>
+          <div class="io" id="ioStrip" hidden></div>
+          <div class="attachments" id="attachments" hidden></div>
           <div class="row">
+            <button class="attach" id="attachBtn" aria-label="Attach files" title="Attach images, audio, video or files"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"></path></svg></button>
+            <input type="file" id="fileInput" multiple hidden />
             <textarea id="input" rows="1" placeholder="Message…" aria-label="Message" maxlength="4000"></textarea>
             <button class="send" id="sendBtn" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"></path></svg></button>
           </div>

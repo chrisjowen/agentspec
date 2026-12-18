@@ -45,6 +45,7 @@ export default defineConfig({
             'spec/prompt',
             'spec/model',
             'spec/params',
+            'spec/media',
             'spec/tools',
             'spec/mcp',
             'spec/skills',

@@ -22,6 +22,7 @@ const examples = [
   'remote-tool',
   'tiered-support',
   'telemetry',
+  'claims-assistant',
 ];
 
 describe('examples', () => {

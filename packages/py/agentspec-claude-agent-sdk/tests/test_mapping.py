@@ -1,11 +1,22 @@
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions
 
-from agentspec_adapter import BindingError, GuardDecision, HandlerRegistry, create_agent
-from agentspec_adapter.conformance import ScriptedModel
+from agentspec_adapter import (
+    BindingError,
+    FilePart,
+    GuardDecision,
+    HandlerRegistry,
+    MediaError,
+    PolicyEvent,
+    TextPart,
+    ToolContext,
+    create_agent,
+)
+from agentspec_adapter.conformance import CONFORMANCE_DIR, ScriptedModel
 from agentspec_claude_agent_sdk import ClaudeAgentSdkAdapter
 from agentspec_claude_agent_sdk.testing import CRASH_TOOL, FakeClaudeCode, scripted_claude_adapter
 
@@ -70,3 +81,52 @@ async def test_threads_a_genuine_tool_crash_into_after_tool_call_as_is_error(tmp
     assert result.status == "ok"
     assert seen_errors == [True]
     assert any("crashed tools are denied" in text for text in script.seen)
+
+
+async def test_sends_pdf_and_text_files_as_document_blocks_the_model_is_shown(tmp_path: Path) -> None:
+    script = ScriptedModel()
+    script.push([{"text": "read"}])
+    yaml = "spec: agent/v1\nname: a\nprompt: Read.\nio: { input: { file: { types: [application/pdf, text/*] } } }\n"
+    agent = await create_agent(agent_file(tmp_path, yaml), scripted_claude_adapter(script))
+    result = await agent.run([TextPart("read these"), FilePart("application/pdf", data=b"%PDF", name="policy.pdf"), FilePart("text/markdown", data=b"# Notes")])
+    assert result.status == "ok"
+    assert script.media == ["application/pdf", "text/plain"]
+
+
+async def test_refuses_an_image_type_claude_does_not_take_before_sending_the_turn(tmp_path: Path) -> None:
+    script = ScriptedModel()
+    agent = await create_agent(agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Look.\nio: { input: { image: true } }\n"), scripted_claude_adapter(script))
+    with pytest.raises(MediaError):
+        await agent.run([FilePart("image/bmp", data=b"BM")])
+    assert script.calls == 0
+
+
+async def test_fails_a_tool_call_whose_result_has_a_file_other_than_an_image_so_the_model_is_told(tmp_path: Path) -> None:
+    script = ScriptedModel()
+    script.push([{"tool_calls": [{"name": "report", "args": {}}]}, {"text": "no report"}])
+    yaml = "spec: agent/v1\nname: a\nprompt: Report.\nio: { input: { file: true } }\ntools:\n  report: { type: function, description: Make a report. }\n"
+
+    def report(_args: dict[str, Any], _ctx: ToolContext) -> list[FilePart]:
+        return [FilePart("application/pdf", data=b"%P")]
+
+    agent = await create_agent(agent_file(tmp_path, yaml), scripted_claude_adapter(script), tools={"report": report})
+    assert (await agent.run("report")).status == "ok"
+    assert any("carries only" in text for text in script.seen), script.seen
+    assert script.media == []
+
+
+async def test_refuses_an_mcp_image_the_agent_io_input_does_not_accept_and_tells_the_model(tmp_path: Path) -> None:
+    script = ScriptedModel()
+    script.push([{"tool_calls": [{"name": "snapshot", "mcp": "fixture", "args": {}}]}, {"text": "no image"}])
+    results: list[Any] = []
+
+    def record(event: PolicyEvent, _config: dict[str, Any]) -> None:
+        results.append(event.data["is_error"])
+
+    server = json.dumps(str(CONFORMANCE_DIR / "fixtures" / "mcp-server.mjs"))
+    yaml = f"spec: agent/v1\nname: a\nprompt: Snap.\nmcp:\n  fixture: {{ command: node, args: [{server}] }}\nhooks: {{ after_tool_call: [{{ handler: record }}] }}\n"
+    agent = await create_agent(agent_file(tmp_path, yaml), scripted_claude_adapter(script), handlers=HandlerRegistry().hook("record", record))
+    assert (await agent.run("snap")).status == "ok"
+    assert any("io.input" in text for text in script.seen), script.seen
+    assert script.media == []
+    assert results == [True]
