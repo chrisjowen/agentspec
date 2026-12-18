@@ -13,7 +13,7 @@ import { createCrew, type CrewEvent } from '../src/crew/runtime.ts';
 import { CrewLimitError, UnsupportedFeatureError } from '../src/errors.ts';
 import { HandlerRegistry } from '../src/handlers.ts';
 import type { Instrumentation, InstrumentedTarget } from '../src/instrumentation.ts';
-import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient } from '../src/remote.ts';
+import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient, type RemoteEvent } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
 import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
 
@@ -64,6 +64,28 @@ describe('remote agents', () => {
     assert.equal(deltas.length, 2);
     assert.equal(deltas.join(''), final);
     assert.match(final, /Stream it/);
+  });
+
+  it('keeps a present null data part as structured output while streaming an A2A reply', async () => {
+    const events = [
+      { jsonrpc: '2.0', id: 1, result: { kind: 'status-update', taskId: 't1', contextId: 'c1', status: { state: 'working' }, final: false } },
+      { jsonrpc: '2.0', id: 1, result: { kind: 'artifact-update', taskId: 't1', contextId: 'c1', artifact: { artifactId: 'answer', parts: [{ kind: 'data', data: null }] }, append: false } },
+      { jsonrpc: '2.0', id: 1, result: { kind: 'status-update', taskId: 't1', contextId: 'c1', status: { state: 'completed' }, final: true } },
+    ];
+    const sse = events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+    const connection = await connectRemote(
+      { protocol: 'a2a', card: 'https://example.invalid/card.json', headers: {} },
+      {
+        fetch: async (input: RequestInfo | URL) =>
+          String(input).endsWith('/card.json')
+            ? new Response(JSON.stringify({ url: '/a2a', capabilities: { streaming: true } }), { headers: { 'content-type': 'application/json' } })
+            : new Response(sse, { headers: { 'content-type': 'text/event-stream' } }),
+      },
+    );
+    let done: RemoteEvent | undefined;
+    for await (const event of connection.stream('null please')) if (event.type === 'done') done = event;
+    assert.ok(done?.type === 'done');
+    assert.equal(done.reply.output, null);
   });
 
   it('fails at connect time when the card cannot be read', async () => {

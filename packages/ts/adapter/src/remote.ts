@@ -207,7 +207,8 @@ class A2AConnection implements RemoteConnection {
       if (event?.kind === 'artifact-update') {
         const id = String(event.artifact?.artifactId ?? '');
         const chunk = partsText(event.artifact?.parts);
-        output = partsData(event.artifact?.parts) ?? output;
+        const next = partsData(event.artifact?.parts);
+        output = next !== undefined ? next : output;
         artifacts.set(id, (event.append ? (artifacts.get(id) ?? '') : '') + chunk);
         if (chunk) yield { type: 'delta', text: chunk };
       } else if (event?.kind === 'status-update') {
@@ -216,7 +217,7 @@ class A2AConnection implements RemoteConnection {
         if (message) status = message;
       } else if (event?.kind === 'message' || event?.kind === 'task') {
         const read = resultText(event);
-        output = read.output ?? output;
+        output = read.output !== undefined ? read.output : output;
         state = read.state ?? state;
         if (read.text) status = read.text;
       }
