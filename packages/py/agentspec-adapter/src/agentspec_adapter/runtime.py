@@ -309,6 +309,7 @@ class Agent:
         workspace_root: str | None = None,
         boundaries: list[WorkspaceSpec] | None = None,
         cwd: str | None = None,
+        inherited_cwd: str | None = None,
     ) -> AgentSession:
         """Validate params, run `on_session_start`, then open the harness session.
 
@@ -324,6 +325,7 @@ class Agent:
             workspace_root=workspace_root,
             boundaries=boundaries,
             cwd=cwd,
+            inherited_cwd=inherited_cwd,
         )
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
@@ -343,6 +345,7 @@ class Agent:
         workspace_root: str | None = None,
         boundaries: list[WorkspaceSpec] | None = None,
         cwd: str | None = None,
+        inherited_cwd: str | None = None,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -354,9 +357,9 @@ class Agent:
         started from, for telemetry. `workspace_root` and `boundaries` are where the session's
         workspace is rooted and the boundaries a parent agent or a crew grants on top of the agent's
         own: the effective boundary is their intersection (agent/v1 §6.6). `cwd` is a crew or parent
-        override's explicit working directory, relative to `workspace_root`; it wins over the agent's
-        own declared `workspace.cwd` (omit it to keep the agent's own, or its parent's for a sub-agent
-        declaring none).
+        override's explicit cwd, relative to `workspace_root`, winning over the agent's own declared
+        `workspace.cwd`; `inherited_cwd` is a parent's own effective cwd, a fallback used only when
+        this agent declares no `workspace.cwd` of its own (a sub-agent otherwise keeps its own).
         """
         # Pre-flight again, before on_session_start: a secret can go away between bind and session.
         disabled = assert_preflight(self.definition, _needs(self._options)).disabled
@@ -365,7 +368,8 @@ class Agent:
         definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
         own = [self.definition.workspace] if self.definition.workspace is not None else []
-        workspace = WorkspaceGuard(workspace_root or self._options.workspace_root or os.getcwd(), [*own, *(boundaries or [])], cwd)
+        effective_cwd = cwd if cwd is not None else (None if self.definition.workspace is not None else inherited_cwd)
+        workspace = WorkspaceGuard(workspace_root or self._options.workspace_root or os.getcwd(), [*own, *(boundaries or [])], effective_cwd)
         bounded = bool(workspace.boundaries)
         policy = Policy(
             definition,
@@ -407,10 +411,16 @@ class Agent:
         workspace_root: str | None = None,
         boundaries: list[WorkspaceSpec] | None = None,
         cwd: str | None = None,
+        inherited_cwd: str | None = None,
     ) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
         session = await self.start_session(
-            params, parent=parent, workspace_root=workspace_root, boundaries=boundaries, cwd=cwd
+            params,
+            parent=parent,
+            workspace_root=workspace_root,
+            boundaries=boundaries,
+            cwd=cwd,
+            inherited_cwd=inherited_cwd,
         )
         try:
             return await session.turn(text)
@@ -478,12 +488,14 @@ class Agent:
 
             async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
                 # A sub-agent works under its parent's root, never with a wider boundary than the parent's.
+                inherited_cwd = os.path.relpath(workspace.cwd, workspace.root).replace(os.sep, "/")
                 result = await sub.run(
                     str(args.get("prompt", "")),
                     args.get("params") or {},
                     parent=SessionParent(session_id, name),
                     workspace_root=workspace.root,
                     boundaries=workspace.boundaries,
+                    inherited_cwd=inherited_cwd,
                 )
                 return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
 

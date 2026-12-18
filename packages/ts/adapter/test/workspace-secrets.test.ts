@@ -145,6 +145,24 @@ describe('workspace enforcement at load', () => {
     await helperTool.invoke({ prompt: 'hi' });
     assert.equal(seen.get('helper')?.workspace?.cwd, join(dir, 'parentcwd'));
   });
+
+  it("a sub-agent that declares no workspace of its own inherits the parent's effective (crew-narrowed) cwd, not its own declared cwd", async () => {
+    const seen = new Map<string, SessionPlan>();
+    const adapter = {
+      ...referenceAdapter(new ScriptedModel()),
+      createSession: async (plan: SessionPlan) => (seen.set(plan.agent.name, plan), { send: async () => ({ text: 'done' }), close: async () => {} }),
+    };
+    const dir = tempDir({
+      'helper.yaml': 'spec: agent/v1\nname: helper\nprompt: h\n',
+      'config.yaml': 'spec: agent/v1\nname: parent\nprompt: p\nworkspace: { cwd: A, write: ["**"] }\ntools: { helper: { type: agent, description: Ask helper., ref: "file:./helper.yaml" } }\n',
+    });
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter, workspaceRoot: dir });
+    const plan = agent.plan({ workspace: { boundaries: [bounds({ cwd: 'B', write: ['**'] })], cwd: 'B' } });
+    assert.equal(plan.workspace?.cwd, join(dir, 'B'));
+    const helperTool = plan.tools.find((t) => t.name === 'helper')!;
+    await helperTool.invoke({ prompt: 'hi' });
+    assert.equal(seen.get('helper')?.workspace?.cwd, join(dir, 'B'));
+  });
 });
 
 describe('secrets', () => {

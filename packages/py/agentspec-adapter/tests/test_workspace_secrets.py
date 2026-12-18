@@ -183,6 +183,29 @@ async def test_a_sub_agent_with_no_workspace_of_its_own_keeps_its_parents_cwd(tm
     assert seen["helper"].workspace.cwd == str(tmp_path / "parentcwd")
 
 
+async def test_a_sub_agent_with_no_workspace_inherits_the_parents_effective_crew_narrowed_cwd(tmp_path: Path) -> None:
+    seen: dict[str, SessionPlan] = {}
+
+    class Seeing(ReferenceAdapter):
+        async def create_session(self, plan: SessionPlan):
+            seen[plan.agent.name] = plan
+            return await super().create_session(plan)
+
+    (tmp_path / "helper.yaml").write_text("spec: agent/v1\nname: helper\nprompt: h\n")
+    (tmp_path / "config.yaml").write_text(
+        'spec: agent/v1\nname: parent\nprompt: p\nworkspace: { cwd: A, write: ["**"] }\n'
+        'tools: { helper: { type: agent, description: Ask helper., ref: "file:./helper.yaml" } }\n'
+    )
+    agent = await create_agent(tmp_path / "config.yaml", Seeing(ScriptedModel()), workspace_root=tmp_path)
+    plan = agent.plan(boundaries=[bounds(cwd="B", write=["**"])], cwd="B")
+    assert plan.workspace is not None
+    assert plan.workspace.cwd == str(tmp_path / "B")
+    helper_tool = next(t for t in plan.tools if t.name == "helper")
+    await helper_tool.invoke({"prompt": "hi"})
+    assert seen["helper"].workspace is not None
+    assert seen["helper"].workspace.cwd == str(tmp_path / "B")
+
+
 async def test_refuses_a_tool_binding_whose_secret_a_declared_file_leaves_out(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text("spec: agent/v1\nname: a\nprompt: a\ntools: { refund: { type: function, description: Refund. } }\nsecrets: {}\n")
     with pytest.raises(BindingError, match='tool "refund" needs secret STRIPE_KEY, which a does not declare'):

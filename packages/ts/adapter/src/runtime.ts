@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { relative, sep } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { urlHost, type Lock, type RegistryResolver } from 'agentspec';
 import type {
@@ -83,12 +84,13 @@ export interface SessionOptions {
   parent?: SessionParent | undefined;
   /**
    * Where this session's workspace is rooted, boundaries a parent agent or a crew grants on
-   * top of the agent's own (the effective boundary is their intersection, agent/v1 §6.6), and
+   * top of the agent's own (the effective boundary is their intersection, agent/v1 §6.6),
    * `cwd`: the working directory a crew or parent's override explicitly wrote, relative to
-   * `root`, which then wins over the agent's own declared `workspace.cwd`. Omit it to keep the
-   * agent's own cwd (or its parent's, for a sub-agent that declares none).
+   * `root`, which then wins over the agent's own declared `workspace.cwd`; and `inheritedCwd`:
+   * a parent's own effective cwd, used only as a fallback when this agent declares no
+   * `workspace.cwd` of its own (a sub-agent otherwise keeps its own).
    */
-  workspace?: { root?: string | undefined; boundaries?: WorkspaceSpec[] | undefined; cwd?: string | undefined } | undefined;
+  workspace?: { root?: string | undefined; boundaries?: WorkspaceSpec[] | undefined; cwd?: string | undefined; inheritedCwd?: string | undefined } | undefined;
 }
 
 /** What a crew adds to a member's session. */
@@ -228,7 +230,7 @@ export class Agent {
     const workspace = new WorkspaceGuard(
       options.workspace?.root ?? this.#options.workspaceRoot ?? process.cwd(),
       [...(this.definition.workspace ? [this.definition.workspace] : []), ...(options.workspace?.boundaries ?? [])],
-      options.workspace?.cwd,
+      options.workspace?.cwd ?? (this.definition.workspace ? undefined : options.workspace?.inheritedCwd),
     );
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
@@ -339,7 +341,7 @@ export class Agent {
           const result = await sub.run(String(args.prompt ?? ''), {
             params: (args.params as Record<string, unknown> | undefined) ?? {},
             parent: { id: sessionId, tool: tool.name },
-            workspace: { root: workspace.root, boundaries: workspace.boundaries },
+            workspace: { root: workspace.root, boundaries: workspace.boundaries, inheritedCwd: relative(workspace.root, workspace.cwd).split(sep).join('/') },
           });
           return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
         },
