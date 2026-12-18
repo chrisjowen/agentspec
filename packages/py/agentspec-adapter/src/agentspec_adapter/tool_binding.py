@@ -109,7 +109,7 @@ def bind_tools(
                 connection = await connect_remote(spec, options.remote)
                 try:
                     reply = await connection.send(str(args.get("prompt", "")))
-                    return json_text(reply.output) if reply.output is not None else reply.text
+                    return json_text(reply.output) if reply.output is not UNSET else reply.text
                 finally:
                     await connection.close()
 

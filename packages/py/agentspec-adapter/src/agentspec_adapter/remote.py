@@ -21,6 +21,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from .adapter import UNSET
 from .crew.types import CrewCapabilities
 from .types import RemoteSpec
 
@@ -74,7 +75,8 @@ class RemoteReply:
     #: The conversation the remote agent keeps (A2A `contextId`, HTTP `context_id`); send it back to continue.
     context_id: str | None = None
     #: Structured output: the last A2A `DataPart`, or a non-string HTTP `output`.
-    output: Any = None
+    #: `UNSET` (the default) when the remote gave no structured output; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,9 +165,9 @@ _FAILED = {"failed", "rejected", "canceled"}
 
 
 def _parts_data(parts: Any) -> Any:
-    """The structured output of A2A parts: the last data part's data."""
+    """The structured output of A2A parts: the last data part's data, or UNSET when there is none."""
     data = [p.get("data") for p in (parts if isinstance(parts, list) else []) if isinstance(p, dict) and (p.get("kind") == "data" or ("data" in p and not isinstance(p.get("text"), str)))]
-    return data[-1] if data else None
+    return data[-1] if data else UNSET
 
 
 @dataclass(slots=True)
@@ -174,7 +176,7 @@ class _Read:
     state: str | None = None
     context_id: str | None = None
     task_id: str | None = None
-    output: Any = None
+    output: Any = UNSET
 
 
 def _result_text(result: Any) -> _Read:
@@ -186,10 +188,10 @@ def _result_text(result: Any) -> _Read:
         return _Read(_parts_text(result.get("parts")), context_id=context_id, output=_parts_data(result.get("parts")))
     artifacts = [a for a in result["artifacts"] if isinstance(a, dict)] if isinstance(result.get("artifacts"), list) else []
     artifact_text = "\n".join(t for t in (_parts_text(a.get("parts")) for a in artifacts) if t)
-    data = [d for d in (_parts_data(a.get("parts")) for a in artifacts) if d is not None]
+    data = [d for d in (_parts_data(a.get("parts")) for a in artifacts) if d is not UNSET]
     status = result.get("status") if isinstance(result.get("status"), dict) else {}
     message = status.get("message") if isinstance(status.get("message"), dict) else {}
-    return _Read(artifact_text or _parts_text(message.get("parts")), status.get("state"), context_id, result.get("id") or None, data[-1] if data else None)
+    return _Read(artifact_text or _parts_text(message.get("parts")), status.get("state"), context_id, result.get("id") or None, data[-1] if data else UNSET)
 
 
 async def _sse_data(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -282,7 +284,7 @@ class _A2AConnection:
         body = self._body("message/stream", {"message": self._message(text, context_id)})
         artifacts: dict[str, str] = {}
         context: str | None = None
-        output: Any = None
+        output: Any = UNSET
         status = ""
         state: str | None = None
         async with self._client.stream("POST", self._endpoint, json=body, headers=self._request_headers("text/event-stream"), timeout=_timeout(self._spec)) as response:
@@ -303,7 +305,7 @@ class _A2AConnection:
                     artifact = event.get("artifact") if isinstance(event.get("artifact"), dict) else {}
                     artifact_id = str(artifact.get("artifactId") or "")
                     chunk = _parts_text(artifact.get("parts"))
-                    output = data if (data := _parts_data(artifact.get("parts"))) is not None else output
+                    output = data if (data := _parts_data(artifact.get("parts"))) is not UNSET else output
                     artifacts[artifact_id] = (artifacts.get(artifact_id, "") if event.get("append") else "") + chunk
                     if chunk:
                         yield RemoteEvent("delta", text=chunk)
@@ -315,7 +317,7 @@ class _A2AConnection:
                         status = text_of
                 elif kind in ("message", "task"):
                     read = _result_text(event)
-                    output = read.output if read.output is not None else output
+                    output = read.output if read.output is not UNSET else output
                     state = read.state or state
                     if read.text:
                         status = read.text

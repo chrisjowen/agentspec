@@ -364,6 +364,48 @@ async def test_a_plain_http_agent_answering_a_present_null_output_is_not_an_erro
         await connection.send("no output")
 
 
+async def test_a_crew_member_answering_a_present_null_output_over_http_yields_an_output_event(tmp_path: Path) -> None:
+    def null_output(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"output": None})
+
+    path = write_crew(
+        tmp_path,
+        {"pattern": "committee@1", "members": {"r": {"remote": {"protocol": "http", "url": "http://agent/json"}}}, "committee": {"rounds": 1}, "outcome": {"by": "last"}},
+        {},
+    )
+    options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(null_output)))
+    crew = await create_crew(path, ReferenceAdapter(ScriptedModel()), registry=REGISTRY, remote=options)
+    events: list[CrewEvent] = []
+    try:
+        result = await crew.run("go", on_event=events.append)
+    finally:
+        await crew.close()
+    assert result.status == "ok"
+    output_events = [e for e in events if e.type == "output"]
+    assert len(output_events) == 1
+    assert output_events[0].output is None
+
+
+async def test_a_crew_member_answering_plain_text_over_http_yields_no_output_event(tmp_path: Path) -> None:
+    def plain_text(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="Hello.")
+
+    path = write_crew(
+        tmp_path,
+        {"pattern": "committee@1", "members": {"r": {"remote": {"protocol": "http", "url": "http://agent/text"}}}, "committee": {"rounds": 1}, "outcome": {"by": "last"}},
+        {},
+    )
+    options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(plain_text)))
+    crew = await create_crew(path, ReferenceAdapter(ScriptedModel()), registry=REGISTRY, remote=options)
+    events: list[CrewEvent] = []
+    try:
+        result = await crew.run("go", on_event=events.append)
+    finally:
+        await crew.close()
+    assert result.status == "ok"
+    assert [e for e in events if e.type == "output"] == []
+
+
 async def _ready(value: Any) -> Any:
     return value
 

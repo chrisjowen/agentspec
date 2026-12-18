@@ -97,7 +97,7 @@ def reply_events(reply: MemberReply) -> list[SessionEvent]:
 
 
 def _remote_reply(reply: RemoteReply) -> MemberReply:
-    return MemberReply("ok", text=reply.text, output=reply.output if reply.output is not None else UNSET)
+    return MemberReply("ok", text=reply.text, output=reply.output)
 
 
 class RemoteMemberSession:
