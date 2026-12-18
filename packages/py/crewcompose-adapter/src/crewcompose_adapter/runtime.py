@@ -5,57 +5,48 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
-from crewcompose import LimitCap, Lock, RegistryResolver
+from crewcompose import LimitCap
 
 from .adapter import (
     BoundTool,
-    HarnessAdapter,
     HarnessSession,
     PlanWorkspace,
     SessionPlan,
     SubAgentPlan,
-    ToolImplementation,
 )
+from .agent_factory import bind_agent
+from .agent_factory import create_agent as create_agent
 from .agent_options import AgentOptions as AgentOptions
 from .bindings import env_secrets as env_secrets
 from .bindings import track_secrets
-from .capabilities import CORE_PARTS, Support, budget_issues, unsupported_issues, workspace_notices
-from .context import ContextManager, HandlerSummarizer, Summarizer
+from .capabilities import Support, budget_issues
+from .context import ContextManager
 from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
-from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
+from .extensions import ExtensionApplier
 from .fallback import ModelFallback
-from .handlers import HandlerRegistry, SessionInfo, SessionParent
+from .handlers import SessionInfo, SessionParent
 from .instrumentation import (
-    Instrumentation,
-    InstrumentedTarget,
-    agent_blocks,
-    bind_instrumentation,
     compose_observers,
-    resolve_instrumentation,
 )
 from .limits import ExternalCancellation, SessionMeter, tighten_limits
-from .load import AUTO, load_agent
-from .media import MediaFetcher, TurnInput
+from .media import TurnInput
 from .memory.admin import MemoryOwner, forget_memories, list_memories
-from .memory.sources import SessionSources, check_providers, index_knowledge
-from .memory.types import Identity, KnowledgeIndex, KnowledgeIndexer, MemoryItem
+from .memory.sources import SessionSources
+from .memory.types import Identity, KnowledgeIndex, MemoryItem
 from .output import SessionOutput, session_output
 from .params import describe_params
 from .params import validate_params as validate_params
-from .policy import Approver, HookFailure, Policy, PolicyObserver
-from .preflight import EnvironmentResolver, SecretResolver, assert_preflight, fill_server
+from .policy import Policy, PolicyObserver
+from .preflight import SecretResolver as SecretResolver
+from .preflight import assert_preflight, fill_server
 from .preflight import fill_remote_secrets as fill_remote_secrets
-from .remote import RemoteOptions
-from .session import AgentSession, NativeSession, Redactor, SessionRuntime, TurnResult, TurnStore
+from .session import AgentSession, NativeSession, SessionRuntime, TurnResult, TurnStore
 from .session_agent import agent_for_session
 from .session_record import check_resumable, new_session_record
 from .session_tools import SessionExtras, agent_prompt, agent_tools, needs_of
-from .sessions.memory import MemorySessionStore
 from .sessions.recorder import HistoryTurn, TurnRecorder, history_of, transcript
 from .sessions.types import SessionStore, SessionStoreError
 from .tools import denied_message as denied_message
@@ -66,76 +57,6 @@ from .workspace import WorkspaceGuard
 
 #: `Agent.plan`'s default output: a fresh `session_output()`.
 _NEW_OUTPUT: Any = object()
-
-
-async def create_agent(
-    source: str | os.PathLike[str] | ResolvedAgent,
-    adapter: HarnessAdapter,
-    *,
-    handlers: HandlerRegistry | None = None,
-    tools: dict[str, ToolImplementation] | None = None,
-    doubles: dict[str, ToolImplementation] | None = None,
-    approve: Approver | None = None,
-    secrets: SecretResolver | None = None,
-    extensions: dict[str, ExtensionApplier] | None = None,
-    ignore_extensions: list[str] | None = None,
-    render_prompt: Callable[[str, dict[str, Any]], str] | None = None,
-    on_hook_error: Callable[[HookFailure], None] | None = None,
-    registry: RegistryResolver | None = None,
-    lock: Lock | bool | str = AUTO,
-    remote: RemoteOptions | None = None,
-    observe: PolicyObserver | None = None,
-    instrumentation: list[Instrumentation] | Literal[False] | None = None,
-    sessions: SessionStore | None = None,
-    knowledge_indexer: KnowledgeIndexer | None = None,
-    redact: Redactor | None = None,
-    now: Callable[[], datetime] | None = None,
-    summarizers: dict[str, Summarizer] | None = None,
-    fetch_media: MediaFetcher | None = None,
-    environment: EnvironmentResolver | None = None,
-    tool_secrets: dict[str, list[str]] | None = None,
-    workspace_root: str | None = None,
-) -> Agent:
-    """Load (if given a path), validate and bind an agent to a harness.
-
-    Fails before any session starts if the file is invalid, a handler, provider, tool
-    implementation or secret is missing, or the harness cannot carry a part the agent uses.
-
-    `instrumentation` is telemetry and run tracking for every session. By default `crewcompose_otel`
-    is attached when an OTLP endpoint is configured and `crewcompose_mlops` when the file has an
-    `mlops` block (see `default_instrumentation`); `False` turns both off. `environment`,
-    `tool_secrets` and `workspace_root` are as for `AgentOptions` (agent/v1 §6.6, §10).
-    """
-    options = AgentOptions(
-        adapter=adapter,
-        handlers=handlers or HandlerRegistry(),
-        tools=tools or {},
-        doubles=doubles or {},
-        approve=approve,
-        secrets=secrets or env_secrets,
-        extensions=extensions or {},
-        ignore_extensions=ignore_extensions or [],
-        render_prompt=render_prompt,
-        on_hook_error=on_hook_error,
-        remote=remote,
-        observe=observe,
-        sessions=sessions,
-        knowledge_indexer=knowledge_indexer,
-        redact=redact,
-        now=now,
-        summarizers=summarizers or {},
-        fetch_media=fetch_media,
-        environment=environment or os.environ.get,
-        tool_secrets=tool_secrets or {},
-        workspace_root=workspace_root,
-    )
-    definition = (
-        source
-        if isinstance(source, ResolvedAgent)
-        else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
-    )
-    options.instrumentation = resolve_instrumentation(instrumentation, agent_blocks(definition))
-    return Agent.bind(definition, options)
 
 
 @dataclass(slots=True)
@@ -177,79 +98,7 @@ class Agent:
 
     @classmethod
     def bind(cls, definition: ResolvedAgent, options: AgentOptions) -> Agent:
-        appliers = {**DEFAULT_EXTENSION_APPLIERS, **options.extensions}
-        issues = [
-            UnsupportedIssue(
-                "extensions",
-                f"/{key}",
-                f'no applier for the "{key}" block of {ext.ref}; register one or list it in ignore_extensions',
-            )
-            for ext in definition.extensions
-            for key in ext.blocks
-            if key not in appliers and key not in options.ignore_extensions
-        ]
-        issues.extend(budget_issues(definition.limits, getattr(options.adapter, "crew", None)))
-        gaps = unsupported_issues(definition, options.adapter.capabilities)
-        # The core carries out io, model.fallback and model.context itself, so no adapter can drop them silently.
-        issues.extend(issue for issue in gaps if issue.part in CORE_PARTS)
-        # A workspace the harness cannot enforce is refused here too, whatever the adapter's own prepare checks: never silently weakened.
-        issues.extend(issue for issue in gaps if issue.part.startswith("workspace."))
-        if issues:
-            raise UnsupportedFeatureError(options.adapter.id, issues)
-        summarizer = definition.model.context.summarizer if definition.model and definition.model.context else None
-        if isinstance(summarizer, HandlerSummarizer) and summarizer.handler not in options.summarizers:
-            raise BindingError(f'no summariser "{summarizer.handler}" (model.context.summarizer.handler) is registered')
-        missing = [
-            t.name
-            for t in definition.tools
-            if t.kind == "function" and t.name not in options.tools and t.name not in options.doubles
-        ]
-        if missing:
-            raise BindingError(
-                f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
-            )
-        check_providers(definition, options.handlers)
-        sessions = options.sessions if options.sessions is not None else MemorySessionStore()
-        if definition.session is not None and definition.session.durable and not sessions.durable:
-            raise BindingError(
-                f'agent "{definition.name}" asks for durable sessions (session.durable: true), but the session store is not durable'
-            )
-        # Pre-flight: every required secret and environment value now, all missing ones at once. Sessions fill their own copies.
-        checked = assert_preflight(definition, needs_of(options))
-        options.adapter.prepare(definition)
-        target = InstrumentedTarget(
-            kind="agent",
-            name=definition.name,
-            secrets=options.secrets,
-            blocks={k: v for ext in definition.extensions for k, v in ext.blocks.items()},
-            version=definition.version,
-            agent=definition,
-            lock=definition.lock,
-        )
-        instrumented = bind_instrumentation(options.instrumentation, target)
-        sub_agents = {
-            t.name: cls.bind(t.agent, options)
-            for t in definition.tools
-            if t.kind == "agent" and t.name not in options.doubles
-        }
-        notices = [
-            *workspace_notices(definition, options.adapter.capabilities),
-            *(
-                UnsupportedIssue(part, "/" + part.replace(".", "/", 1), f"disabled: {reason}")
-                for part, reason in checked.disabled.items()
-            ),
-        ]
-        indexes = index_knowledge(definition, options.knowledge_indexer)
-        return cls(
-            definition,
-            options,
-            sub_agents,
-            appliers,
-            sessions,
-            indexes,
-            compose_observers(options.observe, instrumented),
-            notices,
-        )
+        return bind_agent(cls, definition, options)
 
     async def start_session(
         self,

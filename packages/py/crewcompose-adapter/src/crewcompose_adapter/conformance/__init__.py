@@ -14,9 +14,10 @@ A session store (a SessionStore backend package) runs the store cases the same w
     test_store = session_store_conformance_test(lambda: MyStore(...), reopen=lambda: MyStore(...))
 """
 
-from .agents import LiveSmokeResult, conformance_test, live_smoke, run_scenario
+from .agents import conformance_test, run_scenario
 from .crews import REGISTRY_DIR, crew_conformance_test, crew_scenario_files, run_crew_scenario
 from .evals import eval_conformance_host, eval_conformance_test, eval_scenario_dirs, run_eval_scenario
+from .live_smoke import LiveSmokeResult, live_smoke
 from .reference import ReferenceAdapter
 from .scripted import (
     CONFORMANCE_DIR,
