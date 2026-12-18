@@ -128,6 +128,21 @@ async def test_carries_the_accepted_retrys_files_not_the_rejected_attempts_and_c
     assert [p for p in (result.parts or []) if isinstance(p, FilePart)] == [file_b]
 
 
+async def test_drops_the_rejected_attempts_files_when_the_accepted_retry_carries_none(tmp_path: Path) -> None:
+    from agentspec_adapter.media import FilePart
+
+    turns = [
+        HarnessTurn("first", output={"verdict": "maybe"}, parts=[FilePart("image/png", data=b"\x01")]),
+        HarnessTurn("second", output={"verdict": "pass"}),
+    ]
+    config = _config(tmp_path, "io: { output: { image: true } }\n")
+    agent = await create_agent(config, RetryFilesHarness(turns))
+    result = await agent.run("review")
+    assert result.status == "ok"
+    assert result.output == {"verdict": "pass"}
+    assert [p for p in (result.parts or []) if isinstance(p, FilePart)] == []
+
+
 async def test_refuses_an_agent_whose_output_kind_the_harness_cannot_carry(tmp_path: Path) -> None:
     with pytest.raises(UnsupportedFeatureError, match=r"output\.json at /output: no structured output"):
         await create_agent(_config(tmp_path), NativeHarness([], [], [], unsupported="output.json"))

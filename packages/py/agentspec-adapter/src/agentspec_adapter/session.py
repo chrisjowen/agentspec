@@ -128,7 +128,7 @@ class AgentSession:
                 retries = self._output.spec.retries
                 reason = f"the answer did not match the declared output after {retries + 1} attempt{'s' if retries else ''}: {'; '.join(produced.errors)}"
                 return TurnResult("invalid", event="output", reason=reason, ended=self._ended, cost_usd=cost, usage=usage, code="output-invalid", errors=produced.errors)
-            final_parts = produced.parts if produced.parts is not None else response_parts
+            final_parts = produced.parts if produced.parts is not None else [TextPart(produced.text)]
             outside_final = check_parts(self._io.output, final_parts, "response (io.output)")
             if outside_final:
                 await self._after_turn(text, None, cost, usage)

@@ -395,7 +395,7 @@ export class AgentSession {
           ...(usage !== undefined ? { usage } : {}),
         };
       }
-      const finalParts = produced.parts ?? responseParts;
+      const finalParts = produced.parts ?? [{ type: 'text', text: produced.text }];
       const outsideFinal = checkParts(this.#rules.io.output, finalParts, 'response (io.output)');
       if (outsideFinal.length > 0) {
         await this.#afterTurn(text, undefined, costUsd, usage);

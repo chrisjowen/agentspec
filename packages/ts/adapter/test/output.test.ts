@@ -57,14 +57,8 @@ describe('declared output (§5.2)', () => {
     await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: refusing }), /output\.json at \/output: no structured output/);
   });
 
-  it('carries the accepted retry\'s files, not the rejected attempt\'s, and checks them against io.output', async () => {
+  async function agentWithScriptedTurns(turns: HarnessTurn[]) {
     const dir = tempDir({ 'config.yaml': `spec: agent/v1\nname: a\nprompt: Review.\nio: { output: { image: true } }\n${VERDICT}` });
-    const fileA: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([1]) };
-    const fileB: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([2]) };
-    const turns: HarnessTurn[] = [
-      { text: 'first', output: { verdict: 'maybe' }, parts: [{ type: 'text', text: 'first' }, fileA] },
-      { text: 'second', output: { verdict: 'pass' }, parts: [{ type: 'text', text: 'second' }, fileB] },
-    ];
     const native = { support: 'native' as const, note: 'native' };
     const adapter: HarnessAdapter = {
       id: 'native',
@@ -75,11 +69,32 @@ describe('declared output (§5.2)', () => {
         return { send: async () => turns.shift()!, async close() {} };
       },
     };
-    const agent = await createAgent(join(dir, 'config.yaml'), { adapter });
+    return createAgent(join(dir, 'config.yaml'), { adapter });
+  }
+
+  it('carries the accepted retry\'s files, not the rejected attempt\'s, and checks them against io.output', async () => {
+    const fileA: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([1]) };
+    const fileB: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([2]) };
+    const agent = await agentWithScriptedTurns([
+      { text: 'first', output: { verdict: 'maybe' }, parts: [{ type: 'text', text: 'first' }, fileA] },
+      { text: 'second', output: { verdict: 'pass' }, parts: [{ type: 'text', text: 'second' }, fileB] },
+    ]);
     const result = await agent.run('review');
     assert.equal(result.status, 'ok');
     assert.deepEqual(result.status === 'ok' && result.output, { verdict: 'pass' });
     assert.deepEqual(result.status === 'ok' ? result.parts?.filter((p) => p.type === 'file') : undefined, [fileB]);
+  });
+
+  it('drops the rejected attempt\'s files when the accepted retry carries none', async () => {
+    const fileA: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([1]) };
+    const agent = await agentWithScriptedTurns([
+      { text: 'first', output: { verdict: 'maybe' }, parts: [{ type: 'text', text: 'first' }, fileA] },
+      { text: 'second', output: { verdict: 'pass' } },
+    ]);
+    const result = await agent.run('review');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(result.status === 'ok' && result.output, { verdict: 'pass' });
+    assert.deepEqual(result.status === 'ok' ? result.parts?.filter((p) => p.type === 'file') : undefined, []);
   });
 
   it('shows the before_response guards the typed value', async () => {
