@@ -6,6 +6,7 @@ import type { BoundTool, HarnessAdapter, ToolImplementation } from '../adapter.t
 import { BindingError, SessionDeniedError } from '../errors.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import { HandlerRegistry, type GateDecision, type GateRequest } from '../handlers.ts';
+import type { HumanChannel, HumanRequest } from '../human.ts';
 import { globMatch, Policy, type Approver, type HookFailure, type PolicyObserver, type Subject } from '../policy.ts';
 import { Agent, envSecrets, type AgentSession, type SecretResolver } from '../runtime.ts';
 import type { ResolvedAgent } from '../types.ts';
@@ -16,19 +17,7 @@ import { MemoryStateStore, type StateStore } from './state.ts';
 import { lookup, render, renderText, stringify, type Scope } from './template.ts';
 import type { GateSpec, InstanceRecord, RecordedDecision, ResolvedCrewV2, StepSpec, TriggerSpec, Verdict, WorkflowEvent } from './types.ts';
 
-/** A gate put to a person: its request, and the verdicts they may give. */
-export interface HumanRequest extends GateRequest {
-  verdicts: Verdict[];
-}
-
-/**
- * How the host reaches a person for a `human` gate decider. `ask` may take hours; after a
- * restart the runtime asks again with the same `request.id`, so a channel that persists its
- * questions answers a repeated id from what it already has.
- */
-export interface HumanChannel {
-  ask(request: HumanRequest, signal: AbortSignal): Promise<GateDecision>;
-}
+export type { HumanChannel, HumanRequest } from '../human.ts';
 
 /** Which agent a harness is wanted for: a member, or a template's instance for a key. */
 export interface AgentContext {

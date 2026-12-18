@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../../node_modules/@moonrepo/cli/schemas/project.json
+language: typescript
+layer: library
+tags: [pattern]
+dependsOn: ['adapter', 'pattern-committee']
+
+tasks:
+  typecheck:
+    command: tsc --noEmit
+    inputs: ['src/**/*', 'test/**/*', 'tsconfig.json', '/tsconfig.base.json']
+  test:
+    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
+    inputs: ['src/**/*', 'test/**/*', '/conformance/crews/**/*', '/registry/pattern/**/*']
+  build:
+    command: tsc -p tsconfig.build.json
+    deps: ['^:build']
+    inputs: ['src/**/*', 'tsconfig*.json', '/tsconfig.base.json']
+    outputs: ['dist']
+  check:
+    command: noop
+    deps: ['~:typecheck', '~:test', '~:build']

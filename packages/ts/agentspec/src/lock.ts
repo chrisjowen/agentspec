@@ -1,3 +1,4 @@
+import { nestedPatternSites } from './crew.ts';
 import type { Diagnostic } from './diagnostics.ts';
 import { isObject, referenceSites } from './locations.ts';
 import { parseReference, REGISTRY_KINDS, type Reference, type RegistryKind } from './reference.ts';
@@ -73,7 +74,7 @@ export async function createLock(doc: unknown, options: CreateLockOptions): Prom
   const references: Record<string, LockEntry> = {};
   const diagnostics: Diagnostic[] = [];
   const previous = options.update ? undefined : options.previous;
-  for (const site of referenceSites(doc)) {
+  for (const site of [...referenceSites(doc), ...(await nestedPatternSites(doc, { ...options, lock: previous }))]) {
     if (typeof site.raw !== 'string' || Object.hasOwn(references, site.raw)) continue;
     const parsed = parseReference(site.raw, site.options);
     if (!parsed.ok) {

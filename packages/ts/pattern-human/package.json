@@ -1,0 +1,39 @@
+{
+  "name": "@agentspec/pattern-human",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The human@1 for crew/v1: pause for a person to approve, fix or deny, with crew/v2 gate semantics (ADK: Human-in-the-Loop)",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "exports": {
+    ".": {
+      "agentspec-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./register": {
+      "agentspec-source": "./src/register.ts",
+      "types": "./dist/register.d.ts",
+      "default": "./dist/register.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+  },
+  "peerDependencies": {
+    "@agentspec/adapter": "0.1.0"
+  },
+  "devDependencies": {
+    "@agentspec/adapter": "0.1.0",
+    "agentspec": "0.1.0",
+    "@agentspec/pattern-review": "0.1.0"
+  }
+}

@@ -1,5 +1,6 @@
 export { validateAgent, validateDocument, validateFile, type ExtensionInfo, type ValidateOptions, type ValidationResult } from './validate.ts';
-export { CREW_CAPABILITIES, validateCrew, type CrewCapability, type OutcomeKind, type PatternInfo } from './crew.ts';
+export { CREW_CAPABILITIES, loadPattern, validateCrew, type CrewCapability, type OutcomeKind, type PatternInfo } from './crew.ts';
+export { isNestedSpec, nestedSpecs, pointerValues, type NestedPattern } from './nested.ts';
 export { INTERPOLATION, SHELLS, TEMPLATE_ROOTS, validateCrewV2 } from './crew-v2.ts';
 export { createLock, parseLock, resolvePinned, serializeLock, type CreateLockOptions, type Lock, type LockEntry, type LockResult, type LockSpec, type PinOptions } from './lock.ts';
 export {

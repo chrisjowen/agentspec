@@ -3,11 +3,12 @@ import type { ValidateFunction } from 'ajv/dist/2020.js';
 import { contentFile } from './content.ts';
 import { sortDiagnostics, type Diagnostic, type DiagnosticCode } from './diagnostics.ts';
 import { handlerWithValidator } from './handlers.ts';
-import { CREW_EVENTS, CREW_KEYS, crewReferenceSites, handlerSites, isObject, pointer, suggest } from './locations.ts';
+import { CREW_EVENTS, CREW_KEYS, crewReferenceSites, handlerSites, isObject, pointer, suggest, type ReferenceSite } from './locations.ts';
 import { resolvePinned } from './lock.ts';
 import { parseReference, type Reference } from './reference.ts';
 import { ResolveError } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateCrewSchema, validatePatternSchema } from './schemas.ts';
+import { nestedSite, nestedSpecs, pointerValues } from './nested.ts';
 import { findSecrets } from './secrets.ts';
 import type { ValidateOptions, ValidationResult } from './validate.ts';
 
@@ -27,8 +28,10 @@ export interface PatternInfo {
   /** The top-level crew key the pattern owns. */
   block: string;
   required: boolean;
-  /** Block fields whose values name members. */
+  /** Block fields (names, or JSON Pointers with `*`) whose values name members. */
   memberFields: string[];
+  /** JSON Pointers (with `*`) into the block where a nested pattern may be written (composition). */
+  patternFields: string[];
   requires: CrewCapability[];
   /** Supported `outcome.by` kinds; the first is the default. */
   outcomes: OutcomeKind[];
@@ -53,6 +56,7 @@ interface PatternManifest {
   required?: boolean;
   schema: unknown;
   member_fields?: string[];
+  pattern_fields?: string[];
   step_fields?: string[];
   requires?: CrewCapability[];
   outcomes?: OutcomeKind[];
@@ -63,10 +67,12 @@ interface PatternManifest {
 export async function validateCrew(doc: unknown, options: ValidateOptions = {}): Promise<ValidationResult> {
   const diagnostics: Diagnostic[] = [];
   const add = (code: DiagnosticCode, ptr: string, message: string) => diagnostics.push({ code, pointer: ptr, message });
+  const nested: Record<string, PatternInfo> = {};
   const result = (pattern?: PatternInfo): ValidationResult => {
     const sorted = sortDiagnostics(diagnostics);
     const out: ValidationResult = { valid: sorted.length === 0, diagnostics: sorted, extensions: [], handlersChecked: options.handlers !== undefined };
     if (pattern) out.pattern = pattern;
+    if (Object.keys(nested).length > 0) out.nested = nested;
     return out;
   };
 
@@ -164,23 +170,41 @@ export async function validateCrew(doc: unknown, options: ValidateOptions = {}):
     const hint = suggest(name, members);
     add('unknown-member', ptr, `${what} "${name}" is not a member of this crew${hint ? ` (did you mean "${hint}"?)` : ''}`);
   };
-  if (pattern && blockValidator) {
-    const block = doc[pattern.block];
+  const checkBlock = async (info: PatternInfo, validate: ValidateFunction, block: unknown, at: string): Promise<void> => {
     if (block === undefined) {
-      if (pattern.required) add('pattern-block', '', `${pattern.ref} needs a "${pattern.block}" block`);
-    } else if (!blockValidator(block)) {
-      for (const issue of schemaIssues(blockValidator.errors)) {
-        add('pattern-block', pointer([pattern.block]) + issue.pointer, `${issue.message} (schema from ${pattern.ref})`);
+      if (info.required) add('pattern-block', at.slice(0, at.lastIndexOf('/')), `${info.ref} needs a "${info.block}" block`);
+      return;
+    }
+    if (!validate(block)) {
+      for (const issue of schemaIssues(validate.errors)) add('pattern-block', at + issue.pointer, `${issue.message} (schema from ${info.ref})`);
+    }
+    for (const field of info.memberFields) {
+      for (const found of pointerValues(block, field.startsWith('/') ? field : `/${field}`)) {
+        if (typeof found.value === 'string') checkMember(at + found.pointer, found.value, 'member');
+        else if (Array.isArray(found.value)) found.value.forEach((v, i) => checkMember(`${at}${found.pointer}/${i}`, v, 'member'));
       }
     }
-    if (isObject(block)) {
-      for (const field of pattern.memberFields) {
-        const value = block[field];
-        if (typeof value === 'string') checkMember(pointer([pattern.block, field]), value, 'member');
-        else if (Array.isArray(value)) value.forEach((v, i) => checkMember(pointer([pattern.block, field, i]), v, 'member'));
-      }
+    for (const inner of nestedSpecs(info, block, at)) await checkNested(inner.spec, inner.pointer);
+  };
+  // A nested pattern (composition): its reference, its keys, then its block like the crew's own.
+  const checkNested = async (spec: Record<string, unknown>, at: string): Promise<void> => {
+    const parsed = parseReference(typeof spec.pattern === 'string' ? spec.pattern : '', { kind: 'pattern', allowBare: true });
+    if (!parsed.ok) return void add(parsed.code, `${at}/pattern`, parsed.message);
+    const loaded = await loadPattern(parsed.ref, options);
+    if ('code' in loaded) return void add(loaded.code, `${at}/pattern`, loaded.message);
+    let validate: ValidateFunction;
+    try {
+      validate = compileForeignSchema(loaded.info.schema);
+    } catch (error) {
+      return void add('pattern-invalid', `${at}/pattern`, `${parsed.ref.raw}: the schema for "${loaded.info.block}" does not compile: ${(error as Error).message}`);
     }
-  }
+    nested[parsed.ref.raw] = loaded.info;
+    for (const key of Object.keys(spec)) {
+      if (key !== 'pattern' && key !== loaded.info.block) add('unknown-key', `${at}${pointer([key])}`, `unknown key "${key}" in a nested ${parsed.ref.raw}: it takes pattern and ${loaded.info.block}`);
+    }
+    await checkBlock(loaded.info, validate, spec[loaded.info.block], `${at}${pointer([loaded.info.block])}`);
+  };
+  if (pattern && blockValidator) await checkBlock(pattern, blockValidator, doc[pattern.block], pointer([pattern.block]));
 
   // Outcome.
   if (isObject(doc.outcome)) {
@@ -196,7 +220,7 @@ export async function validateCrew(doc: unknown, options: ValidateOptions = {}):
   }
 
   // Events.
-  const events = new Set<string>([...CREW_EVENTS, ...(pattern?.events ?? [])]);
+  const events = new Set<string>([...CREW_EVENTS, ...(pattern?.events ?? []), ...Object.values(nested).flatMap((n) => n.events)]);
   for (const section of ['hooks', 'guards'] as const) {
     const byEvent = doc[section];
     if (!isObject(byEvent)) continue;
@@ -273,6 +297,7 @@ export async function loadPattern(ref: Reference, options: ValidateOptions): Pro
     block: m.block,
     required: m.required ?? false,
     memberFields: m.member_fields ?? [],
+    patternFields: m.pattern_fields ?? [],
     requires: m.requires ?? [],
     outcomes: m.outcomes ?? ['lead', 'vote', 'last', 'judge'],
     events: (m.events ?? []).map((e) => e.name),
@@ -281,4 +306,24 @@ export async function loadPattern(ref: Reference, options: ValidateOptions): Pro
   };
   if (m.description !== undefined) info.description = m.description;
   return { info };
+}
+
+/**
+ * The reference sites of the patterns nested in a crew/v1 document's pattern block, found by
+ * resolving each pattern's manifest (its `pattern_fields`). Patterns that do not resolve are skipped.
+ */
+export async function nestedPatternSites(doc: unknown, options: ValidateOptions): Promise<ReferenceSite[]> {
+  const sites: ReferenceSite[] = [];
+  const walk = async (raw: unknown, container: Record<string, unknown>, at: string): Promise<void> => {
+    const parsed = parseReference(typeof raw === 'string' ? raw : '', { kind: 'pattern', allowBare: true });
+    if (!parsed.ok) return;
+    const loaded = await loadPattern(parsed.ref, options);
+    if ('code' in loaded) return;
+    for (const inner of nestedSpecs(loaded.info, container[loaded.info.block], `${at}${pointer([loaded.info.block])}`)) {
+      sites.push(nestedSite(inner));
+      await walk(inner.spec.pattern, inner.spec, inner.pointer);
+    }
+  };
+  if (isObject(doc) && doc.spec === 'crew/v1') await walk(doc.pattern, doc, '');
+  return sites;
 }

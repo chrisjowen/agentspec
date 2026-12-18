@@ -7,7 +7,6 @@ import { DirectoryRegistry } from 'agentspec';
 import { stringify } from 'yaml';
 import { CONFORMANCE_DIR, ScriptedModel, startFakeRemote, type FakeRemote } from '../src/conformance/index.ts';
 import { loadCrew } from '../src/crew/load.ts';
-import { parseVote, tally } from '../src/crew/patterns.ts';
 import { createCrew, type CrewEvent } from '../src/crew/runtime.ts';
 import { CrewLimitError, UnsupportedFeatureError } from '../src/errors.ts';
 import { HandlerRegistry } from '../src/handlers.ts';
@@ -110,24 +109,6 @@ describe('remote agents', () => {
       }),
     );
     await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), secrets: () => undefined }), /secret NOPE/);
-  });
-});
-
-describe('crew votes', () => {
-  it('reads the first option named in a reply, first line first', () => {
-    assert.equal(parseVote('Approve.\nI would not reject it.', ['approve', 'reject']), 'approve');
-    assert.equal(parseVote('My vote: reject', ['approve', 'reject']), 'reject');
-    assert.equal(parseVote('I abstain.', ['approve', 'reject']), undefined);
-    assert.equal(parseVote('needs-changes', ['changes', 'needs-changes']), 'needs-changes');
-  });
-
-  it('tallies by method', () => {
-    const options = ['approve', 'changes', 'reject'];
-    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: 'reject' }, 'majority', options), { winner: 'approve', leading: ['approve'] });
-    assert.deepEqual(tally({ a: 'approve', b: 'changes', c: 'reject', d: null }, 'majority', options), { leading: ['approve', 'changes', 'reject'] });
-    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: 'reject', d: 'changes', e: 'reject', f: 'approve' }, 'majority', options), { leading: ['approve'] });
-    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: 'reject', d: 'changes', e: 'reject', f: 'approve' }, 'plurality', options), { winner: 'approve', leading: ['approve'] });
-    assert.deepEqual(tally({ a: 'approve', b: 'approve', c: null }, 'unanimous', options), { leading: ['approve'] });
   });
 });
 

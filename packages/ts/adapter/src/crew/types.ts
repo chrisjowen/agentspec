@@ -126,7 +126,9 @@ export interface ResolvedCrew {
   limits: LimitsSpec;
   hooks: Record<string, HandlerEntry[]>;
   guards: Record<string, HandlerEntry[]>;
-  /** The crew events hooks and guards may use: the core ones plus the pattern's. */
+  /** The patterns nested in the pattern's block (composition), by reference as written. */
+  nested?: Record<string, PatternInfo>;
+  /** The crew events hooks and guards may use: the core ones plus the patterns'. */
   events: string[];
   lock?: Lock;
 }

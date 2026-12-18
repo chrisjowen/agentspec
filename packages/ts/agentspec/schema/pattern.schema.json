@@ -32,10 +32,16 @@
       "$ref": "https://json-schema.org/draft/2020-12/schema"
     },
     "member_fields": {
-      "description": "Fields of the block whose values (a string or a list of strings) must name members of the crew.",
+      "description": "Places in the block whose values (a string or a list of strings) must name members of the crew: a field name, or a JSON Pointer into the block in which a * segment stands for every item of a list or every value of a mapping.",
       "type": "array",
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+      "items": { "type": "string", "pattern": "^(?:[a-z][a-z0-9_]*|(?:/(?:[a-z][a-z0-9_]*|\\*))+)$" }
+    },
+    "pattern_fields": {
+      "description": "Composition: JSON Pointers into the block (a * segment stands for every item or value) where a nested pattern may be written, as a mapping with a pattern reference and that pattern's block. A string at such a place is not a nested pattern.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(?:/(?:[a-z][a-z0-9_]*|\\*))+$" }
     },
     "step_fields": {
       "description": "crew/v2: JSON Pointers into the block whose string values are step targets (command:<name>, workflow:<name>, ...) that must name something the crew declares.",

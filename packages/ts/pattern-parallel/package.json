@@ -1,0 +1,39 @@
+{
+  "name": "@agentspec/pattern-parallel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The parallel@1 for crew/v1: fan out to members or nested patterns at once, keep each result under its own key, then gather (ADK: Parallel Fan-Out and Gather)",
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "exports": {
+    ".": {
+      "agentspec-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./register": {
+      "agentspec-source": "./src/register.ts",
+      "types": "./dist/register.d.ts",
+      "default": "./dist/register.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+  },
+  "peerDependencies": {
+    "@agentspec/adapter": "0.1.0"
+  },
+  "devDependencies": {
+    "@agentspec/adapter": "0.1.0",
+    "agentspec": "0.1.0",
+    "@agentspec/pattern-committee": "0.1.0"
+  }
+}
