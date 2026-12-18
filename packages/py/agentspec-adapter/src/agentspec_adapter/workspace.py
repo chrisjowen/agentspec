@@ -9,7 +9,8 @@ from urllib.parse import urlsplit
 
 from agentspec import normalize_path, path_allowed, url_allowed, url_host
 
-from .policy import Decision
+from .adapter import GateDecision, ToolCallInfo
+from .policy import Decision, Policy, RuntimeVerdict
 from .types import JsonSchema, WorkspaceSpec
 
 Access = Literal["read", "write"]
@@ -179,3 +180,37 @@ def _host_label(url: str, host: tuple[str, int]) -> str:
     """WHATWG URL's `host`: the hostname, plus the port when the URL gives a non-default one."""
     defaults = {"http": 80, "https": 443, "ws": 80, "wss": 443}
     return host[0] if host[1] == defaults.get(urlsplit(url).scheme.lower()) else f"{host[0]}:{host[1]}"
+
+
+@dataclass(slots=True)
+class Gate:
+    """Reports a session's tool calls to its policy.
+
+    The workspace guard runs first, as a runtime layer: it reads the call's path and URL
+    arguments (from a function tool's `format: path` and `format: uri` parameters, or the
+    harness's description of a built-in) and its denial is final.
+    """
+
+    policy: Policy
+    workspace: WorkspaceGuard
+    own: dict[str, ToolArguments]
+    builtins: dict[str, ToolArguments]
+
+    def _describe(self, call: ToolCallInfo) -> ToolArguments | None:
+        return (self.own.get(call.tool) if call.mcp is None else None) or self.builtins.get(call.harness_name) or self.builtins.get(call.tool)
+
+    def _subject(self, call: ToolCallInfo, targets: CallTargets) -> dict[str, Any]:
+        hosts = [h[0] for h in (url_host(u) for u in targets.urls) if h is not None]
+        return {"tool": call.tool, "mcp": call.mcp, "paths": [(p.path, p.access) for p in targets.paths if not p.outside], "hosts": hosts}
+
+    async def before(self, call: ToolCallInfo) -> GateDecision:
+        described = self._describe(call)
+        targets = self.workspace.targets(call.args, described)
+        runtime = RuntimeVerdict("workspace", self.workspace.check(call.tool, targets, described))
+        d = await self.policy.evaluate("before_tool_call", {"args": call.args}, runtime=runtime, **self._subject(call, targets))
+        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
+
+    async def after(self, call: ToolCallInfo, result: str, is_error: bool) -> GateDecision:
+        targets = self.workspace.targets(call.args, self._describe(call))
+        d = await self.policy.evaluate("after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, **self._subject(call, targets))
+        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")

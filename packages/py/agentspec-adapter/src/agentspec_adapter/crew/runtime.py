@@ -28,9 +28,9 @@ from ..instrumentation import (
 )
 from ..load import AUTO
 from ..policy import Approver, HookFailure, Policy, PolicyObserver
-from ..preflight import EnvironmentResolver, Needs, assert_crew_preflight
+from ..preflight import EnvironmentResolver, Needs, assert_crew_preflight, fill_remote_secrets
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
-from ..runtime import Agent, AgentOptions, SecretResolver, fill_remote_secrets
+from ..runtime import Agent, AgentOptions, SecretResolver
 from .compose import crew_views
 from .context import CrewContext, CrewRun
 from .load import load_crew

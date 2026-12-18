@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import copy
-import inspect
-import json
 import os
 import uuid
 from collections.abc import Callable
@@ -13,11 +11,10 @@ from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
 
-from agentspec import Lock, RegistryResolver, url_host
+from agentspec import Lock, RegistryResolver
 
 from .adapter import (
     BoundTool,
-    GateDecision,
     HarnessAdapter,
     HarnessSession,
     HarnessTurn,
@@ -25,8 +22,6 @@ from .adapter import (
     SessionPlan,
     SubAgentPlan,
     TokenUsage,
-    ToolCallInfo,
-    ToolContext,
     ToolImplementation,
 )
 from .capabilities import unsupported_issues, workspace_notices
@@ -42,20 +37,13 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
-from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver, RuntimeVerdict
-from .preflight import (
-    EnvironmentResolver,
-    Needs,
-    SecretResolver,
-    assert_preflight,
-    exposed_to,
-    fill_remote_secrets,
-    fill_server,
-)
-from .remote import RemoteOptions, connect_remote
+from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
+from .preflight import EnvironmentResolver, Needs, SecretResolver, assert_preflight, fill_server
+from .remote import RemoteOptions
 from .session_agent import agent_for_session
-from .types import RemoteSpec, ResolvedAgent, WorkspaceSpec
-from .workspace import CallTargets, ToolArguments, WorkspaceGuard, arguments_of
+from .session_tools import build_tools
+from .types import ResolvedAgent, WorkspaceSpec
+from .workspace import Gate, WorkspaceGuard, arguments_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,15 +59,6 @@ class TurnResult:
     cost_usd: float | None = None
     #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
     usage: TokenUsage | None = None
-
-
-def to_text(value: Any) -> str:
-    """Text a tool result is sent to the model as."""
-    if isinstance(value, str):
-        return value
-    if value is None:
-        return ""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
@@ -106,44 +85,6 @@ def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str,
     if problems:
         raise ParamsError(problems)
     return params
-
-
-async def _maybe_await(value: Any) -> Any:
-    return await value if inspect.isawaitable(value) else value
-
-
-@dataclass(slots=True)
-class _Gate:
-    """Reports a session's tool calls to its policy.
-
-    The workspace guard runs first, as a runtime layer: it reads the call's path and URL
-    arguments (from a function tool's `format: path` and `format: uri` parameters, or the
-    harness's description of a built-in) and its denial is final.
-    """
-
-    policy: Policy
-    workspace: WorkspaceGuard
-    own: dict[str, ToolArguments]
-    builtins: dict[str, ToolArguments]
-
-    def _describe(self, call: ToolCallInfo) -> ToolArguments | None:
-        return (self.own.get(call.tool) if call.mcp is None else None) or self.builtins.get(call.harness_name) or self.builtins.get(call.tool)
-
-    def _subject(self, call: ToolCallInfo, targets: CallTargets) -> dict[str, Any]:
-        hosts = [h[0] for h in (url_host(u) for u in targets.urls) if h is not None]
-        return {"tool": call.tool, "mcp": call.mcp, "paths": [(p.path, p.access) for p in targets.paths if not p.outside], "hosts": hosts}
-
-    async def before(self, call: ToolCallInfo) -> GateDecision:
-        described = self._describe(call)
-        targets = self.workspace.targets(call.args, described)
-        runtime = RuntimeVerdict("workspace", self.workspace.check(call.tool, targets, described))
-        d = await self.policy.evaluate("before_tool_call", {"args": call.args}, runtime=runtime, **self._subject(call, targets))
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
-
-    async def after(self, call: ToolCallInfo, result: str, is_error: bool) -> GateDecision:
-        targets = self.workspace.targets(call.args, self._describe(call))
-        d = await self.policy.evaluate("after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, **self._subject(call, targets))
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
 
 @dataclass
@@ -380,7 +321,10 @@ class Agent:
             observe=self._observe,
         )
         prompt = self._prompt(definition, params)
-        bound = [*self._tools(definition, session_id, params, workspace, disabled), *(tools or [])]
+        bound = [
+            *build_tools(self.definition, definition, session_id, params, workspace, disabled, self._options, self._sub_agents),
+            *(tools or []),
+        ]
         servers = []
         for server in definition.mcp:
             if f"mcp.{server.name}" in disabled or (server.transport == "http" and bounded and not workspace.allows_url(server.url or "")):
@@ -396,7 +340,7 @@ class Agent:
             tools=bound,
             mcp=servers,
             skills=definition.skills,
-            gate=_Gate(policy, workspace, {t.name: arguments_of(t.parameters) for t in bound}, getattr(self.adapter, "tool_arguments", None) or {}),
+            gate=Gate(policy, workspace, {t.name: arguments_of(t.parameters) for t in bound}, getattr(self.adapter, "tool_arguments", None) or {}),
             policy=policy,
             subagents=list(subagents or []),
             workspace=PlanWorkspace(workspace.root, workspace.cwd) if bounded else None,
@@ -439,76 +383,6 @@ class Agent:
                 if effect.prompt:
                     parts.append(effect.prompt)
         return "\n\n".join(parts)
-
-    def _tools(
-        self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], workspace: WorkspaceGuard, disabled: dict[str, str]
-    ) -> list[BoundTool]:
-        bound: list[BoundTool] = []
-        needs = _needs(self._options)
-        for tool in definition.tools:
-            if (tool.part if tool.kind == "function" else f"tools.{tool.name}") in disabled:
-                continue
-            if tool.kind == "function":
-                impl = self._options.tools[tool.name]
-                secrets, environment = exposed_to(self.definition, tool.part, needs)
-                context = ToolContext(session_id, self.definition.name, params, secrets, environment)
-
-                async def invoke(args: dict[str, Any], impl: ToolImplementation = impl, context: ToolContext = context) -> str:
-                    return to_text(await _maybe_await(impl(args, context)))
-
-                bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
-                continue
-            if tool.kind == "remote":
-                spec = fill_remote_secrets(tool.remote, needs.secrets, f'remote agent tool "{tool.name}"', needs.environment, self.definition.environment)
-                endpoint = spec.card or spec.url
-                blocked = bool(workspace.boundaries) and endpoint is not None and not workspace.allows_url(endpoint)
-
-                async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec, blocked: bool = blocked, name: str = tool.name) -> str:
-                    if blocked:
-                        target = url_host(spec.card or spec.url or "")
-                        return f"[remote agent {name}: workspace: {target[0] if target else spec.card or spec.url} is not on the network allow-list]"
-                    # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-                    connection = await connect_remote(spec, self._options.remote)
-                    try:
-                        return (await connection.send(str(args.get("prompt", "")))).text
-                    finally:
-                        await connection.close()
-
-                parameters = {
-                    "type": "object",
-                    "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}},
-                    "required": ["prompt"],
-                }
-                bound.append(BoundTool(tool.name, tool.description, parameters, "agent", call_remote))
-                continue
-            sub = self._sub_agents[tool.name]
-            properties: dict[str, Any] = {"prompt": {"type": "string", "description": "The task for the sub-agent."}}
-            if tool.agent.params:
-                properties["params"] = {"type": "object", "properties": tool.agent.params}
-
-            async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
-                # A sub-agent works under its parent's root, never with a wider boundary than the parent's.
-                inherited_cwd = os.path.relpath(workspace.cwd, workspace.root).replace(os.sep, "/")
-                result = await sub.run(
-                    str(args.get("prompt", "")),
-                    args.get("params") or {},
-                    parent=SessionParent(session_id, name),
-                    workspace_root=workspace.root,
-                    boundaries=workspace.boundaries,
-                    inherited_cwd=inherited_cwd,
-                )
-                return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
-
-            bound.append(
-                BoundTool(
-                    tool.name,
-                    tool.description,
-                    {"type": "object", "properties": properties, "required": ["prompt"]},
-                    "agent",
-                    run_sub,
-                )
-            )
-        return bound
 
 
 class AgentSession:
