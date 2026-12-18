@@ -264,7 +264,7 @@ The system prompt and the skills are always kept. The strategies:
 - `truncate`: every turn that is not kept is dropped from what the model sees, oldest first, and replaced with one marker item that says how many turns were dropped.
 - `compact`: the turns that are not kept are summarised, and the summary replaces them as one item of kind `summary` in the transcript, never as a made-up user message. Before it, `before_compaction` (§7.1) sees the items to be summarised; a `deny` makes the policy act as `fail`. After it, `after_compaction` sees the summary before it replaces anything; a `deny` discards the summary and the policy acts as `fail`.
 
-Content kept by `keep` is never summarised or dropped, and compaction never bypasses guards. A summariser's model calls count against the agent's limits (§7.5).
+Content kept by `keep` is never summarised or dropped, and compaction never bypasses guards. The summary or marker takes the place of the first item it replaces; content `keep` protects inside that range keeps its original order, so it appears after the summary or marker, not spliced out of it. A summariser's model calls count against the agent's limits (§7.5).
 
 An adapter declares whether it can switch models mid-session (`model.fallback`) and whether it can apply a context policy (`model.context`): `native`, `emulated` or `unsupported`. A harness that manages its context on its own MUST map the declared policy, or be marked `unsupported`; an agent that declares a policy its harness cannot honour MUST be refused at load time.
 

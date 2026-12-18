@@ -91,7 +91,7 @@ guards:
 - `truncate` drops the turns that are not kept and leaves one marker saying how many went.
 - `compact` summarises them into one item of kind `summary` (never a made-up user message). `before_compaction` sees what is about to be summarised and `after_compaction` sees the summary before it replaces anything; a `deny` from either makes the policy act as `fail`.
 
-The system prompt, the skills and everything `keep` names are never summarised or dropped. A summariser's calls count against the agent's [limits](/spec/limits/).
+The system prompt, the skills and everything `keep` names are never summarised or dropped. The summary or marker takes the place of the first item it replaces; a kept result inside that range keeps its original order, so it appears after the summary or marker. A summariser's calls count against the agent's [limits](/spec/limits/).
 
 `summarizer` and `max_compactions` only make sense for `compact`:
 

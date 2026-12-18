@@ -45,5 +45,13 @@ turns:
     expect: { status: ok, text: Third turn answer. }
 expect:
   records: [before_compaction=allow, after_compaction=allow]
-  model_context_contains: [The task statement., Understood., 'echo: pinned-fact', '[the summary]', Third turn input.]
-  model_context_lacks: [Second turn input., Second turn answer., '42']
+  model_context_contains:
+    - The task statement.
+    - Understood.
+    - "[the summary]\necho: pinned-fact"
+    - Third turn input.
+  model_context_lacks:
+    - Second turn input.
+    - Second turn answer.
+    - '42'
+    - "[the summary]\necho: pinned-fact\n[the summary]"

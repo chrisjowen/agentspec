@@ -80,7 +80,8 @@ export class ContextManager {
     const removable = this.#removable(items);
     if (removable.length === 0) throw fail('everything left is kept');
     if (strategy === 'truncate') {
-      return this.#replace(items, removable, (run, turn) => ({ kind: 'marker', text: `[${run.length} earlier item${run.length === 1 ? '' : 's'} dropped to fit the context window]`, turn }));
+      const dropped = removable.length;
+      return this.#replace(items, removable, { kind: 'marker', text: `[${dropped} earlier item${dropped === 1 ? '' : 's'} dropped to fit the context window]`, turn: items[removable[0]!]!.turn });
     }
     if (maxCompactions !== undefined && this.compactions >= maxCompactions) throw fail(`max_compactions (${maxCompactions}) reached`);
     const chosen = removable.map((i) => items[i]!);
@@ -94,7 +95,7 @@ export class ContextManager {
     const after = await this.#events.evaluate('after_compaction', { summary, replaced: chosen.length });
     if (after.verdict === 'deny') throw fail(`after_compaction denied: ${after.reason ?? 'denied'}`);
     this.compactions++;
-    return this.#replace(items, removable, (_run, turn) => ({ kind: 'summary', text: summary, turn }));
+    return this.#replace(items, removable, { kind: 'summary', text: summary, turn: chosen[0]!.turn });
   }
 
   /** Indexes of the items neither `keep` nor the policy protects. */
@@ -108,22 +109,14 @@ export class ContextManager {
     });
   }
 
-  /** Replace each contiguous run of `removed` indices with one item built from that run. */
-  #replace(items: TranscriptItem[], removed: number[], build: (run: TranscriptItem[], turn: number) => TranscriptItem): TranscriptItem[] {
+  /** Replace `removed` with one item, taking the place of its first index; items `keep` protects keep their order. */
+  #replace(items: TranscriptItem[], removed: number[], replacement: TranscriptItem): TranscriptItem[] {
     const gone = new Set(removed);
     const out: TranscriptItem[] = [];
-    let i = 0;
-    while (i < items.length) {
-      if (!gone.has(i)) {
-        out.push(items[i]!);
-        i++;
-        continue;
-      }
-      const start = i;
-      while (i < items.length && gone.has(i)) i++;
-      const run = items.slice(start, i);
-      out.push(build(run, run[0]!.turn));
-    }
+    items.forEach((item, i) => {
+      if (i === removed[0]) out.push(replacement);
+      if (!gone.has(i)) out.push(item);
+    });
     return out;
   }
 }

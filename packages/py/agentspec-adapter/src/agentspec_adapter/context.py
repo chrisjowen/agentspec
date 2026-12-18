@@ -135,10 +135,9 @@ class ContextManager:
         if not removable:
             raise fail("everything left is kept")
         if strategy == "truncate":
-            def marker(run: list[TranscriptItem], turn: int) -> TranscriptItem:
-                return TranscriptItem("marker", f"[{len(run)} earlier item{'' if len(run) == 1 else 's'} dropped to fit the context window]", turn)
-
-            return self._replace(items, removable, marker)
+            dropped = len(removable)
+            marker = f"[{dropped} earlier item{'' if dropped == 1 else 's'} dropped to fit the context window]"
+            return self._replace(items, removable, TranscriptItem("marker", marker, items[removable[0]].turn))
         if max_compactions is not None and self.compactions >= max_compactions:
             raise fail(f"max_compactions ({max_compactions}) reached")
         chosen = [items[i] for i in removable]
@@ -158,7 +157,7 @@ class ContextManager:
         if after.verdict == "deny":
             raise fail(f"after_compaction denied: {after.reason or 'denied'}")
         self.compactions += 1
-        return self._replace(items, removable, lambda _run, turn: TranscriptItem("summary", summary, turn))
+        return self._replace(items, removable, TranscriptItem("summary", summary, chosen[0].turn))
 
     def _removable(self, items: list[TranscriptItem]) -> list[int]:
         """Indexes of the items neither `keep` nor the policy protects."""
@@ -172,21 +171,13 @@ class ContextManager:
         ]
 
     @staticmethod
-    def _replace(
-        items: list[TranscriptItem], removed: list[int], build: Callable[[list[TranscriptItem], int], TranscriptItem]
-    ) -> list[TranscriptItem]:
-        """Replace each contiguous run of `removed` indices with one item built from that run."""
+    def _replace(items: list[TranscriptItem], removed: list[int], replacement: TranscriptItem) -> list[TranscriptItem]:
+        """Replace `removed` with one item, taking the place of its first index; items `keep` protects keep their order."""
         gone = set(removed)
         out: list[TranscriptItem] = []
-        i = 0
-        while i < len(items):
+        for i, item in enumerate(items):
+            if i == removed[0]:
+                out.append(replacement)
             if i not in gone:
-                out.append(items[i])
-                i += 1
-                continue
-            start = i
-            while i < len(items) and i in gone:
-                i += 1
-            run = items[start:i]
-            out.append(build(run, run[0].turn))
+                out.append(item)
         return out
