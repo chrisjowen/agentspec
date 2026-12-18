@@ -19,6 +19,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const example = (dir: string, files: string[]) => Object.fromEntries(files.map((f) => [f, readFileSync(join(ROOT, 'examples', dir, f), 'utf8')]));
 const SUPPORT = example('support-desk', ['config.yaml', 'skills/refund-policy/SKILL.md']);
 const RESEARCH = example('research-crew', ['crew.yaml', 'agents/lead.yaml', 'agents/researcher.yaml', 'agents/writer.yaml']);
+/** The pattern presets the playground lists besides the orchestrator and the committee. */
+const PATTERN_PRESETS = {
+  parallel: example('parallel-review', ['crew.yaml', 'agents/security.yaml', 'agents/performance.yaml', 'agents/docs.yaml', 'agents/lead.yaml']),
+  hierarchy: example('hierarchy-launch', ['crew.yaml', 'agents/director.yaml', 'agents/eng-lead.yaml', 'agents/marketing-lead.yaml', 'agents/backend.yaml', 'agents/frontend.yaml']),
+  refine: example('refine-crew', ['crew.yaml', 'agents/writer.yaml', 'agents/editor.yaml']),
+  approval: example('approval-crew', ['crew.yaml', 'agents/planner.yaml', 'agents/executor.yaml']),
+};
 
 let proxy: MeteringProxy;
 let script: ScriptedModel;
@@ -57,6 +64,12 @@ describe('check', () => {
       assert.ok(crew.ok, `${harness}: ${JSON.stringify(crew.problems)}`);
       assert.equal(crew.kind, 'crew');
       assert.deepEqual(crew.clamped, ['timeout 600s → 240s']);
+      for (const [name, files] of Object.entries(PATTERN_PRESETS)) {
+        const checked = await pg.check(request(files, 'crew.yaml', harness));
+        // A harness that cannot run sessions at once refuses parallel@1 up front, as it should.
+        if (name === 'parallel' && !checked.ok) assert.ok(checked.problems.every((p) => p.message.includes('parallel_sessions')), `${harness} ${name}: ${JSON.stringify(checked.problems)}`);
+        else assert.ok(checked.ok, `${harness} ${name}: ${JSON.stringify(checked.problems)}`);
+      }
     }
   });
 
@@ -183,6 +196,23 @@ describe('sessions', () => {
     assert.ok(denied && denied.type === 'event');
     assert.deepEqual(denied.guards, [{ handler: 'redact-pii', verdict: 'deny', reason: 'it contains an email address or phone number' }]);
     assert.equal(events.find((e) => e.type === 'reply')?.type, 'reply');
+    await pg.closeAll();
+  });
+
+  it('puts a human@1 approval to the visitor, and runs the plan once approved', async () => {
+    script = new ScriptedModel();
+    script.push([{ text: 'Add the column, then backfill.' }, { text: 'Migrated.' }]);
+    const pg = playground({ adapters: scripted });
+    const { session } = await pg.create(request(PATTERN_PRESETS.approval, 'crew.yaml', 'deepagents'));
+    const events: StreamEvent[] = [];
+    await pg.turn(session!, 'Add an index on orders.created_at.', (e) => {
+      events.push(e);
+      if (e.type === 'ask') setImmediate(() => session!.answer(e.id, true));
+    });
+    const ask = events.find((e) => e.type === 'ask');
+    assert.ok(ask && ask.type === 'ask' && ask.name === 'approval' && ask.reasons[0]!.includes('Add the column, then backfill.'));
+    const reply = events.find((e) => e.type === 'reply');
+    assert.deepEqual(reply && reply.type === 'reply' && [reply.status, reply.text, reply.decision], ['ok', 'Migrated.', 'approve']);
     await pg.closeAll();
   });
 

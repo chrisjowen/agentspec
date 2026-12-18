@@ -66,7 +66,7 @@ export const HARNESSES: Record<HarnessId, Harness> = {
 
 export const CREW_CAPS: [string, string][] = [
   ['native_subagents', "Runs crew delegates as the harness's own sub-agents (orchestrator@1)."],
-  ['parallel_sessions', 'Runs several sessions at once (committee@1 parallel).'],
+  ['parallel_sessions', 'Runs several sessions at once (committee@1 parallel, parallel@1).'],
   ['structured_output', 'Returns output that follows a JSON Schema.'],
   ['streaming', 'Streams a reply as it is produced.'],
   ['cost_reporting', 'Reports what each turn cost (crew limits.budget_usd).'],

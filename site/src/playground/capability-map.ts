@@ -19,10 +19,19 @@ export function renderMap(): void {
   let crewHtml = '';
   if (crew) {
     const native = doc.orchestrator && doc.orchestrator.mode !== 'coordinated' && h.crew.native_subagents;
-    const pattern: [Support, string] = doc.pattern === 'orchestrator@1' ? (native ? h.delegate : ['coordinated', 'the lead gets one tool per delegate']) : ['coordinated', 'on every harness: the coordinator asks each voter in turn'];
+    const how: Record<string, string> = {
+      'committee@1': 'on every harness: the coordinator asks each voter in turn',
+      'parallel@1': 'on every harness: the coordinator runs the branches at once',
+      'hierarchy@1': 'every manager gets one tool per report',
+      'review@1': 'on every harness: the coordinator asks the generator, then the critic',
+      'loop@1': 'on every harness: the coordinator runs the body until the bar is met',
+      'human@1': 'on every harness: the run pauses for your approval',
+    };
+    const pattern: [Support, string] = doc.pattern === 'orchestrator@1' ? (native ? h.delegate : ['coordinated', 'the lead gets one tool per delegate']) : ['coordinated', how[doc.pattern] ?? 'the coordinator runs it'];
     const needs: Record<string, string> = {};
     if (doc.orchestrator?.mode === 'native') needs.native_subagents = 'orchestrator.mode: native';
     if (doc.committee?.parallel) needs.parallel_sessions = 'committee.parallel';
+    if (doc.pattern === 'parallel@1') needs.parallel_sessions = 'parallel@1 runs its branches at once';
     if (doc.limits?.budget_usd != null) needs.cost_reporting = 'limits.budget_usd';
     const caps = CREW_CAPS.map(([cap, meaning]) => `<tr${needs[cap] ? '' : ' data-unused'}><td>${cap}${needs[cap] ? '<span class="used-tag">needed</span>' : ''}</td><td><span class="sup" data-s="${h.crew[cap] ? 'native' : 'unsupported'}">${h.crew[cap] ? 'yes' : 'no'}</span></td><td>${esc(meaning)}${needs[cap] ? ` <em>${esc(needs[cap]!)}</em>` : ''}</td></tr>`).join('');
     crewHtml = `<h4>Pattern</h4><p><code>${esc(doc.pattern)}</code> on ${esc(h.name)}: <span class="sup" data-s="${pattern[0]}">${pattern[0]}</span> ${esc(pattern[1])}.</p><h4>Crew capabilities</h4><table class="maptable">${caps}</table>`;

@@ -237,6 +237,8 @@ export class Playground {
         adapter: adapters[members[0]!.name]!,
         adapters,
         tools: playgroundTools(members.map((m) => m.agent), search),
+        // human@1 asks the visitor, as an ask guard does; a check alone never asks.
+        human: live ? live.session.humanChannel() : { ask: async () => ({ verdict: 'deny' }) },
         registry: this.#options.registry,
       });
       return { check: { ok: true, kind, problems: [], bindings, clamped }, crew };

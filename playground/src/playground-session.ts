@@ -7,6 +7,7 @@ import {
   type AgentSession,
   type Crew,
   type HandlerRegistry,
+  type HumanChannel,
   type PolicyTrace,
 } from '@agentspec/adapter';
 import { registerKest } from '@agentspec/kest';
@@ -167,6 +168,17 @@ export class PlaygroundSession {
         this.#asks.set(id, settle);
         this.emit({ type: 'ask', at: Date.now(), id, agent: event.session.agent, name: event.name, ...(event.tool !== undefined ? { tool: event.tool } : {}), data: clip(event.data), handlers, reasons });
       });
+    };
+  }
+
+  /** A human@1 approval, put to the visitor as an ask: yes approves, no (or no answer) denies. */
+  humanChannel(): HumanChannel {
+    const ask = this.approver();
+    return {
+      ask: async (request) => {
+        const approved = await ask({ event: { name: 'approval', data: { question: request.question }, session: { agent: request.workflow } }, handlers: ['human@1'], reasons: [request.question] });
+        return approved ? { verdict: 'approve' } : { verdict: 'deny', reason: 'the visitor declined' };
+      },
     };
   }
 

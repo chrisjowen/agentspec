@@ -21,6 +21,23 @@ import reviewCrew from '../../../examples/design-review/crew.yaml?raw';
 import reviewUx from '../../../examples/design-review/agents/ux.yaml?raw';
 import reviewProduct from '../../../examples/design-review/agents/product.yaml?raw';
 import reviewChair from '../../../examples/design-review/agents/chair.yaml?raw';
+import parallelCrew from '../../../examples/parallel-review/crew.yaml?raw';
+import parallelSecurity from '../../../examples/parallel-review/agents/security.yaml?raw';
+import parallelPerformance from '../../../examples/parallel-review/agents/performance.yaml?raw';
+import parallelDocs from '../../../examples/parallel-review/agents/docs.yaml?raw';
+import parallelLead from '../../../examples/parallel-review/agents/lead.yaml?raw';
+import hierarchyCrew from '../../../examples/hierarchy-launch/crew.yaml?raw';
+import hierarchyDirector from '../../../examples/hierarchy-launch/agents/director.yaml?raw';
+import hierarchyEng from '../../../examples/hierarchy-launch/agents/eng-lead.yaml?raw';
+import hierarchyMarketing from '../../../examples/hierarchy-launch/agents/marketing-lead.yaml?raw';
+import hierarchyBackend from '../../../examples/hierarchy-launch/agents/backend.yaml?raw';
+import hierarchyFrontend from '../../../examples/hierarchy-launch/agents/frontend.yaml?raw';
+import refineCrew from '../../../examples/refine-crew/crew.yaml?raw';
+import refineWriter from '../../../examples/refine-crew/agents/writer.yaml?raw';
+import refineEditor from '../../../examples/refine-crew/agents/editor.yaml?raw';
+import approvalCrew from '../../../examples/approval-crew/crew.yaml?raw';
+import approvalPlanner from '../../../examples/approval-crew/agents/planner.yaml?raw';
+import approvalExecutor from '../../../examples/approval-crew/agents/executor.yaml?raw';
 import kestCrew from '../../../examples/kest-crew/crew.yaml?raw';
 import kestLead from '../../../examples/kest-crew/agents/lead.yaml?raw';
 import kestOperator from '../../../examples/kest-crew/agents/operator.yaml?raw';
@@ -36,6 +53,12 @@ const presets = {
   persona: { files: files({ 'config.yaml': personaConfig }) },
   research: { files: files({ 'crew.yaml': researchCrew, 'agents/lead.yaml': researchLead, 'agents/researcher.yaml': researcher, 'agents/writer.yaml': researchWriter }) },
   committee: { files: files({ 'crew.yaml': reviewCrew, 'agents/ux.yaml': reviewUx, 'agents/product.yaml': reviewProduct, 'agents/chair.yaml': reviewChair }) },
+  parallel: { files: files({ 'crew.yaml': parallelCrew, 'agents/security.yaml': parallelSecurity, 'agents/performance.yaml': parallelPerformance, 'agents/docs.yaml': parallelDocs, 'agents/lead.yaml': parallelLead }) },
+  hierarchy: {
+    files: files({ 'crew.yaml': hierarchyCrew, 'agents/director.yaml': hierarchyDirector, 'agents/eng-lead.yaml': hierarchyEng, 'agents/marketing-lead.yaml': hierarchyMarketing, 'agents/backend.yaml': hierarchyBackend, 'agents/frontend.yaml': hierarchyFrontend }),
+  },
+  refine: { files: files({ 'crew.yaml': refineCrew, 'agents/writer.yaml': refineWriter, 'agents/editor.yaml': refineEditor }) },
+  approval: { files: files({ 'crew.yaml': approvalCrew, 'agents/planner.yaml': approvalPlanner, 'agents/executor.yaml': approvalExecutor }) },
   kest: { files: files({ 'crew.yaml': kestCrew, 'agents/lead.yaml': kestLead, 'agents/operator.yaml': kestOperator, 'policies/commands.rego': kestCommands, 'policies/messages.cedar': kestMessages }) },
 };
 
