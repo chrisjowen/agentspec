@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../../../../schema/ui-library.schema.json
+spec: ui-library/v1
+id: openui
+version: 1.0.0
+format: openui-json
+description: >-
+  A small OpenUI-style component library: a JSON tree of { component, props, children } nodes.
+  It is open world: any component name is a valid node, so a host's own components
+  (acme.trip-carousel) pass through as they are; the catalogue below only describes the
+  common ones and how they read as text.
+tree:
+  component: component
+  children: [children, slots/*]
+components:
+  stack:
+    description: Lays its children out in a column.
+  card:
+    description: A titled card; its children are its body.
+    fallback: "{{props.title}}"
+  text:
+    description: A paragraph of text in props.text.
+    fallback: "{{props.text}}"
+  table:
+    description: "A table: props.columns (strings) and props.rows (arrays of cells)."
+    fallback: "{{props.columns}}"
+  list:
+    description: A bulleted list of props.items (strings).
+    fallback: "{{props.items}}"
+  button:
+    description: A button; a host sends props.action back as the user's next message.
+    fallback: "[{{props.label}}]"
+  form:
+    description: "A form of props.fields ({ name, label, type }); a host sends the values back as the user's next message."
+    fallback: "{{props.title?}}"
+  image:
+    description: An image from props.src (https only) with props.alt.
+    fallback: "{{props.alt}}"
+schema:
+  $ref: "#/$defs/node"
+  $defs:
+    node:
+      type: object
+      required: [component]
+      properties:
+        component: { type: string, pattern: "^[A-Za-z][A-Za-z0-9._-]*$" }
+        props: { type: object }
+        children: { type: array, items: { $ref: "#/$defs/node" } }
+        slots:
+          type: object
+          additionalProperties:
+            oneOf:
+              - { $ref: "#/$defs/node" }
+              - { type: array, items: { $ref: "#/$defs/node" } }
+      additionalProperties: false

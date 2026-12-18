@@ -15,6 +15,11 @@ from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, S
 
 if TYPE_CHECKING:
     from .crew.types import CrewCapabilities
+    from .output import OutputPlan
+
+#: Distinguishes "no value was given" from a value that is legitimately JSON `null`, for fields
+#: (`HarnessTurn.output`, `Answer.output`) a bare `None` default cannot tell apart from a null answer.
+UNSET: Any = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,15 +126,19 @@ class SessionPlan:
     #: every model call; those that emulate `limits.tokens` report each call's `usage()`. The
     #: core counts turns, tool calls (through `gate`), wall-clock time and turn costs itself.
     limits: SessionMeter
-    #: The session's model fallback (§5.4), for adapters that declare `model.fallback`: set
+    #: The session's model fallback (§5.5), for adapters that declare `model.fallback`: set
     #: `current` to the family chosen at start, report each failed model call to `failed()`
     #: (with the error mapped to a ModelError class) and act on its decision.
     fallback: ModelFallback
     #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
     #: `crew["native_subagents"]` and a crew's pattern asked for them.
     subagents: list[SubAgentPlan] = field(default_factory=list)
-    #: The context policy (§5.5), for adapters that declare `model.context`; None when the agent has none.
+    #: The context policy (§5.6), for adapters that declare `model.context`; None when the agent has none.
     context: ContextManager | None = None
+    #: The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
+    #: already added the `respond` tool and its instructions; a native adapter has its harness
+    #: produce a value matching `schema` and returns it as `HarnessTurn.output`.
+    output: OutputPlan | None = None
 
 
 @dataclass(slots=True)
@@ -163,6 +172,10 @@ class HarnessTurn:
     cost_usd: float | None = None
     #: The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it.
     usage: TokenUsage | None = None
+    #: The answer's structured value, from a harness with native structured output (`output.json`
+    #: or `output.ui` declared `native`). The runtime validates it; an adapter never repairs it.
+    #: `UNSET` (the default) when the adapter did not produce one; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
 
 
 class HarnessSession(Protocol):

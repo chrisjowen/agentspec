@@ -78,6 +78,8 @@ CAPABILITIES: CapabilityMatrix = {
     "limits.steps": Capability("unsupported", "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused."),
     "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
+    "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
+    "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
 }
 
 
@@ -85,7 +87,7 @@ CAPABILITIES: CapabilityMatrix = {
 CREW_CAPABILITIES: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": False,
     "delegate_usage_reporting": False,

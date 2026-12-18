@@ -1,4 +1,4 @@
-"""Port of test/limits.test.ts: limits (§7.5), model fallback (§5.4) and context policies (§5.5)."""
+"""Port of test/limits.test.ts: limits (§7.5), model fallback (§5.5) and context policies (§5.6)."""
 
 from __future__ import annotations
 

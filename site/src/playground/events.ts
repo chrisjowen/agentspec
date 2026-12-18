@@ -7,6 +7,10 @@ import { markdown } from './render-text.ts';
 import { describe, EVENT_KIND, searchResults, trace, viaOf } from './trace.ts';
 import { addBot, addSys, askCard, thinking, toolLine } from './chat.ts';
 import { chairOf, crewMessage, divider, memberColor, runCard } from './crew-run.ts';
+import { addUi } from './ui-render.ts';
+
+/** The last ui@1 tree's fallback, so a reply whose text is only that fallback is not shown twice. */
+let shownFallback: string | undefined;
 
 /* ---------------- one streamed event */
 
@@ -62,8 +66,14 @@ export function onEvent(e: Json): void {
       );
       break;
     }
+    case 'ui':
+      trace({ kind: 'ext', name: 'ui', what: `${e.member ?? e.agent}: a ${String(e.payload?.component ?? 'component')} tree from ${e.library}`, verdict: 'allow', data: e });
+      shownFallback = e.fallback;
+      addUi(e);
+      break;
     case 'reply':
       onReply(e, crew);
+      shownFallback = undefined;
       break;
     case 'error':
       thinking(undefined);
@@ -169,8 +179,14 @@ function onReply(e: Json, crew: boolean): void {
   if (e.status === 'ok' || e.status === 'no-decision') {
     const doc = mainDoc() ?? {};
     const byline = crew ? `<span>outcome by ${esc(doc.outcome?.by ?? 'lead')}${doc.outcome?.report_by ? ` · report by ${esc(doc.outcome.report_by)}` : ''}</span><span>${run?.messages ?? 0} messages</span>` : `<span>${esc(H().name)}</span>`;
-    addBot(markdown(e.text || '(no text)'), `${byline}<span>${usd(S.sessionUsd)} so far</span>`);
+    // A declared output (agent/v1 §5.2) shows as the typed value under the text.
+    const typed = e.output !== undefined ? `<details class="typed-output" open><summary>output</summary><pre>${esc(JSON.stringify(e.output, null, 2))}</pre></details>` : '';
+    if (e.text !== shownFallback || typed) addBot(markdown(e.text || '(no text)') + typed, `${byline}<span>${usd(S.sessionUsd)} so far</span>`);
+    if (e.uiWithheld) addSys(`An after_ui guard withheld the UI; the reply is its text fallback: ${esc(e.uiWithheld)}`, 'deny');
     if (e.ended) addSys('An after_turn guard ended the session. Start a new one to keep going.', 'deny');
+  } else if (e.status === 'invalid') {
+    const errors = (e.errors ?? []).map((x: string) => `<li>${esc(x)}</li>`).join('');
+    addBot(`<p><b>Answer invalid</b> (output-invalid): it never matched the declared output, so nothing of it was delivered.</p>${errors ? `<ul>${errors}</ul>` : ''}`, '', 'withheld');
   } else {
     addBot(`<p><b>${e.status === 'withheld' ? 'Response withheld' : 'Turn denied'}</b> by a ${e.status === 'withheld' ? 'before_response' : 'before_turn'} guard: ${esc(e.reason ?? '')}</p>`, '', e.status);
   }

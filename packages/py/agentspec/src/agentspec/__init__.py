@@ -12,6 +12,15 @@ from .evals import (
     evals_field_diagnostics,
     validate_evals,
 )
+from .extension_manifest import (
+    ExtensionFailure,
+    ExtensionInfo,
+    ExtensionManifest,
+    block_reference_sites,
+    extension_reference_sites,
+    load_extension,
+    value_at,
+)
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
 from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
 from .limits import LIMIT_CAPS, LimitCap, duration_ms, limit_caps, token_count, widened_limits
@@ -27,6 +36,7 @@ from .locations import (
 )
 from .lock import Lock, LockEntry, LockResult, LockSpec, create_lock, parse_lock, resolve_pinned, serialize_lock
 from .metadata import MAX_ICON_BYTES, icon_problem, is_spdx_expression, metadata_diagnostics, unsafe_svg
+from .output import UiLibraryManifest, is_ui_extension, output_problems, read_output_schema, read_ui_library
 from .reference import (
     REGISTRY_KINDS,
     FileReference,
@@ -59,12 +69,14 @@ from .schemas import (
     SchemaCompileError,
     SchemaIssue,
     agent_schema,
+    compile_foreign_schema,
     crew_schema,
     eval_report_schema,
     evals_schema,
     extension_schema,
     handlers_schema,
     pattern_schema,
+    ui_library_schema,
     validate_eval_report_schema,
     validate_evals_schema,
 )
@@ -81,7 +93,7 @@ from .template import (
     render_string,
     render_text,
 )
-from .validate import ExtensionInfo, ValidationResult, validate_agent, validate_document, validate_file
+from .validate import ValidationResult, validate_agent, validate_document, validate_file
 from .yaml_load import ParsedYaml, parse_yaml
 
 __version__ = "0.1.0"
@@ -105,7 +117,9 @@ __all__ = [
     "DirectoryRegistry",
     "EvalsFieldResult",
     "EvalsValidation",
+    "ExtensionFailure",
     "ExtensionInfo",
+    "ExtensionManifest",
     "FileContent",
     "FileReference",
     "FileResolver",
@@ -144,13 +158,16 @@ __all__ = [
     "SecretResolver",
     "TemplateError",
     "TreeContent",
+    "UiLibraryManifest",
     "ValidationResult",
     "agent_schema",
     "beside_diagnostics",
+    "block_reference_sites",
     "canonical_reference",
     "check_agent_templates",
     "check_param_templates",
     "compare_versions",
+    "compile_foreign_schema",
     "condition_paths",
     "create_lock",
     "crew_reference_sites",
@@ -162,6 +179,7 @@ __all__ = [
     "evals_field_diagnostics",
     "evals_schema",
     "evals_sites",
+    "extension_reference_sites",
     "extension_schema",
     "find_secrets",
     "handlers_schema",
@@ -171,15 +189,20 @@ __all__ = [
     "integrity_of",
     "is_exact_version",
     "is_spdx_expression",
+    "is_ui_extension",
     "limit_caps",
+    "load_extension",
     "metadata_diagnostics",
     "normalise_condition",
+    "output_problems",
     "parse_condition",
     "parse_handler_catalog",
     "parse_lock",
     "parse_reference",
     "parse_yaml",
     "pattern_schema",
+    "read_output_schema",
+    "read_ui_library",
     "reference_sites",
     "registry_chain_from",
     "render",
@@ -191,6 +214,7 @@ __all__ = [
     "select_version",
     "serialize_lock",
     "token_count",
+    "ui_library_schema",
     "unsafe_svg",
     "validate_agent",
     "validate_crew",
@@ -199,5 +223,6 @@ __all__ = [
     "validate_evals",
     "validate_evals_schema",
     "validate_file",
+    "value_at",
     "widened_limits",
 ]

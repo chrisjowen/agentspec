@@ -98,13 +98,15 @@ export const capabilities: CapabilityMatrix = {
   'limits.steps': { support: 'unsupported', note: "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused." },
   'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
 };
 
 /** What Deep Agents does for a crew: delegates run as `task` sub-agents of the lead. */
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: true,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: false,
   delegate_usage_reporting: false,

@@ -3,6 +3,7 @@ import type { ContextManager } from './context.ts';
 import type { ModelFallback } from './fallback.ts';
 import type { ReportedUsage, SessionMeter } from './limits.ts';
 import type { CrewCapabilities } from './crew/types.ts';
+import type { OutputPlan } from './output.ts';
 import type { Policy } from './policy.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
 
@@ -102,13 +103,19 @@ export interface SessionPlan {
    */
   limits: SessionMeter;
   /**
-   * The session's model fallback (§5.4), for adapters that declare `model.fallback`: set
+   * The session's model fallback (§5.5), for adapters that declare `model.fallback`: set
    * `current` to the family chosen at start, report each failed model call to `failed()`
    * (with the error mapped to a {@link ModelError} class) and act on its decision.
    */
   fallback: ModelFallback;
-  /** The context policy (§5.5), for adapters that declare `model.context`; undefined when the agent has none. */
+  /** The context policy (§5.6), for adapters that declare `model.context`; undefined when the agent has none. */
   context: ContextManager | undefined;
+  /**
+   * The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
+   * already added the `respond` tool and its instructions; a native adapter has its harness
+   * produce a value matching `schema` and returns it as {@link HarnessTurn.output}.
+   */
+  output?: OutputPlan;
 }
 
 /** The tokens a turn used, as the harness reports them. */
@@ -126,6 +133,11 @@ export interface HarnessTurn {
   costUsd?: number;
   /** The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it. */
   usage?: TokenUsage;
+  /**
+   * The answer's structured value, from a harness with native structured output (`output.json`
+   * or `output.ui` declared `native`). The runtime validates it; an adapter never repairs it.
+   */
+  output?: unknown;
 }
 
 /** One running harness session. */

@@ -8,8 +8,10 @@ from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
 from agentspec import LimitCap, Lock, OutcomeKind, PatternInfo
 
+from ..adapter import UNSET
 from ..fallback import ModelSwitch
 from ..types import HandlerEntry, RemoteSpec, ResolvedAgent
+from ..ui import UiEvent
 
 
 class CrewCapabilities(TypedDict):
@@ -72,7 +74,7 @@ class Envelope:
     attachments: list[Attachment] = field(default_factory=list)
     #: The message this one answers.
     reply_to: str | None = None
-    #: Model switches the answering member's session made for this answer (agent/v1 §5.4).
+    #: Model switches the answering member's session made for this answer (agent/v1 §5.5).
     switches: list[ModelSwitch] | None = None
     #: A native delegate's own usage, informational only (§12): None when the harness cannot attribute it.
     reported_cost_usd: float | None = None
@@ -83,8 +85,9 @@ class MemberReply:
     """A member's answer to one message: `ok` with its text, or a reason otherwise.
 
     `denied`/`withheld` when the crew's or the member's own guards stopped the message or its
-    answer, `limit-exceeded` when one of the member's limits ended its turn (agent/v1 §7.5),
-    `failed` when its model failed past fallback (§5.4).
+    answer, or the answer did not match the member's declared output; `limit-exceeded` when one
+    of the member's limits ended its turn (agent/v1 §7.5); `failed` when its model failed past
+    fallback (§5.5).
     """
 
     status: Literal["ok", "denied", "withheld", "limit-exceeded", "failed"]
@@ -92,6 +95,11 @@ class MemberReply:
     reason: str | None = None
     #: What the reply cost, even a withheld one: counts against the crew's budget (§7.5).
     cost_usd: float | None = None
+    #: The member's validated structured output (its declared `output`, or a remote agent's data part).
+    #: `UNSET` (the default) when the member gave no output at all; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
+    #: The member's ui@1 tree, as the `ui` event.
+    ui: UiEvent | None = None
     #: A native delegate's own usage, informational only: never added to the crew's budget.
     reported_cost_usd: float | None = None
     #: Model switches the member's session made for this answer (`ok` replies).
@@ -100,11 +108,14 @@ class MemberReply:
 
 @dataclass(frozen=True, slots=True)
 class SessionEvent:
-    """What a member session streams while it answers: a `delta` of text, then the `reply`."""
+    """What a member session streams while it answers: `delta` text as it comes, then the typed
+    `output` and the `ui` tree (ui@1) when the answer has them, then the `reply`."""
 
-    type: Literal["delta", "reply"]
+    type: Literal["delta", "output", "ui", "reply"]
     text: str = ""
     reply: MemberReply | None = None
+    output: Any = None
+    ui: UiEvent | None = None
 
 
 class MemberSession(Protocol):
@@ -210,12 +221,15 @@ class ResolvedCrew:
 
 @dataclass(frozen=True, slots=True)
 class CrewEvent:
-    """What a run streams to `on_event`: each delivered `message`, and `delta` text as streaming members produce it."""
+    """What a run streams to `on_event`: each delivered `message`, `delta` text as streaming members
+    produce it, and members' typed `output` and ui@1 trees (`ui`)."""
 
-    type: Literal["message", "delta"]
+    type: Literal["message", "delta", "output", "ui"]
     message: Envelope | None = None
     member: str | None = None
     text: str = ""
+    output: Any = None
+    ui: UiEvent | None = None
 
 
 @dataclass(slots=True)

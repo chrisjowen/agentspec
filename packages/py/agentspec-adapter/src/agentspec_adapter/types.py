@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
-from agentspec import Condition, Lock
+from agentspec import Condition, Lock, UiLibraryManifest
 
 if TYPE_CHECKING:
     from .context import ContextPolicy
@@ -25,9 +25,9 @@ class ModelPreferences:
     reasoning: Reasoning | None = None
     #: Smallest acceptable context window, in tokens.
     min_context: int | None = None
-    #: `model.fallback`: what to switch to when the model fails during a session (§5.4).
+    #: `model.fallback`: what to switch to when the model fails during a session (§5.5).
     fallback: list[FallbackRule] | None = None
-    #: `model.context`: what happens near the context window (§5.5).
+    #: `model.context`: what happens near the context window (§5.6).
     context: ContextPolicy | None = None
 
 
@@ -131,13 +131,14 @@ class SkillSpec:
 
 @dataclass(slots=True)
 class Match:
-    """`match:` with every value normalised to a list of globs. `from_` (`from:`) and `to` are crew/v1's."""
+    """`match:` with every value normalised to a list of globs. `from_` (`from:`) and `to` are crew/v1's; `component` is ui@1's."""
 
     tool: list[str] | None = None
     mcp: list[str] | None = None
     skill: list[str] | None = None
     from_: list[str] | None = None
     to: list[str] | None = None
+    component: list[str] | None = None
 
 
 @dataclass(slots=True)
@@ -174,6 +175,53 @@ class ExtensionSpec:
 
 
 @dataclass(slots=True)
+class UiLibrarySpec:
+    """A ui@1 component library, resolved and held to the lock."""
+
+    #: The reference as written in `ui.library`.
+    ref: str
+    #: Where it resolved: the exact version for a registry reference (`ui-lib://agentspec/openui@1.0.0`).
+    url: str
+    integrity: str
+    manifest: UiLibraryManifest
+
+
+@dataclass(slots=True)
+class JsonOutputSpec:
+    """`output:` with `kind: json`: every answer is a value matching `schema`."""
+
+    schema: JsonSchema
+    #: Whether every answer must carry the output; False lets the model answer in plain text.
+    require: bool = True
+    #: How often the model is asked again before the turn fails with `output-invalid`.
+    retries: int = 1
+    #: JSON Pointer to the string field used as the answer's text.
+    text: str | None = None
+    kind: Literal["json"] = "json"
+    #: The compiled schema, once the runtime has validated a value against it.
+    compiled: Any = field(default=None, init=False, repr=False, compare=False)
+
+
+@dataclass(slots=True)
+class UiOutputSpec:
+    """`output:` with `kind: ui`: every answer is a component tree from the ui@1 block's library."""
+
+    library: UiLibrarySpec
+    require: bool = True
+    retries: int = 1
+    #: The `ui.components` allow-list (globs), checked on every node.
+    components: list[str] | None = None
+    fallback: Literal["text", "markdown", "omit"] = "text"
+    max_bytes: int = 65_536
+    kind: Literal["ui"] = "ui"
+    #: The library's compiled tree schema, once the runtime has validated a tree against it.
+    compiled: Any = field(default=None, init=False, repr=False, compare=False)
+
+
+OutputSpec: TypeAlias = JsonOutputSpec | UiOutputSpec
+
+
+@dataclass(slots=True)
 class ResolvedAgent:
     """An agent/v1 file after validation and resolution.
 
@@ -198,6 +246,8 @@ class ResolvedAgent:
     model: ModelPreferences | None = None
     #: `limits` (§7.5): bounds on each session.
     limits: AgentLimits | None = None
+    #: The declared shape of every answer (§5.4), with its schema or component library resolved.
+    output: OutputSpec | None = None
     lock: Lock | None = None
     #: The `prompt_ref` the prompt was read from, when the file gives one.
     prompt_ref: str | None = None

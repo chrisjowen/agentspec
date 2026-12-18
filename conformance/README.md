@@ -21,6 +21,7 @@ agent:                       # the agent file, written as config.yaml
   ...
 requires: [model.fallback]   # optional: parts the scenario exercises; an adapter that marks one unsupported must refuse at load
 approve: false               # the approver's answer; omit for no approver
+registry: true               # optional: resolve registry references (ui@1, ui-lib://) against the repository's registry/
 ignore_extensions: [mood]    # optional
 session: { params: {} }      # params for start_session
 turns:
@@ -31,11 +32,13 @@ turns:
       - error: overloaded                                  # or: the call fails with a model error class
       - text: It was denied.
     expect: { status: ok, text: It was denied. }           # also reason_contains, ended, error, verdict,
-                                                           # limit, error_class, model, switches
+    # limit, error_class, model, switches;
+    # declared output (agent/v1 §5.4): status invalid, output (exact), ui (null for none, else
+    # fields of the ui event that must match exactly) and ui_withheld
 expect:
   error: { at: create, type: BindingError }   # or at: session; with message_contains
   tool_runs: [{ tool: echo, args: { text: hi } }]
-  records: [before_tool_call:echo=deny]        # what the `record` hook saw: event[:mcp/tool]=verdict[:is_error]
+  records: [before_tool_call:echo=deny]        # what the `record` hook saw: event[:mcp/tool]=verdict[:is_error]; after_ui:<components>=verdict
   approvals: 1
   model_saw: [echo is off limits]              # substrings of the tool results the model received
   model_did_not_see: [...]
@@ -71,6 +74,11 @@ Every runner provides the same host:
   stdio MCP server with the tools `echo`, `shout` and `whoami`, and `a2a-server.mjs`, a
   fake remote agent. A scenario with `remote: true` starts the latter, and `@@A2A@@`
   becomes its base URL.
+
+A scripted model answers a declared output by calling the generated `respond` tool, since
+every adapter here emulates it; scenarios 42 to 49 cover typed JSON, retries, failing closed,
+optional output, a ui@1 tree with a custom component, `after_ui` guards, the component
+allow-list and a sub-agent's typed result.
 
 The runner also applies one rule to every scenario. If the agent uses a part the
 adapter's capability matrix marks `unsupported` (or one its `requires` names), or a

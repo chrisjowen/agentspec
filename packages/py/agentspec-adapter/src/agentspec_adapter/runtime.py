@@ -23,7 +23,7 @@ from .adapter import (
     ToolCallInfo,
     ToolImplementation,
 )
-from .capabilities import budget_issues
+from .capabilities import Support, budget_issues
 from .context import ContextManager, HandlerSummarizer, Summarizer
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
@@ -39,6 +39,7 @@ from .instrumentation import (
 )
 from .limits import SessionMeter, tighten_limits
 from .load import AUTO, load_agent
+from .output import SessionOutput, session_output
 from .policy import Approver, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions
 from .session import AgentSession, TurnResult
@@ -48,6 +49,9 @@ from .types import ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
+
+#: `Agent.plan`'s default output: a fresh `session_output()`.
+_NEW_OUTPUT: Any = object()
 
 
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
@@ -124,7 +128,7 @@ class AgentOptions:
     observe: PolicyObserver | None = None
     #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
     instrumentation: list[Instrumentation] = field(default_factory=list)
-    #: Summarisers by name, for `model.context.summarizer.handler` (§5.5). Every one the agent names must be registered.
+    #: Summarisers by name, for `model.context.summarizer.handler` (§5.6). Every one the agent names must be registered.
     summarizers: dict[str, Summarizer] = field(default_factory=dict)
 
 
@@ -265,14 +269,33 @@ class Agent:
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
+        output = self.session_output()
         plan = self.plan(
-            params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent, limits=limits
+            params,
+            session_id,
+            prompt_append=prompt_append,
+            tools=tools,
+            subagents=subagents,
+            parent=parent,
+            limits=limits,
+            output=output,
         )
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness, plan.limits, plan.fallback)
+        return AgentSession(plan.session_id, plan.policy, harness, plan.limits, plan.fallback, output)
+
+    def session_output(self, support: Support | None = None) -> SessionOutput | None:
+        """How one session of this agent produces its declared output: natively, or by the generated
+        `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+        must always use the emulated path (a native sub-agent's delegation gate has no channel for
+        a native structured value)."""
+        spec = self.definition.output
+        if spec is None:
+            return None
+        resolved = support if support is not None else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
+        return session_output(spec, resolved)
 
     def plan(
         self,
@@ -284,6 +307,7 @@ class Agent:
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
         limits: dict[LimitCap, float] | None = None,
+        output: SessionOutput | None = _NEW_OUTPUT,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -293,8 +317,11 @@ class Agent:
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
         started from, for telemetry; `limits` are tighter caps (a member's `overrides.limits`),
-        each applied as the smaller of it and the agent's own.
+        each applied as the smaller of it and the agent's own. `output` is how the session
+        produces its declared output (by default a fresh `session_output()`); its `respond` tool
+        and prompt are added.
         """
+        out = self.session_output() if output is _NEW_OUTPUT else output
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
         definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
@@ -307,18 +334,18 @@ class Agent:
             self._options.on_hook_error,
             observe=self._observe,
         )
-        prompt = self._prompt(definition, params)
+        prompt = "\n\n".join(p for p in (self._prompt(definition, params), prompt_append, out.prompt if out else None) if p)
         tightened = tighten_limits(definition.limits, limits)
         budget = budget_issues(tightened, getattr(self.adapter, "crew", None))
         if budget:
             raise UnsupportedFeatureError(self.adapter.id, budget)
         meter = SessionMeter(tightened, policy)
         model = definition.model
-        bound = [*self._tools(definition, session_id, params, meter), *(tools or [])]
+        bound = [*self._tools(definition, session_id, params, meter), *(tools or []), *([out.tool] if out and out.tool else [])]
         return SessionPlan(
             agent=definition,
             session_id=session_id,
-            prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
+            prompt=prompt,
             model=model,
             params=params,
             tools=bound,
@@ -330,6 +357,7 @@ class Agent:
             fallback=ModelFallback(model, policy, bool(bound) or bool(definition.mcp)),
             subagents=list(subagents or []),
             context=ContextManager(model.context, policy, self._options.summarizers) if model and model.context else None,
+            output=out.plan if out else None,
         )
 
     async def run(

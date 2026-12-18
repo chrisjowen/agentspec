@@ -8,9 +8,10 @@ import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from .adapter import BoundTool, ToolContext, ToolImplementation
+from .adapter import UNSET, BoundTool, ToolContext, ToolImplementation
 from .errors import BindingError
 from .handlers import SessionParent
+from .output import json_text
 from .remote import connect_remote
 from .types import McpServerSpec, RemoteSpec, ResolvedAgent
 
@@ -112,7 +113,8 @@ def bind_tools(
                 # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
                 connection = await connect_remote(spec, options.remote)
                 try:
-                    return (await meter.cancellable(connection.send(str(args.get("prompt", ""))))).text
+                    reply = await meter.cancellable(connection.send(str(args.get("prompt", ""))))
+                    return json_text(reply.output) if reply.output is not UNSET else reply.text
                 finally:
                     await connection.close()
 
@@ -138,7 +140,10 @@ def bind_tools(
             # What a sub-agent spends counts against the calling session too (§7.5).
             if result.counters is not None:
                 meter.add_spend(result.counters)
-            return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
+            if result.status != "ok":
+                return f"[sub-agent {name}: {result.reason}]"
+            # A sub-agent's declared output is its tool result, as JSON.
+            return json_text(result.output) if result.output is not UNSET else result.text or ""
 
         bound.append(
             BoundTool(

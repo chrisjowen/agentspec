@@ -22,15 +22,18 @@ _NOTES = {
     "limits.tokens": Capability("native", "Each scripted call reports its usage."),
 }
 
+_respond = Capability("emulated", "The core's `respond` tool, called in the loop.")
+
 CAPABILITIES = {
-    part: (_none if part.startswith("mcp.") else _NOTES.get(part, _native)) for part in CAPABILITY_PARTS
+    part: (_none if part.startswith("mcp.") else _respond if part.startswith("output.") else _NOTES.get(part, _native))
+    for part in CAPABILITY_PARTS
 }
 
 #: The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too.
 CREW: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": True,
     "delegate_usage_reporting": True,

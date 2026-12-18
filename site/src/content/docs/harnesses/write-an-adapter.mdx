@@ -38,6 +38,16 @@ export const myHarness: HarnessAdapter = {
 
 Tool calls happen inside the harness, so the adapter must report them from the harness's own interception point (middleware, a hook callback, an extension event) through `plan.gate.before` and `plan.gate.after`. Report every call, including the harness's built-in tools. The core then runs the guards and hooks and tells the adapter the verdict; use `deniedMessage` for what the model is told when a call is denied. Session, turn and response events are run by the core around `send`, so the adapter does not handle them.
 
+## Declared output
+
+When the agent declares an [`output`](/spec/output/), `plan.output` says what to produce: `kind`, the `schema` every answer must match and whether it is `emulated`. Mark `output.json` and `output.ui` in the capability matrix:
+
+- **`emulated`**: the core adds a `respond` tool (whose parameters are the schema) to `plan.tools` and tells the model to call it. Pass it to the harness like any tool; there is nothing else to do.
+- **`native`**: have the harness produce a value matching `plan.output.schema` (its JSON or structured-output mode) and return it from `send` as `output`. Do not repair it: the core validates every value, sends the errors back for a retry and fails the turn closed.
+- **`unsupported`**: `assertSupported` then refuses agents that declare that kind of output.
+
+A `ui@1` tree comes back the same way, as `output`; the core validates it against the library, runs `after_ui` and hands it to the host as a `ui` event. Never rewrite or drop it.
+
 ## Native sub-agents for crews
 
 An adapter that declares `crew.native_subagents` receives an orchestrator's local delegates in `plan.subagents`. Each `SubAgentPlan` has the delegate's `name`, `description` and own `plan` (prompt, model, bound tools gated by `plan.gate`), and a `delegation` gate. Register each as one of the harness's own sub-agents, gate its tool calls with its own `plan.gate`, and when the lead delegates:
@@ -47,7 +57,7 @@ An adapter that declares `crew.native_subagents` receives an orchestrator's loca
 3. run the sub-agent, then call `delegation.after(task, answer)` and give the lead its `text`;
 4. report the result to the lead's `plan.gate.after`.
 
-The core runs the crew's message guards and the delegate's own turn events inside those calls, so the transcript and records match the coordinated path. A turn's cost goes in `send`'s `costUsd` when the adapter declares `cost_reporting`.
+The core runs the crew's message guards and the delegate's own turn events inside those calls, so the transcript and records match the coordinated path. A turn's cost goes in `send`'s `costUsd` when the adapter declares `cost_reporting`. `delegation.after` only carries the delegate's `text`, so a delegate with a declared output always produces it through the emulated `respond` tool, whatever `output.json`/`output.ui` the adapter declares (see [crew capabilities](/crews/harnesses/#crew-capabilities)).
 
 ## Limits, fallback and context
 

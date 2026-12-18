@@ -19,6 +19,7 @@ export const CORE_KEYS = [
   'metadata',
   'evals',
   'limits',
+  'output',
 ] as const;
 
 /** Hook and guard events defined by agent/v1. Extensions may add more. */
@@ -120,6 +121,7 @@ export function referenceSites(doc: unknown): ReferenceSite[] {
     doc.extensions.forEach((raw, i) => add(['extensions', i], raw, { kind: 'ext', allowBare: true }));
   }
   if ('prompt_ref' in doc) add(['prompt_ref'], doc.prompt_ref, { kind: 'prompts' });
+  if (isObject(doc.output) && 'schema_ref' in doc.output) add(['output', 'schema_ref'], doc.output.schema_ref, { kind: 'schemas' });
   if (Array.isArray(doc.skills)) {
     doc.skills.forEach((raw, i) => {
       // A skill is a reference, or { ref, when }.

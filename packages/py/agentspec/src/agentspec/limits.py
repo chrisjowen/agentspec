@@ -11,11 +11,11 @@ from typing import Any, Literal, TypeAlias, get_args
 
 from .content import content_file
 from .diagnostics import DiagnosticCode
+from .extension_manifest import _decode
 from .locations import is_object, pointer
 from .lock import Lock, resolve_pinned
 from .reference import ParseReferenceOptions, ReferenceParseError, parse_reference
 from .resolver import RegistryResolver
-from .validate import _decode
 from .yaml_load import parse_yaml
 
 LimitCap: TypeAlias = Literal[

@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DirectoryRegistry } from 'agentspec';
 import { stringify } from 'yaml';
+import type { HarnessAdapter } from '../src/adapter.ts';
 import { CONFORMANCE_DIR, ScriptedModel, startFakeRemote, type FakeRemote } from '../src/conformance/index.ts';
 import { loadCrew } from '../src/crew/load.ts';
 import { PatternRegistry, registerPattern, standardPatterns } from '../src/crew/registry.ts';
@@ -15,9 +16,9 @@ import { HandlerRegistry } from '../src/handlers.ts';
 import type { Instrumentation, InstrumentedTarget } from '../src/instrumentation.ts';
 import { parseLimits, SessionMeter } from '../src/limits.ts';
 import { Policy } from '../src/policy.ts';
-import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient } from '../src/remote.ts';
+import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient, type RemoteEvent } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
-import { referenceAdapter } from './reference-adapter.ts';
+import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
 
 const registry = new DirectoryRegistry(join(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'agentspec' });
 
@@ -68,6 +69,28 @@ describe('remote agents', () => {
     assert.match(final, /Stream it/);
   });
 
+  it('keeps a present null data part as structured output while streaming an A2A reply', async () => {
+    const events = [
+      { jsonrpc: '2.0', id: 1, result: { kind: 'status-update', taskId: 't1', contextId: 'c1', status: { state: 'working' }, final: false } },
+      { jsonrpc: '2.0', id: 1, result: { kind: 'artifact-update', taskId: 't1', contextId: 'c1', artifact: { artifactId: 'answer', parts: [{ kind: 'data', data: null }] }, append: false } },
+      { jsonrpc: '2.0', id: 1, result: { kind: 'status-update', taskId: 't1', contextId: 'c1', status: { state: 'completed' }, final: true } },
+    ];
+    const sse = events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+    const connection = await connectRemote(
+      { protocol: 'a2a', card: 'https://example.invalid/card.json', headers: {} },
+      {
+        fetch: async (input: RequestInfo | URL) =>
+          String(input).endsWith('/card.json')
+            ? new Response(JSON.stringify({ url: '/a2a', capabilities: { streaming: true } }), { headers: { 'content-type': 'application/json' } })
+            : new Response(sse, { headers: { 'content-type': 'text/event-stream' } }),
+      },
+    );
+    let done: RemoteEvent | undefined;
+    for await (const event of connection.stream('null please')) if (event.type === 'done') done = event;
+    assert.ok(done?.type === 'done');
+    assert.equal(done.reply.output, null);
+  });
+
   it('fails at connect time when the card cannot be read', async () => {
     await assert.rejects(connectRemote({ protocol: 'a2a', card: `${remote.url}/nope.json`, headers: {} }), RemoteAgentError);
   });
@@ -77,6 +100,24 @@ describe('remote agents', () => {
     const reply = await connection.send('Plain HTTP');
     assert.match(reply.text, /Plain HTTP/);
     assert.ok(reply.contextId);
+  });
+
+  it('treats a present null "output" from a plain HTTP agent as its structured output, not an error', async () => {
+    const connection = await connectRemote(
+      { protocol: 'http', url: 'https://example.invalid/http', headers: {} },
+      { fetch: async () => new Response(JSON.stringify({ output: null }), { headers: { 'content-type': 'application/json' } }) },
+    );
+    const reply = await connection.send('null please');
+    assert.equal(reply.text, 'null');
+    assert.equal(reply.output, null);
+  });
+
+  it('still refuses a plain HTTP agent that answers JSON with no "output" key at all', async () => {
+    const connection = await connectRemote(
+      { protocol: 'http', url: 'https://example.invalid/http', headers: {} },
+      { fetch: async () => new Response(JSON.stringify({ status: 'ok' }), { headers: { 'content-type': 'application/json' } }) },
+    );
+    await assert.rejects(connection.send('no output'), /answered JSON without an "output"/);
   });
 
   it('calls one MCP tool with the task in its argument', async () => {
@@ -263,6 +304,36 @@ describe('crews', () => {
     assert.equal(result.text, 'Done.');
     assert.equal(result.costUsd, 0.3);
     assert.equal(result.transcript.find((m) => m.from === 'helper' && m.to === 'lead')?.reportedCostUsd, 0.3);
+  });
+
+  it('always uses the emulated respond tool for a native sub-agent, even when its adapter declares output.json native', async () => {
+    const model = new ScriptedModel();
+    model.push([
+      { tool_calls: [{ name: 'helper', args: { prompt: 'task' } }] },
+      { tool_calls: [{ name: 'respond', args: { verdict: 'ok' } }] },
+      { text: 'Helper answered.' },
+      { text: 'Done.' },
+    ]);
+    const base = referenceAdapter(model);
+    const nativeOutput: HarnessAdapter = { ...base, capabilities: { ...referenceCapabilities, 'output.json': { support: 'native', note: 'native, for this test' } } };
+    const path = crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead' },
+      },
+      {
+        'lead.yaml': agentFile('lead'),
+        'helper.yaml': `${agentFile('helper')}output:\n  schema: { type: object, required: [verdict], properties: { verdict: { type: string } } }\n`,
+      },
+    );
+    const crew = await createCrew(path, { adapter: nativeOutput, registry });
+    const result = await crew.run('Go');
+    assert.equal(result.text, 'Done.');
+    assert.ok(model.seen.some((s) => s.includes('Helper answered.')), model.seen.join('\n'));
+    assert.ok(!model.seen.some((s) => s.includes('withheld')), model.seen.join('\n'));
   });
 
   it('stops a run at its timeout and still ends every session', async () => {

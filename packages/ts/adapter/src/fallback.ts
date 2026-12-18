@@ -2,7 +2,7 @@ import { BindingError } from './errors.ts';
 import type { Policy } from './policy.ts';
 import type { ModelPreferences, Reasoning } from './types.ts';
 
-/** The failure classes adapters map provider errors onto (agent/v1 §5.4). */
+/** The failure classes adapters map provider errors onto (agent/v1 §5.5). */
 export const MODEL_ERROR_CLASSES = ['unavailable', 'overloaded', 'rate_limited', 'context_exceeded', 'refused', 'timeout', 'invalid_output'] as const;
 export type ModelErrorClass = (typeof MODEL_ERROR_CLASSES)[number];
 
@@ -45,7 +45,7 @@ export interface ModelCandidate {
 /** Whether the harness can serve a candidate with everything it must carry. */
 export type Serves = (candidate: ModelCandidate) => boolean;
 
-/** A recorded switch: visible on the turn's result and the session (§5.4). */
+/** A recorded switch: visible on the turn's result and the session (§5.5). */
 export interface ModelSwitch {
   from: string;
   to: string;
@@ -71,7 +71,7 @@ function candidate(prefs: ModelPreferences | undefined, rule: FallbackRule, fami
 }
 
 /**
- * A session's model fallback (§5.4). The adapter reports a failed model call; this finds
+ * A session's model fallback (§5.5). The adapter reports a failed model call; this finds
  * the first rule for its class, retries the current model `after` times, then picks the
  * next family the harness can serve, after `on_model_switch` allows it. A family is used
  * at most once per turn, so fallback never loops. A switch lasts for the rest of the session.

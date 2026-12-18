@@ -99,6 +99,8 @@ export const capabilities: CapabilityMatrix = {
   'limits.steps': { support: 'unsupported', note: "Not mapped yet: Pi's model calls are not reported to the runtime, so a declared `max_steps` is refused." },
   'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported per call, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
 };
 
 /**
@@ -109,7 +111,7 @@ export const capabilities: CapabilityMatrix = {
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: false,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: true,
   delegate_usage_reporting: false,

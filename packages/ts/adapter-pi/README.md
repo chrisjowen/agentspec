@@ -59,6 +59,8 @@ the guard extension sees them.
 | `limits.max_steps` | unsupported | Not mapped yet: Pi's model calls are not reported to the runtime, so a declared `max_steps` is refused. |
 | `limits.tokens` | unsupported | Not mapped yet: token usage is not reported per call, so declared token limits are refused. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
+| `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
 <!-- capabilities:end -->
 
 ## Crews
@@ -70,7 +72,7 @@ Pi has no sub-agents, so in an `orchestrator@1` crew the coordinator gives the l
 | --- | --- | --- |
 | `native_subagents` | no | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |
 | `parallel_sessions` | yes | Runs several sessions at once (committee@1 `parallel`). |
-| `structured_output` | no | Returns output that follows a JSON Schema. |
+| `structured_output` | yes | Returns output that follows a JSON Schema. |
 | `streaming` | no | Streams a reply as it is produced. |
 | `cost_reporting` | yes | Reports what each turn cost (crew `limits.budget_usd`). |
 | `delegate_usage_reporting` | no | Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |

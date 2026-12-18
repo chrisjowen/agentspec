@@ -23,6 +23,20 @@ export function parseChoice(text: string, options: readonly string[]): string | 
 }
 
 /**
+ * A typed choice: the `verdict` (or else `decision`) field of a member's structured output
+ * (agent/v1 §5.4), when it is a string. Patterns read it before parsing the text, so a member
+ * that declares an output with that field is read as typed data.
+ */
+export function typedChoice(output: unknown, options?: readonly string[]): string | undefined {
+  if (!isObject(output)) return undefined;
+  for (const field of ['verdict', 'decision']) {
+    const value = output[field];
+    if (typeof value === 'string' && (!options || options.some((o) => o.toLowerCase() === value.toLowerCase()))) return value;
+  }
+  return undefined;
+}
+
+/**
  * One piece of work in a composite pattern, as written at one of its `pattern_fields`: a
  * member's name (the member is asked directly) or a nested pattern (`{ pattern, <block> }`).
  */

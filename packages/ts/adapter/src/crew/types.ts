@@ -2,6 +2,7 @@ import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
 import type { ModelSwitch } from '../fallback.ts';
 import type { LimitCap } from '../limits.ts';
 import type { HandlerEntry, RemoteSpec, ResolvedAgent } from '../types.ts';
+import type { UiEvent } from '../ui.ts';
 
 /**
  * What a member's harness (or remote agent) can do for a crew. Patterns read these to
@@ -48,7 +49,7 @@ export interface Envelope {
   attachments: Attachment[];
   /** The message this one answers. */
   replyTo?: string;
-  /** Model switches the answering member's session made for this answer (agent/v1 §5.4). */
+  /** Model switches the answering member's session made for this answer (agent/v1 §5.5). */
   switches?: ModelSwitch[];
   /** A native delegate's own usage, informational only (§12): `null` when the harness cannot attribute it. */
   reportedCostUsd?: number | null;
@@ -56,17 +57,25 @@ export interface Envelope {
 
 /** A member's answer to one message. */
 export type MemberReply =
-  | { status: 'ok'; text: string; costUsd?: number; switches?: ModelSwitch[]; reportedCostUsd?: number | null }
+  /** `output` is the member's validated structured output (its declared `output`, or a remote agent's data part); `ui` its ui@1 tree. */
+  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent; switches?: ModelSwitch[]; reportedCostUsd?: number | null }
   /**
-   * The crew's or the member's own guards stopped the message or its answer, one of the
-   * member's limits ended its turn (agent/v1 §7.5), or its model failed past fallback (§5.4).
-   * `costUsd` and `reportedCostUsd` carry real spend the member made before withholding its
-   * answer, the same as on an `ok` reply.
+   * The crew's or the member's own guards stopped the message or its answer, the answer did
+   * not match its declared output, one of the member's limits ended its turn (agent/v1 §7.5),
+   * or its model failed past fallback (§5.5). `costUsd` and `reportedCostUsd` carry real spend
+   * the member made before withholding its answer, the same as on an `ok` reply.
    */
   | { status: 'denied' | 'withheld' | 'limit-exceeded' | 'failed'; reason: string; costUsd?: number; reportedCostUsd?: number | null };
 
-/** What a member session streams while it answers. */
-export type SessionEvent = { type: 'delta'; text: string } | { type: 'reply'; reply: MemberReply };
+/**
+ * What a member session streams while it answers: text as it comes, then the typed `output`
+ * and the `ui` tree (ui@1) when the answer has them, then the reply.
+ */
+export type SessionEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'output'; output: unknown }
+  | UiEvent
+  | { type: 'reply'; reply: MemberReply };
 
 /**
  * The session handle: one running conversation with a member, local (an agent on a

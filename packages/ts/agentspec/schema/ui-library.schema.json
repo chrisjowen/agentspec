@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentspec:schema:ui-library:v1",
+  "title": "agentspec ui-library/v1",
+  "description": "A component library for the ui@1 extension: the JSON Schema a UI tree must match, how to walk the tree, and an optional catalogue of components with text fallbacks. agentspec never interprets components; it validates trees against the library's schema and walks them by these rules.",
+  "type": "object",
+  "required": ["spec", "id", "version", "schema"],
+  "properties": {
+    "spec": { "const": "ui-library/v1" },
+    "id": {
+      "description": "Library id. Must equal the name part of the ui-lib:// reference that resolves to it.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "version": {
+      "description": "Exact semantic version.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "description": { "type": "string" },
+    "format": {
+      "description": "The wire format's name, for people and renderers (for example openui-json). Informative.",
+      "type": "string",
+      "minLength": 1
+    },
+    "schema": {
+      "description": "JSON Schema (draft 2020-12) of a whole tree (its root node). Whatever it accepts is a valid tree, custom components included.",
+      "$ref": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "tree": {
+      "description": "How to walk a tree without understanding it.",
+      "type": "object",
+      "properties": {
+        "component": {
+          "description": "The field of a node that names its component. Default component.",
+          "type": "string",
+          "minLength": 1
+        },
+        "children": {
+          "description": "Where a node's children live: a field name (a node or an array of nodes), or <field>/* for every value of a mapping (each a node or an array of nodes). Default [children].",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[^/*]+(/\\*)?$" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "components": {
+      "description": "An optional catalogue of the library's components: what each is for (shown to the model) and how it reads as text where UI cannot be rendered. Components missing here are still valid when the schema accepts them.",
+      "type": "object",
+      "propertyNames": { "type": "string", "minLength": 1 },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "description": { "type": "string" },
+          "fallback": {
+            "description": "Text for this node, with {{path}} reading the node's fields (for example {{props.title}}). Children's fallbacks follow on their own lines.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

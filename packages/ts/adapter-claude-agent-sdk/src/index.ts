@@ -94,6 +94,8 @@ export const capabilities: CapabilityMatrix = {
   'limits.steps': { support: 'unsupported', note: "Not mapped yet: the SDK's `maxTurns` is not driven by `max_steps`, so a declared one is refused." },
   'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported per call, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
 };
 
 /**
@@ -103,7 +105,7 @@ export const capabilities: CapabilityMatrix = {
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: true,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: true,
   // The SDK reports total_cost_usd for the lead's whole turn, not a native delegate's own share.

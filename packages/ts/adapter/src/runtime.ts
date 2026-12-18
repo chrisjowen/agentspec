@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Lock, RegistryResolver } from 'agentspec';
 import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
-import { budgetIssues } from './capabilities.ts';
+import { budgetIssues, type Support } from './capabilities.ts';
 import { ContextManager, type Summarizer } from './context.ts';
 import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
@@ -11,11 +11,13 @@ import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { SessionMeter, tightenLimits, type LimitCap } from './limits.ts';
 import { loadAgent } from './load.ts';
+import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
 import { AgentSession, type TurnResult } from './session.ts';
 import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+import type { UiEvent } from './ui.ts';
 
 export { AgentSession, type TurnResult } from './session.ts';
 
@@ -56,7 +58,7 @@ export interface AgentOptions {
   lock?: Lock | false | undefined;
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
-  /** Summarisers by name, for `model.context.summarizer.handler` (§5.5). Every one the agent names must be registered. */
+  /** Summarisers by name, for `model.context.summarizer.handler` (§5.6). Every one the agent names must be registered. */
   summarizers?: Record<string, Summarizer> | undefined;
 }
 
@@ -172,11 +174,23 @@ export class Agent {
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
   async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
-    const plan = this.plan(options);
+    const output = this.sessionOutput();
+    const plan = this.plan(options, output);
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback);
+    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, output);
+  }
+
+  /**
+   * How one session of this agent produces its declared output: natively, or by the generated
+   * `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+   * must always use the emulated path (a native sub-agent's `DelegationGate` has no channel for
+   * a native structured value).
+   */
+  sessionOutput(support?: Support): SessionOutput | undefined {
+    const spec = this.definition.output;
+    return spec ? sessionOutput(spec, support ?? this.adapter.capabilities[spec.kind === 'ui' ? 'output.ui' : 'output.json'].support) : undefined;
   }
 
   /**
@@ -184,7 +198,7 @@ export class Agent {
    * session. A crew uses it to hand a delegate to its lead's harness as a native sub-agent;
    * the caller then owns the plan's policy events.
    */
-  plan(options: CrewSessionOptions = {}): SessionPlan {
+  plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
     const params = validateParams(this.definition, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
@@ -196,17 +210,17 @@ export class Agent {
       onHookError: this.#options.onHookError,
       observe: this.#observe,
     });
-    const prompt = this.#prompt(definition, params);
+    const prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
     const limits = tightenLimits(definition.limits, options.limits);
     const budget = budgetIssues(limits, this.adapter.crew);
     if (budget.length > 0) throw new UnsupportedFeatureError(this.adapter.id, budget);
     const meter = new SessionMeter(limits, policy);
     const model = definition.model;
-    const tools = [...this.#tools(definition, sessionId, params, meter), ...(options.tools ?? [])];
+    const tools = [...this.#tools(definition, sessionId, params, meter), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
     return {
       agent: definition,
       sessionId,
-      prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
+      prompt,
       model: definition.model,
       params,
       tools,
@@ -218,6 +232,7 @@ export class Agent {
       limits: meter,
       fallback: new ModelFallback(model, policy, tools.length > 0 || definition.mcp.length > 0),
       context: model?.context ? new ContextManager(model.context, policy, this.#options.summarizers ?? {}) : undefined,
+      ...(output ? { output: output.plan } : {}),
     };
   }
 
@@ -272,7 +287,8 @@ export class Agent {
             const connection = await connectRemote(spec, remoteOptions);
             try {
               // A wall-clock limit cancels the call as well as the harness's own signal.
-              return (await connection.send(String(args.prompt ?? ''), { signal: signal ? AbortSignal.any([signal, meter.signal]) : meter.signal })).text;
+              const reply = await connection.send(String(args.prompt ?? ''), { signal: signal ? AbortSignal.any([signal, meter.signal]) : meter.signal });
+              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
             } finally {
               await connection.close();
             }
@@ -300,7 +316,9 @@ export class Agent {
           const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name }, signal: combined });
           // What a sub-agent spends counts against the calling session too (§7.5).
           if ('counters' in result) meter.addSpend(result.counters);
-          return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
+          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
+          // A sub-agent's declared output is its tool result, as JSON.
+          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
         },
       };
     });

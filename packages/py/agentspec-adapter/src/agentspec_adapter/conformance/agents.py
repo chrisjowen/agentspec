@@ -10,12 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agentspec import DirectoryRegistry
+
 from ..adapter import HarnessAdapter, HarnessSession, SessionPlan, ToolContext
 from ..capabilities import budget_issues, unsupported_issues
 from ..context import TranscriptItem
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..load import load_agent
-from ..runtime import create_agent
+from ..runtime import TurnResult, create_agent
 from .scripted import CONFORMANCE_DIR, AdapterFactory, ScriptedModel, _check, _parse, scenario_files, start_fake_remote
 
 
@@ -35,7 +37,10 @@ class _RecordingAdapter:
 
 
 def _record_of(event: PolicyEvent) -> str:
-    subject = f":{f'{event.mcp}/' if event.mcp is not None else ''}{event.tool}" if event.tool is not None else ""
+    if event.tool is not None:
+        subject = f":{f'{event.mcp}/' if event.mcp is not None else ''}{event.tool}"
+    else:
+        subject = f":{','.join(event.component)}" if event.component is not None else ""
     error = ":is_error" if event.data.get("is_error") is True else ""
     return f"{event.name}{subject}={event.verdict}{error}"
 
@@ -124,8 +129,10 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     expected: dict[str, Any] = dict(scenario.get("expect") or {})
     want_error: dict[str, Any] | None = expected.get("error")
     # A part the adapter declares unsupported must be refused up front, never dropped.
+    # `registry: true` resolves registry references against the repository's registry/ (for ui@1 and its libraries).
+    registry = DirectoryRegistry(CONFORMANCE_DIR.parent / "registry", default_registry="agentspec") if scenario.get("registry") else None
     try:
-        loaded = load_agent(config, handlers=handlers.catalog())
+        loaded = load_agent(config, handlers=handlers.catalog(), registry=registry)
     except Exception:
         loaded = None
     refused = (
@@ -171,6 +178,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],
             on_hook_error=lambda failure: hook_failures.append(failure.handler),
+            registry=registry,
         )
         create_error = None
     except Exception as error:
@@ -224,6 +232,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
                 )
             if "reason_contains" in want:
                 _check(want["reason_contains"] in (result.reason or ""), f"{where}: reason {result.reason!r}")
+            _check_output(want, result, where)
             if "ended" in want:
                 _check(result.ended == want["ended"], f"{where}: ended {result.ended}, expected {want['ended']}")
             if "limit" in want:
@@ -288,6 +297,24 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             name in model.skills or name in prompts,
             f"skill {name!r} should be visible; saw {sorted(model.skills)} and prompts:\n{prompts}",
         )
+
+
+def _check_output(want: dict[str, Any], result: TurnResult, where: str) -> None:
+    """The structured output expectations (agent/v1 §5.4): `output` exactly, the `ui` event's given fields (null: no ui event), `ui_withheld`."""
+    ok = result.status == "ok"
+    if "output" in want:
+        _check((result.output if ok else None) == want["output"], f"{where}: output {result.output!r}, expected {want['output']!r}")
+    if "ui" in want and want["ui"] is None:
+        _check((result.ui if ok else None) is None, f"{where}: expected no ui event, got {result.ui!r}")
+    elif "ui" in want:
+        _check(ok and result.ui is not None, f"{where}: expected a ui event")
+        assert result.ui is not None
+        event = result.ui.to_json()
+        for key, value in want["ui"].items():
+            _check(event.get(key) == value, f"{where}: ui.{key} {event.get(key)!r}, expected {value!r}")
+    if "ui_withheld" in want:
+        withheld = ok and result.ui_withheld is not None
+        _check(withheld == want["ui_withheld"], f"{where}: ui withheld {withheld}, expected {want['ui_withheld']}")
 
 
 def conformance_test(

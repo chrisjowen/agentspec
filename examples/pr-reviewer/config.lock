@@ -1,0 +1,11 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./schemas/review.json": {
+      "integrity": "sha256-445aa840d5441b66acccc53efdf9745080fa8ffeaeb8fb679d9749be775fad18",
+      "kind": "file",
+      "url": "file:schemas/review.json"
+    }
+  },
+  "spec": "agent/v1"
+}

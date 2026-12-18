@@ -12,7 +12,7 @@ export interface GateHost {
   handlers: HandlerRegistry;
   log(record: InstanceRecord, type: string, fields?: Record<string, unknown>): Promise<void>;
   /** Send an `agent:` decider its prompt. */
-  ask(step: StepSpec, prompt: string, scope: Scope, context: StepContext): Promise<{ text: string }>;
+  ask(step: StepSpec, prompt: string, scope: Scope, context: StepContext): Promise<{ text: string; output?: unknown }>;
   /** Run a `command:` decider. */
   runStep(step: StepSpec, scope: Scope, context: StepContext): Promise<unknown>;
 }
@@ -49,7 +49,7 @@ export async function decideGate(gate: GateSpec, scope: Scope, context: StepCont
       decision = typeof result === 'string' ? { verdict: result } : result;
     } else if (decider.startsWith('agent:')) {
       const reply = await host.ask({ kind: 'agent', target: decider.slice('agent:'.length) }, gatePrompt(request), scope, context);
-      decision = parseVerdict(reply.text);
+      decision = typedVerdict(reply.output) ?? parseVerdict(reply.text);
     } else {
       const value = await host.runStep({ kind: 'command', target: decider.slice('command:'.length), with: request.context }, scope, context);
       decision = typeof value === 'string' ? parseVerdict(value) : (value as GateDecision);
@@ -80,6 +80,18 @@ export function gatePrompt(request: GateRequest): string {
     'Answer with a first line `VERDICT: approve`, `VERDICT: fix`, `VERDICT: deny` or `VERDICT: ask` (ask passes the decision to the next decider, a person),',
     'then `REASON: <one line>`, and for fix (or a conditional approve) `INSTRUCTIONS: <what to change>`.',
   ].join('\n');
+}
+
+/**
+ * A decider's typed verdict: when the deciding agent declares an output with a `verdict` field
+ * (approve, fix, deny or ask), plus optional `reason` and `instructions` strings, it is read
+ * from there instead of the text.
+ */
+export function typedVerdict(output: unknown): GateDecision | undefined {
+  if (typeof output !== 'object' || output === null || Array.isArray(output)) return undefined;
+  const { verdict, reason, instructions } = output as Record<string, unknown>;
+  if (verdict !== 'approve' && verdict !== 'fix' && verdict !== 'deny' && verdict !== 'ask') return undefined;
+  return { verdict, ...(typeof reason === 'string' ? { reason } : {}), ...(typeof instructions === 'string' ? { instructions } : {}) };
 }
 
 /** Read `VERDICT: ...`, `REASON: ...` and `INSTRUCTIONS: ...` lines from a decider's text; anything unreadable passes the gate on. */
