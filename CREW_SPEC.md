@@ -2,7 +2,7 @@
 
 Status: draft · internal
 
-This document defines `crew/v1`, a declarative, harness-neutral format for a team of agents in one YAML file, conventionally named `crew.yaml`. It says which agents take part (local `agent/v1` files or remote agents other people run), how they interact (an orchestrator delegating to sub-agents, a committee that discusses and votes, or any other pattern), who may see what, which guards and hooks run on the messages between them, and how the crew's result is produced.
+This document defines `crew/v1`, a declarative, harness-neutral format for a team of agents in one YAML file, conventionally named `crew.yaml`. It says which agents take part (local `agent/v1` files or remote agents other people run), how they interact (an orchestrator delegating to sub-agents, a committee that discusses and votes, work fanned out in parallel, a generator and a critic, a loop, a person's approval, or any other pattern, and patterns written inside one another), who may see what, which guards and hooks run on the messages between them, and how the crew's result is produced.
 
 `crew/v1` is layered on [`agent/v1`](SPEC.md). An agent file says nothing about the crews it joins: the same agent can be a delegate in one crew and a committee member in another, and it runs unchanged on its own. Everything about the interaction lives in the crew file.
 
@@ -113,7 +113,7 @@ All three also take `auth.bearer` (sent as `Authorization: Bearer <value>`), `he
 
 `pattern` is a reference (`agent/v1` §9) of kind `pattern`, a bare reference resolved against the runtime's default registry (`committee@1`), or a `file:` reference. The pattern part is a manifest (§6.2). A pattern that does not resolve makes the crew file invalid.
 
-This repository's sample registry holds the two standard patterns, [`orchestrator@1`](registry/pattern/agentspec/orchestrator/1.0.0/pattern.yaml) and [`committee@1`](registry/pattern/agentspec/committee/1.0.0/pattern.yaml) (§7).
+This repository's sample registry holds the standard patterns (§7): [`orchestrator@1`](registry/pattern/agentspec/orchestrator/1.0.0/pattern.yaml), [`committee@1`](registry/pattern/agentspec/committee/1.0.0/pattern.yaml), [`parallel@1`](registry/pattern/agentspec/parallel/1.0.0/pattern.yaml), [`hierarchy@1`](registry/pattern/agentspec/hierarchy/1.0.0/pattern.yaml), [`review@1`](registry/pattern/agentspec/review/1.0.0/pattern.yaml), [`loop@1`](registry/pattern/agentspec/loop/1.0.0/pattern.yaml) and [`human@1`](registry/pattern/agentspec/human/1.0.0/pattern.yaml).
 
 ### 6.2 Pattern manifests
 
@@ -127,7 +127,8 @@ description: A virtual committee that discusses, then votes.
 block: committee                  # the top-level crew key this pattern owns
 required: false                   # whether a crew must have the block
 schema: { type: object }          # JSON Schema (draft 2020-12) of the block
-member_fields: [voters]           # block fields whose values must name members
+member_fields: [voters]           # block fields (or JSON Pointers) whose values must name members
+pattern_fields: []                # JSON Pointers where a nested pattern may be written (§6.4)
 requires: []                      # capabilities every member must have (§12)
 outcomes: [vote, last, judge]     # outcome.by values supported; the first is the default
 events: []                        # crew events this pattern adds (§11)
@@ -136,16 +137,47 @@ events: []                        # crew events this pattern adds (§11)
 Rules:
 
 - `block` MUST match `^[a-z][a-z0-9_]*$` and MUST NOT be a core key (§3). The crew's block of that key is validated against `schema`; a required block that is missing is an error.
-- Each value of a field listed in `member_fields` (a string, or a list of strings) MUST name a member of the crew.
+- Each value at a place listed in `member_fields` (a string, or a list of strings) MUST name a member of the crew. A place is a field name of the block, or a JSON Pointer into the block in which a `*` segment stands for every item of a list or every value of a mapping (`/branches/*/run`).
+- `pattern_fields` lists JSON Pointers (with `*`) where a nested pattern may be written (§6.4). A string at such a place is not a nested pattern; a pattern usually lists the place in `member_fields` too, so it takes a member or a pattern.
 - `outcome.by` (§9) MUST be one of `outcomes`.
 - `requires` lists capabilities (§12) that every member must have, whatever the block says.
 - Event names MUST match `^[a-z][a-z0-9_]*$`. A pattern that adds an event documents when it fires and what a `deny` means.
 
-### 6.3 Pattern runners
+### 6.3 Pattern strategies and pattern packages
 
-A manifest describes a pattern; a **runner** implements it. A runtime registers a runner for a pattern's `id` and major version. Loading a crew whose pattern has no registered runner MUST fail. A runner uses only what the coordinator gives it: member sessions, messages through the coordinator (§8) and crew events (§11). It never drives a harness directly, so a new pattern needs no change to the core or to any adapter.
+A manifest describes a pattern; a **strategy** (a runner) implements it. A runtime registers a strategy for a pattern's `id` and major version. Loading a crew whose pattern, or any pattern nested in its block, has no registered strategy MUST fail. A strategy uses only what the coordinator gives it: member sessions, messages through the coordinator (§8), crew events (§11) and nested patterns (§6.4). It never drives a harness directly, so a new pattern needs no change to the core or to any adapter.
 
-A runner MAY use a harness's native feature (for example a harness's own sub-agents for `orchestrator@1`) when every member it applies to supports it, and coordinates the members itself otherwise. Either way the observable behaviour is the same: the same messages, the same events, the same guards.
+A strategy MAY use a harness's native feature (for example a harness's own sub-agents for `orchestrator@1`) when every member it applies to supports it, and coordinates the members itself otherwise. Either way the observable behaviour is the same: the same messages, the same events, the same guards.
+
+The runtimes in this repository keep only the strategy interface, the registry and the shared pieces in their core; every pattern, the standard ones included, is a **pattern package** of its own, so installing a package adds its pattern:
+
+| | TypeScript | Python |
+| --- | --- | --- |
+| Package | `@agentspec/pattern-<id>`, exporting `pattern` | `agentspec-pattern-<id>`, module `agentspec_pattern_<id>` |
+| Found by | `createCrew`, which imports the package by that name when a crew uses `<id>@<major>`; or `import '@agentspec/pattern-<id>/register'` | `create_crew`, through the `agentspec.patterns` entry point named `<id>` |
+| Registered by hand | `standardPatterns().register(strategy)` | `standard_patterns().register(strategy)` |
+
+When no strategy is registered or installed, the load-time error names the package to install. The crew/v2 crew pattern `supervisor@1` is the package `@agentspec/pattern-supervisor` (its `workflowPattern` export), found the same way by `createWorkflowCrew`.
+
+### 6.4 Composition: nested patterns
+
+A pattern can take another pattern wherever its manifest's `pattern_fields` say: the nested pattern is written as a mapping with a `pattern` reference and that pattern's own block, exactly as at the top level of a crew file.
+
+```yaml
+pattern: loop@1
+loop:
+  max_iterations: 3
+  until: { decision: pass }
+  body:                        # a pattern_fields place: a member's name, or a nested pattern
+    pattern: review@1
+    review: { generator: writer, critic: editor }
+```
+
+- A nested pattern MUST resolve, and its mapping MUST NOT have keys other than `pattern` and its block. Its block is validated as the crew's own is (schema, `member_fields`, its own `pattern_fields`), at any depth.
+- Its `requires` apply to every member, its events are crew events (§11), and its strategy's load-time checks run as the crew's pattern's do.
+- A nested pattern runs on the input the outer pattern gives it, in a scope of its own: it opens its own member sessions, which end when it ends. It shares the run's transcript, limits, budget, guards and hooks, so every message is guarded, recorded and bounded as any other.
+- Its outcome (answer, decision, outputs) is the outer pattern's to use; the crew's `outcome` (§9) applies only to the crew's own pattern.
+- The lock records every nested pattern reference (§13).
 
 ## 7. The standard patterns
 
@@ -182,6 +214,83 @@ A virtual committee: voters discuss a question in rounds, then vote.
 
 Each round the coordinator sends each voter the input and the positions its visibility allows, and records the voter's answer as its position; `on_round_end` fires after each round. Then `before_vote` fires and each voter is asked for one of the options; a reply that names none is an abstention. The method decides; when it decides nothing, `tie_break: chair` asks the chair. A committee has at most one chair, and `tie_break: chair` needs one. `outcome.by: vote` (the default) needs `vote`.
 
+### 7.3 `parallel@1`
+
+Fan-out and gather: the branches work on the input at the same time, each result is kept under its own key, then they are gathered.
+
+| Key | Meaning |
+| --- | --- |
+| `branches` | REQUIRED, two or more. Each has `key` (REQUIRED, unique: the output key its result is kept under), `run` (REQUIRED: a member, or a nested pattern, §6.4) and `task` (instructions sent ahead of the input). |
+| `gather` | `member: <name>` (the member is sent the input and every result by key; its answer is the crew's) or `reducer: concat \| json` (each result under a heading with its key, or a JSON object of key to result). Default `reducer: concat`. |
+
+Every member a branch may message MUST have `parallel_sessions` (§12): a member's branch, or every member for a nested pattern. A member runs at most one branch. The result's `outputs` hold each branch's result by key; `outcome.by` is `answer` (the gathered result, the default), `last` or `judge`.
+
+### 7.4 `hierarchy@1`
+
+Hierarchical task decomposition: the user's input goes to the root manager, which breaks the work down and delegates parts to its reports; a report that manages others delegates further.
+
+| Key | Meaning |
+| --- | --- |
+| `root` | REQUIRED. The manager the input goes to. Its answer is the outcome `lead` (the default). |
+| `managers` | REQUIRED. A list of `{ member, reports }`: who may delegate to whom. Every manager MUST be a local member; a member has at most one manager; the tree has no cycles and every manager is under the root. |
+| `max_depth` | Levels of delegation below the root the tree may have. Default 3; a deeper tree fails at load time. |
+| `max_delegations` | Delegations allowed in one run across the tree. Further ones are refused and the manager is told why. |
+
+Each manager is given one delegate tool per report, as `orchestrator@1`'s coordinated path (§7.1): every delegation is a message from the manager to the report through the coordinator.
+
+### 7.5 `review@1`
+
+Generate and review: a generator drafts an answer, a critic reviews the draft.
+
+| Key | Meaning |
+| --- | --- |
+| `generator` | REQUIRED. A member, or a nested pattern. |
+| `critic` | REQUIRED. A member is asked to put `pass` or `fail` (or one of `passes`) alone on its first line, then its feedback; a nested pattern's decision, or else the first verdict its answer names, is its verdict. |
+| `criteria` | What the critic checks the draft against. |
+| `passes` | The verdicts that pass the draft, for a nested critic with options of its own (a committee's `approve`). Default `[pass]`. |
+
+The outcome's answer is the draft, its decision `pass` or `fail`, and its `outputs` hold `draft` and `review` (the critique). Written as the body of `loop@1`, it revises until the critic passes the draft.
+
+### 7.6 `loop@1`
+
+Iterative refinement: the body runs again and again, each time shown its previous result, until the result meets the bar.
+
+| Key | Meaning |
+| --- | --- |
+| `body` | REQUIRED. A member, or a nested pattern. |
+| `max_iterations` | REQUIRED. Iterations at most. It MUST NOT exceed `limits.max_rounds`. |
+| `until` | The bar, one of: `decision` (the body's decision, such as `review@1`'s `pass`) or `says` (a word that, alone on the first line of the body's answer, meets it: the body escalates by saying it). |
+
+The first iteration's input is the crew's input; each later one adds the previous result and the outputs kept with it (such as the critique). After each iteration `on_iteration_end` fires with the iteration, the decision and whether the bar was met; a guard that denies it escalates: the loop ends there, as when the bar is met. The outcome is the last iteration's, with `outputs.iterations`; when `until` is given and never met, its status is `no-decision`.
+
+### 7.7 `human@1`
+
+Human in the loop: the body prepares a result and the run pauses until it is approved, decided as a `crew/v2` gate ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §8).
+
+| Key | Meaning |
+| --- | --- |
+| `body` | REQUIRED. A member, or a nested pattern. |
+| `question` | What the approver is asked, shown with the result. Default "Approve this result?". |
+| `by` | Deciders, asked in order: `handler:<name>` (a gate handler the host registers) or `human` (the host's human channel), which MUST be last. A decider that answers `ask` passes the decision on; when every decider asks, the result is denied. Default `[human]`. |
+| `max_fixes` | Times a `fix` sends the body back with the instructions. Default 1. |
+| `then` | Runs on the approved result (a member, or a nested pattern); its answer is the crew's. |
+
+`approve` continues; `fix` runs the body again with the instructions and its previous result; `deny`, or a `fix` past `max_fixes`, ends the run with status `no-decision`. The outcome's decision is the verdict and `outputs.proposal` the result put to the approver. The request's `id` is stable per run and visit. After each decision `on_approval` fires; a guard that denies it turns the decision into `deny`. A runtime MUST refuse, at load time, a crew whose `human@1` asks a person when the host gave it no human channel, and a `handler:` decider that is not registered.
+
+### 7.8 Agent Development Kit patterns
+
+The multi-agent patterns of Google's [Agent Development Kit](https://adk.dev/workflows/patterns/) map onto these:
+
+| ADK pattern | agentspec |
+| --- | --- |
+| Coordinator/Dispatcher | `orchestrator@1` |
+| Sequential Pipeline | `pipeline@1`, the `crew/v2` workflow pattern ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §7) |
+| Parallel Fan-Out and Gather | `parallel@1` (results to distinct `outputs` keys) |
+| Hierarchical Task Decomposition | `hierarchy@1` |
+| Generate and Review | `review@1` |
+| Iterative Refinement | `loop@1` (`max_iterations`; escalation by `until` or an `on_iteration_end` guard), usually around `review@1` |
+| Human-in-the-Loop | `human@1` (crew/v2 gate semantics) |
+
 ## 8. Messages
 
 Every message between crew parties is an envelope that passes through the coordinator:
@@ -207,13 +316,14 @@ For each message the coordinator, in order: enforces the limits (§10); runs `be
 | `by` | The result |
 | --- | --- |
 | `lead` | The lead's answer to the user's input. |
+| `answer` | The pattern's own answer: the gathered, reviewed, refined or approved result. |
 | `vote` | The winning option, or no decision. |
 | `last` | The last answer any member gave. |
 | `judge:<member>` | The coordinator sends the named member the input and the transcript and asks it for the crew's answer. |
 
 `outcome.report_by` names a member who then writes the final text from the input, the result so far, any decision and the transcript. Every member name in `outcome` MUST name a member.
 
-A run's result has a status (`ok`, or `no-decision` when a vote decided nothing or was stopped), the text, the decision and votes when there was a vote, the transcript and the cost members reported.
+A run's result has a status (`ok`, or `no-decision` when a vote decided nothing or was stopped, a loop never met its bar, or an approval was denied), the text, the decision and votes when there were any, the `outputs` the pattern kept under distinct keys, the transcript and the cost members reported.
 
 ## 10. Limits
 
@@ -237,7 +347,7 @@ Crew hooks and guards work like `agent/v1` §7: hooks observe, guards return `al
 | `before_vote` | A vote is about to be taken. | No vote is taken; there is no decision. |
 | `on_crew_end` | The run has ended. | Recorded only. |
 
-Patterns MAY add events (§6.2). An event name that is neither in this table nor added by the crew's pattern MUST be rejected.
+Patterns MAY add events (§6.2): `loop@1` adds `on_iteration_end` and `human@1` adds `on_approval`. An event name that is neither in this table nor added by the crew's pattern or a pattern nested in it MUST be rejected.
 
 `match` narrows an entry to messages by party: `from` and `to`, each a glob or a sequence of globs as in `agent/v1` §7.3. `before_message` matches the message; `after_message` matches the answer, whose `from` is the member that answered. An entry whose `match` names something its event does not involve does not run.
 
@@ -266,7 +376,7 @@ The reference syntax, versions, integrity pins and `file:` containment are those
 
 An `agent://` part is a directory holding `config.yaml`, an agent file, and, when it has references of its own, its `config.lock`. A local member's agent file is an agent file in its own right, validated and locked separately, as `agent/v1` §12 says of sub-agents.
 
-Resolving a crew file writes `crew.lock` next to `crew.yaml`, in the format of `agent/v1` §12.3 with `"spec": "crew/v1"`. It records the pattern and every local member's agent reference; remote endpoints are not recorded (§5).
+Resolving a crew file writes `crew.lock` next to `crew.yaml`, in the format of `agent/v1` §12.3 with `"spec": "crew/v1"`. It records the pattern, every nested pattern (§6.4) and every local member's agent reference; remote endpoints are not recorded (§5).
 
 Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the whole file, and to remote agents' `headers` as they do to MCP `headers`; `auth.bearer` MUST consist only of placeholders.
 
@@ -278,6 +388,8 @@ Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the w
 
 `crew/v1` added one thing to `agent/v1`, as an additive minor change: a `type: agent` tool may name a remote agent with `remote:` (§5) instead of a sub-agent file with `ref:`.
 
+Nested patterns (§6.4), `pattern_fields` and JSON Pointer `member_fields` in pattern manifests, and the `answer` outcome were added to `crew/v1` and `pattern/v1` as additive minor changes; every crew file valid before keeps its meaning.
+
 ## 15. Validation
 
 A conforming validator MUST check, for one crew file:
@@ -288,21 +400,22 @@ A conforming validator MUST check, for one crew file:
 4. Exactly one of `agent` and `remote` per member, reserved member names, and no `params` or `prompt_append` on a remote member (§4).
 5. The pattern resolves to a valid manifest; its block against its schema; unknown top-level keys (§3, §6.2).
 6. Member names in the pattern's `member_fields` and in `outcome`, and `outcome.by` against the pattern's `outcomes` (§6.2, §9).
-7. Event names against the crew events plus the pattern's events (§11).
-8. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas.
-9. Secrets (§13).
+7. Every nested pattern (§6.4): its reference, its keys, and checks 5 and 6 on its block, at any depth.
+8. Event names against the crew events plus the events of the pattern and every nested pattern (§11).
+9. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas.
+10. Secrets (§13).
 
 The reference validator reports the codes of `agent/v1` §12.1 and these:
 
 | Code | Meaning |
 | --- | --- |
-| `pattern-unresolved` | The pattern reference did not resolve. |
+| `pattern-unresolved` | The pattern reference, or a nested one, did not resolve. |
 | `pattern-invalid` | Bad pattern manifest, id or version mismatch, a block that claims a core key, or a block schema that does not compile. |
-| `pattern-block` | The block fails the pattern's schema, a required block is missing, or `outcome.by` is not one the pattern supports. |
-| `unknown-member` | A member name in the pattern's block or in `outcome` that the crew does not define. |
+| `pattern-block` | The block (or a nested pattern's) fails its schema, a required block is missing, or `outcome.by` is not one the pattern supports. |
+| `unknown-member` | A member name in the pattern's block, a nested pattern's block or `outcome` that the crew does not define. |
 | `member-override` | `params` or `overrides.prompt_append` on a remote member. |
 
-A runtime additionally refuses, when it loads a crew: a pattern with no registered runner, a member it cannot bind (an unknown handler, a missing tool implementation or secret, a part the member's harness cannot carry), a remote member it cannot reach, a missing capability (§12), and a block the runner cannot run (for example `tie_break: chair` without a chair).
+A runtime additionally refuses, when it loads a crew: a pattern or nested pattern with no registered strategy (naming the pattern package to install), a member it cannot bind (an unknown handler, a missing tool implementation or secret, a part the member's harness cannot carry), a remote member it cannot reach, a missing capability (§12), and a block the runner cannot run (for example `tie_break: chair` without a chair).
 
 ## 16. Security considerations
 

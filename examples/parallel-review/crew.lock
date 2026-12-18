@@ -12,7 +12,7 @@
       "url": "file:agents/lead.yaml"
     },
     "file:./agents/performance.yaml": {
-      "integrity": "sha256-1f89d75538493b5eb29a319cb6cbc53240aaede0ba9393087b59ed1024164b70",
+      "integrity": "sha256-7fa5c337283a1175b96322d8b396238b1cde84117877197e1eb0b6a374c79b8a",
       "kind": "file",
       "url": "file:agents/performance.yaml"
     },

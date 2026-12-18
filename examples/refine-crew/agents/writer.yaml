@@ -2,5 +2,5 @@
 spec: agent/v1
 name: release-writer
 description: Writes release notes.
-prompt: You write release notes for developers: what changed, why it matters, and what to do about it. When you are given feedback, revise the notes to address all of it.
+prompt: "You write release notes for developers: what changed, why it matters, and what to do about it. When you are given feedback, revise the notes to address all of it."
 model: { prefer: [claude-sonnet, gpt-5] }

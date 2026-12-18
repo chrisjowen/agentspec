@@ -7,7 +7,7 @@
       "url": "file:agents/editor.yaml"
     },
     "file:./agents/writer.yaml": {
-      "integrity": "sha256-225f6747d8fa81459b9bf70e5622e01d47d7a7704d2cca3e3539506b95fcf87b",
+      "integrity": "sha256-176fab0d72325179be9c8f56c2d141895cfe6182c72fa2c0a5bf1efaacf397a4",
       "kind": "file",
       "url": "file:agents/writer.yaml"
     },

@@ -18,7 +18,7 @@ tasks:
     script: node src/cli.ts validate ../../../examples/*/config.yaml ../../../examples/*/crew.yaml ../../../examples/*/agents/*.yaml ../../../registry/agent/*/*/*/config.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml
     inputs: ['src/**/*', '/examples/**/*', '/registry/**/*']
   lock-check:
-    script: for c in reviewer/config persona/config mcp-heavy/config support-desk/config remote-tool/config research-crew/crew design-review/crew mixed-crew/crew kest-crew/crew firstmate/crew; do node src/cli.ts lock ../../../examples/$c.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml --check || exit 1; done
+    script: for c in reviewer/config persona/config mcp-heavy/config support-desk/config remote-tool/config research-crew/crew design-review/crew mixed-crew/crew kest-crew/crew firstmate/crew parallel-review/crew hierarchy-launch/crew review-crew/crew refine-crew/crew approval-crew/crew; do node src/cli.ts lock ../../../examples/$c.yaml --registry ../../../registry --default-registry agentspec --handlers ../../../examples/handlers.yaml --check || exit 1; done
     inputs: ['src/**/*', '/examples/**/*', '/registry/**/*']
   check:
     command: noop
