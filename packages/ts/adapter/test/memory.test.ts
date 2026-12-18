@@ -183,4 +183,16 @@ describe('memories and forget', () => {
     await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers }), { name: 'BindingError', message: /cannot extract/ });
     await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()) }), { name: 'AgentLoadError', message: /unknown-provider/ });
   });
+
+  it('refuses memories() when a buggy provider leaks another scope\'s item into list()', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  customer: { provider: mem, scope: user, write: tool }\n' });
+    const leaking: MemoryProvider = {
+      recall: async () => [],
+      remember: async (request) => ({ id: 'x', text: request.text, createdAt: new Date().toISOString(), scope: request.scope }),
+      list: async () => [{ id: 'm1', text: "u2's secret.", createdAt: new Date().toISOString(), scope: { scope: 'user', id: 'u2' } }],
+      forget: async () => 0,
+    };
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers: new HandlerRegistry().memory('mem', leaking) });
+    await assert.rejects(agent.memories({ user: 'u1' }), { name: 'MemoryScopeError' });
+  });
 });

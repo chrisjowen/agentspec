@@ -28,8 +28,9 @@ from .types import (
     with_turns,
 )
 
-_LOCK_STALE_S = 30.0
-_LOCK_WAIT_S = 10.0
+LOCK_STALE_S = 30.0
+LOCK_WAIT_S = 10.0
+LOCK_REFRESH_S = 10.0
 
 
 class FileSessionStore:
@@ -65,7 +66,7 @@ class FileSessionStore:
         file = self._find(id)
         if file is None:
             raise SessionStoreError("not-found", f"no session {id}")
-        async with _lock(file):
+        async with hold_lock(file):
             try:
                 stored = _read_session(file, id)
             except FileNotFoundError:
@@ -97,7 +98,7 @@ class FileSessionStore:
         file = self._find(id)
         if file is None:
             return
-        async with _lock(file):
+        async with hold_lock(file):
             file.unlink(missing_ok=True)
 
     def _file(self, agent: str, id: str) -> Path:
@@ -141,29 +142,59 @@ def _entries(directory: Path) -> list[str]:
         return []
 
 
+def read_lock(lock: str) -> str | None:
+    try:
+        with open(lock, encoding="utf-8") as current:
+            return current.read()
+    except FileNotFoundError:
+        return None
+
+
 @contextlib.asynccontextmanager
-async def _lock(file: Path) -> AsyncIterator[None]:
-    """Hold `<file>.lock`. A lock older than 30 seconds is taken to be left by a crashed writer."""
+async def hold_lock(file: Path) -> AsyncIterator[None]:
+    """Hold `<file>.lock`, written with a unique owner token and renewed every `LOCK_REFRESH_S`
+    while held. A lock older than 30 seconds, with no renewal, is taken to be left by a crashed
+    writer. Released only if it still carries this call's own token, so a reclaimed lock is never
+    torn down from under its new holder.
+    """
     lock = f"{file}.lock"
-    deadline = time.monotonic() + _LOCK_WAIT_S
+    owner = uuid.uuid4().hex
+    deadline = time.monotonic() + LOCK_WAIT_S
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, owner.encode("utf-8"))
+            finally:
+                os.close(fd)
             break
         except FileExistsError:
             try:
                 age = time.time() - os.stat(lock).st_mtime
             except OSError:
                 age = 0.0
-            if age > _LOCK_STALE_S:
+            if age > LOCK_STALE_S:
                 with contextlib.suppress(FileNotFoundError):
                     os.remove(lock)
             elif time.monotonic() > deadline:
                 raise SessionStoreError("conflict", f"{file} is locked by another writer") from None
             else:
                 await asyncio.sleep(0.01)
+
+    async def renew() -> None:
+        while True:
+            await asyncio.sleep(LOCK_REFRESH_S)
+            if read_lock(lock) == owner:
+                with contextlib.suppress(FileNotFoundError):
+                    os.utime(lock, None)
+
+    task = asyncio.ensure_future(renew())
     try:
         yield
     finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(lock)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        if read_lock(lock) == owner:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(lock)

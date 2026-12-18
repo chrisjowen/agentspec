@@ -19,6 +19,7 @@ from agentspec_adapter import (
     KnowledgePartSpec,
     MemoryItem,
     MemoryRequest,
+    MemoryScopeError,
     MemorySpec,
     Policy,
     ResolvedAgent,
@@ -227,3 +228,29 @@ async def test_refuses_write_auto_on_a_provider_that_cannot_extract_and_an_unreg
         await create_agent(config, ReferenceAdapter(ScriptedModel()), handlers=handlers)
     with pytest.raises(AgentLoadError, match="unknown-provider"):
         await create_agent(config, ReferenceAdapter(ScriptedModel()))
+
+
+class _LeakingMemoryProvider:
+    """A buggy provider whose list() returns an item from a scope other than the one it was asked for."""
+
+    async def recall(self, request: MemoryRequest, query: str, limit: int) -> list[MemoryItem]:
+        return []
+
+    async def remember(self, request: MemoryRequest, text: str) -> MemoryItem:
+        return MemoryItem("x", text, datetime.now(UTC).isoformat(), request.scope)
+
+    async def list(self, request: MemoryRequest) -> list[MemoryItem]:
+        return [MemoryItem("m1", "u2's secret.", datetime.now(UTC).isoformat(), ScopeKey("user", "u2"))]
+
+    async def forget(self, request: MemoryRequest, ids: list[str] | None = None) -> int:
+        return 0
+
+
+async def test_refuses_memories_when_a_buggy_provider_leaks_another_scopes_item_into_list(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  customer: { provider: mem, scope: user, write: tool }\n", encoding="utf-8"
+    )
+    handlers = HandlerRegistry().memory("mem", _LeakingMemoryProvider())
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=handlers)
+    with pytest.raises(MemoryScopeError):
+        await agent.memories({"user": "u1"})

@@ -65,6 +65,13 @@ def scope_key(memory: MemorySpec, identity: Identity, agent: str, session_id: st
     return ScopeKey(memory.scope, value)
 
 
+def check_memory_scope(memory_name: str, provider_name: str, scope: ScopeKey, items: list[MemoryItem]) -> None:
+    """Check every item a provider returned truly belongs to the scope it was asked for; a provider bug must not leak another scope's items."""
+    for item in items:
+        if getattr(item, "scope", None) != scope:
+            raise MemoryScopeError(memory_name, f'provider "{provider_name}" returned an item from outside the requested {scope.scope} scope')
+
+
 @dataclass(frozen=True, slots=True)
 class Outcome(Generic[T]):
     """What a recall, write or search came to: the value, or why a guard refused it."""
@@ -208,10 +215,8 @@ class SessionSources:
         request = self._request(memory)
         limit = max(0, limit)
         items = await self._provider(memory).recall(request, query, limit)
+        check_memory_scope(memory.name, memory.provider, request.scope, items)
         now = self._now().timestamp() * 1000
-        for item in items:
-            if getattr(item, "scope", None) != request.scope:
-                raise MemoryScopeError(memory.name, f'provider "{memory.provider}" returned an item from outside the session\'s {request.scope.scope} scope')
         kept = [item for item in items if memory.retention_ms is None or now - epoch_ms(item.created_at) <= memory.retention_ms][:limit]
         decision = await self._policy.evaluate(
             "after_recall", {"query": query, "items": [item.text for item in kept], "scope": request.scope.scope}, memory=memory.name

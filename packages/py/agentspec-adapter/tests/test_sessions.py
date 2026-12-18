@@ -1,6 +1,7 @@
 """Port of test/sessions.test.ts."""
 
 import asyncio
+import dataclasses
 import json
 import os
 import tempfile
@@ -20,6 +21,7 @@ from agentspec_adapter import (
     create_agent,
 )
 from agentspec_adapter.conformance import ScriptedModel, session_store_conformance_test, turn_record
+from agentspec_adapter.sessions.file import LOCK_REFRESH_S, hold_lock, read_lock
 from reference_adapter import CAPABILITIES, ReferenceAdapter
 
 test_memory_store_conformance = session_store_conformance_test(MemorySessionStore)
@@ -99,6 +101,36 @@ async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_wai
     assert not file.exists()
 
 
+async def test_hold_lock_renews_the_locks_mtime_and_releases_only_if_it_still_holds_the_token(tmp_path: Path) -> None:
+    file = tmp_path / "s1.jsonl"
+    lock = Path(f"{file}.lock")
+    released = asyncio.Event()
+
+    async def hold() -> None:
+        await released.wait()
+
+    holding = asyncio.create_task(_hold_and_run(file, hold))
+    await asyncio.sleep(0.05)
+    owner_before = read_lock(str(lock))
+    assert owner_before
+    mtime_before = os.stat(lock).st_mtime
+    await asyncio.sleep(LOCK_REFRESH_S + 0.5)
+    assert read_lock(str(lock)) == owner_before, "the owner token must not change across a renewal"
+    assert os.stat(lock).st_mtime > mtime_before, "expected the lock's mtime to be refreshed while still held"
+
+    # Simulate another writer having reclaimed the lock (e.g. after judging it stale) while this call still thinks it holds it.
+    lock.unlink()
+    lock.write_text("another-writer", encoding="utf-8")
+    released.set()
+    await holding
+    assert lock.read_text(encoding="utf-8") == "another-writer", "release must not remove a lock that another writer now holds"
+
+
+async def _hold_and_run(file: Path, fn: Any) -> None:
+    async with hold_lock(file):
+        await fn()
+
+
 async def test_drops_the_least_recently_updated_session_past_max_sessions() -> None:
     store = MemorySessionStore(max_sessions=2)
     await store.create({"id": "a", "agent": "x", "params": {}})
@@ -161,6 +193,22 @@ async def test_refuses_a_harness_that_cannot_resume_another_agents_session_and_a
     with pytest.raises(SessionStoreError) as caught:
         await agent.resume_session("missing")
     assert caught.value.code == "not-found"
+
+
+async def test_refuses_to_resume_when_only_one_side_of_the_agent_hash_is_known(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    sessions = MemorySessionStore()
+    model = ScriptedModel()
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model), sessions=sessions)
+    assert agent.definition.hash is not None
+    session = await agent.start_session()
+    await session.close()
+    without_hash = dataclasses.replace(agent.definition, hash=None)
+    bare = await create_agent(without_hash, ReferenceAdapter(model), sessions=sessions)
+    with pytest.raises(SessionResumeError, match="agent file changed"):
+        await bare.resume_session(session.id)
+    resumed = await bare.resume_session(session.id, allow_changed=True)
+    assert resumed.resumed is True
 
 
 async def test_records_tool_calls_guard_verdicts_and_the_host_redaction_in_each_turn(tmp_path: Path) -> None:

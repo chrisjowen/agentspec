@@ -327,8 +327,7 @@ class Agent:
         if session["status"] == "ended":
             raise SessionResumeError(session_id, "it has ended (an after_turn guard denied)")
         if not allow_changed:
-            stored_hash = session.get("agentHash")
-            if stored_hash is not None and self.definition.hash is not None and stored_hash != self.definition.hash:
+            if session.get("agentHash") != self.definition.hash:
                 raise SessionResumeError(session_id, "the agent file changed since it started; pass allow_changed to resume it anyway")
             lock = _lock_hash(self.definition.lock) if self.definition.lock is not None else None
             if session.get("lockHash") != lock:

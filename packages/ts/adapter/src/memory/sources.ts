@@ -41,6 +41,15 @@ export function scopeKey(memory: MemorySpec, identity: Identity, agent: string, 
   return { scope: memory.scope, id };
 }
 
+/** Check every item a provider returned truly belongs to the scope it was asked for; a provider bug must not leak another scope's items. */
+export function checkMemoryScope(memoryName: string, providerName: string, scope: ScopeKey, items: MemoryItem[]): void {
+  for (const item of items) {
+    if (item.scope?.scope !== scope.scope || item.scope.id !== scope.id) {
+      throw new MemoryScopeError(memoryName, `provider "${providerName}" returned an item from outside the requested ${scope.scope} scope`);
+    }
+  }
+}
+
 export interface SourcesContext {
   agent: ResolvedAgent;
   handlers: HandlerRegistry;
@@ -164,12 +173,8 @@ export class SessionSources {
     const request = this.#request(memory);
     limit = Math.max(0, limit);
     const items = await this.#provider(memory).recall({ ...request, query, limit });
+    checkMemoryScope(memory.name, memory.provider, request.scope, items);
     const now = this.#now().getTime();
-    for (const item of items) {
-      if (item.scope?.scope !== request.scope.scope || item.scope.id !== request.scope.id) {
-        throw new MemoryScopeError(memory.name, `provider "${memory.provider}" returned an item from outside the session's ${request.scope.scope} scope`);
-      }
-    }
     const kept = items.filter((item) => memory.retentionMs === undefined || now - Date.parse(item.createdAt) <= memory.retentionMs).slice(0, limit);
     const decision = await this.#ctx.policy.evaluate('after_recall', { query, items: kept.map((item) => item.text), scope: request.scope.scope }, { memory: memory.name });
     return decision.verdict === 'allow' ? { ok: true, value: kept } : { ok: false, reason: decision.reason ?? 'denied' };

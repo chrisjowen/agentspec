@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { appendFile, mkdir, open, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkAppend, filterSessions, SessionStoreError, withTurns, type NewSession, type SessionFilter, type SessionRecord, type SessionStore, type StoredSession, type TurnRecord } from './types.ts';
 
-const LOCK_STALE_MS = 30_000;
-const LOCK_WAIT_MS = 10_000;
+export const LOCK_STALE_MS = 30_000;
+export const LOCK_WAIT_MS = 10_000;
+export const LOCK_REFRESH_MS = 10_000;
 
 /**
  * Keeps each session as a JSON Lines file, `<dir>/<agent>/<id>.jsonl` (names percent-encoded):
@@ -136,13 +137,19 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
-/** Run `fn` holding `<file>.lock`. A lock older than 30 seconds is taken to be left by a crashed writer. */
-async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
+/**
+ * Run `fn` holding `<file>.lock`, written with a unique owner token and renewed on `LOCK_REFRESH_MS`
+ * while held. A lock older than 30 seconds, with no renewal, is taken to be left by a crashed writer.
+ * Released only if it still carries this call's own token, so a reclaimed lock is never torn down
+ * from under its new holder.
+ */
+export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
+  const owner = randomUUID();
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
-      await (await open(lock, 'wx')).close();
+      await writeFile(lock, owner, { flag: 'wx' });
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
@@ -152,9 +159,17 @@ async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
       else await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }
+  const refresh = setInterval(() => {
+    readFile(lock, 'utf8')
+      .then((current) => (current === owner ? utimes(lock, new Date(), new Date()) : undefined))
+      .catch(() => {});
+  }, LOCK_REFRESH_MS);
+  refresh.unref();
   try {
     return await fn();
   } finally {
-    await rm(lock, { force: true });
+    clearInterval(refresh);
+    const current = await readFile(lock, 'utf8').catch(() => undefined);
+    if (current === owner) await rm(lock, { force: true });
   }
 }

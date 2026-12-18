@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { open, rm } from 'node:fs/promises';
+import { open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runSessionStoreConformance, turnRecord } from '../src/conformance/stores.ts';
@@ -8,7 +8,7 @@ import { referenceAdapter, referenceCapabilities } from '../src/conformance/refe
 import { ScriptedModel } from '../src/conformance/scripted.ts';
 import type { HarnessAdapter } from '../src/adapter.ts';
 import { createAgent } from '../src/runtime.ts';
-import { FileSessionStore } from '../src/sessions/file.ts';
+import { FileSessionStore, LOCK_REFRESH_MS, withLock } from '../src/sessions/file.ts';
 import { MemorySessionStore } from '../src/sessions/memory.ts';
 import { tempDir } from './helpers.ts';
 
@@ -90,6 +90,34 @@ describe('FileSessionStore', () => {
     await assert.rejects(appending, { name: 'SessionStoreError', code: 'not-found' });
     assert.equal(existsSync(file), false);
   });
+
+  it(
+    "withLock renews the lock's mtime while a long critical section runs, and releases it only if it still carries its own token",
+    async () => {
+      const dir = tempDir({});
+      const file = join(dir, 's1.jsonl');
+      const lock = `${file}.lock`;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const holding = withLock(file, () => held);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const ownerBefore = await readFile(lock, 'utf8');
+      assert.ok(ownerBefore.length > 0);
+      const mtimeBefore = (await stat(lock)).mtimeMs;
+      await new Promise((resolve) => setTimeout(resolve, LOCK_REFRESH_MS + 500));
+      assert.equal(await readFile(lock, 'utf8'), ownerBefore, 'the owner token must not change across a renewal');
+      assert.ok((await stat(lock)).mtimeMs > mtimeBefore, "expected the lock's mtime to be refreshed while still held");
+
+      // Simulate another writer having reclaimed the lock (e.g. after judging it stale) while this call still thinks it holds it.
+      await rm(lock, { force: true });
+      await writeFile(lock, 'another-writer', { flag: 'wx' });
+      release();
+      await holding;
+      assert.equal(await readFile(lock, 'utf8'), 'another-writer', 'release must not remove a lock that another writer now holds');
+    },
+  );
 });
 
 describe('MemorySessionStore', () => {
@@ -149,6 +177,21 @@ describe('resuming sessions', () => {
     const stuck = await createAgent(join(dir, 'config.yaml'), { adapter: cannot, sessions });
     await assert.rejects(stuck.resumeSession(session.id), { name: 'UnsupportedFeatureError' });
     await assert.rejects(agent.resumeSession('missing'), { name: 'SessionStoreError', code: 'not-found' });
+  });
+
+  it('refuses to resume when only one side of the agent hash is known, fail closed like the lock hash', async () => {
+    const dir = tempDir({ 'config.yaml': config });
+    const sessions = new MemorySessionStore();
+    const model = new ScriptedModel();
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(model), sessions });
+    assert.ok(agent.definition.hash);
+    const session = await agent.startSession();
+    await session.close();
+    const { hash: _hash, ...withoutHash } = agent.definition;
+    const bare = await createAgent(withoutHash, { adapter: referenceAdapter(model), sessions });
+    await assert.rejects(bare.resumeSession(session.id), { name: 'SessionResumeError', message: /agent file changed/ });
+    const resumed = await bare.resumeSession(session.id, { allowChanged: true });
+    assert.equal(resumed.resumed, true);
   });
 
   it('records tool calls, guard verdicts and the host redaction in each turn', async () => {

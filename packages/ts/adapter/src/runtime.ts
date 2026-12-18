@@ -7,7 +7,7 @@ import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
-import { checkProviders, indexKnowledge, SessionSources } from './memory/sources.ts';
+import { checkMemoryScope, checkProviders, indexKnowledge, SessionSources } from './memory/sources.ts';
 import type { Identity, KnowledgeIndex, KnowledgeIndexer, MemoryItem, MemoryRequest } from './memory/types.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
@@ -231,7 +231,7 @@ export class Agent {
     if (session.agent !== this.definition.name) throw new SessionResumeError(id, `it belongs to agent "${session.agent}"`);
     if (session.status === 'ended') throw new SessionResumeError(id, 'it has ended (an after_turn guard denied)');
     if (!options.allowChanged) {
-      if (session.agentHash !== undefined && this.definition.hash !== undefined && session.agentHash !== this.definition.hash) {
+      if (session.agentHash !== this.definition.hash) {
         throw new SessionResumeError(id, 'the agent file changed since it started; pass allowChanged to resume it anyway');
       }
       const lock = this.definition.lock !== undefined ? lockHash(this.definition.lock) : undefined;
@@ -259,6 +259,7 @@ export class Agent {
     const policy = this.#adminPolicy();
     for (const [name, request] of this.#owned(owner)) {
       const items = await this.#options.handlers.getMemory(request.provider)!.list(request.request);
+      checkMemoryScope(name, request.provider, request.request.scope, items);
       const decision = await policy.evaluate('after_recall', { items: items.map((item) => item.text), scope: request.request.scope.scope }, { memory: name });
       out[name] = decision.verdict === 'allow' ? items : [];
     }

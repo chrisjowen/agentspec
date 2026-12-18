@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from ..bindings import fill_deep
 from ..handlers import SessionInfo
 from ..policy import Policy
+from .sources import check_memory_scope
 from .types import Identity, MemoryItem, MemoryProvider, MemoryRequest, ScopeKey
 
 if TYPE_CHECKING:
@@ -28,8 +29,9 @@ async def list_memories(agent: ResolvedAgent, options: AgentOptions, owner: Memo
     """
     out: dict[str, list[MemoryItem]] = {}
     policy = _admin_policy(agent, options)
-    for name, provider, request in _owned(agent, options, owner):
+    for name, provider_name, provider, request in _owned(agent, options, owner):
         items = await provider.list(request)
+        check_memory_scope(name, provider_name, request.scope, items)
         decision = await policy.evaluate("after_recall", {"items": [item.text for item in items], "scope": request.scope.scope}, memory=name)
         out[name] = items if decision.verdict == "allow" else []
     return out
@@ -43,7 +45,7 @@ async def forget_memories(agent: ResolvedAgent, options: AgentOptions, owner: Me
     """
     out: dict[str, int] = {}
     policy = _admin_policy(agent, options)
-    for name, provider, request in _owned(agent, options, owner):
+    for name, _provider_name, provider, request in _owned(agent, options, owner):
         if memory is not None and memory != name:
             continue
         count = await provider.forget(request)
@@ -57,9 +59,9 @@ def _admin_policy(agent: ResolvedAgent, options: AgentOptions) -> Policy:
     return Policy(agent, SessionInfo(str(uuid.uuid4()), agent.name, {}), options.handlers, options.approve, options.on_hook_error)
 
 
-def _owned(agent: ResolvedAgent, options: AgentOptions, owner: MemoryOwner) -> list[tuple[str, MemoryProvider, MemoryRequest]]:
-    """The memories whose scope the owner names (user, tenant, crew or session), with their provider and the request that reaches them."""
-    out: list[tuple[str, MemoryProvider, MemoryRequest]] = []
+def _owned(agent: ResolvedAgent, options: AgentOptions, owner: MemoryOwner) -> list[tuple[str, str, MemoryProvider, MemoryRequest]]:
+    """The memories whose scope the owner names (user, tenant, crew or session), with their provider (name and instance) and the request that reaches them."""
+    out: list[tuple[str, str, MemoryProvider, MemoryRequest]] = []
     for memory in agent.memory:
         id = None if memory.scope == "agent" else owner.get(memory.scope)
         if id is None or id == "":
@@ -68,5 +70,5 @@ def _owned(agent: ResolvedAgent, options: AgentOptions, owner: MemoryOwner) -> l
         request = MemoryRequest(memory.name, agent.name, ScopeKey(memory.scope, id), config, memory.retention_ms)
         provider = options.handlers.get_memory(memory.provider)
         assert provider is not None  # checked when the agent was bound
-        out.append((memory.name, provider, request))
+        out.append((memory.name, memory.provider, provider, request))
     return out
