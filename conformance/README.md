@@ -36,6 +36,11 @@ expect:
   system_prompt_contains: [...]
   skills_visible: [house-style]
   hook_failures: [boom-hook]
+  session:                                     # what the harness was given for the session, after
+    tools: [echo]                              # templates were filled and when: applied
+    mcp: []
+    skills: [house-style]
+    tool_descriptions: { echo: Echo text for Acme. }
 ```
 
 Every runner provides the same host:
