@@ -112,7 +112,10 @@ def create_lock(
     references: dict[str, LockEntry] = {}
     diagnostics: list[Diagnostic] = []
     held = None if update else previous
-    for site in reference_sites(doc):
+    from .crew import nested_pattern_sites  # crew imports this module
+
+    sites = [*reference_sites(doc), *nested_pattern_sites(doc, base_dir, registry, held)]
+    for site in sites:
         if not isinstance(site.raw, str) or site.raw in references:
             continue
         try:

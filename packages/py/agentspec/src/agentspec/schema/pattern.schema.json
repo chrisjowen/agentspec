@@ -60,7 +60,7 @@
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "enum": ["lead", "vote", "last", "judge"] }
+      "items": { "enum": ["lead", "answer", "vote", "last", "judge"] }
     },
     "events": {
       "description": "Crew hook/guard events this pattern adds.",

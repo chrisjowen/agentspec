@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal, TypeAlias, get_args
 
 from jsonschema.protocols import Validator
@@ -13,9 +13,26 @@ from ._jsregex import js_regex
 from .content import content_file
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .handlers import HandlerCatalog, handler_with_validator
-from .locations import CREW_EVENTS, CREW_KEYS, crew_reference_sites, handler_sites, is_object, pointer, suggest
+from .locations import (
+    CREW_EVENTS,
+    CREW_KEYS,
+    ReferenceSite,
+    crew_reference_sites,
+    handler_sites,
+    is_object,
+    pointer,
+    suggest,
+)
 from .lock import Lock, resolve_pinned
-from .reference import FileReference, Reference, ReferenceParseError, RegistryReference
+from .nested import nested_site, nested_specs, pointer_values
+from .reference import (
+    FileReference,
+    ParseReferenceOptions,
+    Reference,
+    ReferenceParseError,
+    RegistryReference,
+    parse_reference,
+)
 from .resolver import RegistryResolver, Resolved, ResolveError
 from .schemas import SchemaCompileError, compile_foreign_schema, crew_validator, pattern_validator, validate_issues
 from .secrets import find_secrets
@@ -30,7 +47,7 @@ CrewCapability: TypeAlias = Literal[
 CREW_CAPABILITIES: tuple[CrewCapability, ...] = get_args(CrewCapability)
 
 #: The kinds of `outcome.by`; `judge` stands for `judge:<member>`.
-OutcomeKind: TypeAlias = Literal["lead", "vote", "last", "judge"]
+OutcomeKind: TypeAlias = Literal["lead", "answer", "vote", "last", "judge"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +60,7 @@ class PatternInfo:
     #: The top-level crew key the pattern owns.
     block: str
     required: bool
-    #: Block fields whose values name members.
+    #: Block fields (names, or JSON Pointers with `*`) whose values name members.
     member_fields: list[str]
     requires: list[CrewCapability]
     #: Supported `outcome.by` kinds; the first is the default.
@@ -52,6 +69,8 @@ class PatternInfo:
     #: JSON Schema of the block.
     schema: Any
     description: str | None = None
+    #: JSON Pointers (with `*`) into the block where a nested pattern may be written (composition).
+    pattern_fields: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         """The JSON shape the TypeScript validator prints (description last, and only when set)."""
@@ -62,6 +81,7 @@ class PatternInfo:
             "block": self.block,
             "required": self.required,
             "memberFields": self.member_fields,
+            "patternFields": self.pattern_fields,
             "requires": self.requires,
             "outcomes": self.outcomes,
             "events": self.events,
@@ -76,7 +96,8 @@ _CREW_KEYS = frozenset(CREW_KEYS)
 #: Message parties that are not members: the coordinator and the user.
 _RESERVED_MEMBERS = ("coordinator", "user")
 _PATTERN_MANIFESTS = ("pattern.yaml", "pattern.yml", "pattern.json")
-_OUTCOME_BY = js_regex(r"^(lead|vote|last|judge:.+)$")
+_OUTCOME_BY = js_regex(r"^(lead|answer|vote|last|judge:.+)$")
+_PATTERN_REFERENCE = ParseReferenceOptions(kind="pattern", allow_bare=True)
 
 
 def validate_crew(
@@ -92,6 +113,8 @@ def validate_crew(
     def add(code: DiagnosticCode, ptr: str, message: str) -> None:
         diagnostics.append(Diagnostic(code, ptr, message))
 
+    nested: dict[str, PatternInfo] = {}
+
     def result(pattern: PatternInfo | None = None) -> ValidationResult:
         ordered = sort_diagnostics(diagnostics)
         return ValidationResult(
@@ -100,6 +123,7 @@ def validate_crew(
             extensions=[],
             handlers_checked=handlers is not None,
             pattern=pattern,
+            nested=nested or None,
         )
 
     if not is_object(doc):
@@ -215,26 +239,54 @@ def validate_crew(
             f'{what} "{name}" is not a member of this crew' + (f' (did you mean "{hint}"?)' if hint else ""),
         )
 
-    if pattern is not None and block_validator is not None:
-        if pattern.block not in doc:
-            if pattern.required:
-                add("pattern-block", "", f'{pattern.ref} needs a "{pattern.block}" block')
-        else:
-            for issue in validate_issues(block_validator, doc[pattern.block]):
-                add(
-                    "pattern-block",
-                    pointer([pattern.block]) + issue.pointer,
-                    f"{issue.message} (schema from {pattern.ref})",
-                )
-        block = doc.get(pattern.block)
-        if is_object(block):
-            for field_name in pattern.member_fields:
-                value = block.get(field_name)
+    def check_block(info: PatternInfo, validator: Validator, container: dict[str, Any], at: str) -> None:
+        block_at = at + pointer([info.block])
+        if info.block not in container:
+            if info.required:
+                add("pattern-block", at, f'{info.ref} needs a "{info.block}" block')
+            return
+        block = container[info.block]
+        for issue in validate_issues(validator, block):
+            add("pattern-block", block_at + issue.pointer, f"{issue.message} (schema from {info.ref})")
+        for field_name in info.member_fields:
+            for found, value in pointer_values(block, field_name if field_name.startswith("/") else f"/{field_name}"):
                 if isinstance(value, str):
-                    check_member(pointer([pattern.block, field_name]), value, "member")
+                    check_member(block_at + found, value, "member")
                 elif isinstance(value, list):
                     for i, v in enumerate(value):
-                        check_member(pointer([pattern.block, field_name, i]), v, "member")
+                        check_member(f"{block_at}{found}/{i}", v, "member")
+        for inner in nested_specs(info.pattern_fields, block, block_at):
+            check_nested(inner.spec, inner.pointer)
+
+    # A nested pattern (composition): its reference, its keys, then its block like the crew's own.
+    def check_nested(spec: dict[str, Any], at: str) -> None:
+        raw = spec.get("pattern")
+        try:
+            ref = parse_reference(raw if isinstance(raw, str) else "", _PATTERN_REFERENCE)
+        except ReferenceParseError as error:
+            add(error.code, f"{at}/pattern", error.message)
+            return
+        loaded = _load_pattern(ref, base_dir, registry, lock)
+        if isinstance(loaded, _PatternFailure):
+            add(loaded.code, f"{at}/pattern", loaded.message)
+            return
+        try:
+            validator = compile_foreign_schema(loaded.schema)
+        except SchemaCompileError as error:
+            add("pattern-invalid", f"{at}/pattern", f'{ref.raw}: the schema for "{loaded.block}" does not compile: {error}')
+            return
+        nested[ref.raw] = loaded
+        for key in spec:
+            if key not in ("pattern", loaded.block):
+                add(
+                    "unknown-key",
+                    at + pointer([key]),
+                    f'unknown key "{key}" in a nested {ref.raw}: it takes pattern and {loaded.block}',
+                )
+        check_block(loaded, validator, spec, at)
+
+    if pattern is not None and block_validator is not None:
+        check_block(pattern, block_validator, doc, "")
 
     # Outcome.
     if is_object(doc.get("outcome")):
@@ -252,7 +304,9 @@ def validate_crew(
         check_member("/outcome/report_by", doc["outcome"].get("report_by"), "report_by")
 
     # Events.
-    events: dict[str, None] = dict.fromkeys([*CREW_EVENTS, *(pattern.events if pattern is not None else [])])
+    events: dict[str, None] = dict.fromkeys(
+        [*CREW_EVENTS, *(pattern.events if pattern is not None else []), *(e for n in nested.values() for e in n.events)]
+    )
     for section in ("hooks", "guards"):
         by_event = doc.get(section)
         if not is_object(by_event):
@@ -360,9 +414,39 @@ def _load_pattern(
         block=manifest["block"],
         required=manifest.get("required", False),
         member_fields=list(manifest.get("member_fields", [])),
+        pattern_fields=list(manifest.get("pattern_fields", [])),
         requires=list(manifest.get("requires", [])),
-        outcomes=list(manifest.get("outcomes", ["lead", "vote", "last", "judge"])),
+        outcomes=list(manifest.get("outcomes", ["lead", "answer", "vote", "last", "judge"])),
         events=[e["name"] for e in manifest.get("events", [])],
         schema=manifest["schema"],
         description=manifest.get("description"),
     )
+
+
+def nested_pattern_sites(
+    doc: Any,
+    base_dir: str | os.PathLike[str] | None = None,
+    registry: RegistryResolver | None = None,
+    lock: Lock | None = None,
+) -> list[ReferenceSite]:
+    """The reference sites of the patterns nested in a crew/v1 document's pattern block.
+
+    Found by resolving each pattern's manifest (its `pattern_fields`); patterns that do not resolve are skipped.
+    """
+    sites: list[ReferenceSite] = []
+
+    def walk(raw: Any, container: dict[str, Any], at: str) -> None:
+        try:
+            ref = parse_reference(raw if isinstance(raw, str) else "", _PATTERN_REFERENCE)
+        except ReferenceParseError:
+            return
+        loaded = _load_pattern(ref, base_dir, registry, lock)
+        if isinstance(loaded, _PatternFailure):
+            return
+        for inner in nested_specs(loaded.pattern_fields, container.get(loaded.block), at + pointer([loaded.block])):
+            sites.append(nested_site(inner))
+            walk(inner.spec.get("pattern"), inner.spec, inner.pointer)
+
+    if is_object(doc) and doc.get("spec") == "crew/v1":
+        walk(doc.get("pattern"), doc, "")
+    return sites
