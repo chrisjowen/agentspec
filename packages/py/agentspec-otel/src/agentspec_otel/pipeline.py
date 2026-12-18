@@ -39,7 +39,9 @@ class Providers:
 def _exporter(settings: OtelSettings, signal: str) -> Any:
     kwargs: dict[str, Any] = {}
     if settings.endpoint is not None:
-        kwargs["endpoint"] = settings.endpoint if settings.protocol == "grpc" else f"{settings.endpoint.rstrip('/')}/{_PATHS[signal]}"
+        kwargs["endpoint"] = (
+            settings.endpoint if settings.protocol == "grpc" else f"{settings.endpoint.rstrip('/')}/{_PATHS[signal]}"
+        )
     if settings.headers:
         kwargs["headers"] = dict(settings.headers)
     if settings.protocol == "grpc":
@@ -62,12 +64,18 @@ class Pipeline(Providers):
     def __init__(self, settings: OtelSettings, env: Mapping[str, str] | None = None) -> None:
         env = os.environ if env is None else env
         resource = Resource.create(
-            {"service.name": settings.service_name, **({"service.version": settings.service_version} if settings.service_version else {}), **settings.attributes}
+            {
+                "service.name": settings.service_name,
+                **({"service.version": settings.service_version} if settings.service_version else {}),
+                **settings.attributes,
+            }
         )
         self._parts: list[Any] = []
         tracer_provider = meter_provider = logger_provider = None
         if settings.traces:
-            tracer_provider = TracerProvider(resource=resource, sampler=ParentBased(TraceIdRatioBased(settings.sample_ratio)))
+            tracer_provider = TracerProvider(
+                resource=resource, sampler=ParentBased(TraceIdRatioBased(settings.sample_ratio))
+            )
             tracer_provider.add_span_processor(BatchSpanProcessor(_exporter(settings, "traces")))
             self._parts.append(tracer_provider)
         if settings.metrics:

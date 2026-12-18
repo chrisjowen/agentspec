@@ -41,7 +41,11 @@ def basic(user: str, password: str) -> str:
 
 
 def _flat(values: dict[str, Any], prefix: str = "", limit: int = 6000) -> dict[str, str]:
-    return {f"{prefix}{k}": (v if isinstance(v, str) else json.dumps(v, default=str))[:limit] for k, v in values.items() if v is not None}
+    return {
+        f"{prefix}{k}": (v if isinstance(v, str) else json.dumps(v, default=str))[:limit]
+        for k, v in values.items()
+        if v is not None
+    }
 
 
 def run_params(run: RunRecord, limit: int = 6000) -> dict[str, str]:

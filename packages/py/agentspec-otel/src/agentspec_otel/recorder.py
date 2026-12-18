@@ -71,7 +71,9 @@ class SpanBook:
         found = self.open.get(parent.id) if parent is not None else None
         if found is None:
             return Context()
-        tool = _newest(found.scopes, "tool", tool=parent.tool) if parent is not None and parent.tool is not None else None
+        tool = (
+            _newest(found.scopes, "tool", tool=parent.tool) if parent is not None and parent.tool is not None else None
+        )
         span = tool.span if tool else found.turn.span if found.turn else found.span
         return trace.set_span_in_context(span, Context())
 
@@ -103,8 +105,16 @@ def recorder(
     else:
         identity = {"agentspec.crew.name": target.name}
 
-    def start(name: str, context: Context, attributes: dict[str, Any], kind: SpanKind = SpanKind.INTERNAL, at: int | None = None) -> Span:
-        return tracer.start_span(name, context=context, kind=kind, attributes=attributes, start_time=at or time.time_ns())
+    def start(
+        name: str,
+        context: Context,
+        attributes: dict[str, Any],
+        kind: SpanKind = SpanKind.INTERNAL,
+        at: int | None = None,
+    ) -> Span:
+        return tracer.start_span(
+            name, context=context, kind=kind, attributes=attributes, start_time=at or time.time_ns()
+        )
 
     def within(span: Span) -> Context:
         return trace.set_span_in_context(span, Context())
@@ -130,7 +140,14 @@ def recorder(
             if guard.verdict == "error":
                 child.set_status(Status(StatusCode.ERROR, guard.reason if capture_content else None))
             child.end(at)
-            m.guard_checks.add(1, {"agentspec.guard.handler": guard.handler, "agentspec.event": name, "agentspec.guard.verdict": guard.verdict})
+            m.guard_checks.add(
+                1,
+                {
+                    "agentspec.guard.handler": guard.handler,
+                    "agentspec.event": name,
+                    "agentspec.guard.verdict": guard.verdict,
+                },
+            )
         denier = next((g for g in t.guards if g.verdict in ("deny", "error")), None)
         if denier is not None:
             m.guard_denials.add(1, {"agentspec.guard.handler": denier.handler, "agentspec.event": name})
@@ -151,7 +168,13 @@ def recorder(
         denied = t.decision.verdict == "deny"
         severity = SeverityNumber.ERROR if failed else SeverityNumber.WARN if denied else SeverityNumber.INFO
         hook_failures = [h for h in t.hooks if not h.ok]
-        body = f"{e.name} denied: {t.decision.reason or ''}" if denied and capture_content else f"{e.name} denied" if denied else e.name
+        body = (
+            f"{e.name} denied: {t.decision.reason or ''}"
+            if denied and capture_content
+            else f"{e.name} denied"
+            if denied
+            else e.name
+        )
         logger.emit(
             event_name=f"agentspec.{e.name}",
             severity_number=severity,
@@ -171,7 +194,9 @@ def recorder(
                         "agentspec.message.from": e.from_,
                         "agentspec.message.to": e.to,
                         "agentspec.guards": [f"{g.handler}={g.verdict}" for g in t.guards],
-                        "agentspec.hooks.failed": [f"{h.handler}: {h.error or ''}" if capture_content else h.handler for h in hook_failures],
+                        "agentspec.hooks.failed": [
+                            f"{h.handler}: {h.error or ''}" if capture_content else h.handler for h in hook_failures
+                        ],
                         "agentspec.hooks.failed.count": len(hook_failures) or None,
                         "agentspec.data": _json(e.data) if capture_content else None,
                     }
@@ -191,7 +216,11 @@ def recorder(
 
     def usage(span: Span, used: TokenUsage | None, cost: Any) -> None:
         if used is not None:
-            for key, value in (("gen_ai.response.model", used.model), ("gen_ai.usage.input_tokens", used.input_tokens), ("gen_ai.usage.output_tokens", used.output_tokens)):
+            for key, value in (
+                ("gen_ai.response.model", used.model),
+                ("gen_ai.usage.input_tokens", used.input_tokens),
+                ("gen_ai.usage.output_tokens", used.output_tokens),
+            ):
                 if value is not None:
                     span.set_attribute(key, value)
         if isinstance(cost, int | float):
@@ -200,7 +229,13 @@ def recorder(
     def open_session(t: PolicyTrace, crew: bool) -> Span:
         e = t.event
         name = f"crew {target.name}" if crew else f"session {target.name}"
-        extra = attrs({"gen_ai.conversation.id": None if crew else e.session.id, "agentspec.session.id": e.session.id, "agentspec.model.prefer": prefer})
+        extra = attrs(
+            {
+                "gen_ai.conversation.id": None if crew else e.session.id,
+                "agentspec.session.id": e.session.id,
+                "agentspec.model.prefer": prefer,
+            }
+        )
         return start(name, book.parent_context(e.session.parent), {**identity, **extra})
 
     def observe(t: PolicyTrace) -> None:
@@ -242,13 +277,28 @@ def recorder(
             span = start(
                 f"invoke_agent {target.name}",
                 within(found.span),
-                {**identity, **attrs({"gen_ai.operation.name": "invoke_agent", "gen_ai.conversation.id": sid, "gen_ai.request.model": request_model, "gen_ai.input.messages": messages})},
+                {
+                    **identity,
+                    **attrs(
+                        {
+                            "gen_ai.operation.name": "invoke_agent",
+                            "gen_ai.conversation.id": sid,
+                            "gen_ai.request.model": request_model,
+                            "gen_ai.input.messages": messages,
+                        }
+                    ),
+                },
             )
             judge(t, span)
             if t.decision.verdict == "deny":
                 span.end(at)
             else:
-                chat = start(f"chat {request_model or target.name}", within(span), attrs({"gen_ai.operation.name": "chat", "gen_ai.request.model": request_model}), SpanKind.CLIENT)
+                chat = start(
+                    f"chat {request_model or target.name}",
+                    within(span),
+                    attrs({"gen_ai.operation.name": "chat", "gen_ai.request.model": request_model}),
+                    SpanKind.CLIENT,
+                )
                 found.turn = _Turn(span, at, chat)
         elif name == "before_response":
             if found is not None and found.turn is not None:
@@ -270,14 +320,22 @@ def recorder(
                     usage(turn.chat, used, cost)
                     if used is not None and used.model:
                         turn.chat.update_name(f"chat {used.model}")
-                    metric = attrs({"gen_ai.operation.name": "chat", "gen_ai.request.model": request_model, "gen_ai.response.model": used.model if used else None})
+                    metric = attrs(
+                        {
+                            "gen_ai.operation.name": "chat",
+                            "gen_ai.request.model": request_model,
+                            "gen_ai.response.model": used.model if used else None,
+                        }
+                    )
                     m.operation_duration.record(((turn.responded or at) - turn.started) / 1e9, metric)
                     if used is not None and used.input_tokens is not None:
                         m.token_usage.record(used.input_tokens, {**metric, "gen_ai.token.type": "input"})
                     if used is not None and used.output_tokens is not None:
                         m.token_usage.record(used.output_tokens, {**metric, "gen_ai.token.type": "output"})
                 if isinstance(cost, int | float):
-                    m.cost.add(cost, {**identity, **attrs({"gen_ai.response.model": used.model if used else request_model})})
+                    m.cost.add(
+                        cost, {**identity, **attrs({"gen_ai.response.model": used.model if used else request_model})}
+                    )
                 end_turn(found, at)
         elif name == "before_tool_call":
             parent = (found.turn.span if found.turn else found.span) if found is not None else None
@@ -300,22 +358,43 @@ def recorder(
             else:
                 found.scopes.append(_Scope("tool", span, at, {"tool": e.tool, "mcp": e.mcp}))
         elif name == "after_tool_call":
-            scope = _take(found.scopes, _newest(found.scopes, "tool", tool=e.tool, mcp=e.mcp)) if found is not None else None
-            span = scope.span if scope else start(f"execute_tool {e.tool or 'tool'}", Context(), attrs({"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": e.tool}))
+            scope = (
+                _take(found.scopes, _newest(found.scopes, "tool", tool=e.tool, mcp=e.mcp))
+                if found is not None
+                else None
+            )
+            span = (
+                scope.span
+                if scope
+                else start(
+                    f"execute_tool {e.tool or 'tool'}",
+                    Context(),
+                    attrs({"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": e.tool}),
+                )
+            )
             judge(t, span)
             if data.get("is_error") is True:
                 span.set_status(Status(StatusCode.ERROR, str(data.get("result") or "")[:200]))
             if capture_content:
                 span.set_attribute("gen_ai.tool.call.result", _json(data.get("result")) or "")
             span.end(at)
-            m.tool_duration.record((at - (scope.started if scope else at)) / 1e9, attrs({"gen_ai.tool.name": e.tool, "error": data.get("is_error") is True}))
+            m.tool_duration.record(
+                (at - (scope.started if scope else at)) / 1e9,
+                attrs({"gen_ai.tool.name": e.tool, "error": data.get("is_error") is True}),
+            )
         elif name == "before_message" and found is not None:
             message = data.get("message")
             content = getattr(message, "content", None) if message is not None else data.get("content")
             span = start(
                 f"message {e.from_} -> {e.to}",
                 within(found.span),
-                attrs({"agentspec.message.from": e.from_, "agentspec.message.to": e.to, "agentspec.message.content": _json(content) if capture_content else None}),
+                attrs(
+                    {
+                        "agentspec.message.from": e.from_,
+                        "agentspec.message.to": e.to,
+                        "agentspec.message.content": _json(content) if capture_content else None,
+                    }
+                ),
             )
             judge(t, span)
             if t.decision.verdict == "deny":
@@ -332,7 +411,11 @@ def recorder(
             # A round, a vote or an extension's event: a point in time under whatever is open.
             parent = (found.turn.span if found.turn else found.span) if found is not None else None
             round_ = data.get("round")
-            span = start(f"event {name}", within(parent) if parent is not None else Context(), attrs({"agentspec.event": name, "agentspec.round": round_ if isinstance(round_, int) else None}))
+            span = start(
+                f"event {name}",
+                within(parent) if parent is not None else Context(),
+                attrs({"agentspec.event": name, "agentspec.round": round_ if isinstance(round_, int) else None}),
+            )
             judge(t, span)
             span.end(at)
         log(t, span or (found.span if found is not None else None))

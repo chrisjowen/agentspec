@@ -18,7 +18,9 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 from agentspec_adapter import create_agent
 from agentspec_otel import Providers, otel, shutdown
 
-agent = await create_agent("config.yaml", adapter, instrumentation=[otel(Providers(tracer_provider, meter_provider, logger_provider))])
+agent = await create_agent(
+    "config.yaml", adapter, instrumentation=[otel(Providers(tracer_provider, meter_provider, logger_provider))]
+)
 shutdown()  # flush the default instrumentation's pipelines now (they also flush at exit)
 ```
 

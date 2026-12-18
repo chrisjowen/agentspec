@@ -67,7 +67,9 @@ def versions_of(target: InstrumentedTarget) -> RunVersions:
     )
 
 
-async def evaluate(run: RunRecord, evaluators: list[tuple[str, Evaluator]], on_error: Callable[[BaseException], None]) -> list[Score]:
+async def evaluate(
+    run: RunRecord, evaluators: list[tuple[str, Evaluator]], on_error: Callable[[BaseException], None]
+) -> list[Score]:
     """Score a run with each evaluator; one that raises is reported and skipped."""
     scores: list[Score] = []
     for name, evaluator in evaluators:
@@ -88,7 +90,9 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, default=str)
 
 
-def tracker(target: InstrumentedTarget, settings: MlopsSettings, finish: Callable[[RunRecord], Awaitable[None]]) -> PolicyObserver:
+def tracker(
+    target: InstrumentedTarget, settings: MlopsSettings, finish: Callable[[RunRecord], Awaitable[None]]
+) -> PolicyObserver:
     """The observer that counts turns, tool calls, tokens, cost and denials, and hands each finished run to `finish`.
 
     It returns `finish`'s awaitable for the event that ends a run, so the policy waits for the export.
@@ -114,7 +118,15 @@ def tracker(target: InstrumentedTarget, settings: MlopsSettings, finish: Callabl
                 parent=e.session.parent.id if e.session.parent is not None else None,
                 params=copy.deepcopy(e.session.params) if settings.params else {},
                 tags=dict(settings.tags),
-                metrics={"turns": 0, "tool_calls": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "guard_denials": 0, "duration_s": 0.0},
+                metrics={
+                    "turns": 0,
+                    "tool_calls": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "cost_usd": 0.0,
+                    "guard_denials": 0,
+                    "duration_s": 0.0,
+                },
             )
             if decision.verdict == "deny":
                 run.status = "denied"
@@ -148,7 +160,13 @@ def tracker(target: InstrumentedTarget, settings: MlopsSettings, finish: Callabl
         elif e.name in ("on_session_end", "on_crew_end"):
             run.ended_at = time.time()
             run.metrics["duration_s"] = run.ended_at - run.started_at
-            run.status = "failed" if data.get("status") == "failed" else "denied" if data.get("reason") == "denied" else "finished"
+            run.status = (
+                "failed"
+                if data.get("status") == "failed"
+                else "denied"
+                if data.get("reason") == "denied"
+                else "finished"
+            )
             if isinstance(data.get("text"), str):
                 run.output = data["text"]
             del open_runs[sid]

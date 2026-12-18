@@ -33,7 +33,11 @@ from .types import (
 )
 
 #: The exporters every mlops instrumentation knows, by the name an `mlops` block gives.
-BUILTIN_EXPORTERS: dict[str, ExporterFactory] = {"mlflow": MlflowExporter, "langfuse": LangfuseExporter, "wandb": WandbExporter}
+BUILTIN_EXPORTERS: dict[str, ExporterFactory] = {
+    "mlflow": MlflowExporter,
+    "langfuse": LangfuseExporter,
+    "wandb": WandbExporter,
+}
 
 #: How many finished runs are kept for late scores.
 _KEEP = 1000
@@ -44,7 +48,9 @@ def _warn(error: BaseException, run: RunRecord | None = None) -> None:
 
 
 class _Tracked:
-    def __init__(self, record: RunRecord, exporter: MlopsExporter, exported: asyncio.Future[ExportedRun | None]) -> None:
+    def __init__(
+        self, record: RunRecord, exporter: MlopsExporter, exported: asyncio.Future[ExportedRun | None]
+    ) -> None:
         self.record, self.exporter, self.exported = record, exporter, exported
 
 
@@ -88,11 +94,17 @@ class MlopsInstrumentation:
         where = f'the mlops block of {target.kind} "{target.name}"'
         factory = self._exporters.get(settings.exporter)
         if factory is None:
-            raise BindingError(f'{where} names exporter "{settings.exporter}", which is not registered (known: {", ".join(self._exporters)})')
+            raise BindingError(
+                f'{where} names exporter "{settings.exporter}", which is not registered (known: {", ".join(self._exporters)})'
+            )
         missing = [name for name in settings.evaluators if name not in self._evaluators]
         if missing:
-            raise BindingError(f"{where} names evaluator{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}, not registered")
-        exporter = factory(ExporterContext(target.secrets, lambda: httpx.AsyncClient(transport=self._transport, timeout=30)))
+            raise BindingError(
+                f"{where} names evaluator{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}, not registered"
+            )
+        exporter = factory(
+            ExporterContext(target.secrets, lambda: httpx.AsyncClient(transport=self._transport, timeout=30))
+        )
         evaluators = [(name, self._evaluators[name]) for name in settings.evaluators]
 
         async def finish(record: RunRecord) -> None:
@@ -126,7 +138,9 @@ class MlopsInstrumentation:
         """Wait for every export in flight."""
         await asyncio.gather(*(t.exported for t in self._runs.values()), return_exceptions=True)
 
-    async def _finish(self, record: RunRecord, exporter: MlopsExporter, evaluators: list, capture_content: bool) -> None:
+    async def _finish(
+        self, record: RunRecord, exporter: MlopsExporter, evaluators: list, capture_content: bool
+    ) -> None:
         exported: asyncio.Future[ExportedRun | None] = asyncio.get_running_loop().create_future()
         self._runs[record.id] = _Tracked(record, exporter, exported)
         while len(self._runs) > _KEEP:

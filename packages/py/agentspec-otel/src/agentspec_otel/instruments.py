@@ -31,14 +31,26 @@ class Instruments:
 def instruments(meter: Meter) -> Instruments:
     """Create the instruments on `meter`."""
     return Instruments(
-        token_usage=meter.create_histogram("gen_ai.client.token.usage", unit="{token}", description="Tokens used per model call."),
-        operation_duration=meter.create_histogram("gen_ai.client.operation.duration", unit="s", description="Duration of a model call."),
-        turn_duration=meter.create_histogram("agentspec.turn.duration", unit="s", description="Duration of an agent turn."),
-        tool_duration=meter.create_histogram("agentspec.tool.duration", unit="s", description="Duration of a tool call."),
+        token_usage=meter.create_histogram(
+            "gen_ai.client.token.usage", unit="{token}", description="Tokens used per model call."
+        ),
+        operation_duration=meter.create_histogram(
+            "gen_ai.client.operation.duration", unit="s", description="Duration of a model call."
+        ),
+        turn_duration=meter.create_histogram(
+            "agentspec.turn.duration", unit="s", description="Duration of an agent turn."
+        ),
+        tool_duration=meter.create_histogram(
+            "agentspec.tool.duration", unit="s", description="Duration of a tool call."
+        ),
         guard_checks=meter.create_counter("agentspec.guard.checks", unit="{check}", description="Guard verdicts."),
-        guard_denials=meter.create_counter("agentspec.guard.denials", unit="{denial}", description="Events a guard denied."),
+        guard_denials=meter.create_counter(
+            "agentspec.guard.denials", unit="{denial}", description="Events a guard denied."
+        ),
         cost=meter.create_counter("agentspec.cost", unit="USD", description="Model spend reported by the harness."),
-        sessions=meter.create_counter("agentspec.sessions", unit="{session}", description="Sessions and crew runs started."),
+        sessions=meter.create_counter(
+            "agentspec.sessions", unit="{session}", description="Sessions and crew runs started."
+        ),
     )
 
 

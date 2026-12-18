@@ -37,7 +37,13 @@ def emoji_applier(block: Any, params: dict[str, Any]) -> ExtensionEffect:
     if not isinstance(block, dict):
         return ExtensionEffect()
     style = block.get("style", "sparse")
-    lines = ["Do not use emoji." if style == "none" else "Use emoji freely." if style == "expressive" else "Use emoji sparingly."]
+    lines = [
+        "Do not use emoji."
+        if style == "none"
+        else "Use emoji freely."
+        if style == "expressive"
+        else "Use emoji sparingly."
+    ]
     if block.get("palette"):
         lines.append(f"Prefer these emoji: {' '.join(block['palette'])}.")
     if block.get("avoid"):

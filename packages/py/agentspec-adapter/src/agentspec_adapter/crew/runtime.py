@@ -84,7 +84,11 @@ async def create_crew(
     """
     handlers = handlers or HandlerRegistry()
     secrets = secrets or os.environ.get
-    crew = source if isinstance(source, ResolvedCrew) else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
+    crew = (
+        source
+        if isinstance(source, ResolvedCrew)
+        else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
+    )
     registry_ = patterns or standard_patterns()
     # The strategy for the crew's pattern and for every pattern nested in its block.
     strategies: dict[str, PatternStrategy] = {}
@@ -128,13 +132,35 @@ async def create_crew(
                     ),
                 )
                 bound_adapters[spec.name] = member_adapter
-                members.append(CrewMember(spec.name, spec.description, "local", _capabilities_of(member_adapter), member_adapter.id, spec, spec.role))
+                members.append(
+                    CrewMember(
+                        spec.name,
+                        spec.description,
+                        "local",
+                        _capabilities_of(member_adapter),
+                        member_adapter.id,
+                        spec,
+                        spec.role,
+                    )
+                )
             else:
                 filled = fill_remote_secrets(spec.remote, secrets, f'remote member "{spec.name}"')
                 connection = await connect_remote(filled, remote)
                 connections[spec.name] = connection
-                description = spec.description if spec.description != spec.name else (connection.description or spec.name)
-                members.append(CrewMember(spec.name, description, "remote", connection.capabilities, f"remote:{filled.protocol}", spec, spec.role))
+                description = (
+                    spec.description if spec.description != spec.name else (connection.description or spec.name)
+                )
+                members.append(
+                    CrewMember(
+                        spec.name,
+                        description,
+                        "remote",
+                        connection.capabilities,
+                        f"remote:{filled.protocol}",
+                        spec,
+                        spec.role,
+                    )
+                )
 
         # Capabilities: the pattern's, the budget's, then whatever the runner asks for given the block.
         issues: list[UnsupportedIssue] = []
@@ -142,7 +168,13 @@ async def create_crew(
         def need(capability: str, names: list[str], pointer: str, why: str) -> None:
             for member in members:
                 if member.name in names and not member.capabilities.get(capability, False):  # type: ignore[misc]
-                    issues.append(UnsupportedIssue(f"crew.{capability}", pointer, f'member "{member.name}" ({member.runs_on}) lacks {capability}, which {why}'))
+                    issues.append(
+                        UnsupportedIssue(
+                            f"crew.{capability}",
+                            pointer,
+                            f'member "{member.name}" ({member.runs_on}) lacks {capability}, which {why}',
+                        )
+                    )
 
         everyone = [m.name for m in members]
         if crew.limits.budget_usd is not None:
@@ -167,7 +199,10 @@ async def create_crew(
         raise
     crew_blocks = {k: v for b in member_blocks for k, v in b.items()}
     crew_observe = compose_observers(
-        observe, bind_instrumentation(instruments, InstrumentedTarget("crew", crew.name, secrets, blocks=crew_blocks, version=crew.version))
+        observe,
+        bind_instrumentation(
+            instruments, InstrumentedTarget("crew", crew.name, secrets, blocks=crew_blocks, version=crew.version)
+        ),
     )
     options = _CrewOptions(handlers, approve, on_hook_error, human, crew_observe)
     return Crew(crew, strategies, members, agents, bound_adapters, connections, options)
@@ -229,9 +264,21 @@ class Crew:
         if start.verdict == "deny":
             raise SessionDeniedError("on_crew_start", start.reason)
 
-        run = CrewRun(self, run_id, policy, self._agents, self._connections, self._strategies, self._options.handlers, self._options.human, on_event)
+        run = CrewRun(
+            self,
+            run_id,
+            policy,
+            self._agents,
+            self._connections,
+            self._strategies,
+            self._options.handlers,
+            self._options.human,
+            on_event,
+        )
         context = CrewContext(run, self.definition, input)
-        strategy = self._strategies[f"{self.definition.pattern.id}@{int(self.definition.pattern.version.split('.')[0])}"]
+        strategy = self._strategies[
+            f"{self.definition.pattern.id}@{int(self.definition.pattern.version.split('.')[0])}"
+        ]
         result: CrewResult | None = None
 
         async def work() -> CrewResult:
@@ -246,11 +293,15 @@ class Crew:
                 try:
                     result = await asyncio.wait_for(work(), timeout / 1000)
                 except TimeoutError as error:
-                    raise CrewLimitError("timeout", f'crew "{self.definition.name}" ran past its {timeout} ms timeout') from error
+                    raise CrewLimitError(
+                        "timeout", f'crew "{self.definition.name}" ran past its {timeout} ms timeout'
+                    ) from error
             return result
         finally:
             await context.stop_all()
-            end: dict[str, Any] = {"status": result.status, "text": result.text} if result is not None else {"status": "failed"}
+            end: dict[str, Any] = (
+                {"status": result.status, "text": result.text} if result is not None else {"status": "failed"}
+            )
             if result is not None and result.decision is not None:
                 end["decision"] = result.decision
             await policy.evaluate("on_crew_end", end)
@@ -262,4 +313,13 @@ class Crew:
                 await connection.close()
 
 
-__all__ = ["Crew", "CrewContext", "CrewEvent", "CrewMember", "CrewResult", "PatternRegistry", "create_crew", "message_refused"]
+__all__ = [
+    "Crew",
+    "CrewContext",
+    "CrewEvent",
+    "CrewMember",
+    "CrewResult",
+    "PatternRegistry",
+    "create_crew",
+    "message_refused",
+]

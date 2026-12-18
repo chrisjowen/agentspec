@@ -22,8 +22,15 @@ HERE = Path(__file__).parent
 
 async def main() -> None:
     model = ScriptedModel()
-    model.push([{"tool_calls": [{"name": "search_issues", "args": {"q": "login fails"}}]}, {"text": "bug: login fails on Safari, no duplicate found."}])
-    register_evaluator("labelled", lambda run: 1.0 if re.match(r"^(bug|feature|question|duplicate):", run.output or "") else 0.0)
+    model.push(
+        [
+            {"tool_calls": [{"name": "search_issues", "args": {"q": "login fails"}}]},
+            {"text": "bug: login fails on Safari, no duplicate found."},
+        ]
+    )
+    register_evaluator(
+        "labelled", lambda run: 1.0 if re.match(r"^(bug|feature|question|duplicate):", run.output or "") else 0.0
+    )
     agent = await create_agent(
         HERE / "config.yaml",
         ReferenceAdapter(model),

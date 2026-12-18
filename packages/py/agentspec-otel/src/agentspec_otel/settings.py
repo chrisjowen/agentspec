@@ -61,12 +61,16 @@ def otel_settings(target: InstrumentedTarget, env: Mapping[str, str] | None = No
     where = f'the otel block of {target.kind} "{target.name}"'
     signals = block.get("signals") if isinstance(block.get("signals"), dict) else {}
     headers = {str(k): _fill(str(v), target, where) for k, v in (block.get("headers") or {}).items()}
-    attributes = {str(k): v for k, v in (block.get("attributes") or {}).items() if isinstance(v, str | int | float | bool)}
+    attributes = {
+        str(k): v for k, v in (block.get("attributes") or {}).items() if isinstance(v, str | int | float | bool)
+    }
     protocol = block.get("protocol") if block.get("protocol") in _PROTOCOLS else env.get("OTEL_EXPORTER_OTLP_PROTOCOL")
     endpoint = block.get("endpoint")
     filled_endpoint = _fill(endpoint, target, where) if isinstance(endpoint, str) and endpoint != "" else ""
     return OtelSettings(
-        service_name=block["service_name"] if isinstance(block.get("service_name"), str) else (env.get("OTEL_SERVICE_NAME") or target.name),
+        service_name=block["service_name"]
+        if isinstance(block.get("service_name"), str)
+        else (env.get("OTEL_SERVICE_NAME") or target.name),
         service_version=target.version,
         endpoint=filled_endpoint if filled_endpoint != "" else None,
         protocol=protocol if protocol in _PROTOCOLS else "http/protobuf",  # type: ignore[arg-type]
@@ -74,7 +78,8 @@ def otel_settings(target: InstrumentedTarget, env: Mapping[str, str] | None = No
         traces=signals.get("traces") is not False,
         metrics=signals.get("metrics") is not False,
         logs=signals.get("logs") is not False,
-        capture_content=block.get("capture_content") is True or _truthy(env.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")),
+        capture_content=block.get("capture_content") is True
+        or _truthy(env.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT")),
         sample_ratio=float(block["sample_ratio"]) if isinstance(block.get("sample_ratio"), int | float) else 1.0,
         attributes=attributes,
     )

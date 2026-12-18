@@ -76,7 +76,10 @@ def otel_wanted(blocks: list[dict[str, Any]], env: Mapping[str, str] | None = No
         return False
     if any(env.get(name) for name in _OTLP_ENDPOINT_VARS):
         return True
-    return any(isinstance(b.get("otel"), dict) and isinstance(b["otel"].get("endpoint"), str) and b["otel"]["endpoint"] != "" for b in blocks)
+    return any(
+        isinstance(b.get("otel"), dict) and isinstance(b["otel"].get("endpoint"), str) and b["otel"]["endpoint"] != ""
+        for b in blocks
+    )
 
 
 _loaded: dict[str, Instrumentation | None] = {}
@@ -99,7 +102,9 @@ def _load(module_name: str) -> Instrumentation | None:
     return _loaded[module_name]
 
 
-def default_instrumentation(blocks: list[dict[str, Any]], env: Mapping[str, str] | None = None) -> list[Instrumentation]:
+def default_instrumentation(
+    blocks: list[dict[str, Any]], env: Mapping[str, str] | None = None
+) -> list[Instrumentation]:
     """The instrumentation a host gets without asking, for agents and crews whose extension blocks are `blocks`.
 
     OpenTelemetry (`agentspec_otel`) whenever an endpoint is configured, and run tracking
@@ -116,7 +121,10 @@ def default_instrumentation(blocks: list[dict[str, Any]], env: Mapping[str, str]
             raise BindingError("an otel block names an endpoint, and agentspec-otel is not installed")
         elif not _warned:
             _warned = True
-            warnings.warn("an OTLP endpoint is configured, and agentspec-otel is not installed: agent telemetry is off", stacklevel=2)
+            warnings.warn(
+                "an OTLP endpoint is configured, and agentspec-otel is not installed: agent telemetry is off",
+                stacklevel=2,
+            )
     if any(b.get("mlops") is not None for b in blocks):
         mlops = _load(INSTRUMENTATION_PACKAGES["mlops"])
         if mlops is None:
@@ -125,7 +133,9 @@ def default_instrumentation(blocks: list[dict[str, Any]], env: Mapping[str, str]
     return found
 
 
-def resolve_instrumentation(chosen: list[Instrumentation] | Literal[False] | None, blocks: list[dict[str, Any]]) -> list[Instrumentation]:
+def resolve_instrumentation(
+    chosen: list[Instrumentation] | Literal[False] | None, blocks: list[dict[str, Any]]
+) -> list[Instrumentation]:
     """The host's choice when it gave one (`False` for none), else `default_instrumentation`."""
     if chosen is False:
         return []

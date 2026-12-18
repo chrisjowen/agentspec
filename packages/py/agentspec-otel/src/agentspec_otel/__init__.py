@@ -98,7 +98,12 @@ class OtelInstrumentation:
         return self._pipelines[key]
 
 
-def otel(providers: Providers | Literal["global"] | None = None, *, capture_content: bool | None = None, env: Mapping[str, str] | None = None) -> OtelInstrumentation:
+def otel(
+    providers: Providers | Literal["global"] | None = None,
+    *,
+    capture_content: bool | None = None,
+    env: Mapping[str, str] | None = None,
+) -> OtelInstrumentation:
     """Build an otel@1 instrumentation."""
     return OtelInstrumentation(providers, capture_content=capture_content, env=env)
 

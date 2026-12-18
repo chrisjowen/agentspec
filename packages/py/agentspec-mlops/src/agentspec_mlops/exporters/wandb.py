@@ -75,4 +75,6 @@ class WandbExporter:
 
     async def score(self, run: RunRecord, exported: ExportedRun, scores: list[Score]) -> None:
         # The summary is replaced whole, so send every metric and score the run has so far.
-        await self._upsert({"name": exported.id, "project": run.experiment, "summaryMetrics": json.dumps(run_metrics(run))})
+        await self._upsert(
+            {"name": exported.id, "project": run.experiment, "summaryMetrics": json.dumps(run_metrics(run))}
+        )

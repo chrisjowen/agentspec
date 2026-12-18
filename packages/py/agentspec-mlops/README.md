@@ -8,7 +8,7 @@ The file names the exporter; the runtime holds its endpoint and credentials (`ML
 from agentspec_mlops import Score, mlops, register_evaluator, score_run
 
 register_evaluator("labelled", lambda run: 1.0 if (run.output or "").startswith("bug:") else 0.0)
-await score_run(session.id, Score("human", 0.8))     # a score after the run
+await score_run(session.id, Score("human", 0.8))  # a score after the run
 
 # Or your own instance, with your exporters, evaluators and httpx transport:
 tracking = mlops(exporters={"warehouse": WarehouseExporter}, evaluators={"labelled": labelled})

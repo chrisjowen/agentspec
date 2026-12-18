@@ -146,7 +146,9 @@ class Policy:
         to: str | None = None,
     ) -> Decision:
         """Evaluate guards and run hooks for one event."""
-        event = PolicyEvent(name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill, from_=from_, to=to)
+        event = PolicyEvent(
+            name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill, from_=from_, to=to
+        )
         trace = PolicyTrace(event, Decision("allow"))
         trace.decision = decision = await self._guards(event, self.agent.guards.get(name, []), trace)
         await self._hooks(event, self.agent.hooks.get(name, []), decision.verdict, trace)
@@ -196,7 +198,9 @@ class Policy:
         )
         return Decision("deny", reason, asked=True)
 
-    async def _hooks(self, event: PolicyEvent, entries: list[HandlerEntry], verdict: Literal["allow", "deny"], trace: PolicyTrace) -> None:
+    async def _hooks(
+        self, event: PolicyEvent, entries: list[HandlerEntry], verdict: Literal["allow", "deny"], trace: PolicyTrace
+    ) -> None:
         for entry in entries:
             if not matches(entry.match, event):
                 continue

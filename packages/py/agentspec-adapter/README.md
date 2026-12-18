@@ -75,7 +75,12 @@ silently: a member that lacks one fails the load with `UnsupportedFeatureError`.
 from agentspec import DirectoryRegistry
 from agentspec_adapter import create_crew
 
-crew = await create_crew("crew.yaml", DeepAgentsAdapter(), registry=DirectoryRegistry("registry", default_registry="agentspec"), handlers=handlers)
+crew = await create_crew(
+    "crew.yaml",
+    DeepAgentsAdapter(),
+    registry=DirectoryRegistry("registry", default_registry="agentspec"),
+    handlers=handlers,
+)
 result = await crew.run("Brief me on widgets.")
 print(result.status, result.text, [f"{m.from_}->{m.to}" for m in result.transcript])
 await crew.close()

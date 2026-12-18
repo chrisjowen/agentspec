@@ -26,13 +26,22 @@ class LangfuseExporter:
 
     def __init__(self, context: ExporterContext) -> None:
         self._context = context
-        self._base = (context.secrets("LANGFUSE_HOST") or context.secrets("LANGFUSE_BASE_URL") or "https://cloud.langfuse.com").rstrip("/")
-        self._auth = {"authorization": basic(required(context, "langfuse", "LANGFUSE_PUBLIC_KEY"), required(context, "langfuse", "LANGFUSE_SECRET_KEY"))}
+        self._base = (
+            context.secrets("LANGFUSE_HOST") or context.secrets("LANGFUSE_BASE_URL") or "https://cloud.langfuse.com"
+        ).rstrip("/")
+        self._auth = {
+            "authorization": basic(
+                required(context, "langfuse", "LANGFUSE_PUBLIC_KEY"),
+                required(context, "langfuse", "LANGFUSE_SECRET_KEY"),
+            )
+        }
 
     async def _ingest(self, batch: list[tuple[str, dict[str, Any]]]) -> None:
         now = _iso(datetime.now(UTC).timestamp())
         events = [{"id": str(uuid.uuid4()), "timestamp": now, "type": kind, "body": body} for kind, body in batch]
-        result = await send_json(self._context, "langfuse", f"{self._base}/api/public/ingestion", {"batch": events}, self._auth)
+        result = await send_json(
+            self._context, "langfuse", f"{self._base}/api/public/ingestion", {"batch": events}, self._auth
+        )
         errors = result.get("errors") or []
         if errors:
             raise MlopsExportError("langfuse", int(errors[0].get("status") or 400), str(errors[0]))
@@ -40,7 +49,17 @@ class LangfuseExporter:
     @staticmethod
     def _scores(trace_id: str, scores: list[Score]) -> list[tuple[str, dict[str, Any]]]:
         return [
-            ("score-create", {"id": f"{trace_id}:{s.name}", "traceId": trace_id, "name": s.name, "value": s.value, "dataType": "NUMERIC", **({"comment": s.comment} if s.comment else {})})
+            (
+                "score-create",
+                {
+                    "id": f"{trace_id}:{s.name}",
+                    "traceId": trace_id,
+                    "name": s.name,
+                    "value": s.value,
+                    "dataType": "NUMERIC",
+                    **({"comment": s.comment} if s.comment else {}),
+                },
+            )
             for s in scores
         ]
 
@@ -53,13 +72,24 @@ class LangfuseExporter:
             "tags": [run.experiment, *(f"{k}:{v}" for k, v in run.tags.items())],
             "metadata": {"agent": run.agent, "status": run.status, "params": run_params(run), "metrics": run.metrics},
         }
-        for key, value in (("sessionId", run.parent), ("input", run.input), ("output", run.output), ("version", run.versions.agent)):
+        for key, value in (
+            ("sessionId", run.parent),
+            ("input", run.input),
+            ("output", run.output),
+            ("version", run.versions.agent),
+        ):
             if value is not None:
                 trace[key] = value
         batch: list[tuple[str, dict[str, Any]]] = [("trace-create", trace)]
-        tokens_in, tokens_out, cost = run.metrics.get("input_tokens", 0), run.metrics.get("output_tokens", 0), run.metrics.get("cost_usd", 0)
+        tokens_in, tokens_out, cost = (
+            run.metrics.get("input_tokens", 0),
+            run.metrics.get("output_tokens", 0),
+            run.metrics.get("cost_usd", 0),
+        )
         if tokens_in + tokens_out > 0 or cost > 0:
-            model = run.versions.models_used[0] if run.versions.models_used else (run.versions.model_prefer or [None])[0]
+            model = (
+                run.versions.models_used[0] if run.versions.models_used else (run.versions.model_prefer or [None])[0]
+            )
             generation: dict[str, Any] = {
                 "id": f"{run.id}:model",
                 "traceId": run.id,

@@ -39,8 +39,18 @@ def test_durations_and_remote_specs() -> None:
     assert [parse_duration(d) for d in ("500ms", "30s", "15m", "2h")] == [500, 30_000, 900_000, 7_200_000]
     with pytest.raises(ValueError):
         parse_duration("0s")
-    spec = remote_spec({"protocol": "a2a", "card": "https://x/card", "auth": {"bearer": "${secret:T}"}, "headers": {"X": 1}, "timeout": "2s"})
-    assert spec == RemoteSpec(protocol="a2a", headers={"X": "1"}, card="https://x/card", bearer="${secret:T}", timeout_ms=2_000)
+    spec = remote_spec(
+        {
+            "protocol": "a2a",
+            "card": "https://x/card",
+            "auth": {"bearer": "${secret:T}"},
+            "headers": {"X": 1},
+            "timeout": "2s",
+        }
+    )
+    assert spec == RemoteSpec(
+        protocol="a2a", headers={"X": "1"}, card="https://x/card", bearer="${secret:T}", timeout_ms=2_000
+    )
 
 
 def test_pattern_discovery() -> None:
@@ -58,23 +68,42 @@ def test_pattern_discovery() -> None:
 async def test_a_pattern_with_no_installed_package_names_the_package(tmp_path: Path) -> None:
     (tmp_path / "a.yaml").write_text("spec: agent/v1\nname: a\nprompt: A.\n")
     (tmp_path / "debate").mkdir()
-    (tmp_path / "debate/pattern.yaml").write_text("spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n")
-    crew = {"spec": "crew/v1", "name": "c", "pattern": "loop@1", "members": {"a": {"agent": "file:./a.yaml"}}, "loop": {"max_iterations": 2, "body": {"pattern": "file:./debate", "debate": {}}}}
+    (tmp_path / "debate/pattern.yaml").write_text(
+        "spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n"
+    )
+    crew = {
+        "spec": "crew/v1",
+        "name": "c",
+        "pattern": "loop@1",
+        "members": {"a": {"agent": "file:./a.yaml"}},
+        "loop": {"max_iterations": 2, "body": {"pattern": "file:./debate", "debate": {}}},
+    }
     (tmp_path / "crew.yaml").write_text(json.dumps(crew))
-    with pytest.raises(BindingError, match=r"no runner is registered for pattern debate@1 \(file:\./debate\); install agentspec-pattern-debate"):
+    with pytest.raises(
+        BindingError,
+        match=r"no runner is registered for pattern debate@1 \(file:\./debate\); install agentspec-pattern-debate",
+    ):
         await create_crew(tmp_path / "crew.yaml", ReferenceAdapter(ScriptedModel()), registry=REGISTRY)
 
 
 def test_task_argument() -> None:
-    assert task_argument({"properties": {"q": {"type": "string"}, "n": {"type": "number"}}, "required": ["q", "n"]}) == "q"
+    assert (
+        task_argument({"properties": {"q": {"type": "string"}, "n": {"type": "number"}}, "required": ["q", "n"]}) == "q"
+    )
     assert task_argument({"properties": {"topic": {"type": "string"}, "prompt": {"type": "string"}}}) == "prompt"
-    assert task_argument({"properties": {"a": {"type": "string"}, "b": {"type": "string"}}, "required": ["a", "b"]}) is None
+    assert (
+        task_argument({"properties": {"a": {"type": "string"}, "b": {"type": "string"}}, "required": ["a", "b"]})
+        is None
+    )
     assert task_argument({"properties": {"only": {"type": "string"}}}) == "only"
 
 
 def test_crew_capability_table() -> None:
     table = crew_capability_table(CREW)
-    assert table.splitlines()[2] == "| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |"
+    assert (
+        table.splitlines()[2]
+        == "| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |"
+    )
     assert len(table.splitlines()) == 7
 
 
@@ -101,7 +130,12 @@ class SlowAdapter(ReferenceAdapter):
 async def test_a_crew_past_its_timeout_fails(tmp_path: Path) -> None:
     path = write_crew(
         tmp_path,
-        {"pattern": "orchestrator@1", "members": {"lead": {"agent": "file:./lead.yaml"}}, "orchestrator": {"lead": "lead"}, "limits": {"timeout": "50ms"}},
+        {
+            "pattern": "orchestrator@1",
+            "members": {"lead": {"agent": "file:./lead.yaml"}},
+            "orchestrator": {"lead": "lead"},
+            "limits": {"timeout": "50ms"},
+        },
         {"lead": "Lead."},
     )
     crew = await create_crew(path, SlowAdapter(ScriptedModel()), registry=REGISTRY)
@@ -216,13 +250,21 @@ async def test_http_and_mcp_remotes() -> None:
     options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     connection = await connect_remote(RemoteSpec("http", url="http://agent/json"), options)
     assert (await connection.send("hi")).context_id == "c1"
-    assert (await (await connect_remote(RemoteSpec("http", url="http://agent/text"), options)).send("hi")).text == "plain hi"
+    assert (
+        await (await connect_remote(RemoteSpec("http", url="http://agent/text"), options)).send("hi")
+    ).text == "plain hi"
 
     calls: list[tuple[str, dict[str, Any]]] = []
 
     class FakeMcp:
         async def list_tools(self) -> list[McpTool]:
-            return [McpTool("research", "Researches.", {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]})]
+            return [
+                McpTool(
+                    "research",
+                    "Researches.",
+                    {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
+                )
+            ]
 
         async def call_tool(self, name: str, args: dict[str, Any], timeout: float | None = None) -> McpCallResult:
             calls.append((name, args))
@@ -235,12 +277,16 @@ async def test_http_and_mcp_remotes() -> None:
         assert headers == {"Authorization": "Bearer t"}
         return FakeMcp()
 
-    mcp = await connect_remote(RemoteSpec("mcp", url="http://mcp", tool="research", bearer="t"), RemoteOptions(mcp=connect))
+    mcp = await connect_remote(
+        RemoteSpec("mcp", url="http://mcp", tool="research", bearer="t"), RemoteOptions(mcp=connect)
+    )
     assert mcp.description == "Researches."
     assert (await mcp.send("why?")).text == "found it"
     assert calls == [("research", {"question": "why?"})]
     with pytest.raises(RemoteAgentError, match='no tool "nope"'):
-        await connect_remote(RemoteSpec("mcp", url="http://mcp", tool="nope"), RemoteOptions(mcp=lambda url, headers: _ready(FakeMcp())))
+        await connect_remote(
+            RemoteSpec("mcp", url="http://mcp", tool="nope"), RemoteOptions(mcp=lambda url, headers: _ready(FakeMcp()))
+        )
 
 
 async def _ready(value: Any) -> Any:
@@ -263,7 +309,9 @@ async def test_mcp_remote_over_streamable_http() -> None:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(server_app.streamable_http_app(), host="127.0.0.1", port=port, log_level="error"))
+    server = uvicorn.Server(
+        uvicorn.Config(server_app.streamable_http_app(), host="127.0.0.1", port=port, log_level="error")
+    )
     serving = asyncio.create_task(server.serve())
     try:
         while not server.started:
@@ -285,9 +333,19 @@ def test_loads_the_example_crews() -> None:
     root = REGISTRY_DIR.parent
     handlers = parse_handler_catalog(parse_yaml((root / "examples/handlers.yaml").read_text("utf-8")).value).catalog
     review = load_crew(root / "examples/design-review/crew.yaml", registry=REGISTRY, handlers=handlers)
-    assert [(m.name, m.kind) for m in review.members] == [("security", "local"), ("ux", "local"), ("product", "local"), ("chair", "local")]
+    assert [(m.name, m.kind) for m in review.members] == [
+        ("security", "local"),
+        ("ux", "local"),
+        ("product", "local"),
+        ("chair", "local"),
+    ]
     assert review.members[0].ref == "agent://agentspec/security-reviewer@1"  # type: ignore[union-attr]
-    assert (review.outcome.by, review.outcome.report_by, review.limits.max_rounds, review.limits.timeout_ms) == ("vote", "chair", 4, 900_000)
+    assert (review.outcome.by, review.outcome.report_by, review.limits.max_rounds, review.limits.timeout_ms) == (
+        "vote",
+        "chair",
+        4,
+        900_000,
+    )
     mixed = load_crew(root / "examples/mixed-crew/crew.yaml", registry=REGISTRY, handlers=handlers)
     assert [m.kind for m in mixed.members] == ["local", "remote", "remote"]
 
@@ -306,14 +364,29 @@ async def test_crew_target_sees_a_members_otel_endpoint(tmp_path: Path) -> None:
             return None
 
     (tmp_path / "lead.yaml").write_text(
-        'spec: agent/v1\nname: lead\nprompt: Lead.\nextensions: [otel@1]\notel:\n  endpoint: "${secret:OTLP_URL}"\n', encoding="utf-8"
+        'spec: agent/v1\nname: lead\nprompt: Lead.\nextensions: [otel@1]\notel:\n  endpoint: "${secret:OTLP_URL}"\n',
+        encoding="utf-8",
     )
     path = tmp_path / "crew.yaml"
     path.write_text(
-        json.dumps({"spec": "crew/v1", "name": "test-crew", "pattern": "orchestrator@1", "members": {"lead": {"agent": "file:./lead.yaml"}}, "orchestrator": {"lead": "lead"}}),
+        json.dumps(
+            {
+                "spec": "crew/v1",
+                "name": "test-crew",
+                "pattern": "orchestrator@1",
+                "members": {"lead": {"agent": "file:./lead.yaml"}},
+                "orchestrator": {"lead": "lead"},
+            }
+        ),
         encoding="utf-8",
     )
-    await create_crew(path, ReferenceAdapter(ScriptedModel()), registry=REGISTRY, instrumentation=[Probe()], secrets=lambda name: "http://localhost:4318")
+    await create_crew(
+        path,
+        ReferenceAdapter(ScriptedModel()),
+        registry=REGISTRY,
+        instrumentation=[Probe()],
+        secrets=lambda name: "http://localhost:4318",
+    )
     crew_target = next((t for t in seen if t.kind == "crew"), None)
     assert crew_target is not None, f"no crew target in {[t.kind for t in seen]}"
     assert crew_target.blocks["otel"]["endpoint"] == "${secret:OTLP_URL}"

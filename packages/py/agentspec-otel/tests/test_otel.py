@@ -53,7 +53,9 @@ TOOLS = {"lookup": lambda args, ctx: "OpenTelemetry is a CNCF project", "drop_ta
 
 
 def guards() -> HandlerRegistry:
-    return HandlerRegistry().guard("no-drop", lambda event, config: GuardDecision("deny", "dropping tables is not allowed"))
+    return HandlerRegistry().guard(
+        "no-drop", lambda event, config: GuardDecision("deny", "dropping tables is not allowed")
+    )
 
 
 class Memory:
@@ -72,7 +74,12 @@ class Memory:
 
     def metrics(self) -> dict[str, list]:
         data = self.reader.get_metrics_data()
-        return {m.name: list(m.data.data_points) for rm in data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics}
+        return {
+            m.name: list(m.data.data_points)
+            for rm in data.resource_metrics
+            for sm in rm.scope_metrics
+            for m in sm.metrics
+        }
 
 
 def by_name(spans: tuple[ReadableSpan, ...], name: str) -> ReadableSpan:
@@ -86,7 +93,15 @@ def parent_of(span: ReadableSpan) -> int | None:
 
 
 async def run(path: Path, memory: Memory, **kwargs) -> None:
-    agent = await create_agent(path, UsageAdapter(SCRIPT), registry=REGISTRY, handlers=guards(), tools=TOOLS, instrumentation=[memory.instrumentation], **kwargs)
+    agent = await create_agent(
+        path,
+        UsageAdapter(SCRIPT),
+        registry=REGISTRY,
+        handlers=guards(),
+        tools=TOOLS,
+        instrumentation=[memory.instrumentation],
+        **kwargs,
+    )
     result = await agent.run("What is OpenTelemetry?")
     assert result.status == "ok"
 
@@ -132,7 +147,9 @@ async def test_writes_genai_metrics_and_a_log_record_per_event(tmp_path: Path) -
     tokens = sorted((p.attributes["gen_ai.token.type"], p.sum) for p in metrics["gen_ai.client.token.usage"])
     assert tokens == [("input", 12), ("output", 5)]
     assert "gen_ai.client.operation.duration" in metrics
-    assert [(p.attributes["agentspec.guard.handler"], p.value) for p in metrics["agentspec.guard.denials"]] == [("no-drop", 1)]
+    assert [(p.attributes["agentspec.guard.handler"], p.value) for p in metrics["agentspec.guard.denials"]] == [
+        ("no-drop", 1)
+    ]
     assert metrics["agentspec.cost"][0].value == 0.01
 
     records = [r.log_record for r in memory.logs.get_finished_logs()]
@@ -154,7 +171,10 @@ async def test_writes_genai_metrics_and_a_log_record_per_event(tmp_path: Path) -
 
 async def test_captures_content_only_when_asked(tmp_path: Path) -> None:
     memory = Memory()
-    await run(write(tmp_path, {"config.yaml": AGENT.replace("  service_name: research-service", "  capture_content: true")}), memory)
+    await run(
+        write(tmp_path, {"config.yaml": AGENT.replace("  service_name: research-service", "  capture_content: true")}),
+        memory,
+    )
     spans = memory.spans.get_finished_spans()
     lookup = by_name(spans, "execute_tool lookup")
     assert lookup.attributes["gen_ai.tool.call.arguments"] == '{"q": "otel"}'
@@ -166,13 +186,20 @@ async def test_captures_content_only_when_asked(tmp_path: Path) -> None:
     assert drop.attributes["agentspec.before_tool_call.reason"] == "dropping tables is not allowed"
     assert guard.attributes["agentspec.guard.reason"] == "dropping tables is not allowed"
     records = [r.log_record for r in memory.logs.get_finished_logs()]
-    denied = next(r for r in records if r.event_name == "agentspec.before_tool_call" and r.attributes["agentspec.verdict"] == "deny")
+    denied = next(
+        r
+        for r in records
+        if r.event_name == "agentspec.before_tool_call" and r.attributes["agentspec.verdict"] == "deny"
+    )
     assert denied.attributes["agentspec.reason"] == "dropping tables is not allowed"
     assert denied.body == "before_tool_call denied: dropping tables is not allowed"
 
 
 async def test_always_keeps_the_handler_name_and_gates_hook_error_text(tmp_path: Path) -> None:
-    path = write(tmp_path, {"config.yaml": "spec: agent/v1\nname: hooked\nprompt: Hi.\nhooks:\n  before_turn:\n    - handler: boom\n"})
+    path = write(
+        tmp_path,
+        {"config.yaml": "spec: agent/v1\nname: hooked\nprompt: Hi.\nhooks:\n  before_turn:\n    - handler: boom\n"},
+    )
 
     def boom(event: object, config: object) -> None:
         raise RuntimeError("secret request payload leaked here")
@@ -180,14 +207,22 @@ async def test_always_keeps_the_handler_name_and_gates_hook_error_text(tmp_path:
     for capture_content in (False, True):
         memory = Memory(capture_content=capture_content)
         handlers = HandlerRegistry().hook("boom", boom)
-        agent = await create_agent(path, UsageAdapter([{"text": "ok"}]), handlers=handlers, instrumentation=[memory.instrumentation], on_hook_error=lambda failure: None)
+        agent = await create_agent(
+            path,
+            UsageAdapter([{"text": "ok"}]),
+            handlers=handlers,
+            instrumentation=[memory.instrumentation],
+            on_hook_error=lambda failure: None,
+        )
         await agent.run("go")
         records = [r.log_record for r in memory.logs.get_finished_logs()]
         turn = next(r for r in records if r.event_name == "agentspec.before_turn")
         assert turn.attributes["agentspec.hooks.failed.count"] == 1
         failed = turn.attributes["agentspec.hooks.failed"]
         assert failed[0].startswith("boom"), "the handler name is always present"
-        assert ("secret request payload leaked here" in failed[0]) == capture_content, "the error text only appears when capture_content is on"
+        assert ("secret request payload leaked here" in failed[0]) == capture_content, (
+            "the error text only appears when capture_content is on"
+        )
 
 
 async def test_nests_a_sub_agent_under_its_tool_call(tmp_path: Path) -> None:
@@ -199,7 +234,9 @@ async def test_nests_a_sub_agent_under_its_tool_call(tmp_path: Path) -> None:
         },
     )
     memory = Memory()
-    adapter = UsageAdapter([{"tool_calls": [{"name": "helper", "args": {"prompt": "help me"}}]}, {"text": "helped"}, {"text": "done"}])
+    adapter = UsageAdapter(
+        [{"tool_calls": [{"name": "helper", "args": {"prompt": "help me"}}]}, {"text": "helped"}, {"text": "done"}]
+    )
     agent = await create_agent(path, adapter, instrumentation=[memory.instrumentation])
     await agent.run("go")
     spans = memory.spans.get_finished_spans()
@@ -227,7 +264,15 @@ async def test_exports_over_otlp_http_to_the_endpoint_the_block_names(tmp_path: 
         path = write(tmp_path, {"config.yaml": AGENT.replace("  service_name: research-service", block)})
         secrets = {"OTLP_URL": f"http://127.0.0.1:{server.server_address[1]}", "OTLP_KEY": "k-123"}
         instrumentation = otel(env={})
-        agent = await create_agent(path, UsageAdapter(SCRIPT), registry=REGISTRY, handlers=guards(), tools=TOOLS, secrets=secrets.get, instrumentation=[instrumentation])
+        agent = await create_agent(
+            path,
+            UsageAdapter(SCRIPT),
+            registry=REGISTRY,
+            handlers=guards(),
+            tools=TOOLS,
+            secrets=secrets.get,
+            instrumentation=[instrumentation],
+        )
         await agent.run("go")
         instrumentation.shutdown()
     finally:
@@ -238,9 +283,19 @@ async def test_exports_over_otlp_http_to_the_endpoint_the_block_names(tmp_path: 
 
 
 async def test_fails_to_bind_when_a_secret_the_block_names_is_missing(tmp_path: Path) -> None:
-    path = write(tmp_path, {"config.yaml": AGENT.replace("  service_name: research-service", '  endpoint: "${secret:NOPE}"')})
+    path = write(
+        tmp_path, {"config.yaml": AGENT.replace("  service_name: research-service", '  endpoint: "${secret:NOPE}"')}
+    )
     with pytest.raises(BindingError, match="secret NOPE"):
-        await create_agent(path, UsageAdapter(SCRIPT), registry=REGISTRY, handlers=guards(), tools=TOOLS, secrets=lambda name: None, instrumentation=[otel(env={})])
+        await create_agent(
+            path,
+            UsageAdapter(SCRIPT),
+            registry=REGISTRY,
+            handlers=guards(),
+            tools=TOOLS,
+            secrets=lambda name: None,
+            instrumentation=[otel(env={})],
+        )
 
 
 def test_the_default_is_a_no_op_without_an_endpoint() -> None:
