@@ -95,7 +95,7 @@ const ADAPTERS = [
 ] as const;
 
 const SUPPORT = new Set(['native', 'emulated', 'unsupported']);
-const CREW_CAPABILITIES = ['native_subagents', 'parallel_sessions', 'structured_output', 'streaming', 'cost_reporting'];
+const CREW_CAPABILITIES = ['native_subagents', 'parallel_sessions', 'structured_output', 'streaming', 'cost_reporting', 'delegate_usage_reporting'];
 
 function capabilities() {
   let parts: string[] | undefined;

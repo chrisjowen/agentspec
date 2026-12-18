@@ -161,6 +161,10 @@ class Policy:
         """Whether any guard or hook is attached to `event`."""
         return bool(self.agent.guards.get(event)) or bool(self.agent.hooks.get(event))
 
+    def guarded(self, event: str) -> bool:
+        """Whether any guard is attached to `event`."""
+        return bool(self.agent.guards.get(event))
+
     async def evaluate(
         self,
         name: str,

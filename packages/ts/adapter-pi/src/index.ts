@@ -90,6 +90,8 @@ export const capabilities: CapabilityMatrix = {
   'model.prefer': { support: 'native', note: 'First family in the model table found in the Pi `ModelRuntime`.' },
   'model.reasoning': { support: 'native', note: 'Passed as Pi `thinkingLevel`; Pi clamps it to what the model supports.' },
   'model.min_context': { support: 'native', note: 'Families whose table entry has a smaller context window are skipped.' },
+  'model.fallback': { support: 'unsupported', note: "Not mapped yet: Pi's own retries are turned off and failed calls are not reported to the runtime, so a declared fallback is refused." },
+  'model.context': { support: 'unsupported', note: "Not mapped yet: Pi's compaction is turned off, so a declared context policy is refused rather than ignored." },
   params: { support: 'emulated', note: 'Validated by the core; reach tools and handlers through their context.' },
   'tools.function': { support: 'native', note: 'Registered as Pi custom tools with the JSON Schema as parameters.' },
   'tools.toolset': { support: 'native', note: 'Expanded by the core into function tools.' },
@@ -106,6 +108,8 @@ export const capabilities: CapabilityMatrix = {
   'events.response': { support: 'emulated', note: 'Run by the core on the last assistant text before it is returned.' },
   'events.extension': { support: 'emulated', note: 'Fired by the host with `session.dispatch`.' },
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the `tool_call` handler.' },
+  'limits.steps': { support: 'unsupported', note: "Not mapped yet: Pi's model calls are not reported to the runtime, so a declared `max_steps` is refused." },
+  'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported per call, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
   'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments in the `tool_call` handler, Pi's file tools included; `bash` is denied while a required workspace applies." },
   'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments in the `tool_call` handler." },
@@ -143,6 +147,7 @@ export const crewCapabilities: CrewCapabilities = {
   structured_output: true,
   streaming: false,
   cost_reporting: true,
+  delegate_usage_reporting: false,
 };
 
 /** The harness name agent/v1 MCP tools get: `mcp__<server>__<tool>`. */
@@ -216,6 +221,7 @@ export class PiAdapter implements HarnessAdapter {
 
   async createSession(plan: SessionPlan): Promise<HarnessSession> {
     const choice = this.#choose(plan.model);
+    plan.fallback.current = choice.family;
     if (choice.substituted) (this.#options.onNotice ?? console.warn)(`[${HARNESS}] agent ${plan.agent.name}: model preferences replaced by the host's model override`);
     const modelRuntime = await this.#modelRuntime();
     let model: Model<any>;

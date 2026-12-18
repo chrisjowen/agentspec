@@ -19,6 +19,7 @@ export const CORE_KEYS = [
   'guards',
   'metadata',
   'evals',
+  'limits',
   'workspace',
   'secrets',
   'environment',
@@ -34,6 +35,10 @@ export const CORE_EVENTS = [
   'after_tool_call',
   'before_response',
   'on_session_end',
+  'on_limit',
+  'on_model_switch',
+  'before_compaction',
+  'after_compaction',
 ] as const;
 
 /** The fixed top-level keys of crew/v1. */

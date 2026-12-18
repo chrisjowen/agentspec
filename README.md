@@ -1,6 +1,6 @@
 # agentspec
 
-`agent/v1` is a generic, extensible `config.yaml` format for defining an agent: its prompt, model preferences, typed parameters, the shape of its answers (typed JSON, or UI with `ui@1`), tools, MCP servers, skills, hooks, guards and extensions, the workspace it may touch and the secrets it needs. Anything external (skills, prompts, extensions, tool sets, guard sets, MCP definitions, output schemas and UI component libraries) is pulled in by reference, such as `skills://skillhub/code-review@1.4`, and pinned in a lock file.
+`agent/v1` is a generic, extensible `config.yaml` format for defining an agent: its prompt, model preferences (with fallback and a context policy), typed parameters, the shape of its answers (typed JSON, or UI with `ui@1`), tools, MCP servers, skills, hooks, guards, limits and extensions, the workspace it may touch and the secrets it needs. Anything external (skills, prompts, extensions, tool sets, guard sets, MCP definitions, output schemas and UI component libraries) is pulled in by reference, such as `skills://skillhub/code-review@1.4`, and pinned in a lock file.
 
 `crew/v1` is a separate layer for teams of agents: a `crew.yaml` that references agent files (or remote agents other people run, over A2A, MCP or HTTP) and names the interaction pattern that coordinates them, such as `orchestrator@1` (a lead delegating to sub-agents) or `committee@1` (a committee that discusses and votes). Agent files never change to join a crew.
 

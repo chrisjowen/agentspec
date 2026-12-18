@@ -16,6 +16,7 @@ import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import tieredSupport from '../../../../../examples/tiered-support/config.yaml?raw';
 import coder from '../../../../../examples/coder/config.yaml?raw';
 import telemetry from '../../../../../examples/telemetry/config.yaml?raw';
+import longResearcher from '../../../../../examples/long-researcher/config.yaml?raw';
 import prReviewer from '../../../../../examples/pr-reviewer/config.yaml?raw';
 import prReviewerSchema from '../../../../../examples/pr-reviewer/schemas/review.json?raw';
 import tripPlanner from '../../../../../examples/trip-planner/config.yaml?raw';
@@ -95,6 +96,12 @@ One agent file for every plan. Its [params](/spec/params/) fill the prompt, a to
 An issue triager that declares the bundled [`otel@1`](/integrations/otel/) and [`mlops@1`](/integrations/mlops/) extensions: OpenTelemetry traces, metrics and logs whenever an OTLP endpoint is configured, and each session tracked as an MLflow run scored by a `labelled` evaluator. `run.ts` and `run.py` next to it run it on a scripted model.
 
 <Code code={telemetry} lang="yaml" title="examples/telemetry/config.yaml" />
+
+## long-researcher
+
+A long-running agent with every session bounded by [limits](/spec/limits/) (turns, steps, tool calls, tokens, time and spend), a person asked before any limit is extended, [model fallback](/spec/model/#fallback) on outages and context overflow, and a [context policy](/spec/model/#context-policy) that compacts old turns while keeping the task statement and fetched sources verbatim. Switches and compactions are logged and guarded.
+
+<Code code={longResearcher} lang="yaml" title="examples/long-researcher/config.yaml" />
 
 ## pr-reviewer
 

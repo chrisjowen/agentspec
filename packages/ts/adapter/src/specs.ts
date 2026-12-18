@@ -1,3 +1,5 @@
+import { parseContextPolicy } from './context.ts';
+import { parseFallbackRule } from './fallback.ts';
 import type { McpServerSpec, ModelPreferences, Reasoning, RemoteSpec, WorkspaceSpec } from './types.ts';
 
 type Json = Record<string, unknown>;
@@ -23,6 +25,8 @@ export function modelPreferences(model: Json): ModelPreferences {
   const prefs: ModelPreferences = { prefer: Array.isArray(model.prefer) ? model.prefer.map(String) : [] };
   if (typeof model.reasoning === 'string') prefs.reasoning = model.reasoning as Reasoning;
   if (model.min_context !== undefined) prefs.minContext = parseContext(model.min_context as number | string);
+  if (Array.isArray(model.fallback)) prefs.fallback = model.fallback.filter(isObject).map((rule) => parseFallbackRule(rule, parseContext));
+  if (isObject(model.context)) prefs.context = parseContextPolicy(model.context, parseContext);
   return prefs;
 }
 

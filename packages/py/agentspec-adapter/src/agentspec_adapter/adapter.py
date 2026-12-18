@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from .capabilities import CapabilityMatrix
+from .context import ContextManager
+from .fallback import ModelFallback
+from .limits import SessionMeter
 from .media import Part, TextPart
 from .policy import Policy
 from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec
@@ -146,11 +149,21 @@ class SessionPlan:
     skills: list[SkillSpec]
     gate: ToolCallGate
     policy: Policy
+    #: The session's limits (§7.5). Adapters that emulate `limits.steps` await `step()` before
+    #: every model call; those that emulate `limits.tokens` report each call's `usage()`. The
+    #: core counts turns, tool calls (through `gate`), wall-clock time and turn costs itself.
+    limits: SessionMeter
+    #: The session's model fallback (§5.6), for adapters that declare `model.fallback`: set
+    #: `current` to the family chosen at start, report each failed model call to `failed()`
+    #: (with the error mapped to a ModelError class) and act on its decision.
+    fallback: ModelFallback
     #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
     #: `crew["native_subagents"]` and a crew's pattern asked for them.
     subagents: list[SubAgentPlan] = field(default_factory=list)
     #: The session's workspace, when a boundary applies (agent/v1 §6.6).
     workspace: PlanWorkspace | None = None
+    #: The context policy (§5.7), for adapters that declare `model.context`; None when the agent has none.
+    context: ContextManager | None = None
     #: The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
     #: already added the `respond` tool and its instructions; a native adapter has its harness
     #: produce a value matching `schema` and returns it as `HarnessTurn.output`.
@@ -200,11 +213,17 @@ class HarnessSession(Protocol):
     """One running harness session.
 
     A harness that declares any `io.input` flag also implements `async send_parts(parts: list[Part])
-    -> str | HarnessTurn`: a turn with file parts, in order (every file part has its bytes).
+    -> str | HarnessTurn`: a turn with file parts, in order (every file part has its bytes). A
+    wall-clock limit cancels it the same way as `send`.
     """
 
     async def send(self, text: str) -> str | HarnessTurn:
-        """Process one user turn; return the response text, or a HarnessTurn with its cost."""
+        """Process one user turn; return the response text, or a HarnessTurn with its cost.
+
+        When a wall-clock limit ends the turn the task running `send` is cancelled: stop the
+        loop and in-flight calls. Work the harness runs in other tasks can watch
+        `plan.limits.cancelled`.
+        """
         ...
 
     async def close(self) -> None: ...

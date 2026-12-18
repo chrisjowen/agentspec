@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol, TypedDict
+from typing import Any, Literal, NotRequired, Protocol, TypedDict
 
-from agentspec import EnvironmentNeed, Lock, OutcomeKind, PatternInfo, SecretNeed
+from agentspec import EnvironmentNeed, LimitCap, Lock, OutcomeKind, PatternInfo, SecretNeed
 
 from ..adapter import UNSET
+from ..fallback import ModelSwitch
 from ..types import HandlerEntry, RemoteSpec, ResolvedAgent, WorkspaceSpec
 from ..ui import UiEvent
 
@@ -18,6 +19,11 @@ class CrewCapabilities(TypedDict):
 
     Patterns read these to choose a native path or to refuse a crew at load time; nothing
     degrades silently.
+
+    `delegate_usage_reporting` (optional; not one of `agentspec`'s crew capability rows) is
+    whether the harness can attribute a native sub-agent's own usage separately from the
+    lead's total turn. Absent or `False`: a native delegate's own usage is unknown, and a
+    member with its own `limits` cannot be delegated natively (CREW_SPEC.md §12).
     """
 
     native_subagents: bool
@@ -25,6 +31,7 @@ class CrewCapabilities(TypedDict):
     structured_output: bool
     streaming: bool
     cost_reporting: bool
+    delegate_usage_reporting: NotRequired[bool]
 
 
 #: No crew capabilities at all.
@@ -67,23 +74,36 @@ class Envelope:
     attachments: list[Attachment] = field(default_factory=list)
     #: The message this one answers.
     reply_to: str | None = None
+    #: Model switches the answering member's session made for this answer (agent/v1 §5.6).
+    switches: list[ModelSwitch] | None = None
+    #: A native delegate's own usage, informational only (§12): None when the harness cannot attribute it.
+    reported_cost_usd: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class MemberReply:
-    """A member's answer to one message: `ok` with its text, or `denied`/`withheld` with a reason
-    when the crew's or the member's own guards stopped the message or its answer, or the answer
-    did not match the member's declared output."""
+    """A member's answer to one message: `ok` with its text, or a reason otherwise.
 
-    status: Literal["ok", "denied", "withheld"]
+    `denied`/`withheld` when the crew's or the member's own guards stopped the message or its
+    answer, or the answer did not match the member's declared output; `limit-exceeded` when one
+    of the member's limits ended its turn (agent/v1 §7.5); `failed` when its model failed past
+    fallback (§5.6).
+    """
+
+    status: Literal["ok", "denied", "withheld", "limit-exceeded", "failed"]
     text: str = ""
     reason: str | None = None
+    #: What the reply cost, even a withheld one: counts against the crew's budget (§7.5).
     cost_usd: float | None = None
     #: The member's validated structured output (its declared `output`, or a remote agent's data part).
     #: `UNSET` (the default) when the member gave no output at all; `None` is a legitimate JSON `null`.
     output: Any = UNSET
     #: The member's ui@1 tree, as the `ui` event.
     ui: UiEvent | None = None
+    #: A native delegate's own usage, informational only: never added to the crew's budget.
+    reported_cost_usd: float | None = None
+    #: Model switches the member's session made for this answer (`ok` replies).
+    switches: list[ModelSwitch] | None = None
     #: The file parts of an `ok` answer, as attachments.
     attachments: list[Attachment] = field(default_factory=list)
 
@@ -127,6 +147,8 @@ class MemberOverrides:
     prompt_append: str | None = None
     #: Narrows the member's workspace for this crew (crew/v1 §4); intersected with the agent's own.
     workspace: WorkspaceSpec | None = None
+    #: `overrides.limits`: tighter caps for the member's sessions.
+    limits: dict[LimitCap, float] | None = None
 
 
 @dataclass(slots=True)

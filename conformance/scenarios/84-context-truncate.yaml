@@ -1,0 +1,31 @@
+description: truncate drops what is not kept and leaves one marker; a summariser handler is never called.
+models:
+  small: { context_window: 1000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [small]
+    context:
+      strategy: truncate
+      at: 500
+      keep: { first_turns: 1, last_turns: 1 }
+turns:
+  - input: The task statement.
+    model:
+      - text: Understood.
+        usage: { input: 100 }
+    expect: { status: ok }
+  - input: Second turn input.
+    model:
+      - text: Second turn answer.
+        usage: { input: 600 }
+    expect: { status: ok }
+  - input: Third turn input.
+    model:
+      - text: Third turn answer.
+    expect: { status: ok, text: Third turn answer. }
+expect:
+  model_context_contains: [The task statement., earlier items dropped, Third turn input.]
+  model_context_lacks: [Second turn input.]

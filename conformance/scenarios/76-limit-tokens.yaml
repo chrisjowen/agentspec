@@ -1,0 +1,19 @@
+description: tokens.input ends the turn when the reported input tokens reach the cap before the next model call.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You use tools.
+  limits: { tokens: { input: 100 } }
+  tools:
+    echo:
+      type: function
+      description: Echo text back.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+turns:
+  - input: go
+    model:
+      - tool_calls: [{ name: echo, args: { text: one } }]
+        usage: { input: 150, output: 10 }
+    expect: { status: limit-exceeded, limit: tokens.input }
+expect:
+  tool_runs: [{ tool: echo, args: { text: one } }]

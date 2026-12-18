@@ -1,4 +1,7 @@
 import type { CapabilityMatrix } from './capabilities.ts';
+import type { ContextManager } from './context.ts';
+import type { ModelFallback } from './fallback.ts';
+import type { ReportedUsage, SessionMeter } from './limits.ts';
 import type { Part } from './media.ts';
 import type { CrewCapabilities } from './crew/types.ts';
 import type { OutputPlan } from './output.ts';
@@ -108,6 +111,20 @@ export interface SessionPlan {
    */
   subagents: SubAgentPlan[];
   /**
+   * The session's limits (§7.5). Adapters that emulate `limits.steps` call `step()` before
+   * every model call; those that emulate `limits.tokens` report each call's `usage()`.
+   * The core counts turns, tool calls (through `gate`), wall-clock time and turn costs itself.
+   */
+  limits: SessionMeter;
+  /**
+   * The session's model fallback (§5.6), for adapters that declare `model.fallback`: set
+   * `current` to the family chosen at start, report each failed model call to `failed()`
+   * (with the error mapped to a {@link ModelError} class) and act on its decision.
+   */
+  fallback: ModelFallback;
+  /** The context policy (§5.7), for adapters that declare `model.context`; undefined when the agent has none. */
+  context: ContextManager | undefined;
+  /**
    * The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
    * already added the `respond` tool and its instructions; a native adapter has its harness
    * produce a value matching `schema` and returns it as {@link HarnessTurn.output}.
@@ -141,9 +158,10 @@ export interface HarnessTurn {
 
 /** One running harness session. */
 export interface HarnessSession {
-  send(input: string): Promise<HarnessTurn>;
-  /** A turn with file parts, in order. Required of a harness that declares any `io.input` flag. */
-  sendParts?(input: Part[]): Promise<HarnessTurn>;
+  /** Run one user turn. `signal` aborts when a wall-clock limit ends the turn: stop the loop and in-flight calls. */
+  send(input: string, options?: { signal?: AbortSignal }): Promise<HarnessTurn>;
+  /** A turn with file parts, in order. Required of a harness that declares any `io.input` flag. `signal` as for `send`. */
+  sendParts?(input: Part[], options?: { signal?: AbortSignal }): Promise<HarnessTurn>;
   close(): Promise<void>;
 }
 

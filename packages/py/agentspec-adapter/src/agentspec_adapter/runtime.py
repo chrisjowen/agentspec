@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from agentspec import Lock, RegistryResolver
+from agentspec import LimitCap, Lock, RegistryResolver
 
 from .adapter import (
     UNSET,
@@ -19,9 +20,11 @@ from .adapter import (
     SubAgentPlan,
     ToolImplementation,
 )
-from .capabilities import IO_PARTS, Support, unsupported_issues, workspace_notices
+from .capabilities import CORE_PARTS, Support, budget_issues, unsupported_issues, workspace_notices
+from .context import ContextManager, HandlerSummarizer, Summarizer
 from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
+from .fallback import ModelFallback
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
 from .instrumentation import (
     Instrumentation,
@@ -31,6 +34,7 @@ from .instrumentation import (
     compose_observers,
     resolve_instrumentation,
 )
+from .limits import ExternalCancellation, SessionMeter, tighten_limits
 from .load import AUTO, load_agent
 from .media import MediaFetcher, Part, TextPart, TurnInput
 from .output import SessionOutput, json_text, session_output
@@ -88,6 +92,8 @@ class AgentOptions:
     observe: PolicyObserver | None = None
     #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
     instrumentation: list[Instrumentation] = field(default_factory=list)
+    #: Summarisers by name, for `model.context.summarizer.handler` (§5.7). Every one the agent names must be registered.
+    summarizers: dict[str, Summarizer] = field(default_factory=dict)
     #: Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without one, a
     #: URL part in a turn or a tool result is refused with MediaError.
     fetch_media: MediaFetcher | None = None
@@ -117,6 +123,7 @@ async def create_agent(
     remote: RemoteOptions | None = None,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    summarizers: dict[str, Summarizer] | None = None,
     fetch_media: MediaFetcher | None = None,
     environment: EnvironmentResolver | None = None,
     tool_secrets: dict[str, list[str]] | None = None,
@@ -145,6 +152,7 @@ async def create_agent(
         on_hook_error=on_hook_error,
         remote=remote,
         observe=observe,
+        summarizers=summarizers or {},
         fetch_media=fetch_media,
         environment=environment or os.environ.get,
         tool_secrets=tool_secrets or {},
@@ -193,13 +201,17 @@ class Agent:
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
         ]
-        # The core enforces io itself, so no adapter can drop media it cannot carry.
+        issues.extend(budget_issues(definition.limits, getattr(options.adapter, "crew", None)))
         gaps = unsupported_issues(definition, options.adapter.capabilities)
-        issues.extend(issue for issue in gaps if issue.part in IO_PARTS)
+        # The core carries out io, model.fallback and model.context itself, so no adapter can drop them silently.
+        issues.extend(issue for issue in gaps if issue.part in CORE_PARTS)
         # A workspace the harness cannot enforce is refused here too, whatever the adapter's own prepare checks: never silently weakened.
         issues.extend(issue for issue in gaps if issue.part.startswith("workspace."))
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
+        summarizer = definition.model.context.summarizer if definition.model and definition.model.context else None
+        if isinstance(summarizer, HandlerSummarizer) and summarizer.handler not in options.summarizers:
+            raise BindingError(f'no summariser "{summarizer.handler}" (model.context.summarizer.handler) is registered')
         missing = [
             t.name
             for t in definition.tools
@@ -242,6 +254,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        limits: dict[LimitCap, float] | None = None,
         workspace_root: str | None = None,
         boundaries: list[WorkspaceSpec] | None = None,
         cwd: str | None = None,
@@ -259,6 +272,7 @@ class Agent:
             tools=tools,
             subagents=subagents,
             parent=parent,
+            limits=limits,
             output=output,
             workspace_root=workspace_root,
             boundaries=boundaries,
@@ -273,6 +287,8 @@ class Agent:
             plan.session_id,
             plan.policy,
             harness,
+            plan.limits,
+            plan.fallback,
             output,
             io=self.definition.io,
             harness_id=self.adapter.id,
@@ -299,6 +315,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        limits: dict[LimitCap, float] | None = None,
         output: SessionOutput | None = _NEW_OUTPUT,
         workspace_root: str | None = None,
         boundaries: list[WorkspaceSpec] | None = None,
@@ -312,13 +329,14 @@ class Agent:
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
-        started from, for telemetry. `output` is how the session produces its declared output
-        (by default a fresh `session_output()`); its `respond` tool and prompt are added.
-        `workspace_root` and `boundaries` are where the session's workspace is rooted and the
-        boundaries a parent agent or a crew grants on top of the agent's own: the effective boundary
-        is their intersection (agent/v1 §6.6). `cwd` is a crew override's explicit cwd, relative to
-        `workspace_root`, winning over the agent's own declared `workspace.cwd`; `inherited_cwd` is a
-        parent's effective cwd, used only when this agent declares no workspace of its own.
+        started from, for telemetry; `limits` are tighter caps (a member's `overrides.limits`),
+        each applied as the smaller of it and the agent's own. `output` is how the session
+        produces its declared output (by default a fresh `session_output()`); its `respond` tool
+        and prompt are added. `workspace_root` and `boundaries` are where the session's workspace
+        is rooted and the boundaries a parent agent or a crew grants on top of the agent's own: the
+        effective boundary is their intersection (agent/v1 §6.6). `cwd` is a crew override's explicit
+        cwd, relative to `workspace_root`, winning over the agent's own declared `workspace.cwd`;
+        `inherited_cwd` is a parent's effective cwd, used only when this agent declares no workspace.
         """
         out = self.session_output() if output is _NEW_OUTPUT else output
         # Pre-flight again, before on_session_start: a secret can go away between bind and session.
@@ -343,7 +361,13 @@ class Agent:
             observe=self._observe,
         )
         prompt = "\n\n".join(p for p in (self._prompt(definition, described), prompt_append, out.prompt if out else None) if p)
-        bound = [*self._tools(definition, session_id, params, workspace, disabled), *(tools or []), *([out.tool] if out and out.tool else [])]
+        tightened = tighten_limits(definition.limits, limits)
+        budget = budget_issues(tightened, getattr(self.adapter, "crew", None))
+        if budget:
+            raise UnsupportedFeatureError(self.adapter.id, budget)
+        meter = SessionMeter(tightened, policy)
+        model = definition.model
+        bound = [*self._tools(definition, session_id, params, meter, workspace, disabled), *(tools or []), *([out.tool] if out and out.tool else [])]
         servers = []
         for server in definition.mcp:
             if f"mcp.{server.name}" in disabled or (server.transport == "http" and bounded and not workspace.allows_url(server.url or "")):
@@ -354,14 +378,17 @@ class Agent:
             agent=definition,
             session_id=session_id,
             prompt=prompt,
-            model=definition.model,
+            model=model,
             params=params,
             tools=bound,
             mcp=servers,
             skills=definition.skills,
-            gate=tool_gate(policy, bound, workspace, getattr(self.adapter, "tool_arguments", None) or {}),
+            gate=tool_gate(policy, bound, meter, workspace, getattr(self.adapter, "tool_arguments", None) or {}),
             policy=policy,
+            limits=meter,
+            fallback=ModelFallback(model, policy, bool(bound) or bool(definition.mcp)),
             subagents=list(subagents or []),
+            context=ContextManager(model.context, policy, self._options.summarizers) if model and model.context else None,
             output=out.plan if out else None,
             workspace=PlanWorkspace(workspace.root, workspace.cwd) if bounded else None,
         )
@@ -372,6 +399,7 @@ class Agent:
         params: dict[str, Any] | None = None,
         *,
         parent: SessionParent | None = None,
+        cancelled: asyncio.Event | ExternalCancellation | None = None,
         workspace_root: str | None = None,
         boundaries: list[WorkspaceSpec] | None = None,
         inherited_cwd: str | None = None,
@@ -381,7 +409,7 @@ class Agent:
             params, parent=parent, workspace_root=workspace_root, boundaries=boundaries, inherited_cwd=inherited_cwd
         )
         try:
-            return await session.turn(input)
+            return await session.turn(input, cancelled=cancelled)
         finally:
             await session.close()
 
@@ -399,7 +427,13 @@ class Agent:
         return "\n\n".join(parts)
 
     def _tools(
-        self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], workspace: WorkspaceGuard, disabled: dict[str, str]
+        self,
+        definition: ResolvedAgent,
+        session_id: str,
+        params: dict[str, Any],
+        meter: SessionMeter,
+        workspace: WorkspaceGuard,
+        disabled: dict[str, str],
     ) -> list[BoundTool]:
         needs = _needs(self._options)
         enabled = [t for t in definition.tools if (t.part if t.kind == "function" else f"tools.{t.name}") not in disabled]
@@ -420,10 +454,14 @@ class Agent:
                 prompt,
                 sub_params,
                 parent=SessionParent(session_id, name),
+                cancelled=meter.cascade,
                 workspace_root=workspace.root,
                 boundaries=workspace.boundaries,
                 inherited_cwd=os.path.relpath(workspace.cwd, workspace.root).replace(os.sep, "/"),
             )
+            # What a sub-agent spends counts against the calling session too (§7.5).
+            if result.counters is not None:
+                meter.add_spend(result.counters)
             if result.status != "ok":
                 return [TextPart(f"[sub-agent {name}: {result.reason}]")]
             parts = list(result.parts) if result.parts is not None else [TextPart(result.text or "")]
@@ -445,6 +483,7 @@ class Agent:
                 remote=self._options.remote,
                 fetch_media=self._options.fetch_media,
                 doubles=self._options.doubles,
+                limits=meter,
                 exposure=lambda tool: exposed_to(self.definition, tool.part, needs),
                 blocked=blocked,
             ),
@@ -453,4 +492,3 @@ class Agent:
 
 def _needs(options: AgentOptions) -> Needs:
     return Needs(options.secrets, options.environment, options.tool_secrets, frozenset(f"tools.{name}" for name in options.doubles))
-

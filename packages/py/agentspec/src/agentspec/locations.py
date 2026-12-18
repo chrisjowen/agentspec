@@ -30,6 +30,7 @@ CORE_KEYS: tuple[str, ...] = (
     "workspace",
     "secrets",
     "environment",
+    "limits",
     "output",
 )
 
@@ -42,6 +43,10 @@ CORE_EVENTS: tuple[str, ...] = (
     "after_tool_call",
     "before_response",
     "on_session_end",
+    "on_limit",
+    "on_model_switch",
+    "before_compaction",
+    "after_compaction",
 )
 
 #: The fixed top-level keys of crew/v1.

@@ -13,6 +13,7 @@ from .types import McpServerSpec, ResolvedAgent, WorkspaceSpec
 
 if TYPE_CHECKING:
     from .crew.types import CrewCapabilities
+    from .limits import AgentLimits
 
 Support: TypeAlias = Literal["native", "emulated", "unsupported"]
 
@@ -30,6 +31,8 @@ CAPABILITY_PARTS = (
     "model.prefer",
     "model.reasoning",
     "model.min_context",
+    "model.fallback",
+    "model.context",
     "params",
     "tools.function",
     "tools.toolset",
@@ -46,6 +49,8 @@ CAPABILITY_PARTS = (
     "events.response",
     "events.extension",
     "guards.ask",
+    "limits.steps",
+    "limits.tokens",
     "extensions",
     "workspace.fs",
     "workspace.network",
@@ -64,6 +69,10 @@ CAPABILITY_PARTS = (
 #: The io capability parts (agent/v1 §5.5), which the core enforces itself.
 IO_PARTS = tuple(part for part in CAPABILITY_PARTS if part.startswith("io."))
 
+#: Parts the core carries out itself (io, model fallback, model context), so no adapter can drop
+#: them silently: the agent must refuse to load when the harness marks one of these unsupported.
+CORE_PARTS = (*IO_PARTS, "model.fallback", "model.context")
+
 CapabilityMatrix: TypeAlias = dict[str, Capability]
 
 _LABELS = {
@@ -71,6 +80,8 @@ _LABELS = {
     "model.prefer": "`model.prefer`",
     "model.reasoning": "`model.reasoning`",
     "model.min_context": "`model.min_context`",
+    "model.fallback": "`model.fallback` (switching models mid-session)",
+    "model.context": "`model.context` (compact, truncate or fail)",
     "params": "`params`",
     "tools.function": "function tools",
     "tools.toolset": "tool sets (`use:`)",
@@ -87,6 +98,8 @@ _LABELS = {
     "events.response": "`before_response`",
     "events.extension": "extension-defined events",
     "guards.ask": "guard verdict `ask`",
+    "limits.steps": "`limits.max_steps`",
+    "limits.tokens": "`limits.tokens`",
     "extensions": "extension blocks",
     "workspace.fs": "`workspace` paths (`cwd`, `read`, `write`, `deny`)",
     "workspace.network": "`workspace.network.allow`",
@@ -127,6 +140,11 @@ _CREW_LABELS = {
 def crew_capability_table(crew: CrewCapabilities) -> str:
     """The crew capability flags as a Markdown table, as each adapter's README shows it."""
     rows = [f"| `{c}` | {'yes' if crew[c] else 'no'} | {_CREW_LABELS[c]} |" for c in CREW_CAPABILITIES]
+    delegate_usage_reporting = crew.get("delegate_usage_reporting", False)
+    rows.append(
+        f"| `delegate_usage_reporting` | {'yes' if delegate_usage_reporting else 'no'} | "
+        "Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |"
+    )
     return "\n".join(["| Capability | Supported | Meaning |", "| --- | --- | --- |", *rows])
 
 
@@ -145,6 +163,15 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
             used.append(("model.reasoning", "/model/reasoning"))
         if agent.model.min_context is not None:
             used.append(("model.min_context", "/model/min_context"))
+        if agent.model.fallback is not None:
+            used.append(("model.fallback", "/model/fallback"))
+        if agent.model.context is not None:
+            used.append(("model.context", "/model/context"))
+    caps = agent.limits.caps if agent.limits is not None else {}
+    if "max_steps" in caps:
+        used.append(("limits.steps", "/limits/max_steps"))
+    if any(cap in caps for cap in ("tokens.input", "tokens.output", "tokens.total")):
+        used.append(("limits.tokens", "/limits/tokens"))
     if agent.params:
         used.append(("params", "/params"))
     for tool in agent.tools:
@@ -214,9 +241,13 @@ def _workspace_gaps(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], matrix
 
 
 def unsupported_issues(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
-    """Every use of a part the matrix marks unsupported (a part an older matrix has no row for counts as unsupported), and every workspace gap a `required` workspace cannot accept."""
+    """Every use of a part the matrix marks unsupported, and every workspace gap a `required` workspace cannot accept.
+
+    A part an older matrix has no row for counts as unsupported. A limit that cannot be counted is
+    `limit-unsupported` (§7.5).
+    """
     issues = [
-        UnsupportedIssue(part, pointer, matrix.get(part, _UNDECLARED).note)
+        UnsupportedIssue(part, pointer, matrix.get(part, _UNDECLARED).note, "limit-unsupported" if part.startswith("limits.") else None)
         for part, pointer in parts_used(agent)
         if part not in _WORKSPACE_PARTS and matrix.get(part, _UNDECLARED).support == "unsupported"
     ]
@@ -248,6 +279,14 @@ def override_workspace_notices(mcp: tuple[McpServerSpec, ...] | list[McpServerSp
     if override.enforce != "best_effort":
         return []
     return [UnsupportedIssue(g.part, g.pointer, f"not enforced: {g.message}") for g in _workspace_gaps(mcp, matrix)]
+
+
+def budget_issues(limits: AgentLimits | None, crew: CrewCapabilities | None) -> list[UnsupportedIssue]:
+    """`limits.budget_usd` needs a harness that reports what turns cost (`cost_reporting`)."""
+    if limits is None or "budget_usd" not in limits.caps or (crew or {}).get("cost_reporting", False):
+        return []
+    message = "a budget needs to count spend, and this harness does not report cost (cost_reporting)"
+    return [UnsupportedIssue("limits.budget_usd", "/limits/budget_usd", message, "limit-unsupported")]
 
 
 def assert_supported(harness: str, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: list[UnsupportedIssue] | None = None) -> None:

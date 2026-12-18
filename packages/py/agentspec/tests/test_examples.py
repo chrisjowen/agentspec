@@ -29,6 +29,7 @@ EXAMPLES = [
     "tiered-support",
     "coder",
     "telemetry",
+    "long-researcher",
     "pr-reviewer",
     "trip-planner",
     "claims-assistant",

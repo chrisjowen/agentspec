@@ -249,7 +249,7 @@ export class PlaygroundSession {
           const typed = { ...(result.output !== undefined && !result.ui ? { output: result.output } : {}), ...(result.uiWithheld !== undefined ? { uiWithheld: result.uiWithheld } : {}) };
           emit({ type: 'reply', at: Date.now(), status: 'ok', text: result.text, ...replyParts(result.parts), ended: result.ended, ...typed });
         } else {
-          emit({ type: 'reply', at: Date.now(), status: result.status, event: result.event, text: '', reason: result.reason, ended: result.ended, ...(result.status === 'invalid' ? { errors: result.errors } : {}) });
+          emit({ type: 'reply', at: Date.now(), status: result.status, ...('event' in result ? { event: result.event } : {}), text: '', reason: result.reason, ended: result.ended, ...(result.status === 'invalid' ? { errors: result.errors } : {}) });
         }
       }
     } catch (error) {

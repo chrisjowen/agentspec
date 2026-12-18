@@ -1,0 +1,36 @@
+description: A named-handler summarizer (`count-items`) runs on compaction instead of a model call, and its output becomes the summary item.
+models:
+  small: { context_window: 1000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [small]
+    context:
+      strategy: compact
+      at: 80%
+      keep: { first_turns: 1, last_turns: 1 }
+      summarizer: { handler: count-items }
+  hooks:
+    before_compaction: [{ handler: record }]
+    after_compaction: [{ handler: record }]
+turns:
+  - input: Turn one input.
+    model:
+      - text: Turn one answer.
+        usage: { input: 100 }
+    expect: { status: ok }
+  - input: Turn two input.
+    model:
+      - text: Turn two answer.
+        usage: { input: 900 }
+    expect: { status: ok }
+  - input: Turn three input.
+    model:
+      - text: Turn three answer.
+    expect: { status: ok, text: Turn three answer. }
+expect:
+  records: [before_compaction=allow, after_compaction=allow]
+  model_context_contains: ['[summary of 2 items]']
+  model_context_lacks: [Turn two input., Turn two answer.]

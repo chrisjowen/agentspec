@@ -164,6 +164,71 @@
       "type": "string",
       "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
     },
+    "limitOverrides": {
+      "description": "Tighter limits for a local member's sessions (agent/v1 limits, without on_exceeded). A value above the agent's own is an error.",
+      "type": "object",
+      "properties": {
+        "max_turns": {
+          "description": "User turns per session.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_steps": {
+          "description": "Model calls within one turn, including retries and fallback calls.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_tool_calls": {
+          "description": "Tool calls per session, across all tools, counted when the model asks for them.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "tokens": {
+          "description": "Provider-reported tokens per session.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/tokenCount"
+            },
+            "output": {
+              "$ref": "#/$defs/tokenCount"
+            },
+            "total": {
+              "$ref": "#/$defs/tokenCount"
+            }
+          },
+          "additionalProperties": false
+        },
+        "timeout": {
+          "description": "Wall-clock time per session.",
+          "$ref": "#/$defs/duration"
+        },
+        "turn_timeout": {
+          "description": "Wall-clock time per turn.",
+          "$ref": "#/$defs/duration"
+        },
+        "budget_usd": {
+          "description": "Model spend per session, in USD. Needs the adapter's cost_reporting.",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "tokenCount": {
+      "description": "A token count, e.g. 200k, 1m or 128000.",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*[kKmM]?$"
+        }
+      ]
+    },
     "stepTarget": {
       "description": "What a step does: command:<name> runs a declared command, agent:<member> sends a member a prompt, template:<name> sends the template's instance for this key a prompt, workflow:<name> runs another workflow to its end, gate:<name> decides a gate.",
       "type": "string",
@@ -381,6 +446,9 @@
             "none"
           ]
         },
+        "limits": {
+          "$ref": "#/$defs/limitOverrides"
+        },
         "workspace": {
           "$ref": "#/$defs/workspace"
         }
@@ -423,6 +491,9 @@
             "prompt_append": {
               "type": "string",
               "minLength": 1
+            },
+            "limits": {
+              "$ref": "#/$defs/limitOverrides"
             },
             "workspace": {
               "$ref": "#/$defs/workspace"

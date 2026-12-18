@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+  limitCaps,
   parseLock,
   parseReference,
   parseYaml,
@@ -85,6 +86,7 @@ export async function loadCrew(path: string, options: LoadCrewOptions = {}): Pro
       overrides: {
         visibility: (overrides.visibility as 'transcript' | 'own' | 'none' | undefined) ?? 'transcript',
         ...(typeof overrides.prompt_append === 'string' ? { promptAppend: overrides.prompt_append } : {}),
+        ...(isObject(overrides.limits) ? { limits: Object.fromEntries(limitCaps(overrides.limits)) } : {}),
         ...(isObject(overrides.workspace) ? { workspace: workspaceSpec(overrides.workspace) } : {}),
       },
     };

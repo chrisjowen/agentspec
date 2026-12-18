@@ -72,6 +72,7 @@ export {
   type Access,
 } from './workspace.ts';
 export { ioIssues, MODALITIES, type IoIssue } from './io.ts';
+export { durationMs, LIMIT_CAPS, limitCaps, tokenCount, widenedLimits, type LimitCap } from './limits.ts';
 export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, evalsSites, referenceSites } from './locations.ts';
 export { parseYaml, type ParsedYaml } from './yaml.ts';
 export { besideDiagnostics, evalsFieldDiagnostics, validateEvals, type EvalsFieldOptions, type EvalsOptions, type LoadedSuite } from './evals.ts';

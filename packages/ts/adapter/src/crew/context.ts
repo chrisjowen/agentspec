@@ -183,6 +183,7 @@ export class CrewContext {
       sessionId: `${this.runId}:${name}${this.#scope}`,
       parent: { id: this.runId },
       promptAppend: spec.overrides.promptAppend,
+      limits: spec.overrides.limits,
       ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace], cwd: spec.overrides.workspace.cwd } } : {}),
       ...extra,
     });
@@ -249,8 +250,9 @@ export class CrewContext {
   }
 
   async #replied(envelope: Envelope, reply: MemberReply): Promise<MemberReply> {
-    if (reply.status !== 'ok') return reply;
+    // What a reply cost (even a withheld one) counts against the crew's budget (§7.5).
     this.#run.costUsd += reply.costUsd ?? 0;
+    if (reply.status !== 'ok') return reply;
     const answer = this.#envelope({
       from: envelope.to,
       to: envelope.from,
@@ -260,6 +262,10 @@ export class CrewContext {
       replyTo: envelope.id,
       ...(envelope.round !== undefined ? { round: envelope.round } : {}),
     });
+    // The coordinator records a member's model switches on its answer (crew/v1 §10).
+    if (reply.switches) answer.switches = reply.switches;
+    // A native delegate's own usage, when the harness can attribute it, is recorded the same way (§12).
+    if (reply.reportedCostUsd !== undefined) answer.reportedCostUsd = reply.reportedCostUsd;
     const after = await this.#run.policy.evaluate('after_message', { message: envelope, reply: answer }, asSubject(answer));
     if (after.verdict === 'deny') return { status: 'withheld', reason: after.reason ?? 'withheld' };
     this.#record(answer);
@@ -307,11 +313,13 @@ export class CrewContext {
         sessionId: `${this.runId}:${to}${this.#scope}`,
         parent: { id: this.runId },
         promptAppend: spec.overrides.promptAppend,
+        limits: spec.overrides.limits,
         ...(spec.overrides.workspace ? { workspace: { boundaries: [spec.overrides.workspace], cwd: spec.overrides.workspace.cwd } } : {}),
       },
       output,
     );
-    const delegate = new NativeDelegate(to, plan.policy, plan.params, output);
+    const reportsUsage = this.#run.agents.get(from)!.adapter.crew.delegate_usage_reporting === true;
+    const delegate = new NativeDelegate(to, plan.policy, plan.params, plan.limits, reportsUsage, output);
     this.#native.set(to, delegate);
     let pending: Envelope | undefined;
     return {

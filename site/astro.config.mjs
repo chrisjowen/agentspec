@@ -52,6 +52,7 @@ export default defineConfig({
             'spec/skills',
             'spec/hooks-and-guards',
             'spec/workspace',
+            'spec/limits',
             'spec/extensions',
             'spec/generative-ui',
             'spec/references',

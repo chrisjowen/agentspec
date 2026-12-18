@@ -1,4 +1,4 @@
-import { CREW_CAPABILITIES } from 'agentspec';
+import { CREW_CAPABILITIES, type CrewCapability } from 'agentspec';
 import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { MODALITIES } from './media.ts';
@@ -19,6 +19,8 @@ export const CAPABILITY_PARTS = [
   'model.prefer',
   'model.reasoning',
   'model.min_context',
+  'model.fallback',
+  'model.context',
   'params',
   'tools.function',
   'tools.toolset',
@@ -35,6 +37,8 @@ export const CAPABILITY_PARTS = [
   'events.response',
   'events.extension',
   'guards.ask',
+  'limits.steps',
+  'limits.tokens',
   'extensions',
   'workspace.fs',
   'workspace.network',
@@ -59,6 +63,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'model.prefer': '`model.prefer`',
   'model.reasoning': '`model.reasoning`',
   'model.min_context': '`model.min_context`',
+  'model.fallback': '`model.fallback` (switching models mid-session)',
+  'model.context': '`model.context` (compact, truncate or fail)',
   params: '`params`',
   'tools.function': 'function tools',
   'tools.toolset': 'tool sets (`use:`)',
@@ -75,6 +81,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'events.response': '`before_response`',
   'events.extension': 'extension-defined events',
   'guards.ask': 'guard verdict `ask`',
+  'limits.steps': '`limits.max_steps`',
+  'limits.tokens': '`limits.tokens`',
   extensions: 'extension blocks',
   'workspace.fs': '`workspace` paths (`cwd`, `read`, `write`, `deny`)',
   'workspace.network': '`workspace.network.allow`',
@@ -95,13 +103,19 @@ const WORKSPACE_PARTS = ['workspace.fs', 'workspace.network'] as const;
 /** The io capability parts (agent/v1 §5.5), which the core enforces itself. */
 export const IO_PARTS = CAPABILITY_PARTS.filter((part) => part.startsWith('io.'));
 
+/**
+ * Parts the core carries out itself (io, model fallback, model context), so no adapter can drop
+ * silently: the agent must refuse to load when the harness marks one of these unsupported.
+ */
+export const CORE_PARTS: readonly CapabilityPart[] = [...IO_PARTS, 'model.fallback', 'model.context'];
+
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
 export function capabilityTable(matrix: CapabilityMatrix): string {
   const rows = CAPABILITY_PARTS.map((part) => `| ${PART_LABELS[part]} | ${matrix[part].support} | ${matrix[part].note} |`);
   return ['| Part | Support | How |', '| --- | --- | --- |', ...rows].join('\n');
 }
 
-const CREW_LABELS: Record<keyof CrewCapabilities, string> = {
+const CREW_LABELS: Record<CrewCapability, string> = {
   native_subagents: 'Runs crew delegates as the harness\'s own sub-agents (orchestrator@1).',
   parallel_sessions: 'Runs several sessions at once (committee@1 `parallel`).',
   structured_output: 'Returns output that follows a JSON Schema.',
@@ -112,6 +126,9 @@ const CREW_LABELS: Record<keyof CrewCapabilities, string> = {
 /** The crew capability flags as a Markdown table, as each adapter's README shows it. */
 export function crewCapabilityTable(crew: CrewCapabilities): string {
   const rows = CREW_CAPABILITIES.map((c) => `| \`${c}\` | ${crew[c] ? 'yes' : 'no'} | ${CREW_LABELS[c]} |`);
+  rows.push(
+    `| \`delegate_usage_reporting\` | ${crew.delegate_usage_reporting ? 'yes' : 'no'} | Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |`,
+  );
   return ['| Capability | Supported | Meaning |', '| --- | --- | --- |', ...rows].join('\n');
 }
 
@@ -126,7 +143,12 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
     if (agent.model.prefer.length > 0) used.push({ part: 'model.prefer', pointer: '/model/prefer' });
     if (agent.model.reasoning !== undefined) used.push({ part: 'model.reasoning', pointer: '/model/reasoning' });
     if (agent.model.minContext !== undefined) used.push({ part: 'model.min_context', pointer: '/model/min_context' });
+    if (agent.model.fallback !== undefined) used.push({ part: 'model.fallback', pointer: '/model/fallback' });
+    if (agent.model.context !== undefined) used.push({ part: 'model.context', pointer: '/model/context' });
   }
+  const caps = agent.limits?.caps ?? {};
+  if (caps.max_steps !== undefined) used.push({ part: 'limits.steps', pointer: '/limits/max_steps' });
+  if (caps['tokens.input'] !== undefined || caps['tokens.output'] !== undefined || caps['tokens.total'] !== undefined) used.push({ part: 'limits.tokens', pointer: '/limits/tokens' });
   if (Object.keys(agent.params).length > 0) used.push({ part: 'params', pointer: '/params' });
   for (const tool of agent.tools) {
     if (tool.kind === 'agent') used.push({ part: 'tools.agent', pointer: tool.source });
@@ -184,13 +206,22 @@ function workspaceGaps(mcp: readonly McpServerSpec[], matrix: CapabilityMatrix):
   return gaps;
 }
 
-/** Every use of a part the matrix marks unsupported (a part an older matrix has no row for counts as unsupported), and every workspace gap a `required` workspace cannot accept. */
+/**
+ * Every use of a part the matrix marks unsupported, and every workspace gap a `required`
+ * workspace cannot accept. A part an older matrix has no row for counts as unsupported. A limit
+ * that cannot be counted is `limit-unsupported` (§7.5).
+ */
 export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
   const workspace: readonly string[] = WORKSPACE_PARTS;
   return [
     ...partsUsed(agent)
       .filter(({ part }) => !workspace.includes(part) && (matrix[part]?.support ?? 'unsupported') === 'unsupported')
-      .map(({ part, pointer }) => ({ part, pointer, message: matrix[part]?.note ?? 'the harness does not declare this part' })),
+      .map(({ part, pointer }) => ({
+        part,
+        pointer,
+        message: matrix[part]?.note ?? 'the harness does not declare this part',
+        ...(part.startsWith('limits.') ? { code: 'limit-unsupported' } : {}),
+      })),
     ...(agent.workspace?.enforce === 'required' ? workspaceGaps(agent.mcp, matrix) : []),
   ];
 }
@@ -213,6 +244,12 @@ export function overrideWorkspaceIssues(mcp: readonly McpServerSpec[], override:
 /** What a crew or parent's `overrides.workspace` with `enforce: best_effort` leaves unenforced on a member's harness, for the operator (agent/v1 §6.6). */
 export function overrideWorkspaceNotices(mcp: readonly McpServerSpec[], override: WorkspaceSpec, matrix: CapabilityMatrix): UnsupportedIssue[] {
   return override.enforce === 'best_effort' ? workspaceGaps(mcp, matrix).map((gap) => ({ ...gap, message: `not enforced: ${gap.message}` })) : [];
+}
+
+/** `limits.budget_usd` needs a harness that reports what turns cost (`cost_reporting`). */
+export function budgetIssues(limits: ResolvedAgent['limits'], crew: CrewCapabilities): UnsupportedIssue[] {
+  if (limits?.caps.budget_usd === undefined || crew.cost_reporting) return [];
+  return [{ part: 'limits.budget_usd', pointer: '/limits/budget_usd', code: 'limit-unsupported', message: 'a budget needs to count spend, and this harness does not report cost (cost_reporting)' }];
 }
 
 /** Throw {@link UnsupportedFeatureError} if the agent uses anything the harness cannot carry. */

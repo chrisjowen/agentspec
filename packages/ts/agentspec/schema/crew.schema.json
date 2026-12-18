@@ -108,6 +108,7 @@
               "description": "How much of the crew transcript the member is shown: transcript (everything it may see), own (only messages to or from it) or none (only the message it is answering).",
               "enum": ["transcript", "own", "none"]
             },
+            "limits": { "$ref": "#/$defs/limitOverrides" },
             "workspace": { "$ref": "#/$defs/workspace" }
           },
           "additionalProperties": false
@@ -193,6 +194,37 @@
       "description": "A duration such as 500ms, 30s, 15m or 2h.",
       "type": "string",
       "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+    },
+    "limitOverrides": {
+      "description": "Tighter limits for a local member's sessions (agent/v1 limits, without on_exceeded). A value above the agent's own is an error.",
+      "type": "object",
+      "properties": {
+        "max_turns": { "description": "User turns per session.", "type": "integer", "minimum": 1 },
+        "max_steps": { "description": "Model calls within one turn, including retries and fallback calls.", "type": "integer", "minimum": 1 },
+        "max_tool_calls": { "description": "Tool calls per session, across all tools, counted when the model asks for them.", "type": "integer", "minimum": 1 },
+        "tokens": {
+          "description": "Provider-reported tokens per session.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "input": { "$ref": "#/$defs/tokenCount" },
+            "output": { "$ref": "#/$defs/tokenCount" },
+            "total": { "$ref": "#/$defs/tokenCount" }
+          },
+          "additionalProperties": false
+        },
+        "timeout": { "description": "Wall-clock time per session.", "$ref": "#/$defs/duration" },
+        "turn_timeout": { "description": "Wall-clock time per turn.", "$ref": "#/$defs/duration" },
+        "budget_usd": { "description": "Model spend per session, in USD. Needs the adapter's cost_reporting.", "type": "number", "exclusiveMinimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "tokenCount": {
+      "description": "A token count, e.g. 200k, 1m or 128000.",
+      "anyOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "^[1-9][0-9]*[kKmM]?$" }
+      ]
     },
     "outcome": {
       "description": "How the crew's result is produced. by: lead (the lead's last answer), answer (the pattern's own answer, such as the gathered, reviewed or approved result), vote (the winning option), last (the last message), or judge:<member> (that member judges the transcript). report_by names a member who writes the final text.",

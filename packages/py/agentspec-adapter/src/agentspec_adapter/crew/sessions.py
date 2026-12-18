@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import DelegationResult, GateDecision
 from ..errors import MediaError
+from ..limits import LimitExceededError, SessionMeter
 from ..output import UNSET, Produced, SessionOutput, answer, output_errors
 from ..policy import Policy
 from ..remote import RemoteConnection, RemoteReply
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
 def message_refused(member: str, reply: MemberReply) -> str:
     """The text a sender is shown in place of a reply that did not come."""
+    if reply.status in ("limit-exceeded", "failed"):
+        return f"[{member}: {reply.reason}]"
     return f"[{member}: {'message denied' if reply.status == 'denied' else 'reply withheld'}: {reply.reason}]"
 
 
@@ -88,12 +91,14 @@ class LocalMemberSession:
                 cost_usd=result.cost_usd,
                 output=result.output,
                 ui=result.ui,
+                switches=result.switches,
                 attachments=attachments_of(result.parts),
             )
         if result.status == "invalid":
             # An answer that never matched the member's declared output is withheld like a denied response.
-            return MemberReply("withheld", reason=f"{result.code}: {result.reason}")
-        return MemberReply(result.status, reason=result.reason)
+            return MemberReply("withheld", reason=f"{result.code}: {result.reason}", cost_usd=result.cost_usd)
+        # What the call cost (real spend before the turn was withheld) still counts (§7.5).
+        return MemberReply(result.status, reason=result.reason, cost_usd=result.cost_usd)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
         for event in reply_events(await self.send(message)):
@@ -147,15 +152,33 @@ class RemoteMemberSession:
 
 class NativeDelegate:
     """A delegate the lead's harness runs as a native sub-agent. The harness runs the model; this
-    runs the delegate's own session and turn events around each delegation, as an agent session would."""
+    runs the delegate's own session and turn events around each delegation, as an agent session would.
 
-    def __init__(self, name: str, policy: Policy, params: dict[str, Any], output: SessionOutput | None = None) -> None:
+    The lead's own turn cost already includes what its native delegates spent (§7.5), so a
+    delegation's reply never carries `cost_usd`: adding it on top of the lead's own reply
+    would double it. When the lead's harness can attribute a delegate's own usage separately
+    (`reports_usage`), that usage is still reported informationally as `reported_cost_usd`;
+    when it cannot, `reported_cost_usd` is `None` (unknown, never a misleading `0`).
+    """
+
+    def __init__(
+        self,
+        name: str,
+        policy: Policy,
+        params: dict[str, Any],
+        meter: SessionMeter,
+        reports_usage: bool,
+        output: SessionOutput | None = None,
+    ) -> None:
         self._name = name
         self._policy = policy
         self._params = params
+        self._meter = meter
+        self._reports_usage = reports_usage
         self._output = output
-        self._state: Literal["new", "open", "refused", "ended"] = "new"
         self._answers = 0
+        self._state: Literal["new", "open", "refused", "ended"] = "new"
+        self._cost_before = 0.0
 
     async def before(self, task: str) -> MemberReply | None:
         if self._state == "new":
@@ -167,6 +190,14 @@ class NativeDelegate:
                 )
         if self._state != "open":
             return MemberReply("denied", reason=f"{self._name}'s session has ended")
+        # Each delegation is one turn of the delegate's session, counted against its limits.
+        try:
+            await self._meter.begin_turn()
+        except LimitExceededError as error:
+            if self._meter.session_ended:
+                self._state = "ended"
+            return MemberReply("limit-exceeded", reason=str(error))
+        self._cost_before = self._meter.counters.cost_usd
         before = await self._policy.evaluate("before_turn", {"input": task})
         return MemberReply("denied", reason=before.reason or "denied") if before.verdict == "deny" else None
 
@@ -198,9 +229,10 @@ class NativeDelegate:
         )
         if after.verdict == "deny":
             self._state = "ended"
+        reported_cost_usd = (self._meter.counters.cost_usd - self._cost_before) if self._reports_usage else None
         if response.verdict == "deny":
-            return MemberReply("withheld", reason=response.reason or "withheld")
-        return MemberReply("ok", text=text, output=output, ui=ui)
+            return MemberReply("withheld", reason=response.reason or "withheld", reported_cost_usd=reported_cost_usd)
+        return MemberReply("ok", text=text, output=output, ui=ui, reported_cost_usd=reported_cost_usd)
 
     async def stop(self) -> None:
         if self._state in ("new", "refused"):

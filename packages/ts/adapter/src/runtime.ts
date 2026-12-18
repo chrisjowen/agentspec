@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { relative, sep } from 'node:path';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, HarnessSession, HarnessTurn, SessionPlan, SubAgentPlan, TokenUsage, ToolImplementation } from './adapter.ts';
-import { IO_PARTS, unsupportedIssues, workspaceNotices, type Support } from './capabilities.ts';
-import { BindingError, MediaError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
+import { budgetIssues, CORE_PARTS, unsupportedIssues, workspaceNotices, type Support } from './capabilities.ts';
+import { ContextManager, type Summarizer } from './context.ts';
+import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
+import { ModelFallback } from './fallback.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
+import { SessionMeter, tightenLimits, type LimitCap } from './limits.ts';
 import { loadAgent } from './load.ts';
 import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, type MediaFetcher, type Part, type TurnInput } from './media.ts';
 import { describeParams, validateParams } from './params.ts';
@@ -24,17 +27,14 @@ import {
 } from './preflight.ts';
 import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
+import { AgentSession, type TurnResult } from './session.ts';
 import { bindTools, toolGate } from './tools.ts';
 import type { RemoteSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
-import type { UiEvent } from './ui.ts';
 import { WorkspaceGuard } from './workspace.ts';
 
-import { AgentSession } from './agent-session.ts';
-
-export { AgentSession, type TurnRules } from './agent-session.ts';
+export { AgentSession, type TurnResult, type TurnRules } from './session.ts';
 export { deniedMessage, toText } from './tools.ts';
 export { validateParams } from './params.ts';
-
 export { envSecrets, fillRemoteSecrets, type SecretResolver } from './preflight.ts';
 
 export interface AgentOptions {
@@ -77,6 +77,8 @@ export interface AgentOptions {
   lock?: Lock | false | undefined;
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
+  /** Summarisers by name, for `model.context.summarizer.handler` (§5.7). Every one the agent names must be registered. */
+  summarizers?: Record<string, Summarizer> | undefined;
   /**
    * Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without
    * one, a URL part in a turn or a tool result is refused with `MediaError`.
@@ -89,6 +91,8 @@ export interface SessionOptions {
   sessionId?: string;
   /** The session or crew run this one is started from, for telemetry. */
   parent?: SessionParent | undefined;
+  /** Aborts the turn, e.g. a calling session's own wall-clock limit, for a sub-agent run. */
+  signal?: AbortSignal;
   /**
    * Where this session's workspace is rooted, and boundaries a parent agent or a crew grants
    * on top of the agent's own: the effective boundary is their intersection (agent/v1 §6.6).
@@ -107,39 +111,9 @@ export interface CrewSessionOptions extends SessionOptions {
   tools?: BoundTool[] | undefined;
   /** Delegates for the harness to run as native sub-agents. */
   subagents?: SubAgentPlan[] | undefined;
+  /** Tighter limits (a member's or template's `overrides.limits`): each cap applies as the smaller of it and the agent's. */
+  limits?: Partial<Record<LimitCap, number>> | undefined;
 }
-
-export type TurnResult =
-  /** `text` is the response's text parts joined; `parts` is the whole response, in order. */
-  | {
-      status: 'ok';
-      text: string;
-      parts: Part[];
-      ended: boolean;
-      costUsd?: number;
-      usage?: TokenUsage;
-      /** The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree. */
-      output?: unknown;
-      /** For kind ui: the tree as the `ui` stream event, next to its text fallback. */
-      ui?: UiEvent;
-      /** For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead. */
-      uiWithheld?: string;
-    }
-  /** The answer did not match the declared output after every retry; nothing of it is delivered. */
-  | {
-      status: 'invalid';
-      event: 'output';
-      code: 'output-invalid';
-      reason: string;
-      errors: string[];
-      ended: boolean;
-      costUsd?: number;
-      usage?: TokenUsage;
-    }
-  /** A `before_turn` guard denied the input; the harness never saw it. */
-  | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
-  /** A `before_response` guard withheld the response, or (`io`) it had a part outside `io.output`. */
-  | { status: 'withheld'; event: 'before_response' | 'io'; reason: string; ended: boolean };
 
 /**
  * Load (if given a path), validate and bind an agent to a harness. Fails before any
@@ -201,13 +175,18 @@ export class Agent {
         }
       }
     }
-    // The core enforces io itself, so no adapter can drop media it cannot carry.
-    const io = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (IO_PARTS as readonly string[]).includes(issue.part));
-    issues.push(...io);
+    issues.push(...budgetIssues(definition.limits, options.adapter.crew));
+    // The core carries out io, model.fallback and model.context itself, so no adapter can drop them silently.
+    const core = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (CORE_PARTS as readonly string[]).includes(issue.part));
+    issues.push(...core);
     // A workspace the harness cannot enforce is refused here too, whatever the adapter's own prepare checks: never silently weakened.
     issues.push(...unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => issue.part.startsWith('workspace.')));
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
+    const summarizer = definition.model?.context?.summarizer;
+    if (summarizer && 'handler' in summarizer && !options.summarizers?.[summarizer.handler]) {
+      throw new BindingError(`no summariser "${summarizer.handler}" (model.context.summarizer.handler) is registered`);
+    }
     const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
 
@@ -246,7 +225,7 @@ export class Agent {
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness, output, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
+    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, output, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
   }
 
   /**
@@ -289,7 +268,12 @@ export class Agent {
       observe: this.#observe,
     });
     const prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
-    const tools = [...this.#tools(definition, sessionId, params, workspace, disabled), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
+    const limits = tightenLimits(definition.limits, options.limits);
+    const budget = budgetIssues(limits, this.adapter.crew);
+    if (budget.length > 0) throw new UnsupportedFeatureError(this.adapter.id, budget);
+    const meter = new SessionMeter(limits, policy);
+    const model = definition.model;
+    const tools = [...this.#tools(definition, sessionId, params, meter, workspace, disabled), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
     const bounded = workspace.boundaries.length > 0;
     return {
       agent: definition,
@@ -306,9 +290,12 @@ export class Agent {
           return filled;
         }),
       skills: definition.skills,
-      gate: toolGate(policy, tools, workspace, this.adapter.toolArguments),
+      gate: toolGate(policy, tools, meter, workspace, this.adapter.toolArguments),
       policy,
       subagents: options.subagents ?? [],
+      limits: meter,
+      fallback: new ModelFallback(model, policy, tools.length > 0 || definition.mcp.length > 0),
+      context: model?.context ? new ContextManager(model.context, policy, this.#options.summarizers ?? {}) : undefined,
       ...(output ? { output: output.plan } : {}),
       ...(bounded ? { workspace: { root: workspace.root, cwd: workspace.cwd } } : {}),
     };
@@ -318,7 +305,7 @@ export class Agent {
   async run(input: TurnInput, options: SessionOptions = {}): Promise<TurnResult> {
     const session = await this.startSession(options);
     try {
-      return await session.turn(input);
+      return await session.turn(input, options.signal ? { signal: options.signal } : {});
     } finally {
       await session.close();
     }
@@ -337,7 +324,7 @@ export class Agent {
     return parts.join('\n\n');
   }
 
-  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, workspace: WorkspaceGuard, disabled: Map<string, string>): BoundTool[] {
+  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, meter: SessionMeter, workspace: WorkspaceGuard, disabled: Map<string, string>): BoundTool[] {
     const needs = this.#needs;
     const enabled = definition.tools.filter((tool) => !disabled.has(tool.kind === 'function' ? tool.part : `tools.${tool.name}`));
     const remotes = new Map<string, RemoteSpec>();
@@ -361,15 +348,19 @@ export class Agent {
       remote: this.#options.remote,
       fetchMedia: this.#options.fetchMedia,
       doubles: this.#options.doubles,
+      limits: meter,
       exposure: (tool) => exposedTo(this.definition, tool.part, needs),
       blocked,
-      runSubAgent: async (name, prompt, subParams) => {
+      runSubAgent: async (name, prompt, subParams, signal) => {
         // A sub-agent works under its parent's root, never with a wider boundary than the parent's.
         const result = await this.#subAgents.get(name)!.run(prompt, {
           params: subParams,
           parent: { id: sessionId, tool: name },
+          ...(signal ? { signal } : {}),
           workspace: { root: workspace.root, boundaries: workspace.boundaries, inheritedCwd: relative(workspace.root, workspace.cwd).split(sep).join('/') },
         });
+        // What a sub-agent spends counts against the calling session too (§7.5).
+        if ('counters' in result) meter.addSpend(result.counters);
         if (result.status !== 'ok') return [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
         if (result.output === undefined) return result.parts;
         // A sub-agent's declared output is its tool result, as JSON, with any files it returned.

@@ -29,6 +29,10 @@ export function nativeBlocker(crew: ResolvedCrew, lead: string, delegate: string
   if (adapter !== leadAdapter) return `it runs on a different harness (${adapter.id}) from the lead (${leadAdapter.id})`;
   if (spec.agent.mcp.length > 0) return 'it uses MCP servers, which native sub-agents do not carry';
   if (spec.agent.skills.length > 0) return 'it uses skills, which native sub-agents do not carry';
+  const ownLimits = spec.agent.limits !== undefined || Object.keys(spec.overrides.limits ?? {}).length > 0;
+  if (ownLimits && !leadAdapter.crew.delegate_usage_reporting) {
+    return `it has its own limits, and the lead's harness (${leadAdapter.id}) cannot report a native sub-agent's own usage separately (delegate_usage_reporting); use orchestrator.mode: coordinated`;
+  }
   return undefined;
 }
 

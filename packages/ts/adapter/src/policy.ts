@@ -153,6 +153,11 @@ export class Policy {
     return (this.#agent.guards[event]?.length ?? 0) > 0 || (this.#agent.hooks[event]?.length ?? 0) > 0;
   }
 
+  /** Whether any guard is attached to `event`. */
+  guarded(event: string): boolean {
+    return (this.#agent.guards[event]?.length ?? 0) > 0;
+  }
+
   /** Evaluate guards and run hooks for one event, after a runtime layer's verdict when there is one. */
   async evaluate(name: string, data: Record<string, unknown> = {}, subject: Subject = {}, runtime?: RuntimeVerdict): Promise<Decision> {
     const event: PolicyEvent = { name, data, session: this.session };

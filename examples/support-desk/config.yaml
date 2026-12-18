@@ -53,6 +53,11 @@ guards:
     - handler: ask-on
       match: { tool: refund_order }
 
+limits:
+  max_turns: 50
+  max_tool_calls: 40
+  turn_timeout: 2m
+
 # The secrets and host values the agent needs, by name only; the host supplies them.
 # Pre-flight checks them before the session starts, and each part sees only its own.
 secrets:

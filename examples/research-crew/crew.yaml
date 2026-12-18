@@ -15,6 +15,8 @@ members:
   researcher:
     agent: file:./agents/researcher.yaml
     description: Finds and summarises sources on one narrow question.
+    overrides:
+      limits: { max_tool_calls: 20, turn_timeout: 3m }
   writer:
     agent: file:./agents/writer.yaml
     overrides:

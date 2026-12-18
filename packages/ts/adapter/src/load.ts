@@ -4,6 +4,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   checkParamTemplates,
   contentFile,
+  CORE_EVENTS,
   normaliseCondition,
   parseLock,
   parseReference,
@@ -21,6 +22,7 @@ import {
   type Resolved,
 } from 'agentspec';
 import { AgentLoadError } from './errors.ts';
+import { parseLimits } from './limits.ts';
 import { modelPreferences, remoteSpec, serverSpec, workspaceSpec } from './specs.ts';
 import { resolveOutput } from './output-load.ts';
 import { resolveIo } from './media.ts';
@@ -182,16 +184,7 @@ async function resolveDocument(
     secretsDeclared: validation.declarations?.declared ?? false,
     secrets: validation.declarations?.secrets ?? {},
     environment: validation.declarations?.environment ?? {},
-    events: [
-      'on_session_start',
-      'before_turn',
-      'after_turn',
-      'before_tool_call',
-      'after_tool_call',
-      'before_response',
-      'on_session_end',
-      ...extensions.flatMap((e) => e.events),
-    ],
+    events: [...CORE_EVENTS, ...extensions.flatMap((e) => e.events)],
   };
   if (file !== undefined) resolved.path = file;
   if (typeof agent.version === 'string') resolved.version = agent.version;
@@ -199,6 +192,8 @@ async function resolveDocument(
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
   if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
   if (isObject(agent.workspace)) resolved.workspace = workspaceSpec(agent.workspace);
+  const limits = parseLimits(agent.limits);
+  if (limits) resolved.limits = limits;
   if (output) resolved.output = output;
   if (options.lock !== undefined) resolved.lock = options.lock;
   return resolved;
