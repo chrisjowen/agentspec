@@ -422,7 +422,9 @@ export class WorkflowCrew {
     const commands = (member ? this.definition.memberCommands[name] : template?.commands) ?? [];
     try {
       const promptAppend = member?.kind === 'local' ? member.overrides.promptAppend : template?.promptAppend;
+      const limits = member?.kind === 'local' ? member.overrides.limits : template?.limits;
       const session = await agent.startSession({
+        ...(limits !== undefined ? { limits } : {}),
         params: (member?.kind === 'local' ? member.params : template?.params) ?? {},
         parent: { id: this.#policy.session.id },
         ...(promptAppend !== undefined ? { promptAppend } : {}),

@@ -1,0 +1,27 @@
+description: >-
+  A standalone `strategy: fail` context policy fails the turn once the threshold is
+  reached, without truncating or compacting.
+models:
+  small: { context_window: 1000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [small]
+    context:
+      strategy: fail
+      at: 500
+turns:
+  - input: The task statement.
+    model:
+      - text: Understood.
+        usage: { input: 100 }
+    expect: { status: ok }
+  - input: Second turn input.
+    model:
+      - text: Second turn answer.
+        usage: { input: 600 }
+    expect: { status: ok }
+  - input: Third turn input.
+    expect: { status: failed, error_class: context_exceeded, reason_contains: strategy is fail }

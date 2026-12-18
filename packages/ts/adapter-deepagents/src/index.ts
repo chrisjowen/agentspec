@@ -83,6 +83,8 @@ export const capabilities: CapabilityMatrix = {
   'model.prefer': { support: 'native', note: 'First family in the model table becomes the `model` (a `provider:model` string or instance).' },
   'model.reasoning': { support: 'native', note: 'Mapped to Anthropic thinking budgets or OpenAI reasoning effort by `resolveModel`.' },
   'model.min_context': { support: 'native', note: 'Families whose table entry has a smaller context window are skipped.' },
+  'model.fallback': { support: 'unsupported', note: "Not mapped yet: failed model calls are not reported to the runtime, so a declared fallback is refused." },
+  'model.context': { support: 'unsupported', note: "Not mapped yet: Deep Agents' summarisation middleware is not driven by `model.context`, so a declared policy is refused." },
   params: { support: 'emulated', note: 'Validated by the core; reach tools and handlers through their context.' },
   'tools.function': { support: 'native', note: 'LangChain tools built from the JSON Schema and the host implementation.' },
   'tools.toolset': { support: 'native', note: 'Expanded by the core into function tools.' },
@@ -99,6 +101,8 @@ export const capabilities: CapabilityMatrix = {
   'events.response': { support: 'emulated', note: 'Run by the core on the final message before it is returned.' },
   'events.extension': { support: 'emulated', note: 'Fired by the host with `session.dispatch`.' },
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the middleware (no checkpoint interrupt).' },
+  'limits.steps': { support: 'unsupported', note: "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused." },
+  'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
@@ -119,6 +123,7 @@ export const crewCapabilities: CrewCapabilities = {
   structured_output: true,
   streaming: false,
   cost_reporting: false,
+  delegate_usage_reporting: false,
 };
 
 /** The deepagents tool that runs a sub-agent. */
@@ -248,6 +253,7 @@ export class DeepAgentsAdapter implements HarnessAdapter {
 
   async #model(plan: SessionPlan): Promise<DeepAgentsModel> {
     const choice = this.#choose(plan.model);
+    plan.fallback.current = choice.family;
     if (choice.substituted) (this.#options.onNotice ?? console.warn)(`[${HARNESS}] agent ${plan.agent.name}: model preferences replaced by the host's model override`);
     return typeof choice.model === 'string' ? await (this.#options.resolveModel ?? defaultResolveModel)(choice.model, plan.model?.reasoning) : choice.model;
   }

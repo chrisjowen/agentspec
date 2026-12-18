@@ -1,0 +1,22 @@
+description: turn_timeout ends what is running, cancelling the in-flight tool call; the session stays open for the next turn.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You use tools.
+  limits: { turn_timeout: 200ms }
+  tools:
+    sleep:
+      type: function
+      description: Wait.
+      parameters: { type: object, properties: { ms: { type: number } }, required: [ms] }
+turns:
+  - input: wait
+    model:
+      - tool_calls: [{ name: sleep, args: { ms: 20000 } }]
+    expect: { status: limit-exceeded, limit: turn_timeout, ended: false }
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+expect:
+  tool_runs: [{ tool: sleep, args: { ms: 20000 } }]

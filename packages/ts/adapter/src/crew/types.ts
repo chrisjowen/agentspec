@@ -1,12 +1,19 @@
 import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
+import type { ModelSwitch } from '../fallback.ts';
+import type { LimitCap } from '../limits.ts';
 import type { HandlerEntry, RemoteSpec, ResolvedAgent } from '../types.ts';
 import type { UiEvent } from '../ui.ts';
 
 /**
  * What a member's harness (or remote agent) can do for a crew. Patterns read these to
  * choose a native path or to refuse a crew at load time; nothing degrades silently.
+ *
+ * `delegate_usage_reporting` (optional; not one of `agentspec`'s `CrewCapability` rows) is
+ * whether the harness can attribute a native sub-agent's own usage separately from the
+ * lead's total turn. Absent or `false`: a native delegate's own usage is unknown, and a
+ * member with its own `limits` cannot be delegated natively (CREW_SPEC.md §12).
  */
-export type CrewCapabilities = Record<CrewCapability, boolean>;
+export type CrewCapabilities = Record<CrewCapability, boolean> & { delegate_usage_reporting?: boolean };
 
 /** No crew capabilities at all. */
 export const NO_CREW_CAPABILITIES: CrewCapabilities = {
@@ -42,14 +49,23 @@ export interface Envelope {
   attachments: Attachment[];
   /** The message this one answers. */
   replyTo?: string;
+  /** Model switches the answering member's session made for this answer (agent/v1 §5.6). */
+  switches?: ModelSwitch[];
+  /** A native delegate's own usage, informational only (§12): `null` when the harness cannot attribute it. */
+  reportedCostUsd?: number | null;
 }
 
 /** A member's answer to one message. `attachments` are the file parts of its answer. */
 export type MemberReply =
   /** `output` is the member's validated structured output (its declared `output`, or a remote agent's data part); `ui` its ui@1 tree; `attachments` the file parts of its answer. */
-  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent; attachments?: Attachment[] }
-  /** The crew's or the member's own guards stopped the message or its answer, or the answer did not match its declared output. */
-  | { status: 'denied' | 'withheld'; reason: string };
+  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent; attachments?: Attachment[]; switches?: ModelSwitch[]; reportedCostUsd?: number | null }
+  /**
+   * The crew's or the member's own guards stopped the message or its answer, the answer did
+   * not match its declared output, one of the member's limits ended its turn (agent/v1 §7.5),
+   * or its model failed past fallback (§5.6). `costUsd` and `reportedCostUsd` carry real spend
+   * the member made before withholding its answer, the same as on an `ok` reply.
+   */
+  | { status: 'denied' | 'withheld' | 'limit-exceeded' | 'failed'; reason: string; costUsd?: number; reportedCostUsd?: number | null };
 
 /**
  * What a member session streams while it answers: text as it comes, then the typed `output`
@@ -78,6 +94,8 @@ export interface MemberSession {
 /** The crew-side settings of a member. */
 export interface MemberOverrides {
   promptAppend?: string;
+  /** `overrides.limits`: tighter caps for the member's sessions. */
+  limits?: Partial<Record<LimitCap, number>>;
   visibility: 'transcript' | 'own' | 'none';
 }
 

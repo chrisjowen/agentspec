@@ -60,6 +60,12 @@ def native_blocker(crew: ResolvedCrew, lead: str, delegate: str, adapters: Mappi
         return "it uses MCP servers, which native sub-agents do not carry"
     if spec.agent.skills:
         return "it uses skills, which native sub-agents do not carry"
+    own_limits = spec.agent.limits is not None or bool(spec.overrides.limits)
+    if own_limits and not getattr(lead_adapter, "crew", {}).get("delegate_usage_reporting", False):
+        return (
+            f"it has its own limits, and the lead's harness ({lead_adapter.id}) cannot report a native "
+            "sub-agent's own usage separately (delegate_usage_reporting); use orchestrator.mode: coordinated"
+        )
     return None
 
 

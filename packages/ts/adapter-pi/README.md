@@ -53,6 +53,8 @@ whose script answers with a file are skipped for that reason.
 | `model.prefer` | native | First family in the model table found in the Pi `ModelRuntime`. |
 | `model.reasoning` | native | Passed as Pi `thinkingLevel`; Pi clamps it to what the model supports. |
 | `model.min_context` | native | Families whose table entry has a smaller context window are skipped. |
+| `model.fallback` (switching models mid-session) | unsupported | Not mapped yet: Pi's own retries are turned off and failed calls are not reported to the runtime, so a declared fallback is refused. |
+| `model.context` (compact, truncate or fail) | unsupported | Not mapped yet: Pi's compaction is turned off, so a declared context policy is refused rather than ignored. |
 | `params` | emulated | Validated by the core; reach tools and handlers through their context. |
 | function tools | native | Registered as Pi custom tools with the JSON Schema as parameters. |
 | tool sets (`use:`) | native | Expanded by the core into function tools. |
@@ -69,6 +71,8 @@ whose script answers with a file are skipped for that reason.
 | `before_response` | emulated | Run by the core on the last assistant text before it is returned. |
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the `tool_call` handler. |
+| `limits.max_steps` | unsupported | Not mapped yet: Pi's model calls are not reported to the runtime, so a declared `max_steps` is refused. |
+| `limits.tokens` | unsupported | Not mapped yet: token usage is not reported per call, so declared token limits are refused. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 | `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
 | `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
@@ -94,6 +98,7 @@ Pi has no sub-agents, so in an `orchestrator@1` crew the coordinator gives the l
 | `structured_output` | yes | Returns output that follows a JSON Schema. |
 | `streaming` | no | Streams a reply as it is produced. |
 | `cost_reporting` | yes | Reports what each turn cost (crew `limits.budget_usd`). |
+| `delegate_usage_reporting` | no | Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |
 <!-- crew-capabilities:end -->
 
 ## Tests and example

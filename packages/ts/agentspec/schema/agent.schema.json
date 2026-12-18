@@ -57,6 +57,7 @@
     "guards": { "$ref": "#/$defs/guards" },
     "metadata": { "$ref": "#/$defs/metadata" },
     "evals": { "$ref": "#/$defs/evals" },
+    "limits": { "$ref": "#/$defs/limits" },
     "output": { "$ref": "#/$defs/output" }
   },
   "patternProperties": {
@@ -203,11 +204,117 @@
         },
         "min_context": {
           "description": "Smallest acceptable context window in tokens, e.g. 200k, 1m or 128000.",
+          "$ref": "#/$defs/tokenCount"
+        },
+        "fallback": {
+          "description": "Runtime switching when the model fails during a session: the first rule whose on holds the error class applies.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/fallbackRule" }
+        },
+        "context": { "$ref": "#/$defs/contextPolicy" }
+      },
+      "additionalProperties": false
+    },
+    "tokenCount": {
+      "description": "A token count, e.g. 200k, 1m or 128000.",
+      "anyOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "^[1-9][0-9]*[kKmM]?$" }
+      ]
+    },
+    "family": { "type": "string", "minLength": 1 },
+    "errorClass": {
+      "description": "A model failure class adapters map provider errors onto.",
+      "enum": ["unavailable", "overloaded", "rate_limited", "context_exceeded", "refused", "timeout", "invalid_output"]
+    },
+    "fallbackRule": {
+      "type": "object",
+      "required": ["on", "to"],
+      "properties": {
+        "on": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/errorClass" } },
+        "to": {
+          "description": "Families to switch to, in order. Empty: fail the turn without switching.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/family" }
+        },
+        "after": { "description": "Retries of the current model before switching.", "type": "integer", "minimum": 0 },
+        "reasoning": { "enum": ["low", "medium", "high", "xhigh"] },
+        "min_context": { "$ref": "#/$defs/tokenCount" }
+      },
+      "additionalProperties": false
+    },
+    "contextPolicy": {
+      "description": "What happens when the conversation nears the active model's context window.",
+      "type": "object",
+      "required": ["strategy"],
+      "properties": {
+        "strategy": { "enum": ["compact", "truncate", "fail"] },
+        "at": {
+          "description": "Threshold: a share of the active model's window (80%) or a token count. Default 80%.",
           "anyOf": [
-            { "type": "integer", "minimum": 1 },
-            { "type": "string", "pattern": "^[1-9][0-9]*[kKmM]?$" }
+            { "type": "string", "pattern": "^(100|[1-9][0-9]?)%$" },
+            { "$ref": "#/$defs/tokenCount" }
           ]
-        }
+        },
+        "keep": {
+          "type": "object",
+          "properties": {
+            "first_turns": { "type": "integer", "minimum": 0 },
+            "last_turns": { "type": "integer", "minimum": 0 },
+            "tools": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } }
+          },
+          "additionalProperties": false
+        },
+        "summarizer": {
+          "description": "Who writes the summary: a model preference, or a summariser the runtime registers by name.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["prefer"],
+              "properties": { "prefer": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/family" } } },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["handler"],
+              "properties": {
+                "handler": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                "with": { "type": "object" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "max_compactions": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false,
+      "if": { "properties": { "strategy": { "not": { "const": "compact" } } } },
+      "then": { "not": { "anyOf": [{ "required": ["summarizer"] }, { "required": ["max_compactions"] }] } }
+    },
+    "limits": {
+      "description": "Bounds on one session of the agent. Undeclared limits are unbounded.",
+      "type": "object",
+      "properties": {
+        "max_turns": { "description": "User turns per session.", "type": "integer", "minimum": 1 },
+        "max_steps": { "description": "Model calls within one turn, including retries and fallback calls.", "type": "integer", "minimum": 1 },
+        "max_tool_calls": { "description": "Tool calls per session, across all tools, counted when the model asks for them.", "type": "integer", "minimum": 1 },
+        "tokens": {
+          "description": "Provider-reported tokens per session.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "input": { "$ref": "#/$defs/tokenCount" },
+            "output": { "$ref": "#/$defs/tokenCount" },
+            "total": { "$ref": "#/$defs/tokenCount" }
+          },
+          "additionalProperties": false
+        },
+        "timeout": { "description": "Wall-clock time per session.", "$ref": "#/$defs/duration" },
+        "turn_timeout": { "description": "Wall-clock time per turn.", "$ref": "#/$defs/duration" },
+        "budget_usd": { "description": "Model spend per session, in USD. Needs the adapter's cost_reporting.", "type": "number", "exclusiveMinimum": 0 },
+        "on_exceeded": { "description": "What a tripped limit ends: the turn (default) or the session.", "enum": ["end_turn", "end_session"] }
       },
       "additionalProperties": false
     },
@@ -560,7 +667,11 @@
         "before_tool_call": { "$ref": "#/$defs/hookList" },
         "after_tool_call": { "$ref": "#/$defs/hookList" },
         "before_response": { "$ref": "#/$defs/hookList" },
-        "on_session_end": { "$ref": "#/$defs/hookList" }
+        "on_session_end": { "$ref": "#/$defs/hookList" },
+        "on_limit": { "$ref": "#/$defs/hookList" },
+        "on_model_switch": { "$ref": "#/$defs/hookList" },
+        "before_compaction": { "$ref": "#/$defs/hookList" },
+        "after_compaction": { "$ref": "#/$defs/hookList" }
       },
       "propertyNames": { "$ref": "#/$defs/eventName" },
       "additionalProperties": { "$ref": "#/$defs/hookList" }
@@ -579,7 +690,11 @@
         "before_tool_call": { "$ref": "#/$defs/guardList" },
         "after_tool_call": { "$ref": "#/$defs/guardList" },
         "before_response": { "$ref": "#/$defs/guardList" },
-        "on_session_end": { "$ref": "#/$defs/guardList" }
+        "on_session_end": { "$ref": "#/$defs/guardList" },
+        "on_limit": { "$ref": "#/$defs/guardList" },
+        "on_model_switch": { "$ref": "#/$defs/guardList" },
+        "before_compaction": { "$ref": "#/$defs/guardList" },
+        "after_compaction": { "$ref": "#/$defs/guardList" }
       },
       "propertyNames": { "$ref": "#/$defs/eventName" },
       "additionalProperties": { "$ref": "#/$defs/guardList" }

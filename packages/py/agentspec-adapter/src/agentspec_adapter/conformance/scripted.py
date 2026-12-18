@@ -14,6 +14,7 @@ import httpx
 from agentspec import parse_yaml
 
 from ..adapter import HarnessAdapter
+from ..fallback import ModelErrorClass
 from ..media import Part, TextPart, parts_from_json
 
 #: The repository's conformance directory.
@@ -28,18 +29,38 @@ class ScriptedToolCall:
     mcp: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ScriptedUsage:
+    """What one scripted model call reports."""
+
+    input: int | None = None
+    output: int | None = None
+    cost_usd: float | None = None
+
+
 @dataclass(slots=True)
 class ScriptStep:
-    """One model response: final text, final message parts (wire form, base64 `data`), or tool calls."""
+    """One model response: final text, final message parts (wire form, base64 `data`), tool calls, or a failure
+    of the given class. `usage` is what the call reports."""
 
     text: str | None = None
     tool_calls: list[ScriptedToolCall] | None = None
     parts: list[dict[str, Any]] | None = None
+    error: ModelErrorClass | None = None
+    usage: ScriptedUsage | None = None
 
 
 def step_parts(step: ScriptStep) -> list[Part]:
     """A final step's response as message parts: its `parts`, or its text."""
     return parts_from_json(step.parts) if step.parts is not None else [TextPart(step.text or "")]
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptedFamily:
+    """A model family the fake serves (a scenario's `models:`): its context window, and whether it can call tools."""
+
+    context_window: int | None = None
+    tools: bool = True
 
 
 @dataclass
@@ -56,19 +77,31 @@ class ScriptedModel:
     system_prompts: list[str] = field(default_factory=list)
     #: Skills the harness made visible to the model.
     skills: set[str] = field(default_factory=set)
+    #: The families the fake serves, when a scenario names them (`models:`); otherwise it serves any family.
+    families: dict[str, ScriptedFamily] | None = None
+    #: The history each model call was sent, as texts, for harnesses that report it.
+    contexts: list[list[str]] = field(default_factory=list)
     #: Media types of the files the model was shown: in a turn, or in a tool result.
     media: list[str] = field(default_factory=list)
 
     def push(self, steps: list[dict[str, Any]]) -> None:
         for step in steps:
             calls = step.get("tool_calls")
+            usage = step.get("usage")
             self._steps.append(
                 ScriptStep(
                     text=step.get("text"),
                     tool_calls=[ScriptedToolCall(c["name"], c.get("args") or {}, c.get("mcp")) for c in calls] if calls else None,
                     parts=step.get("parts"),
+                    error=step.get("error"),
+                    usage=ScriptedUsage(usage.get("input"), usage.get("output"), usage.get("cost_usd")) if isinstance(usage, dict) else None,
                 )
             )
+
+    def serve(self, families: dict[str, dict[str, Any]] | None) -> None:
+        """Serve only these families (a scenario's `models:`), or any family when None."""
+        if families is not None:
+            self.families = {name: ScriptedFamily(f.get("context_window"), f.get("tools", True)) for name, f in families.items()}
 
     def next(self) -> ScriptStep:
         """The next response. An exhausted script answers with a marker text."""
@@ -94,6 +127,8 @@ class ScriptedModel:
     def saw_skill(self, name: str) -> None:
         self.skills.add(name)
 
+    def saw_context(self, texts: list[str]) -> None:
+        self.contexts.append(texts)
     def saw_media(self, media_type: str) -> None:
         self.media.append(media_type)
 

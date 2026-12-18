@@ -1,6 +1,7 @@
 import type { Lock, PatternInfo } from 'agentspec';
 import type { MemberSpec } from '../crew/types.ts';
 import type { GateDecision } from '../handlers.ts';
+import type { LimitCap } from '../limits.ts';
 import type { HandlerEntry, JsonSchema, ResolvedAgent } from '../types.ts';
 import type { Condition } from './template.ts';
 
@@ -122,6 +123,8 @@ export interface TemplateSpec {
   isolation: 'none' | 'process' | 'worktree';
   params: Record<string, unknown>;
   promptAppend?: string;
+  /** `overrides.limits`: tighter caps for each instance's session. */
+  limits?: Partial<Record<LimitCap, number>>;
   commands: string[];
 }
 

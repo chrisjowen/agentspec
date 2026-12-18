@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import uuid
@@ -9,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from agentspec import Lock, RegistryResolver
+from agentspec import LimitCap, Lock, RegistryResolver
 
 from .adapter import (
     UNSET,
@@ -19,9 +20,11 @@ from .adapter import (
     SubAgentPlan,
     ToolImplementation,
 )
-from .capabilities import IO_PARTS, Support, unsupported_issues
+from .capabilities import CORE_PARTS, Support, budget_issues, unsupported_issues
+from .context import ContextManager, HandlerSummarizer, Summarizer
 from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
+from .fallback import ModelFallback
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
 from .instrumentation import (
     Instrumentation,
@@ -31,6 +34,7 @@ from .instrumentation import (
     compose_observers,
     resolve_instrumentation,
 )
+from .limits import ExternalCancellation, SessionMeter, tighten_limits
 from .load import AUTO, load_agent
 from .media import MediaFetcher, Part, TextPart, TurnInput
 from .output import SessionOutput, json_text, session_output
@@ -121,6 +125,8 @@ class AgentOptions:
     observe: PolicyObserver | None = None
     #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
     instrumentation: list[Instrumentation] = field(default_factory=list)
+    #: Summarisers by name, for `model.context.summarizer.handler` (§5.7). Every one the agent names must be registered.
+    summarizers: dict[str, Summarizer] = field(default_factory=dict)
     #: Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without one, a
     #: URL part in a turn or a tool result is refused with MediaError.
     fetch_media: MediaFetcher | None = None
@@ -144,6 +150,7 @@ async def create_agent(
     remote: RemoteOptions | None = None,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    summarizers: dict[str, Summarizer] | None = None,
     fetch_media: MediaFetcher | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
@@ -168,6 +175,7 @@ async def create_agent(
         on_hook_error=on_hook_error,
         remote=remote,
         observe=observe,
+        summarizers=summarizers or {},
         fetch_media=fetch_media,
     )
     definition = (
@@ -210,10 +218,14 @@ class Agent:
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
         ]
-        # The core enforces io itself, so no adapter can drop media it cannot carry.
-        issues.extend(issue for issue in unsupported_issues(definition, options.adapter.capabilities) if issue.part in IO_PARTS)
+        issues.extend(budget_issues(definition.limits, getattr(options.adapter, "crew", None)))
+        # The core carries out io, model.fallback and model.context itself, so no adapter can drop them silently.
+        issues.extend(issue for issue in unsupported_issues(definition, options.adapter.capabilities) if issue.part in CORE_PARTS)
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
+        summarizer = definition.model.context.summarizer if definition.model and definition.model.context else None
+        if isinstance(summarizer, HandlerSummarizer) and summarizer.handler not in options.summarizers:
+            raise BindingError(f'no summariser "{summarizer.handler}" (model.context.summarizer.handler) is registered')
         missing = [
             t.name
             for t in definition.tools
@@ -255,6 +267,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        limits: dict[LimitCap, float] | None = None,
     ) -> AgentSession:
         """Validate params, run `on_session_start`, then open the harness session.
 
@@ -262,7 +275,14 @@ class Agent:
         """
         output = self.session_output()
         plan = self.plan(
-            params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent, output=output
+            params,
+            session_id,
+            prompt_append=prompt_append,
+            tools=tools,
+            subagents=subagents,
+            parent=parent,
+            limits=limits,
+            output=output,
         )
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
@@ -272,6 +292,8 @@ class Agent:
             plan.session_id,
             plan.policy,
             harness,
+            plan.limits,
+            plan.fallback,
             output,
             io=self.definition.io,
             harness_id=self.adapter.id,
@@ -298,6 +320,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        limits: dict[LimitCap, float] | None = None,
         output: SessionOutput | None = _NEW_OUTPUT,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
@@ -307,8 +330,10 @@ class Agent:
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
-        started from, for telemetry. `output` is how the session produces its declared output
-        (by default a fresh `session_output()`); its `respond` tool and prompt are added.
+        started from, for telemetry; `limits` are tighter caps (a member's `overrides.limits`),
+        each applied as the smaller of it and the agent's own. `output` is how the session
+        produces its declared output (by default a fresh `session_output()`); its `respond` tool
+        and prompt are added.
         """
         out = self.session_output() if output is _NEW_OUTPUT else output
         supplied = params or {}
@@ -327,29 +352,43 @@ class Agent:
             observe=self._observe,
         )
         prompt = "\n\n".join(p for p in (self._prompt(definition, described), prompt_append, out.prompt if out else None) if p)
-        bound = [*self._tools(definition, session_id, params), *(tools or []), *([out.tool] if out and out.tool else [])]
+        tightened = tighten_limits(definition.limits, limits)
+        budget = budget_issues(tightened, getattr(self.adapter, "crew", None))
+        if budget:
+            raise UnsupportedFeatureError(self.adapter.id, budget)
+        meter = SessionMeter(tightened, policy)
+        model = definition.model
+        bound = [*self._tools(definition, session_id, params, meter), *(tools or []), *([out.tool] if out and out.tool else [])]
         return SessionPlan(
             agent=definition,
             session_id=session_id,
             prompt=prompt,
-            model=definition.model,
+            model=model,
             params=params,
             tools=bound,
             mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
             skills=definition.skills,
-            gate=tool_gate(policy, bound),
+            gate=tool_gate(policy, bound, meter),
             policy=policy,
+            limits=meter,
+            fallback=ModelFallback(model, policy, bool(bound) or bool(definition.mcp)),
             subagents=list(subagents or []),
+            context=ContextManager(model.context, policy, self._options.summarizers) if model and model.context else None,
             output=out.plan if out else None,
         )
 
     async def run(
-        self, input: TurnInput, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None
+        self,
+        input: TurnInput,
+        params: dict[str, Any] | None = None,
+        *,
+        parent: SessionParent | None = None,
+        cancelled: asyncio.Event | ExternalCancellation | None = None,
     ) -> TurnResult:
         """Run one prompt (text, or message parts) in a fresh session and close it."""
         session = await self.start_session(params, parent=parent)
         try:
-            return await session.turn(input)
+            return await session.turn(input, cancelled=cancelled)
         finally:
             await session.close()
 
@@ -366,7 +405,7 @@ class Agent:
                     parts.append(effect.prompt)
         return "\n\n".join(parts)
 
-    def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
+    def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], meter: SessionMeter) -> list[BoundTool]:
         remotes = {
             tool.name: fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
             for tool in definition.tools
@@ -374,7 +413,10 @@ class Agent:
         }
 
         async def run_sub_agent(name: str, prompt: str, sub_params: dict[str, Any]) -> list[Part]:
-            result = await self._sub_agents[name].run(prompt, sub_params, parent=SessionParent(session_id, name))
+            result = await self._sub_agents[name].run(prompt, sub_params, parent=SessionParent(session_id, name), cancelled=meter.cascade)
+            # What a sub-agent spends counts against the calling session too (§7.5).
+            if result.counters is not None:
+                meter.add_spend(result.counters)
             if result.status != "ok":
                 return [TextPart(f"[sub-agent {name}: {result.reason}]")]
             parts = list(result.parts) if result.parts is not None else [TextPart(result.text or "")]
@@ -396,6 +438,6 @@ class Agent:
                 remote=self._options.remote,
                 fetch_media=self._options.fetch_media,
                 doubles=self._options.doubles,
+                limits=meter,
             ),
         )
-

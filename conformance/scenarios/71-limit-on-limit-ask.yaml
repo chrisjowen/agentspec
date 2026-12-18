@@ -1,0 +1,23 @@
+description: An on_limit guard that asks, approved, extends the limit once by its declared value.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  limits: { max_turns: 1 }
+  guards:
+    on_limit: [{ handler: ask-on }]
+  hooks:
+    on_limit: [{ handler: record }]
+approve: true
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+  - input: again
+    model:
+      - text: Hi again.
+    expect: { status: ok, text: Hi again. }
+expect:
+  approvals: 1
+  records: [on_limit=allow]

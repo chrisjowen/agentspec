@@ -15,6 +15,7 @@ from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .evals import bad_evals_pointers, beside_diagnostics
 from .extension_manifest import _decode, _pretty_yaml_error
 from .handlers import HandlerCatalog, handler_with_validator
+from .limits import check_limit_overrides
 from .locations import (
     CREW_EVENTS,
     CREW_KEYS,
@@ -198,6 +199,12 @@ def validate_crew(
                         pointer(["members", name, "overrides", "prompt_append"]),
                         "overrides never change a remote agent; only visibility applies to a remote member",
                     )
+                if is_object(member.get("overrides")) and "limits" in member["overrides"]:
+                    add(
+                        "member-override",
+                        pointer(["members", name, "overrides", "limits"]),
+                        "overrides never change a remote agent; only visibility applies to a remote member",
+                    )
 
     # Pattern.
     pattern: PatternInfo | None = None
@@ -337,6 +344,9 @@ def validate_crew(
     # Handlers.
     if handlers is not None:
         _check_handlers(doc, handlers, add)
+
+    # A member's overrides.limits may only tighten its agent's limits.
+    check_limit_overrides({"members": doc.get("members")}, add, base_dir, registry, lock)
 
     # Secrets.
     for finding in find_secrets(doc):

@@ -10,9 +10,12 @@ import { CONFORMANCE_DIR, ScriptedModel, startFakeRemote, type FakeRemote } from
 import { loadCrew } from '../src/crew/load.ts';
 import { PatternRegistry, registerPattern, standardPatterns } from '../src/crew/registry.ts';
 import { createCrew, type CrewEvent } from '../src/crew/runtime.ts';
+import { NativeDelegate } from '../src/crew/sessions.ts';
 import { CrewLimitError, UnsupportedFeatureError } from '../src/errors.ts';
 import { HandlerRegistry } from '../src/handlers.ts';
 import type { Instrumentation, InstrumentedTarget } from '../src/instrumentation.ts';
+import { parseLimits, SessionMeter } from '../src/limits.ts';
+import { Policy } from '../src/policy.ts';
 import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient, type RemoteEvent } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
 import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
@@ -219,6 +222,25 @@ describe('crews', () => {
     assert.match(error.message, /member "a" \(serial\) lacks parallel_sessions/);
   });
 
+  it('refuses mode: native for a delegate with its own limits on a harness that cannot attribute a delegate\'s usage', async () => {
+    const path = crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead', mode: 'native' },
+      },
+      { 'lead.yaml': agentFile('lead'), 'helper.yaml': `${agentFile('helper')}limits: { max_turns: 3 }\n` },
+    );
+    const model = new ScriptedModel();
+    const adapter = { ...referenceAdapter(model), crew: { ...referenceAdapter(model).crew, delegate_usage_reporting: false } };
+    const error = await createCrew(path, { adapter, registry }).catch((e: unknown) => e);
+    assert.ok(error instanceof UnsupportedFeatureError, String(error));
+    assert.match(error.message, /delegate_usage_reporting/);
+    assert.match(error.message, /orchestrator\.mode: coordinated|coordinated mode/);
+  });
+
   it('streams remote replies to onEvent and records every message', async () => {
     const remote = await startFakeRemote();
     try {
@@ -250,6 +272,20 @@ describe('crews', () => {
     }
   });
 
+  it("counts a withheld reply's real cost toward the crew's cost total too", async () => {
+    const path = crewDir(
+      { spec: 'crew/v1', name: 'c', pattern: 'orchestrator@1', members: { lead: { agent: 'file:./lead.yaml' } }, orchestrator: { lead: 'lead' } },
+      { 'lead.yaml': `${agentFile('lead')}guards:\n  before_response: [{ handler: deny }]\n` },
+    );
+    const model = new ScriptedModel();
+    model.push([{ text: 'quiet answer', usage: { cost_usd: 0.4 } }]);
+    const handlers = new HandlerRegistry().guard('deny', () => 'deny');
+    const crew = await createCrew(path, { adapter: referenceAdapter(model), registry, handlers });
+    const result = await crew.run('Go');
+    assert.match(result.text, /\[lead: denied by guard "deny"\]/);
+    assert.equal(result.costUsd, 0.4);
+  });
+
   it('denies messages over the message limit', async () => {
     const model = new ScriptedModel();
     // The user's message to the lead is the one message allowed.
@@ -258,6 +294,16 @@ describe('crews', () => {
     const result = await crew.run('Go');
     assert.equal(result.text, 'Gave up.');
     assert.ok(model.seen.some((s) => s.includes("[helper: message denied: the crew's message limit (1) is reached]")), model.seen.join('\n'));
+  });
+
+  it("counts a native delegate's own spend against the crew run too", async () => {
+    const model = new ScriptedModel();
+    model.push([{ tool_calls: [{ name: 'helper', args: { prompt: 'one' } }] }, { text: 'Helped.', usage: { cost_usd: 0.3 } }, { text: 'Done.' }]);
+    const crew = await createCrew(orchestrator(), { adapter: referenceAdapter(model), registry });
+    const result = await crew.run('Go');
+    assert.equal(result.text, 'Done.');
+    assert.equal(result.costUsd, 0.3);
+    assert.equal(result.transcript.find((m) => m.from === 'helper' && m.to === 'lead')?.reportedCostUsd, 0.3);
   });
 
   it('always uses the emulated respond tool for a native sub-agent, even when its adapter declares output.json native', async () => {
@@ -376,5 +422,31 @@ describe('crew instrumentation', () => {
     const crewTarget = seen.find((t) => t.kind === 'crew');
     assert.ok(crewTarget, `no crew target in ${seen.map((t) => t.kind).join(', ')}`);
     assert.equal((crewTarget!.blocks.otel as { endpoint?: string }).endpoint, '${secret:OTLP_URL}');
+  });
+});
+
+describe('NativeDelegate', () => {
+  const session = { id: 's', agent: 'helper', params: {} };
+
+  it("reports a delegate's own cost informationally, never on the field the crew budget counts", async () => {
+    const policy = new Policy({ hooks: {}, guards: {} }, session, { handlers: new HandlerRegistry() });
+    const meter = new SessionMeter(parseLimits({}), policy);
+    const delegate = new NativeDelegate('helper', policy, {}, meter, true);
+    assert.equal(await delegate.before('task'), undefined);
+    meter.usage({ costUsd: 0.3 });
+    const reply = await delegate.after('task', 'answer');
+    assert.deepEqual(reply, { status: 'ok', text: 'answer', reportedCostUsd: 0.3 });
+    assert.equal('costUsd' in reply, false);
+  });
+
+  it("reports unknown (never 0) when the harness cannot attribute a delegate's own usage", async () => {
+    const policy = new Policy({ hooks: {}, guards: {} }, session, { handlers: new HandlerRegistry() });
+    const meter = new SessionMeter(parseLimits({}), policy);
+    const delegate = new NativeDelegate('helper', policy, {}, meter, false);
+    assert.equal(await delegate.before('task'), undefined);
+    meter.usage({ costUsd: 0.3 });
+    const reply = await delegate.after('task', 'answer');
+    assert.deepEqual(reply, { status: 'ok', text: 'answer', reportedCostUsd: null });
+    assert.equal('costUsd' in reply, false);
   });
 });

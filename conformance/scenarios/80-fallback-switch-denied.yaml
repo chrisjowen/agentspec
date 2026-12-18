@@ -1,0 +1,24 @@
+description: An on_model_switch guard's deny means no switch; the turn fails with the original error.
+models:
+  primary: {}
+  secondary: {}
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [primary]
+    fallback:
+      - on: [rate_limited]
+        to: [secondary]
+  guards:
+    on_model_switch: [{ handler: deny-on, with: { reason: stay on the approved model } }]
+  hooks:
+    on_model_switch: [{ handler: record }]
+turns:
+  - input: hello
+    model:
+      - error: rate_limited
+    expect: { status: failed, error_class: rate_limited }
+expect:
+  records: [on_model_switch=deny]

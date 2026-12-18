@@ -24,6 +24,7 @@ from .extension_manifest import (
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
 from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
 from .io import MODALITIES, IoIssue, io_issues
+from .limits import LIMIT_CAPS, LimitCap, duration_ms, limit_caps, token_count, widened_limits
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -105,6 +106,7 @@ __all__ = [
     "CREW_CAPABILITIES",
     "CREW_EVENTS",
     "CREW_KEYS",
+    "LIMIT_CAPS",
     "MAX_ICON_BYTES",
     "MODALITIES",
     "REGISTRY_KINDS",
@@ -129,6 +131,7 @@ __all__ = [
     "HttpRegistry",
     "IndexVersion",
     "IoIssue",
+    "LimitCap",
     "LoadedSuite",
     "Lock",
     "LockEntry",
@@ -173,6 +176,7 @@ __all__ = [
     "crew_reference_sites",
     "crew_schema",
     "default_cache_dir",
+    "duration_ms",
     "env_secrets",
     "eval_report_schema",
     "evals_field_diagnostics",
@@ -190,6 +194,7 @@ __all__ = [
     "is_exact_version",
     "is_spdx_expression",
     "is_ui_extension",
+    "limit_caps",
     "load_extension",
     "metadata_diagnostics",
     "normalise_condition",
@@ -212,6 +217,7 @@ __all__ = [
     "satisfies",
     "select_version",
     "serialize_lock",
+    "token_count",
     "ui_library_schema",
     "unsafe_svg",
     "validate_agent",
@@ -222,4 +228,5 @@ __all__ = [
     "validate_evals_schema",
     "validate_file",
     "value_at",
+    "widened_limits",
 ]

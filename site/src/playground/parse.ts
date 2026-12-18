@@ -28,6 +28,10 @@ export function usedParts(): Set<string> {
   for (const [, d] of agentDocs()) {
     if (d.model?.reasoning) used.add('`model.reasoning`');
     if (d.model?.min_context) used.add('`model.min_context`');
+    if (d.model?.fallback) used.add('`model.fallback` (switching models mid-session)');
+    if (d.model?.context) used.add('`model.context` (compact, truncate or fail)');
+    if (d.limits?.max_steps) used.add('`limits.max_steps`');
+    if (d.limits?.tokens) used.add('`limits.tokens`');
     if (d.params) used.add('`params`');
     for (const t of Object.values((d.tools ?? {}) as Json)) {
       if (t?.type === 'function') used.add('function tools');

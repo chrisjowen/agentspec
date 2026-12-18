@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from agentspec import Condition, Lock, UiLibraryManifest
+
+if TYPE_CHECKING:
+    from .context import ContextPolicy
+    from .fallback import FallbackRule
+    from .limits import AgentLimits
 
 JsonSchema: TypeAlias = dict[str, Any]
 Reasoning: TypeAlias = Literal["low", "medium", "high", "xhigh"]
@@ -20,6 +25,10 @@ class ModelPreferences:
     reasoning: Reasoning | None = None
     #: Smallest acceptable context window, in tokens.
     min_context: int | None = None
+    #: `model.fallback`: what to switch to when the model fails during a session (§5.6).
+    fallback: list[FallbackRule] | None = None
+    #: `model.context`: what happens near the context window (§5.7).
+    context: ContextPolicy | None = None
 
 
 @dataclass(slots=True)
@@ -267,6 +276,8 @@ class ResolvedAgent:
     version: str | None = None
     description: str | None = None
     model: ModelPreferences | None = None
+    #: `limits` (§7.5): bounds on each session.
+    limits: AgentLimits | None = None
     #: The declared shape of every answer (§5.4), with its schema or component library resolved.
     output: OutputSpec | None = None
     lock: Lock | None = None

@@ -1,0 +1,19 @@
+description: With on_exceeded end_session a tripped limit ends the session, and on_session_end runs once it closes.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  limits: { max_turns: 1, on_exceeded: end_session }
+  hooks:
+    on_session_end: [{ handler: record }]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, ended: false }
+  - input: again
+    expect: { status: limit-exceeded, limit: max_turns, ended: true }
+  - input: once more
+    expect: { error: SessionDeniedError }
+expect:
+  records: [on_session_end=allow]

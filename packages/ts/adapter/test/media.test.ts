@@ -84,8 +84,9 @@ describe('media in sessions', () => {
   it('returns ok results with parts, and text alone for text-only turns', async () => {
     const { model, agent } = await agentWith('');
     model.push([{ text: 'plain' }]);
-    const result = await agent.run('hello');
+    const { counters, ...result } = (await agent.run('hello')) as { counters: unknown };
     assert.deepEqual(result, { status: 'ok', text: 'plain', parts: [{ type: 'text', text: 'plain' }], ended: false });
+    assert.ok(counters, 'every turn after the harness carries the session counters (§7.5)');
   });
 
   it('gives an audio-only response empty text', async () => {

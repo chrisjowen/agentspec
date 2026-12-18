@@ -22,6 +22,7 @@ const examples = [
   'remote-tool',
   'tiered-support',
   'telemetry',
+  'long-researcher',
   'pr-reviewer',
   'trip-planner',
   'claims-assistant',

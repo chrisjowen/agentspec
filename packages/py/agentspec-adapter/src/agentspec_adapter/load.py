@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from agentspec import (
+    CORE_EVENTS,
     Content,
     Diagnostic,
     FileContent,
@@ -29,6 +30,7 @@ from agentspec import (
 from agentspec.content import content_file
 
 from .errors import AgentLoadError
+from .limits import parse_limits
 from .media import resolve_io
 from .output_load import resolve_output
 from .specs import conditional, handler_entry, model_preferences, remote_spec, server_spec, skill_front_matter
@@ -43,16 +45,6 @@ from .types import (
     SkillSpec,
     ToolSpec,
 )
-
-CORE_EVENTS = [
-    "on_session_start",
-    "before_turn",
-    "after_turn",
-    "before_tool_call",
-    "after_tool_call",
-    "before_response",
-    "on_session_end",
-]
 
 #: Use the lock file next to the agent file when it exists.
 AUTO = "auto"
@@ -201,6 +193,7 @@ def _resolve_document(
         version=doc.get("version") if isinstance(doc.get("version"), str) else None,
         description=doc.get("description") if isinstance(doc.get("description"), str) else None,
         model=model_preferences(model) if isinstance(model, dict) else None,
+        limits=parse_limits(doc.get("limits")),
         output=output,
         lock=lock,
         metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,

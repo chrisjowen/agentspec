@@ -70,6 +70,8 @@ CAPABILITIES: CapabilityMatrix = {
     "model.prefer": Capability("native", "First Claude family becomes the `model` alias (`opus`, `sonnet`, `haiku`); other families are refused."),
     "model.reasoning": Capability("native", "Passed as `effort`."),
     "model.min_context": Capability("native", "Families whose table entry has a smaller context window are skipped."),
+    "model.fallback": Capability("unsupported", "Not mapped yet: the SDK's own model fallback is not driven by `model.fallback`, so a declared one is refused."),
+    "model.context": Capability("unsupported", "Not mapped yet: the SDK compacts on its own, so a declared context policy is refused rather than overridden silently."),
     "params": Capability("emulated", "Validated by the core; reach tools and handlers through their context."),
     "tools.function": Capability("native", f"Served by an in-process SDK MCP server (`{TOOLS_SERVER}`) with the JSON Schema as `input_schema`."),
     "tools.toolset": Capability("native", "Expanded by the core into function tools."),
@@ -89,6 +91,8 @@ CAPABILITIES: CapabilityMatrix = {
     "events.response": Capability("emulated", "Run by the core on the `ResultMessage` text before it is returned."),
     "events.extension": Capability("emulated", "Fired by the host with `session.dispatch`."),
     "guards.ask": Capability("emulated", "Resolved by the host approver inside the PreToolUse callback."),
+    "limits.steps": Capability("unsupported", "Not mapped yet: the SDK's `max_turns` is not driven by `max_steps`, so a declared one is refused."),
+    "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported per call, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
     "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
     "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
@@ -111,6 +115,8 @@ CREW_CAPABILITIES: CrewCapabilities = {
     "structured_output": True,
     "streaming": False,
     "cost_reporting": True,
+    # The SDK reports total_cost_usd for the lead's whole turn, not a native delegate's own share.
+    "delegate_usage_reporting": False,
 }
 
 #: Claude Code's tool for running a sub-agent (`Task` in older releases).
@@ -223,6 +229,7 @@ class ClaudeAgentSdkAdapter:
 
     async def create_session(self, plan: SessionPlan) -> ClaudeSession:
         choice = self._choose(plan.model)
+        plan.fallback.current = choice.family
         if choice.substituted:
             notice = f"[{HARNESS}] agent {plan.agent.name}: model preferences replaced by the host's model override"
             if self._on_notice is not None:

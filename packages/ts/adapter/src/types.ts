@@ -1,4 +1,7 @@
 import type { Condition, Lock, UiLibraryManifest } from 'agentspec';
+import type { ContextPolicy } from './context.ts';
+import type { FallbackRule } from './fallback.ts';
+import type { AgentLimits } from './limits.ts';
 
 /** A JSON Schema object (draft 2020-12). */
 export type JsonSchema = Record<string, unknown>;
@@ -12,6 +15,10 @@ export interface ModelPreferences {
   reasoning?: Reasoning;
   /** Smallest acceptable context window, in tokens. */
   minContext?: number;
+  /** `model.fallback`: what to switch to when the model fails during a session (§5.6). */
+  fallback?: FallbackRule[];
+  /** `model.context`: what happens near the context window (§5.7). */
+  context?: ContextPolicy;
 }
 
 /** A `type: function` tool, declared in the agent or added by a tool set. */
@@ -256,6 +263,8 @@ export interface ResolvedAgent {
   extensions: ExtensionSpec[];
   /** Every event hooks and guards may use: the core events plus those of declared extensions. */
   events: string[];
+  /** `limits` (§7.5): bounds on each session. */
+  limits?: AgentLimits;
   /** The declared shape of every answer (§5.4), with its schema or component library resolved. */
   output?: OutputSpec;
   /** The lock the references were held to, if there was one. */

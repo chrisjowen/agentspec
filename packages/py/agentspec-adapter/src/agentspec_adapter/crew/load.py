@@ -17,6 +17,7 @@ from agentspec import (
     ReferenceParseError,
     RegistryResolver,
     ResolveError,
+    limit_caps,
     parse_lock,
     parse_reference,
     parse_yaml,
@@ -92,6 +93,7 @@ def load_crew(
         member_overrides = MemberOverrides(
             visibility=overrides.get("visibility") or "transcript",
             prompt_append=overrides["prompt_append"] if isinstance(overrides.get("prompt_append"), str) else None,
+            limits=limit_caps(overrides["limits"]) if isinstance(overrides.get("limits"), dict) else None,
         )
         role = entry["role"] if isinstance(entry.get("role"), str) else None
         description = entry["description"] if isinstance(entry.get("description"), str) else None

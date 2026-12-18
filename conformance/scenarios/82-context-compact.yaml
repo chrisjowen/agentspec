@@ -1,0 +1,57 @@
+description: >-
+  At the threshold the turns that are not kept are summarised into one summary item; the
+  first turn, the last turns and pinned tool results stay verbatim, and the compaction events run.
+models:
+  small: { context_window: 1000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You use tools.
+  model:
+    prefer: [small]
+    context:
+      strategy: compact
+      at: 80%
+      keep: { first_turns: 1, last_turns: 1, tools: [echo] }
+  tools:
+    echo:
+      type: function
+      description: Echo text back.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+    add:
+      type: function
+      description: Add two numbers.
+      parameters: { type: object, properties: { a: { type: number }, b: { type: number } }, required: [a, b] }
+  hooks:
+    before_compaction: [{ handler: record }]
+    after_compaction: [{ handler: record }]
+turns:
+  - input: The task statement.
+    model:
+      - text: Understood.
+        usage: { input: 100 }
+    expect: { status: ok }
+  - input: Second turn input.
+    model:
+      - tool_calls: [{ name: echo, args: { text: pinned-fact } }, { name: add, args: { a: 40, b: 2 } }]
+        usage: { input: 300 }
+      - text: Second turn answer.
+        usage: { input: 900 }
+    expect: { status: ok, text: Second turn answer. }
+  - input: Third turn input.
+    model:
+      - text: '[the summary]'
+      - text: Third turn answer.
+    expect: { status: ok, text: Third turn answer. }
+expect:
+  records: [before_compaction=allow, after_compaction=allow]
+  model_context_contains:
+    - The task statement.
+    - Understood.
+    - "[the summary]\necho: pinned-fact"
+    - Third turn input.
+  model_context_lacks:
+    - Second turn input.
+    - Second turn answer.
+    - '42'
+    - "[the summary]\necho: pinned-fact\n[the summary]"

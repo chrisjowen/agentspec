@@ -49,6 +49,8 @@ model accepts a modality is the provider's business: the harness carries it eith
 | `model.prefer` | native | First family in the model table becomes the `model` (a `provider:model` string or instance). |
 | `model.reasoning` | native | Mapped to Anthropic thinking budgets or OpenAI reasoning effort by `resolveModel`. |
 | `model.min_context` | native | Families whose table entry has a smaller context window are skipped. |
+| `model.fallback` (switching models mid-session) | unsupported | Not mapped yet: failed model calls are not reported to the runtime, so a declared fallback is refused. |
+| `model.context` (compact, truncate or fail) | unsupported | Not mapped yet: Deep Agents' summarisation middleware is not driven by `model.context`, so a declared policy is refused. |
 | `params` | emulated | Validated by the core; reach tools and handlers through their context. |
 | function tools | native | LangChain tools built from the JSON Schema and the host implementation. |
 | tool sets (`use:`) | native | Expanded by the core into function tools. |
@@ -65,6 +67,8 @@ model accepts a modality is the provider's business: the harness carries it eith
 | `before_response` | emulated | Run by the core on the final message before it is returned. |
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the middleware (no checkpoint interrupt). |
+| `limits.max_steps` | unsupported | Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused. |
+| `limits.tokens` | unsupported | Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 | `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
 | `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
@@ -90,6 +94,7 @@ In an `orchestrator@1` crew, the lead's local delegates on the same adapter run 
 | `structured_output` | yes | Returns output that follows a JSON Schema. |
 | `streaming` | no | Streams a reply as it is produced. |
 | `cost_reporting` | no | Reports what each turn cost (crew `limits.budget_usd`). |
+| `delegate_usage_reporting` | no | Attributes a native sub-agent's own usage separately from the lead's total turn (CREW_SPEC.md §12). |
 <!-- crew-capabilities:end -->
 
 ## Tests and example

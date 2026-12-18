@@ -91,6 +91,8 @@ class FakeClaudeCode(Transport):
         self._external: dict[str, tuple[_StdioMcp, list[str]]] = {}
         self._agents: dict[str, dict[str, Any]] = {}
         self._session = f"fake-session-{id(self)}"
+        #: What the scripted calls of the current turn cost, reported on its result.
+        self._cost = 0.0
 
     async def connect(self) -> None:
         self._ready = True
@@ -265,6 +267,8 @@ class FakeClaudeCode(Transport):
             self._script.saw_system_prompt(self._agents[agent].get("prompt") or "")
         for _ in range(25):
             step = self._script.next()
+            if step.usage is not None:
+                self._cost += step.usage.cost_usd or 0
             if not step.tool_calls:
                 return step.text or ""
             calls = []
@@ -286,6 +290,7 @@ class FakeClaudeCode(Transport):
 
     async def _turn(self, content: Any) -> None:
         base = {"session_id": self._session, "parent_tool_use_id": None}
+        self._cost = 0.0
         for block in content if isinstance(content, list) else []:
             if block.get("type") in ("image", "document") and isinstance(block.get("source"), dict):
                 self._script.saw_media(str(block["source"].get("media_type")))
@@ -299,7 +304,7 @@ class FakeClaudeCode(Transport):
             return
         await self._send({"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": [{"type": "text", "text": text}]}})
         await self._send(
-            {"type": "result", "subtype": "success", "result": text, "is_error": False, "num_turns": 1, "duration_ms": 0, "duration_api_ms": 0, "total_cost_usd": 0, "session_id": self._session}
+            {"type": "result", "subtype": "success", "result": text, "is_error": False, "num_turns": 1, "duration_ms": 0, "duration_api_ms": 0, "total_cost_usd": self._cost, "session_id": self._session}
         )
 
 

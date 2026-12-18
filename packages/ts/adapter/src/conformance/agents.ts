@@ -7,17 +7,26 @@ import { DirectoryRegistry } from 'agentspec';
 import { parse, stringify } from 'yaml';
 import type { HarnessAdapter, SessionPlan } from '../adapter.ts';
 import type { ResolvedAgent } from '../types.ts';
-import { unsupportedIssues } from '../capabilities.ts';
+import { budgetIssues, unsupportedIssues, type CapabilityPart } from '../capabilities.ts';
+import type { ModelSwitch } from '../fallback.ts';
 import { HandlerRegistry, type PolicyEvent } from '../handlers.ts';
 import { loadAgent } from '../load.ts';
 import { fileParts, partsFromJson, type Part, type WirePart } from '../media.ts';
 import { createAgent, type AgentSession } from '../runtime.ts';
-import { CONFORMANCE_DIR, escape, ScriptedModel, startFakeRemote, type ConformanceTarget, type ScriptStep } from './scripted.ts';
+import { CONFORMANCE_DIR, escape, ScriptedModel, startFakeRemote, type ConformanceTarget, type ScriptedFamily, type ScriptStep } from './scripted.ts';
 
 type ErrorExpectation = { at: 'create' | 'session'; type: string; message_contains?: string };
 
 interface TurnExpect {
-  status?: 'ok' | 'denied' | 'withheld' | 'invalid';
+  status?: 'ok' | 'denied' | 'withheld' | 'invalid' | 'limit-exceeded' | 'failed';
+  /** For `limit-exceeded`: the limit that tripped. */
+  limit?: string;
+  /** For `failed`: the model error class. */
+  error_class?: string;
+  /** The family that answered. */
+  model?: string;
+  /** The model switches made in the turn. */
+  switches?: ModelSwitch[];
   text?: string;
   /** The turn's validated structured output (agent/v1 §5.4), compared exactly. */
   output?: unknown;
@@ -44,7 +53,11 @@ interface Scenario {
   /** Give the session a media fetcher that answers every URL with the bytes `fetched`. */
   fetch_media?: boolean;
   files?: Record<string, string>;
+  /** The model families the fake serves, with their context windows; absent, it serves any. */
+  models?: Record<string, ScriptedFamily>;
   agent: Record<string, unknown>;
+  /** Parts the scenario exercises: an adapter that marks one unsupported must refuse the agent at load time instead. */
+  requires?: string[];
   approve?: boolean;
   ignore_extensions?: string[];
   session?: { params?: Record<string, unknown> };
@@ -64,6 +77,9 @@ interface Scenario {
     hook_failures?: string[];
     /** What the harness was given for the session: tool, MCP server and skill names, and tool descriptions. */
     session?: { tools?: string[]; mcp?: string[]; skills?: string[]; tool_descriptions?: Record<string, string> };
+    /** Substrings of the history the last model call was sent (for harnesses with a context policy). */
+    model_context_contains?: string[];
+    model_context_lacks?: string[];
   };
 }
 
@@ -134,6 +150,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
     });
 
   const model = new ScriptedModel();
+  model.families = scenario.models;
   const adapter = withoutParts(target.adapter(model), scenario.harness_lacks ?? []);
   // The first plan is the scenario's session (sub-agents open theirs later, on the same adapter).
   const plans: SessionPlan[] = [];
@@ -146,7 +163,9 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
   // A part the adapter declares unsupported must be refused up front, never dropped.
   const registry = scenario.registry ? new DirectoryRegistry(join(CONFORMANCE_DIR, '..', 'registry'), { defaultRegistry: 'agentspec' }) : undefined;
   const loaded = await loadAgent(configPath, { handlers: handlers.catalog(), registry }).catch(() => undefined);
-  if (loaded && expected.error?.at !== 'create' && unsupportedAnywhere(loaded, adapter)) {
+  const refused = loaded ? unsupportedAnywhere(loaded, adapter) || budgetIssues(loaded.limits, adapter.crew).length > 0 : false;
+  const required = (scenario.requires ?? []).some((part) => adapter.capabilities[part as CapabilityPart]?.support === 'unsupported');
+  if (required || (expected.error?.at !== 'create' && refused)) {
     expected.error = { at: 'create', type: 'UnsupportedFeatureError' };
   }
   const hookFailures: string[] = [];
@@ -173,6 +192,16 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
           runs.push({ tool: 'fail', args });
           throw new Error('boom');
         },
+        sleep: (args, context) => {
+          runs.push({ tool: 'sleep', args });
+          return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => resolve('slept'), Number(args.ms));
+            context.signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              reject(new Error('cancelled'));
+            });
+          });
+        },
         snapshot: (args): Part[] => {
           runs.push({ tool: 'snapshot', args });
           return [
@@ -185,6 +214,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
           return `measured ${Buffer.from(String(args.photo), 'base64').length} bytes`;
         },
       },
+      summarizers: { 'count-items': (items) => `[summary of ${items.length} items]` },
       ...(scenario.fetch_media ? { fetchMedia: async () => new TextEncoder().encode('fetched') } : {}),
       approve:
         scenario.approve === undefined
@@ -250,6 +280,12 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
       }
       if (turn.expect.ui_withheld !== undefined) assert.equal(result.status === 'ok' && result.uiWithheld !== undefined, turn.expect.ui_withheld, `${where} ui withheld`);
       if (turn.expect.ended !== undefined) assert.equal(result.ended, turn.expect.ended, `${where} ended`);
+      if (turn.expect.limit !== undefined) assert.equal(result.status === 'limit-exceeded' ? result.limit : undefined, turn.expect.limit, `${where} limit`);
+      if (turn.expect.error_class !== undefined) assert.equal(result.status === 'failed' ? result.error : undefined, turn.expect.error_class, `${where} error class`);
+      if (turn.expect.model !== undefined) assert.equal(result.status === 'ok' ? result.model : undefined, turn.expect.model, `${where} model`);
+      if (turn.expect.switches !== undefined) {
+        assert.deepEqual(result.status === 'ok' || result.status === 'failed' ? (result.switches ?? []) : [], turn.expect.switches, `${where} switches`);
+      }
       if (turn.expect.parts) assert.deepEqual(result.status === 'ok' ? fileParts(result.parts).map((p) => p.media_type) : undefined, turn.expect.parts, `${where} parts`);
       assert.equal(model.pending, 0, `${where}: the harness did not consume the whole script`);
     }
@@ -271,6 +307,9 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
     if (skills) assert.deepEqual(plan.skills.map((k) => k.name), skills, 'session skills');
     for (const [name, text] of Object.entries(descriptions ?? {})) assert.equal(plan.tools.find((t) => t.name === name)?.description, text, `tool "${name}" description`);
   }
+  const context = (model.contexts.at(-1) ?? []).join('\n');
+  for (const text of expected.model_context_contains ?? []) assert.ok(context.includes(text), `the last model call should have been sent "${text}"; it was sent:\n${context}`);
+  for (const text of expected.model_context_lacks ?? []) assert.ok(!context.includes(text), `the last model call should not have been sent "${text}"; it was sent:\n${context}`);
   const seen = model.seen.join('\n');
   for (const text of expected.model_saw ?? []) assert.ok(seen.includes(text), `the model should have seen "${text}"; it saw:\n${seen}`);
   for (const text of expected.model_did_not_see ?? []) assert.ok(!seen.includes(text), `the model should not have seen "${text}"; it saw:\n${seen}`);

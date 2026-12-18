@@ -24,6 +24,8 @@ export interface UnsupportedIssue {
   /** JSON Pointer into the agent document. */
   pointer: string;
   message: string;
+  /** A stable code for the refusal, e.g. `limit-unsupported`. */
+  code?: string;
 }
 
 /**
@@ -35,7 +37,7 @@ export class UnsupportedFeatureError extends Error {
   readonly issues: UnsupportedIssue[];
   /** `subject` names what cannot run: an agent by default, or a crew. */
   constructor(harness: string, issues: UnsupportedIssue[], subject = 'this agent') {
-    super(`${harness} cannot run ${subject}:\n${issues.map((i) => `- ${i.part} at ${i.pointer || '/'}: ${i.message}`).join('\n')}`);
+    super(`${harness} cannot run ${subject}:\n${issues.map((i) => `- ${i.code ? `[${i.code}] ` : ''}${i.part} at ${i.pointer || '/'}: ${i.message}`).join('\n')}`);
     this.name = 'UnsupportedFeatureError';
     this.harness = harness;
     this.issues = issues;
