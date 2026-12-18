@@ -1,25 +1,28 @@
 import { randomUUID } from 'node:crypto';
-import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
-import { budgetIssues, type Support } from './capabilities.ts';
+import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
+import { budgetIssues, IO_PARTS, unsupportedIssues, type Support } from './capabilities.ts';
 import { ContextManager, type Summarizer } from './context.ts';
-import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { ModelFallback } from './fallback.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { SessionMeter, tightenLimits, type LimitCap } from './limits.ts';
 import { loadAgent } from './load.ts';
+import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, type MediaFetcher, type Part, type TurnInput } from './media.ts';
+import { describeParams, validateParams } from './params.ts';
 import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
-import { connectRemote, type RemoteOptions } from './remote.ts';
+import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
 import { AgentSession, type TurnResult } from './session.ts';
+import { bindTools, toolGate } from './tools.ts';
 import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
-import type { UiEvent } from './ui.ts';
 
-export { AgentSession, type TurnResult } from './session.ts';
+export { AgentSession, type TurnResult, type TurnRules } from './session.ts';
+export { deniedMessage, toText } from './tools.ts';
+export { validateParams } from './params.ts';
 
 /** Looks up a secret by name. Returns undefined when the secret is not available. */
 export type SecretResolver = (name: string) => string | undefined;
@@ -58,8 +61,13 @@ export interface AgentOptions {
   lock?: Lock | false | undefined;
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
-  /** Summarisers by name, for `model.context.summarizer.handler` (§5.6). Every one the agent names must be registered. */
+  /** Summarisers by name, for `model.context.summarizer.handler` (§5.7). Every one the agent names must be registered. */
   summarizers?: Record<string, Summarizer> | undefined;
+  /**
+   * Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without
+   * one, a URL part in a turn or a tool result is refused with `MediaError`.
+   */
+  fetchMedia?: MediaFetcher | undefined;
 }
 
 export interface SessionOptions {
@@ -140,6 +148,9 @@ export class Agent {
       }
     }
     issues.push(...budgetIssues(definition.limits, options.adapter.crew));
+    // The core enforces io itself, so no adapter can drop media it cannot carry.
+    const io = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (IO_PARTS as readonly string[]).includes(issue.part));
+    issues.push(...io);
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
     const summarizer = definition.model?.context?.summarizer;
@@ -179,7 +190,7 @@ export class Agent {
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, output);
+    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, output, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
   }
 
   /**
@@ -200,17 +211,19 @@ export class Agent {
    */
   plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
     const params = validateParams(this.definition, options.params ?? {});
+    // File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
+    const described = describeParams(this.definition, params, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
-    const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
+    const definition = agentForSession(this.definition, described, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
-    const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
+    const session = { id: sessionId, agent: definition.name, params: described, ...(options.parent ? { parent: options.parent } : {}) };
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
       observe: this.#observe,
     });
-    const prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    const prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
     const limits = tightenLimits(definition.limits, options.limits);
     const budget = budgetIssues(limits, this.adapter.crew);
     if (budget.length > 0) throw new UnsupportedFeatureError(this.adapter.id, budget);
@@ -226,7 +239,7 @@ export class Agent {
       tools,
       mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
       skills: definition.skills,
-      gate: gate(policy, meter),
+      gate: toolGate(policy, tools, meter),
       policy,
       subagents: options.subagents ?? [],
       limits: meter,
@@ -237,7 +250,7 @@ export class Agent {
   }
 
   /** Run one prompt in a fresh session and close it. */
-  async run(input: string, options: SessionOptions = {}): Promise<TurnResult> {
+  async run(input: TurnInput, options: SessionOptions = {}): Promise<TurnResult> {
     const session = await this.startSession(options);
     try {
       return await session.turn(input, options.signal ? { signal: options.signal } : {});
@@ -260,100 +273,33 @@ export class Agent {
   }
 
   #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, meter: SessionMeter): BoundTool[] {
-    return definition.tools.map((tool): BoundTool => {
-      const double = this.#options.doubles?.[tool.name];
-      if (tool.kind === 'function' || double) {
-        const impl = double ?? this.#options.tools![tool.name]!;
-        return {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.kind === 'function' ? tool.parameters : { type: 'object', properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] },
-          kind: tool.kind === 'function' ? 'function' : 'agent',
-          ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
-          // A wall-clock limit cancels the call as well as the harness's own signal.
-          invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: definition.name, params, signal: signal ? AbortSignal.any([signal, meter.signal]) : meter.signal })),
-        };
-      }
-      if (tool.kind === 'remote') {
-        const spec = fillRemoteSecrets(structuredClone(tool.remote), this.#options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
-        const remoteOptions = this.#options.remote;
-        return {
-          name: tool.name,
-          description: tool.description,
-          kind: 'agent',
-          parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'The task for the remote agent.' } }, required: ['prompt'] },
-          invoke: async (args, signal) => {
-            // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-            const connection = await connectRemote(spec, remoteOptions);
-            try {
-              // A wall-clock limit cancels the call as well as the harness's own signal.
-              const reply = await connection.send(String(args.prompt ?? ''), { signal: signal ? AbortSignal.any([signal, meter.signal]) : meter.signal });
-              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
-            } finally {
-              await connection.close();
-            }
-          },
-        };
-      }
-      const sub = this.#subAgents.get(tool.name)!;
-      const subParams = Object.keys(tool.agent.params).length > 0;
-      return {
-        name: tool.name,
-        description: tool.description,
-        kind: 'agent',
-        parameters: {
-          type: 'object',
-          properties: {
-            prompt: { type: 'string', description: 'The task for the sub-agent.' },
-            ...(subParams ? { params: { type: 'object', properties: tool.agent.params } } : {}),
-          },
-          required: ['prompt'],
-        },
-        invoke: async (args, signal) => {
-          const params = (args.params as Record<string, unknown> | undefined) ?? {};
-          // A wall-clock limit cancels the sub-agent's run too, as well as the harness's own signal.
-          const combined = signal ? AbortSignal.any([signal, meter.signal]) : meter.signal;
-          const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name }, signal: combined });
-          // What a sub-agent spends counts against the calling session too (§7.5).
-          if ('counters' in result) meter.addSpend(result.counters);
-          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
-          // A sub-agent's declared output is its tool result, as JSON.
-          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
-        },
-      };
+    const secrets = this.#options.secrets ?? envSecrets;
+    const remotes = new Map<string, RemoteSpec>();
+    for (const tool of definition.tools) {
+      if (tool.kind === 'remote') remotes.set(tool.name, fillRemoteSecrets(structuredClone(tool.remote), secrets, `remote agent tool "${tool.name}"`));
+    }
+    return bindTools(definition.tools, {
+      agent: this.definition.name,
+      sessionId,
+      params,
+      io: this.definition.io,
+      implementations: this.#options.tools ?? {},
+      remotes,
+      remote: this.#options.remote,
+      fetchMedia: this.#options.fetchMedia,
+      doubles: this.#options.doubles,
+      limits: meter,
+      runSubAgent: async (name, prompt, subParams, signal) => {
+        const result = await this.#subAgents.get(name)!.run(prompt, { params: subParams, parent: { id: sessionId, tool: name }, ...(signal ? { signal } : {}) });
+        // What a sub-agent spends counts against the calling session too (§7.5).
+        if ('counters' in result) meter.addSpend(result.counters);
+        if (result.status !== 'ok') return [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
+        if (result.output === undefined) return result.parts;
+        // A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+        return [{ type: 'text', text: JSON.stringify(result.output) }, ...fileParts(result.parts)];
+      },
     });
   }
-}
-
-function gate(policy: Policy, meter: SessionMeter): ToolCallGate {
-  const subject = (call: { tool: string; mcp?: string }) => (call.mcp !== undefined ? { tool: call.tool, mcp: call.mcp } : { tool: call.tool });
-  return {
-    async before(call) {
-      // Limits come before the agent's guards (§7.5): a refused call never reaches them.
-      const refused = await meter.toolCall();
-      if (refused !== undefined) return { allowed: false, reason: refused };
-      const d = await policy.evaluate('before_tool_call', { args: call.args }, subject(call));
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-    async after(call, result, isError) {
-      const d = await policy.evaluate('after_tool_call', { args: call.args, result, isError }, subject(call));
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-  };
-}
-
-/** Text a tool result is sent to the model as. */
-export function toText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === undefined) return '';
-  return JSON.stringify(value);
-}
-
-/** The message a model receives in place of a denied call or withheld result. */
-export function deniedMessage(event: 'before_tool_call' | 'after_tool_call', reason: string | undefined): string {
-  return event === 'before_tool_call'
-    ? `Tool call denied: ${reason ?? 'denied by policy'}`
-    : `Tool result withheld: ${reason ?? 'denied by policy'}`;
 }
 
 export const envSecrets: SecretResolver = (name) => process.env[name];
@@ -388,31 +334,4 @@ function fillSecrets(server: McpServerSpec, secrets: SecretResolver): McpServerS
     for (const key of Object.keys(server.env)) server.env[key] = fill(server.env[key]!, secrets, where);
   }
   return server;
-}
-
-const ajv = new Ajv2020({ allErrors: true, strict: false, useDefaults: true, validateFormats: false });
-
-/**
- * Validate supplied params against the agent's `params` schemas, applying defaults.
- * A param without a `default` is required; params the agent does not declare are rejected.
- */
-export function validateParams(agent: ResolvedAgent, supplied: Record<string, unknown>): Record<string, unknown> {
-  const declared = agent.params;
-  const problems: string[] = [];
-  const params: Record<string, unknown> = {};
-  for (const key of Object.keys(supplied)) if (!Object.hasOwn(declared, key)) problems.push(`unknown param "${key}"`);
-  for (const [key, schema] of Object.entries(declared)) {
-    if (Object.hasOwn(supplied, key)) params[key] = supplied[key];
-    else if (Object.hasOwn(schema, 'default')) params[key] = structuredClone(schema.default);
-    else {
-      problems.push(`param "${key}" is required`);
-      continue;
-    }
-    const validate = ajv.compile(schema);
-    if (!validate(params[key])) {
-      for (const e of validate.errors ?? []) problems.push(`param "${key}"${e.instancePath}: ${e.message ?? 'is invalid'}`);
-    }
-  }
-  if (problems.length > 0) throw new ParamsError(problems);
-  return params;
 }

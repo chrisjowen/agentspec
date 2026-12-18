@@ -307,12 +307,14 @@ Every message between crew parties is an envelope that passes through the coordi
 | `visibility` | `crew` (members may be shown it in their transcript) or `private` (only its sender and recipient). |
 | `round` | The pattern's round, when it has rounds. |
 | `content` | The text. |
-| `attachments` | Files sent with the message: name, media type and content. |
+| `attachments` | Files sent with the message: name, media type and content (text for `text/*`, base64 otherwise). |
 | `reply_to` | The message this one answers. |
 
 For each message the coordinator, in order: enforces the limits (§10); runs `before_message`; records the message in the run's transcript; starts the recipient's session if it has none yet; delivers the message and waits for the answer; runs `after_message` on the answer; records the answer. A member's own guards (its `before_turn` and `before_response`) can also refuse a message or withhold an answer. Whoever sent a message that was refused or whose answer was withheld is told so, with the reason.
 
 A member that declares an `output` (`agent/v1` §5.4) answers with its text and its validated value; a remote member's structured result (§5) is its value too. The value travels with the answer, patterns may read typed fields from it (`review@1`, `loop@1`), and a runtime that streams a run streams it as an `output` event, and a `ui@1` tree as a `ui` event (`agent/v1` §8.3), before the answer. An answer that never matched the member's declared output (`output-invalid`) is withheld like any other, with that reason. A member run as a harness's native sub-agent cannot be asked again, so its answer is validated once.
+
+A member receives a message's attachments as file parts after its text, in order, so they are held to its `io.input` (agent/v1 §5.5) like any other turn; the file parts of its answer come back as the reply's attachments. A pattern can so pass an image from one member to another.
 
 `crew/v1` defines coordinated messaging only: members never address each other directly, so every message is guarded, recorded and bounded. A pattern in which members message each other freely is a pattern like any other, built on the same coordinator.
 
@@ -341,7 +343,7 @@ A run's result has a status (`ok`, or `no-decision` when a vote decided nothing 
 | `timeout` | A duration for one run. A run past it stops, every session it started is ended, and the run fails. |
 | `budget_usd` | Spend allowed in one run. Further messages are refused once the members' reported cost reaches it. Every member MUST have `cost_reporting` (§12). |
 
-Crew limits bound the whole run; a member agent's own limits (`agent/v1` §7.5), tightened by `overrides.limits`, bound each of its sessions inside it. Both apply, and the stricter wins. A member turn that trips one of its limits answers its message with the status `limit-exceeded`, and the sender is told so like any refused message. A model switch inside a member's session (`agent/v1` §5.5) is recorded on its turn, and the coordinator records it on the member's answer in the transcript. What a message cost counts against `budget_usd` even when the answer was withheld.
+Crew limits bound the whole run; a member agent's own limits (`agent/v1` §7.5), tightened by `overrides.limits`, bound each of its sessions inside it. Both apply, and the stricter wins. A member turn that trips one of its limits answers its message with the status `limit-exceeded`, and the sender is told so like any refused message. A model switch inside a member's session (`agent/v1` §5.6) is recorded on its turn, and the coordinator records it on the member's answer in the transcript. What a message cost counts against `budget_usd` even when the answer was withheld.
 
 A native sub-agent's own spend is already part of the lead's own reported turn cost, which the lead's own message already counts against `budget_usd`: a native delegation's answer never adds its cost a second time. When the lead's harness can attribute a native delegate's own usage separately (`delegate_usage_reporting`, §12), that usage is reported informationally on the delegation, never added to the run's cost on top of the lead's own.
 

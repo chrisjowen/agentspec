@@ -74,7 +74,7 @@ class Envelope:
     attachments: list[Attachment] = field(default_factory=list)
     #: The message this one answers.
     reply_to: str | None = None
-    #: Model switches the answering member's session made for this answer (agent/v1 §5.5).
+    #: Model switches the answering member's session made for this answer (agent/v1 §5.6).
     switches: list[ModelSwitch] | None = None
     #: A native delegate's own usage, informational only (§12): None when the harness cannot attribute it.
     reported_cost_usd: float | None = None
@@ -87,7 +87,7 @@ class MemberReply:
     `denied`/`withheld` when the crew's or the member's own guards stopped the message or its
     answer, or the answer did not match the member's declared output; `limit-exceeded` when one
     of the member's limits ended its turn (agent/v1 §7.5); `failed` when its model failed past
-    fallback (§5.5).
+    fallback (§5.6).
     """
 
     status: Literal["ok", "denied", "withheld", "limit-exceeded", "failed"]
@@ -104,6 +104,8 @@ class MemberReply:
     reported_cost_usd: float | None = None
     #: Model switches the member's session made for this answer (`ok` replies).
     switches: list[ModelSwitch] | None = None
+    #: The file parts of an `ok` answer, as attachments.
+    attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)

@@ -23,6 +23,7 @@ from .extension_manifest import (
 )
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
 from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
+from .io import MODALITIES, IoIssue, io_issues
 from .limits import LIMIT_CAPS, LimitCap, duration_ms, limit_caps, token_count, widened_limits
 from .locations import (
     CORE_EVENTS,
@@ -107,6 +108,7 @@ __all__ = [
     "CREW_KEYS",
     "LIMIT_CAPS",
     "MAX_ICON_BYTES",
+    "MODALITIES",
     "REGISTRY_KINDS",
     "Condition",
     "ConditionError",
@@ -128,6 +130,7 @@ __all__ = [
     "HandlerKind",
     "HttpRegistry",
     "IndexVersion",
+    "IoIssue",
     "LimitCap",
     "LoadedSuite",
     "Lock",
@@ -187,6 +190,7 @@ __all__ = [
     "holds",
     "icon_problem",
     "integrity_of",
+    "io_issues",
     "is_exact_version",
     "is_spdx_expression",
     "is_ui_extension",

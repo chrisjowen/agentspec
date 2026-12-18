@@ -7,5 +7,6 @@ def adapter(script: ScriptedModel) -> ClaudeAgentSdkAdapter:
     return scripted_claude_adapter(script, on_notice=lambda _: None)
 
 
-test_conformance = conformance_test(adapter)
+TEXT_ONLY = "Claude Code answers with text only, so a model cannot answer with a file"
+test_conformance = conformance_test(adapter, skip={"55-io-output-refused": TEXT_ONLY})
 test_crew_conformance = crew_conformance_test(adapter)

@@ -110,10 +110,26 @@ allows DNS and HTTPS to public addresses only.
 
 ## Limits
 
-Requests are capped at 96 KB; a file set at 16 files (`.yaml`, `.yml`, `.md`, `.txt`, `.json`,
-`.rego`, `.cedar` and `.svg`), 24 KB each and 64 KB in all; a message at 4,000 characters; a session at
-30 turns. Sessions close after 15 idle minutes. At most
+Requests are capped at 96 KB, except a turn, which may carry files; a file set at 16 files
+(`.yaml`, `.yml`, `.md`, `.txt`, `.json`, `.rego`, `.cedar` and `.svg`), 24 KB each and 64 KB in
+all; a message at 4,000 characters; a session at 30 turns. Sessions close after 15 idle minutes. At most
 `MAX_ACTIVE_TURNS` turns run at once (2 in production) and `MAX_SESSIONS` sessions stay open.
+
+## Media
+
+A turn is `{ "text": "…", "parts": [ … ] }`, where `parts` are the visitor's files in the wire form
+of agent/v1 §5.5: `{ "type": "file", "media_type": "image/png", "data": "<base64>", "name": "…" }`.
+`src/media.ts` holds them to the upload limits before the agent runs: at most 4 files, 5 MB each and
+12 MB in all (decimal megabytes, as `io.max_bytes` counts them). URL parts are refused, because the
+playground never fetches media, and crews take text only. The text and the files go to
+`session.turn` as parts, in order; a turn with no files sends the text alone, as before.
+
+The agent's own `io.input` then applies: a part outside it is refused by the adapter core before the
+harness sees the turn (`MediaError`), and streams as a reply with status `refused` and event `io`. A
+reply with files carries them as `parts` in the same wire form, and the page shows images inline,
+plays audio and video, and offers other files as downloads; a response with a part outside
+`io.output` is withheld (status `withheld`, event `io`). Media tokens are part of the cost the proxy
+reports for each model call, so they count against the session and the daily cap like any other.
 
 ## Deploying
 

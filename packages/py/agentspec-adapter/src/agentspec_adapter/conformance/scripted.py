@@ -15,6 +15,7 @@ from agentspec import parse_yaml
 
 from ..adapter import HarnessAdapter
 from ..fallback import ModelErrorClass
+from ..media import Part, TextPart, parts_from_json
 
 #: The repository's conformance directory.
 CONFORMANCE_DIR = Path(__file__).resolve().parents[6] / "conformance"
@@ -39,12 +40,19 @@ class ScriptedUsage:
 
 @dataclass(slots=True)
 class ScriptStep:
-    """One model response: final text, tool calls, or a failure of the given class. `usage` is what the call reports."""
+    """One model response: final text, final message parts (wire form, base64 `data`), tool calls, or a failure
+    of the given class. `usage` is what the call reports."""
 
     text: str | None = None
     tool_calls: list[ScriptedToolCall] | None = None
+    parts: list[dict[str, Any]] | None = None
     error: ModelErrorClass | None = None
     usage: ScriptedUsage | None = None
+
+
+def step_parts(step: ScriptStep) -> list[Part]:
+    """A final step's response as message parts: its `parts`, or its text."""
+    return parts_from_json(step.parts) if step.parts is not None else [TextPart(step.text or "")]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +81,8 @@ class ScriptedModel:
     families: dict[str, ScriptedFamily] | None = None
     #: The history each model call was sent, as texts, for harnesses that report it.
     contexts: list[list[str]] = field(default_factory=list)
+    #: Media types of the files the model was shown: in a turn, or in a tool result.
+    media: list[str] = field(default_factory=list)
 
     def push(self, steps: list[dict[str, Any]]) -> None:
         for step in steps:
@@ -82,6 +92,7 @@ class ScriptedModel:
                 ScriptStep(
                     text=step.get("text"),
                     tool_calls=[ScriptedToolCall(c["name"], c.get("args") or {}, c.get("mcp")) for c in calls] if calls else None,
+                    parts=step.get("parts"),
                     error=step.get("error"),
                     usage=ScriptedUsage(usage.get("input"), usage.get("output"), usage.get("cost_usd")) if isinstance(usage, dict) else None,
                 )
@@ -118,6 +129,8 @@ class ScriptedModel:
 
     def saw_context(self, texts: list[str]) -> None:
         self.contexts.append(texts)
+    def saw_media(self, media_type: str) -> None:
+        self.media.append(media_type)
 
 
 AdapterFactory = Callable[[ScriptedModel], HarnessAdapter]

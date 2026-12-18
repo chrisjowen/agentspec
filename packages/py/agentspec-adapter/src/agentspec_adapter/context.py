@@ -1,4 +1,4 @@
-"""Context policies (agent/v1 §5.6): what happens when a conversation nears the model's context window."""
+"""Context policies (agent/v1 §5.7): what happens when a conversation nears the model's context window."""
 
 from __future__ import annotations
 
@@ -101,7 +101,7 @@ class ContextManager:
     Before each model call the adapter hands it the history and the tokens the call would
     send; past the threshold it truncates, compacts (with `before_compaction` and
     `after_compaction` guarding the summary) or fails with `context_exceeded`, which
-    fallback (§5.5) may answer with a larger model.
+    fallback (§5.6) may answer with a larger model.
     """
 
     def __init__(self, policy: ContextPolicy, events: Policy, summarizers: dict[str, Summarizer]) -> None:

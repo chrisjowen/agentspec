@@ -39,6 +39,7 @@
       "$ref": "#/$defs/promptRef"
     },
     "model": { "$ref": "#/$defs/model" },
+    "io": { "$ref": "#/$defs/io" },
     "params": {
       "description": "Typed inputs supplied when the agent is instantiated. Each value is a JSON Schema.",
       "type": "object",
@@ -317,6 +318,61 @@
       },
       "additionalProperties": false
     },
+    "io": {
+      "description": "What a session accepts and produces: text, image, audio, video and other files. Absent means text in, text out.",
+      "type": "object",
+      "properties": {
+        "input": { "$ref": "#/$defs/ioDirection" },
+        "output": { "$ref": "#/$defs/ioDirection" }
+      },
+      "additionalProperties": false
+    },
+    "ioDirection": {
+      "description": "The modalities one direction carries. A modality that is absent or false is not carried; text defaults to true.",
+      "type": "object",
+      "properties": {
+        "text": { "type": "boolean" },
+        "image": { "$ref": "#/$defs/modality" },
+        "audio": { "$ref": "#/$defs/modality" },
+        "video": { "$ref": "#/$defs/modality" },
+        "file": { "$ref": "#/$defs/modality" }
+      },
+      "additionalProperties": false
+    },
+    "modality": {
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "properties": {
+            "types": {
+              "description": "Media type patterns this modality accepts, e.g. image/png or audio/*.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/mediaPattern" }
+            },
+            "max_bytes": {
+              "description": "Largest part, in bytes: an integer or 512kb, 10mb, 1gb (decimal units).",
+              "anyOf": [
+                { "type": "integer", "minimum": 1 },
+                { "type": "string", "pattern": "^[1-9][0-9]*([kKmMgG][bB]|[bB])$" }
+              ]
+            },
+            "max_parts": {
+              "description": "Most parts of this modality in one message.",
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "mediaPattern": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$"
+    },
     "jsonSchema": {
       "$ref": "https://json-schema.org/draft/2020-12/schema"
     },
@@ -518,7 +574,11 @@
         "tool": { "$ref": "#/$defs/glob" },
         "mcp": { "$ref": "#/$defs/glob" },
         "skill": { "$ref": "#/$defs/glob" },
-        "component": { "$ref": "#/$defs/glob" }
+        "component": { "$ref": "#/$defs/glob" },
+        "media": {
+          "description": "Media types of the event's file parts (image/png, audio/*). Matches when any part's media type matches.",
+          "$ref": "#/$defs/glob"
+        }
       },
       "additionalProperties": false
     },

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..adapter import BoundTool, HarnessTurn, SessionPlan, ToolCallGate, ToolCallInfo
 from ..capabilities import CAPABILITY_PARTS, Capability, assert_supported
@@ -10,11 +10,14 @@ from ..context import TranscriptItem
 from ..crew.types import CrewCapabilities
 from ..fallback import ModelCandidate, ModelError, Serves, check_fallback
 from ..limits import LimitExceededError, ReportedUsage
+from ..media import Part, file_parts, text_of
 from ..runtime import denied_message
-from .scripted import ScriptedModel, ScriptStep
+from .scripted import ScriptedModel, ScriptStep, step_parts
 
 _native = Capability("native", "Handled by the reference loop or the core.")
 _none = Capability("unsupported", "The reference harness has no MCP client.")
+_input = Capability("native", "Shown to the scripted model as a file part.")
+_output = Capability("native", "Returned from the script as a file part.")
 _NOTES = {
     "model.fallback": Capability("native", "Switches between the scenario's model families when a scripted call fails."),
     "model.context": Capability("native", "Applied to the history before every scripted call."),
@@ -24,10 +27,20 @@ _NOTES = {
 
 _respond = Capability("emulated", "The core's `respond` tool, called in the loop.")
 
-CAPABILITIES = {
-    part: (_none if part.startswith("mcp.") else _respond if part.startswith("output.") else _NOTES.get(part, _native))
-    for part in CAPABILITY_PARTS
-}
+
+def _capability(part: str) -> Capability:
+    if part.startswith("mcp."):
+        return _none
+    if part.startswith("output."):
+        return _respond
+    if part.startswith("io.input."):
+        return _input
+    if part.startswith("io.output."):
+        return _output
+    return _NOTES.get(part, _native)
+
+
+CAPABILITIES = {part: _capability(part) for part in CAPABILITY_PARTS}
 
 #: The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too.
 CREW: CrewCapabilities = {
@@ -112,14 +125,23 @@ async def _answer(model: ScriptedModel, plan: SessionPlan, convo: _Conversation)
 
 
 async def _loop(
-    model: ScriptedModel, plan: SessionPlan, tools: list[BoundTool], gate: ToolCallGate, convo: _Conversation, serves: Serves
-) -> str:
+    model: ScriptedModel,
+    plan: SessionPlan,
+    tools: list[BoundTool],
+    gate: ToolCallGate,
+    convo: _Conversation,
+    serves: Serves,
+    input: list[Part] | None = None,
+) -> HarnessTurn:
     """Run the model/tool loop over a set of tools until the model answers. A call naming a native
     sub-agent runs that sub-agent's own loop, its delegation reported to the crew."""
+    for file in file_parts(input or []):
+        model.saw_media(file.media_type)
     for _ in range(25):
         step = await _call(model, plan, convo, serves)
         if not step.tool_calls:
-            return step.text or ""
+            parts = step_parts(step)
+            return HarnessTurn(text_of(parts), parts=parts) if step.parts is not None else HarnessTurn(step.text or "")
         for call in step.tool_calls:
             sub = next((s for s in plan.subagents if s.name == call.name), None)
             tool = next((t for t in tools if t.name == call.name and (call.mcp is None or t.mcp == call.mcp)), None)
@@ -133,6 +155,7 @@ async def _loop(
             if not before.allowed:
                 model.saw_tool_result(denied_message("before_tool_call", before.reason))
                 continue
+            parts: list[Part] = []
             if sub is not None:
                 task = str(call.args.get("prompt", ""))
                 delegation = await sub.delegation.before(task)
@@ -142,7 +165,7 @@ async def _loop(
                     model.saw_system_prompt(sub.plan.prompt)
                     sub_convo = _Conversation()
                     try:
-                        answer = await _loop(model, sub.plan, sub.plan.tools, sub.plan.gate, sub_convo, serves_from(model))
+                        answer = (await _loop(model, sub.plan, sub.plan.tools, sub.plan.gate, sub_convo, serves_from(model))).text
                     except LimitExceededError as error:
                         # A limit ends the delegate's turn, not the lead's: the lead is told why.
                         result, is_error = f"[{sub.name}: {error}]", True
@@ -155,12 +178,16 @@ async def _loop(
             else:
                 assert tool is not None
                 try:
-                    result, is_error = await tool.invoke(call.args), False
+                    parts = await tool.invoke_parts(call.args)
+                    result, is_error = text_of(parts), False
                 except Exception as error:
                     result, is_error = f"error: {error}", True
-            after = await gate.after(info, result, is_error)
+            after = await gate.after(info, result, is_error, parts)
             seen = result if after.allowed else denied_message("after_tool_call", after.reason)
             model.saw_tool_result(seen)
+            if after.allowed:
+                for file in file_parts(parts):
+                    model.saw_media(file.media_type)
             convo.history.append(TranscriptItem("tool", seen, convo.turn, call.name))
     raise RuntimeError("too many model steps")
 
@@ -173,14 +200,21 @@ class ReferenceSession:
         self._convo = _Conversation()
 
     async def send(self, text: str) -> str | HarnessTurn:
+        turn = await self._turn(text)
+        return turn if turn.parts is not None or turn.cost_usd is not None else turn.text
+
+    async def send_parts(self, parts: list[Part]) -> HarnessTurn:
+        return await self._turn(text_of(parts), parts)
+
+    async def _turn(self, text: str, parts: list[Part] | None = None) -> HarnessTurn:
         convo = self._convo
         convo.turn += 1
         convo.cost_usd = 0.0
         convo.history.append(TranscriptItem("user", text, convo.turn))
-        answer = await _loop(self.model, self.plan, self.plan.tools, self.plan.gate, convo, self._serves)
-        convo.history.append(TranscriptItem("assistant", answer, convo.turn))
-        # Plain text unless the turn reported a cost, as a harness without cost reporting answers.
-        return HarnessTurn(answer, convo.cost_usd) if convo.cost_usd > 0 else answer
+        answer = await _loop(self.model, self.plan, self.plan.tools, self.plan.gate, convo, self._serves, parts)
+        convo.history.append(TranscriptItem("assistant", answer.text, convo.turn))
+        # No cost unless the turn reported one, as a harness without cost reporting answers.
+        return replace(answer, cost_usd=convo.cost_usd) if convo.cost_usd > 0 else answer
 
     async def close(self) -> None:
         pass

@@ -1,6 +1,7 @@
 import { CREW_CAPABILITIES, type CrewCapability } from 'agentspec';
 import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import { MODALITIES } from './media.ts';
 import type { ResolvedAgent } from './types.ts';
 
 /** How a harness carries one part of agent/v1. */
@@ -41,6 +42,14 @@ export const CAPABILITY_PARTS = [
   'extensions',
   'output.json',
   'output.ui',
+  'io.input.image',
+  'io.input.audio',
+  'io.input.video',
+  'io.input.file',
+  'io.output.image',
+  'io.output.audio',
+  'io.output.video',
+  'io.output.file',
 ] as const;
 
 export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
@@ -75,7 +84,18 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   extensions: 'extension blocks',
   'output.json': '`output` (`kind: json`)',
   'output.ui': '`output` (`kind: ui`, ui@1)',
+  'io.input.image': 'io: image input',
+  'io.input.audio': 'io: audio input',
+  'io.input.video': 'io: video input',
+  'io.input.file': 'io: file input',
+  'io.output.image': 'io: image output',
+  'io.output.audio': 'io: audio output',
+  'io.output.video': 'io: video output',
+  'io.output.file': 'io: file output',
 };
+
+/** The io capability parts (agent/v1 §5.5), which the core enforces itself. */
+export const IO_PARTS = CAPABILITY_PARTS.filter((part) => part.startsWith('io.'));
 
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
 export function capabilityTable(matrix: CapabilityMatrix): string {
@@ -146,14 +166,27 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
     for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
   }
   if (agent.output) used.push({ part: agent.output.kind === 'ui' ? 'output.ui' : 'output.json', pointer: '/output' });
+  for (const direction of ['input', 'output'] as const) {
+    for (const modality of MODALITIES) {
+      if (agent.io[direction][modality]) used.push({ part: `io.${direction}.${modality}`, pointer: `/io/${direction}/${modality}` });
+    }
+  }
   return used;
 }
 
-/** Every use of a part the matrix marks unsupported. A limit that cannot be counted is `limit-unsupported` (§7.5). */
+/**
+ * Every use of a part the matrix marks unsupported. A part an older matrix has no row for counts
+ * as unsupported. A limit that cannot be counted is `limit-unsupported` (§7.5).
+ */
 export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
   return partsUsed(agent)
-    .filter(({ part }) => matrix[part].support === 'unsupported')
-    .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note, ...(part.startsWith('limits.') ? { code: 'limit-unsupported' } : {}) }));
+    .filter(({ part }) => (matrix[part]?.support ?? 'unsupported') === 'unsupported')
+    .map(({ part, pointer }) => ({
+      part,
+      pointer,
+      message: matrix[part]?.note ?? 'the harness does not declare this part',
+      ...(part.startsWith('limits.') ? { code: 'limit-unsupported' } : {}),
+    }));
 }
 
 /** `limits.budget_usd` needs a harness that reports what turns cost (`cost_reporting`). */

@@ -22,7 +22,11 @@ export const myHarness: HarnessAdapter = {
   async createSession(plan) {
     // plan.prompt, plan.model, plan.tools (bound), plan.mcp (secrets filled), plan.skills,
     // plan.gate (report tool calls), plan.params, plan.sessionId, plan.subagents (crews)
-    return { send: async (input) => ({ text: '...' }), close: async () => {} };
+    return {
+      send: async (text) => ({ text: '...' }),
+      sendParts: async (parts) => ({ text: '...', parts: [/* text and file parts */] }), // when it declares io flags
+      close: async () => {},
+    };
   },
 };
 ```
@@ -32,7 +36,7 @@ export const myHarness: HarnessAdapter = {
 | `capabilities` | A `CapabilityMatrix` that marks every part of `agent/v1` as `native`, `emulated` or `unsupported`, with a note on how. |
 | `crew` | The harness's [crew capabilities](/crews/harnesses/#crew-capabilities): `native_subagents`, `parallel_sessions`, `structured_output`, `streaming`, `cost_reporting`, and the optional `delegate_usage_reporting`. Claim only what the adapter does. |
 | `prepare(agent)` | Throw `UnsupportedFeatureError` (via `assertSupported`) for every part the harness cannot carry, and `BindingError` if no preferred model can be served. Never drop a part. |
-| `createSession(plan)` | Open a harness session from the plan and return `send` and `close`. |
+| `createSession(plan)` | Open a harness session from the plan and return `send` and `close`, and `sendParts` when the matrix declares any `io.input` flag. |
 
 ## Gate every tool call
 
@@ -47,6 +51,17 @@ When the agent declares an [`output`](/spec/output/), `plan.output` says what to
 - **`unsupported`**: `assertSupported` then refuses agents that declare that kind of output.
 
 A `ui@1` tree comes back the same way, as `output`; the core validates it against the library, runs `after_ui` and hands it to the host as a `ui` event. Never rewrite or drop it.
+
+## Media
+
+The matrix has eight `io` rows: `io.input.image`, `io.input.audio`, `io.input.video`, `io.input.file`, and the same four for `io.output`. Mark a row `native` only when the harness carries that modality to and from the model; otherwise `unsupported`. Never emulate one (no transcription, no captions, no file names in place of files). The core refuses an agent whose [`io`](/spec/media/) needs a row the matrix lacks, before `prepare` runs, so a missing row counts as unsupported.
+
+- **`sendParts(parts)`.** A turn with files arrives here instead of `send`, as `Part[]` in order, already checked against the agent's `io.input`, and with bytes only: the core has resolved any URL through the host's `fetchMedia`. Map each part to the harness's own message shape (an image content block, an audio input, a document). A harness that declares an `io.input` flag must implement it; a text-only turn still goes to `send`.
+- **`HarnessTurn.parts`.** Return the response's parts when it has files; `text` is then the text parts joined with newlines. The core checks them against `io.output` and withholds a response with a part outside it.
+- **`invokeParts`.** Call a bound tool's `invokeParts(args)` rather than `invoke` when the harness can show the model media in a tool result. It returns the result as parts, each file already checked against `io.input`. `invoke` returns text and throws `MediaError` if the result has a file, so a text-only harness cannot drop one by accident.
+- **`gate.after(call, result, isError, parts)`.** Pass the result's parts, so `after_tool_call` guards see its files (media type, size, name) and `match: { media }` works. Map an MCP tool's `image` and `audio` content, and `resource` blobs, to file parts and pass them the same way.
+
+The `io` scenarios in the conformance suite send and receive each modality through the scripted model, and check the refusals.
 
 ## Native sub-agents for crews
 
@@ -103,6 +118,6 @@ test_crew_conformance = crew_conformance_test(lambda script: MyAdapter(model=Fak
 
 If your adapter marks a part `unsupported`, every scenario that uses that part must fail at load time with `UnsupportedFeatureError`, and the suite checks that too. `ScriptedModel` is the fake model backend; `liveSmoke(adapter)` (`live_smoke` in Python) runs one tool call through a real model for an optional live test.
 
-The scenarios cover prompts, function, agent and remote agent tools, every guard verdict including `ask` with and without an approver, guard failures and ordering, withheld tool results and responses, session events, tool sets, guard sets, params, `{{params...}}` templates and `when:` conditions (checked on the session plan the harness is given), extension prompts and events, skills, MCP over stdio with allow-lists and guards, tool errors, every limit and `on_limit`, model fallback (retries, switches, skipped candidates, a denied switch) and context policies (compaction with pinned items, a denied compaction, truncation). A scenario's `models:` names the families the fake model serves and their context windows, and a scripted step may fail with an `error:` class or report `usage:`. The crew scenarios in `conformance/crews` cover every standard pattern on every adapter: native and coordinated delegation with the same records, message guards and limits (including a member's `overrides.limits`), committee visibility, votes, tie-breaks and judges, parallel branches and their gathering, hierarchical delegation, review, loops (with a nested review) and their escalation, approvals by gate handlers and a scripted person, a mixed crew with a fake A2A agent, and the load-time refusals for missing capabilities. A runner finds the pattern packages installed next to the adapter, so a harness package's tests need them as dev dependencies. `liveCrewSmoke(adapter, 'committee' | 'orchestrator')` runs a small crew through a real model.
+The scenarios cover prompts, images, audio and files in turns, responses and tool results (with their refusals), function, agent and remote agent tools, every guard verdict including `ask` with and without an approver, guard failures and ordering, withheld tool results and responses, session events, tool sets, guard sets, params, `{{params...}}` templates and `when:` conditions (checked on the session plan the harness is given), extension prompts and events, skills, MCP over stdio with allow-lists and guards, tool errors, every limit and `on_limit`, model fallback (retries, switches, skipped candidates, a denied switch) and context policies (compaction with pinned items, a denied compaction, truncation). A scenario's `models:` names the families the fake model serves and their context windows, and a scripted step may fail with an `error:` class or report `usage:`. The crew scenarios in `conformance/crews` cover every standard pattern on every adapter: native and coordinated delegation with the same records, message guards and limits (including a member's `overrides.limits`), committee visibility, votes, tie-breaks and judges, parallel branches and their gathering, hierarchical delegation, review, loops (with a nested review) and their escalation, approvals by gate handlers and a scripted person, a mixed crew with a fake A2A agent, and the load-time refusals for missing capabilities. A runner finds the pattern packages installed next to the adapter, so a harness package's tests need them as dev dependencies. `liveCrewSmoke(adapter, 'committee' | 'orchestrator')` runs a small crew through a real model.
 
 The repository's smallest possible strategy is the `reference` adapter in `packages/ts/adapter/test/reference-adapter.ts`. It has no MCP client, so it marks MCP unsupported, and the MCP scenarios check that it refuses them. It also runs crew delegates as its own sub-agents, which tests the core's native path without a real harness.

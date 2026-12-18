@@ -1,0 +1,25 @@
+description: A tool argument declared with contentMediaType is a file guards can match by media type.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Measure photos.
+  tools:
+    measure:
+      type: function
+      description: Measure a photo.
+      parameters:
+        type: object
+        properties:
+          photo: { type: string, contentMediaType: image/png, contentEncoding: base64 }
+        required: [photo]
+  hooks:
+    before_tool_call: [{ handler: record, match: { media: image/* } }]
+turns:
+  - input: measure it
+    model:
+      - tool_calls: [{ name: measure, args: { photo: iVBORw== } }]
+      - text: Measured.
+    expect: { status: ok, text: Measured. }
+expect:
+  records: [before_tool_call:measure=allow]
+  model_saw: [measured 4 bytes]

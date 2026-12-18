@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   assertSupported,
   BindingError,
+  checkParts,
   deniedMessage,
   materializeSkills,
   selectModel,
@@ -11,15 +12,18 @@ import {
   type CrewCapabilities,
   type HarnessAdapter,
   type HarnessSession,
+  type FilePart,
   type McpServerSpec,
+  MediaError,
   type ModelOption,
   type ModelPreferences,
+  type Part,
   type Reasoning,
   type ResolvedAgent,
   type SessionPlan,
   type ToolCallInfo,
 } from '@agentspec/adapter';
-import type { Model } from '@earendil-works/pi-ai';
+import type { ImageContent, Model, TextContent } from '@earendil-works/pi-ai';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -56,6 +60,12 @@ export interface PiAdapterOptions {
    * Default: none, except `read` when the agent has skills, which Pi needs to open SKILL.md.
    */
   builtinTools?: string[];
+  /**
+   * Whether Pi resizes and re-encodes a turn's images before the model sees them (Pi's
+   * `images.autoResize`, default true). Pi leaves out, with a note to the model, an image it
+   * cannot process.
+   */
+  autoResizeImages?: boolean;
   /** Operator-visible notices, such as a model substitution. Defaults to console.warn. */
   onNotice?: (message: string) => void;
 }
@@ -101,6 +111,14 @@ export const capabilities: CapabilityMatrix = {
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
+  'io.input.image': { support: 'native', note: 'Passed as Pi `images` on the prompt (after its text) and as `image` content in tool results.' },
+  'io.input.audio': { support: 'unsupported', note: 'Pi messages carry text and images only.' },
+  'io.input.video': { support: 'unsupported', note: 'Pi messages carry text and images only.' },
+  'io.input.file': { support: 'unsupported', note: 'Pi messages carry text and images only.' },
+  'io.output.image': { support: 'unsupported', note: 'Pi assistant messages carry text only.' },
+  'io.output.audio': { support: 'unsupported', note: 'Pi assistant messages carry text only.' },
+  'io.output.video': { support: 'unsupported', note: 'Pi assistant messages carry text only.' },
+  'io.output.file': { support: 'unsupported', note: 'Pi assistant messages carry text only.' },
 };
 
 /**
@@ -122,8 +140,27 @@ export function mcpToolName(server: string, toolName: string): string {
   return `mcp__${server}__${toolName}`;
 }
 
+/** Text of Pi content: its text blocks. Images travel as parts. */
 const textOf = (content: readonly { type: string; text?: string }[]) =>
-  content.map((block) => (block.type === 'text' ? (block.text ?? '') : `[${block.type}]`)).join('\n');
+  content.flatMap((block) => (block.type === 'text' ? [block.text ?? ''] : [])).join('\n');
+
+/** The images in Pi content, as file parts. */
+function imageParts(content: readonly { type: string; data?: string; mimeType?: string }[]): FilePart[] {
+  return content.flatMap((block) =>
+    block.type === 'image' && typeof block.data === 'string' ? [{ type: 'file' as const, media_type: block.mimeType ?? 'image/png', data: new Uint8Array(Buffer.from(block.data, 'base64')) }] : [],
+  );
+}
+
+/** Pi image content for a file part; Pi carries no other files. */
+function imageContent(part: FilePart, where: string): ImageContent {
+  if (!part.media_type.startsWith('image/')) throw new MediaError([`${where}: ${part.media_type}: pi carries only images`]);
+  return { type: 'image', data: Buffer.from(part.data ?? new Uint8Array()).toString('base64'), mimeType: part.media_type };
+}
+
+/** A tool result's parts as Pi tool result content: text and images, in order. */
+function toolContent(tool: string, parts: readonly Part[]): (TextContent | ImageContent)[] {
+  return parts.map((part) => (part.type === 'text' ? { type: 'text' as const, text: part.text } : imageContent(part, `tool "${tool}" result`)));
+}
 
 async function connectMcp(server: McpServerSpec): Promise<McpClient> {
   const client = new McpClient({ name: 'agentspec', version: '0.1.0' });
@@ -189,7 +226,7 @@ export class PiAdapter implements HarnessAdapter {
         description: bound.description,
         parameters: bound.parameters as never,
         execute: async (_id: string, params: unknown, signal: AbortSignal | undefined) => ({
-          content: [{ type: 'text' as const, text: await bound.invoke(params as Record<string, unknown>, signal) }],
+          content: toolContent(bound.name, await bound.invokeParts(params as Record<string, unknown>, signal)),
           details: undefined,
         }),
       } as unknown as ToolDefinition;
@@ -243,7 +280,15 @@ export class PiAdapter implements HarnessAdapter {
         });
         pi.on('tool_result', async (event) => {
           const info: ToolCallInfo = { ...(names.get(event.toolName) ?? { harnessName: event.toolName, tool: event.toolName }), args: event.input };
-          const decision = await plan.gate.after(info, textOf(event.content), event.isError);
+          // Images from any tool (MCP, built-ins) reach the model only if io.input accepts them.
+          const parts = imageParts(event.content);
+          const refused = checkParts({ ...plan.agent.io.input, text: true }, parts, `tool "${info.tool}" result (io.input)`);
+          if (refused.length > 0) {
+            const text = `error: ${new MediaError(refused).message}`;
+            const decision = await plan.gate.after(info, text, true);
+            return { content: [{ type: 'text', text: decision.allowed ? text : deniedMessage('after_tool_call', decision.reason) }], isError: true };
+          }
+          const decision = await plan.gate.after(info, textOf(event.content), event.isError, parts);
           return decision.allowed ? undefined : { content: [{ type: 'text', text: deniedMessage('after_tool_call', decision.reason) }], isError: true };
         });
       };
@@ -275,16 +320,23 @@ export class PiAdapter implements HarnessAdapter {
         customTools,
         resourceLoader,
         sessionManager: SessionManager.inMemory(cwd),
-        settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } } as never),
+        settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false }, images: { autoResize: this.#options.autoResizeImages ?? true } } as never),
       });
       await session.bindExtensions({});
 
+      /** One turn. Pi puts a prompt's images after its text. */
+      const turn = async (input: string, images?: ImageContent[]) => {
+        const spent = session.getSessionStats().cost;
+        await session.prompt(input, images ? { images } : undefined);
+        return { text: session.getLastAssistantText() ?? '', costUsd: session.getSessionStats().cost - spent };
+      };
       return {
-        async send(input: string) {
-          const spent = session.getSessionStats().cost;
-          await session.prompt(input);
-          return { text: session.getLastAssistantText() ?? '', costUsd: session.getSessionStats().cost - spent };
-        },
+        send: (input: string) => turn(input),
+        sendParts: async (parts: Part[]) =>
+          turn(
+            textOf(parts.flatMap((p) => (p.type === 'text' ? [p] : []))),
+            parts.flatMap((p) => (p.type === 'file' ? [imageContent(p, 'turn input')] : [])),
+          ),
         async close() {
           session.dispose();
           await cleanup();

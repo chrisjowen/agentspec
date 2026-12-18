@@ -1,4 +1,4 @@
-"""Model fallback (agent/v1 §5.5): what a session switches to when its model fails."""
+"""Model fallback (agent/v1 §5.6): what a session switches to when its model fails."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ ModelErrorClass: TypeAlias = Literal[
     "unavailable", "overloaded", "rate_limited", "context_exceeded", "refused", "timeout", "invalid_output"
 ]
 
-#: The failure classes adapters map provider errors onto (agent/v1 §5.5).
+#: The failure classes adapters map provider errors onto (agent/v1 §5.6).
 MODEL_ERROR_CLASSES: tuple[ModelErrorClass, ...] = get_args(ModelErrorClass)
 
 
@@ -67,7 +67,7 @@ Serves: TypeAlias = Callable[[ModelCandidate], bool]
 
 @dataclass(frozen=True, slots=True)
 class ModelSwitch:
-    """A recorded switch: visible on the turn's result and the session (§5.5)."""
+    """A recorded switch: visible on the turn's result and the session (§5.6)."""
 
     from_: str
     to: str
@@ -103,7 +103,7 @@ def _candidate(prefs: ModelPreferences | None, rule: FallbackRule, family: str, 
 
 @dataclass
 class ModelFallback:
-    """A session's model fallback (§5.5).
+    """A session's model fallback (§5.6).
 
     The adapter reports a failed model call; this finds the first rule for its class, retries
     the current model `after` times, then picks the next family the harness can serve, after

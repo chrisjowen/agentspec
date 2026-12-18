@@ -13,7 +13,7 @@ from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend, FilesystemBackend, StateBackend
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphBubbleUp
@@ -25,8 +25,13 @@ from agentspec_adapter import (
     Capability,
     CapabilityMatrix,
     CrewCapabilities,
+    HarnessTurn,
+    IoDirection,
+    IoSpec,
+    MediaError,
     ModelOption,
     ModelPreferences,
+    Part,
     Reasoning,
     ResolvedAgent,
     SessionPlan,
@@ -34,10 +39,15 @@ from agentspec_adapter import (
     ToolCallGate,
     ToolCallInfo,
     assert_supported,
+    check_parts,
     denied_message,
+    file_parts,
     materialize_skills,
     select_model,
+    text_of,
 )
+
+from .media import content_text, from_blocks, has_media, to_blocks
 
 HARNESS = "deepagents"
 
@@ -80,6 +90,14 @@ CAPABILITIES: CapabilityMatrix = {
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
     "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
     "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
+    "io.input.image": Capability("native", "Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results."),
+    "io.input.audio": Capability("native", "Sent as a standard `audio` content block; the chosen model must accept audio. MCP `audio` content fails the call (`langchain-mcp-adapters` does not convert it)."),
+    "io.input.video": Capability("native", "Sent as a standard `video` content block; the chosen model must accept video."),
+    "io.input.file": Capability("native", "Sent as a standard `file` content block (for example a PDF); the chosen model must accept the type."),
+    "io.output.image": Capability("native", "Read from the final AI message's standard `image` content blocks."),
+    "io.output.audio": Capability("native", "Read from the final AI message's standard `audio` content blocks."),
+    "io.output.video": Capability("native", "Read from the final AI message's standard `video` content blocks."),
+    "io.output.file": Capability("native", "Read from the final AI message's standard `file` content blocks."),
 }
 
 
@@ -115,17 +133,12 @@ async def default_resolve_model(model: str, reasoning: Reasoning | None) -> Deep
     return model
 
 
-def _content_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "\n".join(block if isinstance(block, str) else str(block.get("text", block)) if isinstance(block, dict) else str(block) for block in content)
-    return str(content)
-
-
 def _structured_tool(bound: BoundTool) -> StructuredTool:
-    async def run(**kwargs: Any) -> str:
-        return await bound.invoke(kwargs)
+    """A LangChain tool for a bound tool. A result with files is a list of standard content blocks."""
+
+    async def run(**kwargs: Any) -> str | list[dict[str, Any]]:
+        parts = await bound.invoke_parts(kwargs)
+        return to_blocks(parts) if file_parts(parts) else text_of(parts)
 
     return StructuredTool.from_function(coroutine=run, name=bound.name, description=bound.description, args_schema=bound.parameters)
 
@@ -160,9 +173,11 @@ class _Guards(AgentMiddleware):
     """Reports every tool call to a session's guards and hooks. For the lead, a `task` call to a crew
     delegate is reported under the delegate's name and runs the crew's delegation gate around the sub-agent."""
 
-    def __init__(self, gate: ToolCallGate, names: dict[str, ToolCallInfo], subagents: Sequence[SubAgentPlan] = ()) -> None:
+    def __init__(self, gate: ToolCallGate, names: dict[str, ToolCallInfo], io: IoSpec, subagents: Sequence[SubAgentPlan] = ()) -> None:
         super().__init__()
         self._gate = gate
+        # The model reads tool results, so their files are held to io.input.
+        self._accepts = IoDirection(True, io.input.image, io.input.audio, io.input.video, io.input.file)
         self._names = names
         self._subagents = {s.name: s for s in subagents}
 
@@ -201,12 +216,18 @@ class _Guards(AgentMiddleware):
         if reply is None:
             return result
         if sub is not None:
-            text = _content_text(reply.content)
+            text = content_text(reply.content)
             delegated = await sub.delegation.after(task, text)
             if not delegated.allowed or delegated.text != text:
                 reply = message(delegated.text, "success" if delegated.allowed else "error")
                 result = _with_tool_message(result, reply)
-        after = await self._gate.after(info, _content_text(reply.content), reply.status == "error")
+        # Files in any tool's result (MCP, built-ins) reach the model only if io.input accepts them.
+        parts = from_blocks(reply.content_blocks) if isinstance(reply.content, list) and has_media(reply.content_blocks) else []
+        refused = check_parts(self._accepts, parts, f'tool "{info.tool}" result (io.input)')
+        if refused:
+            reply = message(f"error: {MediaError(refused)}", "error")
+            result = _with_tool_message(result, reply)
+        after = await self._gate.after(info, content_text(reply.content), reply.status == "error", [] if refused else parts)
         if after.allowed:
             return result
         return _with_tool_message(result, message(denied_message("after_tool_call", after.reason), "error"))
@@ -218,10 +239,24 @@ class DeepAgentsSession:
         self._config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 100}
         self._cleanup = cleanup
 
-    async def send(self, text: str) -> str:
-        state = await self._agent.ainvoke({"messages": [{"role": "user", "content": text}]}, self._config)
+    async def _turn(self, content: str | list[dict[str, Any]]) -> str | HarnessTurn:
+        """One turn: the final message's text, and its parts when it has media blocks."""
+        state = await self._agent.ainvoke({"messages": [{"role": "user", "content": content}]}, self._config)
         messages: list[BaseMessage] = state["messages"]
-        return _content_text(messages[-1].content) if messages else ""
+        if not messages:
+            return ""
+        last = messages[-1]
+        if isinstance(last, AIMessage) and isinstance(last.content, list) and has_media(last.content_blocks):
+            parts = from_blocks(last.content_blocks)
+            return HarnessTurn(text_of(parts), parts=parts)
+        return content_text(last.content)
+
+    async def send(self, text: str) -> str | HarnessTurn:
+        return await self._turn(text)
+
+    async def send_parts(self, parts: list[Part]) -> str | HarnessTurn:
+        """A turn with files: one user message of standard text and media blocks, in order."""
+        return await self._turn(to_blocks(parts))
 
     async def close(self) -> None:
         self._cleanup()
@@ -282,7 +317,7 @@ class DeepAgentsAdapter:
             "system_prompt": sub.plan.prompt,
             "tools": _langchain_tools(sub.plan.tools, names),
             "model": await self._model(sub.plan),
-            "middleware": [_Guards(sub.plan.gate, names)],
+            "middleware": [_Guards(sub.plan.gate, names, sub.plan.agent.io)],
         }
 
     async def create_session(self, plan: SessionPlan) -> DeepAgentsSession:
@@ -327,7 +362,7 @@ class DeepAgentsAdapter:
                 model=model,
                 tools=tools,
                 system_prompt=plan.prompt,
-                middleware=[_Guards(plan.gate, names, plan.subagents)],
+                middleware=[_Guards(plan.gate, names, plan.agent.io, plan.subagents)],
                 checkpointer=InMemorySaver(),
                 name=plan.agent.name,
                 **({"subagents": subagents} if subagents else {}),

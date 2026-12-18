@@ -15,9 +15,9 @@ export interface ModelPreferences {
   reasoning?: Reasoning;
   /** Smallest acceptable context window, in tokens. */
   minContext?: number;
-  /** `model.fallback`: what to switch to when the model fails during a session (§5.5). */
+  /** `model.fallback`: what to switch to when the model fails during a session (§5.6). */
   fallback?: FallbackRule[];
-  /** `model.context`: what happens near the context window (§5.6). */
+  /** `model.context`: what happens near the context window (§5.7). */
   context?: ContextPolicy;
 }
 
@@ -113,7 +113,7 @@ export interface SkillSpec {
   when?: Condition;
 }
 
-/** `match:` with every value normalised to a list of globs. `from` and `to` are crew/v1's; `command`, `workflow`, `stage`, `gate` and `trigger` are crew/v2's; `component` is ui@1's. */
+/** `match:` with every value normalised to a list of globs. `from` and `to` are crew/v1's; `command`, `workflow`, `stage`, `gate` and `trigger` are crew/v2's; `component` is ui@1's; `media` matches file parts' media types. */
 export interface Match {
   tool?: string[];
   mcp?: string[];
@@ -126,6 +126,8 @@ export interface Match {
   gate?: string[];
   trigger?: string[];
   component?: string[];
+  /** Media types of the event's file parts (agent/v1 §5.5). */
+  media?: string[];
 }
 
 /** A hook or guard entry, with guard sets already expanded in place. */
@@ -212,6 +214,29 @@ export interface UiOutputSpec extends OutputBase {
 
 export type OutputSpec = JsonOutputSpec | UiOutputSpec;
 
+/** One modality of `io` after parsing: `true` is `{}`. */
+export interface ModalitySpec {
+  /** Media type patterns, e.g. `image/png` or `audio/*`; absent means any of the modality. */
+  types?: string[];
+  maxBytes?: number;
+  maxParts?: number;
+}
+
+/** One direction of `io`. A modality that is absent is not carried. */
+export interface IoDirection {
+  text: boolean;
+  image?: ModalitySpec;
+  audio?: ModalitySpec;
+  video?: ModalitySpec;
+  file?: ModalitySpec;
+}
+
+/** `io:` after parsing, with defaults applied: absent means text in, text out. */
+export interface IoSpec {
+  input: IoDirection;
+  output: IoDirection;
+}
+
 /**
  * An agent/v1 file after validation and resolution: every reference has been read and held to
  * the lock. It still holds `{{params...}}` templates and every `when:` entry; a session's view of
@@ -227,6 +252,8 @@ export interface ResolvedAgent {
   /** The `prompt_ref` the prompt was read from, when the file gives one. */
   promptRef?: string;
   model?: ModelPreferences;
+  /** What a session accepts and produces (agent/v1 §5.4). */
+  io: IoSpec;
   params: Record<string, JsonSchema>;
   tools: ToolSpec[];
   mcp: McpServerSpec[];

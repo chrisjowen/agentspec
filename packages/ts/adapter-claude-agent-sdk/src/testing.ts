@@ -4,7 +4,9 @@
  * (initialize, mcp_status), plays a {@link ScriptedModel} as the model, runs the
  * SDK's PreToolUse/PostToolUse hook callbacks, calls in-process (`sdk`) MCP tools
  * through the SDK and local stdio MCP servers itself, runs `agents` sub-agents through
- * the Agent tool (a scripted call naming a sub-agent), and records what the model saw.
+ * the Agent tool (a scripted call naming a sub-agent), and records what the model saw:
+ * tool result texts, and the media types of the user message's `image` and `document`
+ * blocks and of the MCP images in tool results a PostToolUse hook left in place.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -15,6 +17,7 @@ import { PassThrough } from 'node:stream';
 import type { ScriptedModel } from '@agentspec/adapter/conformance';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeAgentSdkAdapter, type ClaudeAgentSdkAdapterOptions } from './index.ts';
+import { contentText, responseFiles } from './media.ts';
 
 type Json = Record<string, any>;
 
@@ -56,9 +59,6 @@ class StdioMcp {
     this.#child.kill();
   }
 }
-
-const textOf = (content: unknown): string =>
-  Array.isArray(content) ? content.map((c) => (typeof c?.text === 'string' ? c.text : JSON.stringify(c))).join('\n') : typeof content === 'string' ? content : JSON.stringify(content);
 
 /** Spawns a fake CLI per query; every one of them answers from the same script. */
 export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) => SpawnedProcess {
@@ -179,12 +179,18 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
         content = result.content;
         isError = result.isError;
       }
-      text = textOf(content);
+      text = contentText(content);
+      let shown = content;
       const post = await runHooks('PostToolUse', call.name, { tool_input: call.input, tool_response: { content, isError }, ...where }, call.id);
       for (const output of post) {
         const replaced = output.hookSpecificOutput?.updatedMCPToolOutput ?? output.hookSpecificOutput?.updatedToolOutput;
-        if (replaced !== undefined) text = textOf(replaced);
+        if (replaced !== undefined) {
+          text = contentText(replaced);
+          shown = (replaced as { content?: Json[] }).content ?? [];
+        }
       }
+      // Claude Code shows the model the images left in an MCP result.
+      for (const file of responseFiles(shown)) if (file.media_type.startsWith('image/')) script.sawMedia(file.media_type);
       return { text, isError };
     };
 
@@ -223,8 +229,11 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
     };
 
     let cost = 0;
-    const turn = async () => {
+    const turn = async (content: unknown) => {
       cost = 0;
+      if (Array.isArray(content)) {
+        for (const block of content as Json[]) if ((block.type === 'image' || block.type === 'document') && block.source) script.sawMedia(String(block.source.media_type));
+      }
       send({ type: 'system', subtype: 'init', session_id: sessionId, uuid: `${sessionId}-init`, tools: allTools(), mcp_servers: [], model: 'fake', cwd: process.cwd(), permissionMode: 'default', skills: [], slash_commands: [] });
       let text: string;
       try {
@@ -286,7 +295,7 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
           }
           send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });
         } else if (message.type === 'user') {
-          await turn();
+          await turn(message.message?.content);
         }
       });
     });

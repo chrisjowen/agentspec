@@ -6,6 +6,7 @@ import { BindingError, SessionDeniedError } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
 import { globMatch, Policy, type PolicyObserver, type Subject } from '../policy.ts';
 import { envSecrets, type Agent } from '../runtime.ts';
+import { textTool } from '../tools.ts';
 import { bindAgent, Slots, type LiveSession } from './agents.ts';
 import { runCommand, type CommandResult } from './command.ts';
 import { decideGate } from './gates.ts';
@@ -442,7 +443,7 @@ export class WorkflowCrew {
   /** A declared command as an agent tool: its params are the tool's parameters, and the call passes `before_command` like any step. */
   #commandTool(name: string, record: InstanceRecord): BoundTool {
     const command = this.definition.commands[name]!;
-    return {
+    return textTool({
       name,
       description: command.description ?? `Runs ${command.run} ${command.args.filter((a) => typeof a === 'string').join(' ')}`,
       parameters: { type: 'object', properties: command.params, required: Object.keys(command.params), additionalProperties: false },
@@ -462,7 +463,7 @@ export class WorkflowCrew {
         await this.#log(record, 'command', { command: name, argv: result.argv, exit: result.exit, ms: result.durationMs, tool: true });
         return stringify(result.value);
       },
-    };
+    });
   }
 
   async #closeSessions(record: InstanceRecord): Promise<void> {

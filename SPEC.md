@@ -2,7 +2,7 @@
 
 Status: draft · internal
 
-This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences and policies, typed parameters, the shape of its answers, tools, MCP servers, skills, hooks, guards, limits and extensions, and how external parts are referenced and locked.
+This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences and policies, typed parameters, the shape of its answers, the media it accepts and produces, tools, MCP servers, skills, hooks, guards, limits and extensions, and how external parts are referenced and locked.
 
 `agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. A *runtime* (the platform that reads these files) owns all of that.
 
@@ -20,6 +20,7 @@ The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are
 - **Part**: anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition, output schema, UI component library or sub-agent file.
 - **Registry**: a service that serves parts by name and version. This specification defines how parts are named, not how a registry is implemented (see §9.6).
 - **Handler**: a named piece of runtime code that a hook or guard invokes.
+- **Message part**: one piece of a message between the user, the agent and its tools: text, or a file (a **file part**) with a media type (§5.5). Unrelated to parts pulled in by reference.
 
 A conforming runtime MUST reject any agent file that a conforming validator rejects. Every rule in this specification that makes a file invalid is an error; `agent/v1` has no warnings. Nothing in an invalid file is loaded.
 
@@ -47,6 +48,7 @@ description: Reviews pull requests for correctness and tests.
 extensions: [persona@1]
 prompt: You are a careful reviewer.   # or prompt_ref
 model: { prefer: [claude-opus], reasoning: high }
+io: { input: { image: true } }
 params: { repo: { type: string } }
 tools: {}
 mcp: {}
@@ -70,6 +72,7 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `prompt` | non-empty string | one of `prompt`, `prompt_ref` | §4 |
 | `prompt_ref` | prompt reference | one of `prompt`, `prompt_ref` | §4 |
 | `model` | mapping | no | §5 |
+| `io` | mapping | no | §5.5 |
 | `params` | mapping | no | §5.1 |
 | `tools` | mapping | no | §6 |
 | `mcp` | mapping | no | §6.4 |
@@ -171,8 +174,8 @@ A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtim
 | `prefer` | non-empty sequence of unique strings | Model families in order of preference, e.g. `claude-opus`. The runtime maps each to a model it can serve and picks the first it can. |
 | `reasoning` | `low` \| `medium` \| `high` \| `xhigh` | Requested reasoning effort. A runtime whose model lacks the level uses the nearest one it has. |
 | `min_context` | integer ≥ 1, or string `^[1-9][0-9]*[kKmM]?$` | Smallest acceptable context window in tokens; `k` = ×1,000 and `m` = ×1,000,000. |
-| `fallback` | non-empty sequence of fallback rules | What to switch to when the model fails during a session (§5.5). |
-| `context` | mapping | What happens when the conversation nears the context window (§5.6). |
+| `fallback` | non-empty sequence of fallback rules | What to switch to when the model fails during a session (§5.6). |
+| `context` | mapping | What happens when the conversation nears the context window (§5.7). |
 
 A runtime that can satisfy none of the preferences SHOULD refuse to start the agent rather than silently substituting an unrelated model, and MUST make any substitution visible to the operator.
 
@@ -187,6 +190,19 @@ params:
 ```
 
 The runtime validates supplied values against these schemas before the agent starts; a param that is not supplied takes its `default`, and one with no `default` is required. Params reach the agent file itself in two ways, both worked out once when a session is set up: templates (§5.2) fill text with them, and conditions (§5.3) decide which tools, sub-agents, MCP servers, skills and guards the session has. How they reach tool implementations and handlers otherwise is runtime-defined.
+
+A param whose schema has `contentMediaType` is a **file param**:
+
+```yaml
+params:
+  policy_document: { type: string, contentMediaType: application/pdf, contentEncoding: base64 }
+  photo: { type: string, contentMediaType: "image/*", format: uri }      # a URL
+```
+
+`contentMediaType` MUST be a media type or pattern (§5.5); `contentEncoding`, when present, MUST be `base64`, and without it the value is a URL. The runtime MUST check at session start that a base64 value decodes and that a file the host supplies with a media type matches `contentMediaType`.
+
+A file param's content never reaches text. Templates (§5.2), conditions (§5.3), extension appliers and guards see a description of the file in its place: `{ type: file, media_type, size }` (with `name` when the host gave one, and `url` instead of `size` for a URL). So `{{params.policy_document.size}}` and `{ path: params.photo.media_type, equals: image/png }` read the file's size and type, and `{ path: params.policy_document, exists: true }` whether one was given. A hole that names a file param itself (`{{params.policy_document}}`) MUST be rejected (`io`): it would put a file into text. Tool implementations receive the value itself.
+
 
 ### 5.2 Templates
 
@@ -293,7 +309,43 @@ Rules for runtimes:
 - **Sub-agents and remote agents.** A sub-agent that declares an output gives its validated value to the parent as its tool result, as JSON. A remote agent's structured result (an A2A `DataPart`, or a JSON `output` that is not a string from an `http` remote) is its output.
 - **Portability.** The schema is plain JSON Schema draft 2020-12. Providers' strict modes accept different subsets; a runtime whose native mode cannot take a schema emulates instead. `agent/v1` has no warnings, so a validator does not flag keywords a provider might not accept.
 
-### 5.5 Fallback
+### 5.5 Input and output (`io`)
+
+`io` declares the **modalities** a session accepts from the user and produces in its responses. A message is a sequence of **message parts** (§1), each text or a file part with a media type; `io` says which files may appear.
+
+```yaml
+io:
+  input:
+    text: true
+    image: { types: [image/png, image/jpeg], max_bytes: 10mb, max_parts: 5 }
+    audio: { types: [audio/*] }
+  output:
+    text: true
+    audio: { types: [audio/mpeg] }
+```
+
+`io.input` and `io.output` each take `text` (a boolean, default `true`) and any of the modalities `image`, `audio`, `video` and `file`. A modality is `true` (any media type of that modality), `false` or absent (not carried), or a mapping:
+
+| Key | Meaning |
+| --- | --- |
+| `types` | Media type patterns accepted: `type/subtype` or `type/*`, lowercase. |
+| `max_bytes` | Largest part, in bytes: an integer, or a number with `b`, `kb`, `mb` or `gb` (decimal: `1kb` = 1,000 bytes). |
+| `max_parts` | Most parts of this modality in one message: a turn's input, a response, or one tool result. |
+
+A file part's modality comes from its media type: `image/*` is `image`, `audio/*` is `audio`, `video/*` is `video`, and anything else is `file`. An `image`, `audio` or `video` pattern MUST name that top-level type, and a `file` pattern MUST NOT name one of them. An absent `io` means text in and text out, which is how an agent without `io` has always behaved; an absent `io.input` or `io.output` means text only in that direction.
+
+The agent file declares modalities only. Media content arrives at run time, never in the agent file, its lock file or its prompt. A runtime:
+
+- MUST refuse to load an agent whose `io` names a modality the harness cannot carry in that direction, rather than drop, describe or transcribe the media. Emulating a modality (for example speech-to-text in front of a text-only model) is a tool's job, not the harness's.
+- MUST refuse, before the harness sees it, a turn with a part outside `io.input` (a modality it does not accept, a media type no pattern matches, a part over `max_bytes` or more parts than `max_parts`), and MUST NOT deliver a response with a part outside `io.output`.
+- MUST check each file part of a tool result against `io.input`, since the model reads tool results, and tell the model when a part is refused.
+- MUST NOT fetch a URL part unless the host allows it, and only after the `before_turn` guards have seen the URL. Hosts MAY enforce stricter limits than the agent file's.
+
+Hooks and guards see a file part as its media type, size, name and URL; they do not see its bytes. Events that carry file parts (`before_turn`, `before_response`, `before_tool_call` with file arguments, `after_tool_call`) list them in their data, and `match: { media: … }` narrows an entry to them (§7.3).
+
+A function tool's `parameters` declare file arguments the same way as file params: a property with `contentMediaType` and `contentEncoding: base64`. A tool implementation MAY return message parts instead of text.
+
+### 5.6 Fallback
 
 `prefer` picks a model when the agent loads. `fallback` says what to do when that model fails *during* a session. It is an ordered list of rules:
 
@@ -336,9 +388,9 @@ model:
 - A switch lasts for the rest of the session; later turns do not go back to `prefer`.
 - Fallback candidates are resolved at load time like `prefer`. A rule with a non-empty `to` of which the runtime can serve no family makes the agent fail to load; a family it cannot serve inside a rule that has others is skipped, and the runtime SHOULD tell the operator.
 - **Every switch is visible.** Before switching, the runtime fires `on_model_switch` (§7.1) with `{ from, to, reason }`, where `reason` is the error class. A guard's `deny` means no switch and the turn fails with the original error. Each switch is recorded on the turn's result and the session (`from`, `to`, `reason`), and each turn's result names the family that answered it.
-- Retries, fallback calls and summariser calls (§5.6) count against the agent's limits (§7.5); counters are never reset by a switch, and a `context_exceeded` switch is not a limit trip.
+- Retries, fallback calls and summariser calls (§5.7) count against the agent's limits (§7.5); counters are never reset by a switch, and a `context_exceeded` switch is not a limit trip.
 
-### 5.6 Context
+### 5.7 Context
 
 `context` is the agent's policy for a conversation that nears the active model's context window:
 
@@ -367,7 +419,7 @@ model:
 
 The system prompt and the skills are always kept. The strategies:
 
-- `fail`: the model call fails with the error class `context_exceeded`, so a fallback rule (§5.5) may switch to a model with a larger window.
+- `fail`: the model call fails with the error class `context_exceeded`, so a fallback rule (§5.6) may switch to a model with a larger window.
 - `truncate`: every turn that is not kept is dropped from what the model sees, oldest first, and replaced with one marker item that says how many items were dropped.
 - `compact`: the turns that are not kept are summarised, and the summary replaces them as one item of kind `summary` in the transcript, never as a made-up user message. Before it, `before_compaction` (§7.1) sees the items to be summarised; a `deny` makes the policy act as `fail`. After it, `after_compaction` sees the summary before it replaces anything; a `deny` discards the summary and the policy acts as `fail`.
 
@@ -529,9 +581,9 @@ Hooks and guards attach handlers to the same set of events but do different jobs
 | `before_response` | A response is about to be delivered to the user. | The response is not delivered. |
 | `on_session_end` | The session has ended. | The session is recorded as ended by a denial. |
 | `on_limit` | A limit (§7.5) is about to end a turn or the session, or refuse a tool call. | The limit applies. Without a guard on `on_limit` it always applies; when every guard allows, it is extended (§7.5). |
-| `on_model_switch` | The runtime is about to switch models (§5.5). | No switch; the turn fails with the original error. |
-| `before_compaction` | Turns are about to be summarised (§5.6). | No compaction; the context policy acts as `fail`. |
-| `after_compaction` | A summary is about to replace the turns it summarises (§5.6). | The summary is discarded; the context policy acts as `fail`. |
+| `on_model_switch` | The runtime is about to switch models (§5.6). | No switch; the turn fails with the original error. |
+| `before_compaction` | Turns are about to be summarised (§5.7). | No compaction; the context policy acts as `fail`. |
+| `after_compaction` | A summary is about to replace the turns it summarises (§5.7). | The summary is discarded; the context policy acts as `fail`. |
 
 `ask` means the runtime MUST obtain a decision from the user (or an operator acting for them) before the action proceeds. A declined `ask` is a `deny`. How the runtime asks is runtime-defined.
 
@@ -579,6 +631,7 @@ A guard entry MAY instead be `use: <guard set reference>` with no other keys tha
 | `mcp` | The MCP server's key under `mcp`, for MCP tools. |
 | `skill` | The skill's name, for events caused by a skill. |
 | `component` | For `ui@1`'s `after_ui`: every component in the tree; the entry runs if any matches (§8.4). |
+| `media` | The media types of the event's file parts (§5.5). It matches when any part's media type matches; an event with no file parts does not match. |
 
 Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
 
@@ -614,9 +667,9 @@ limits:
 | Key | Type | Counts |
 | --- | --- | --- |
 | `max_turns` | integer ≥ 1 | User turns: each `before_turn` … `after_turn`, including one a guard denies. A turn past it is refused before `before_turn`. |
-| `max_steps` | integer ≥ 1 | Model calls in one turn: every call of the agentic loop, including retries and fallback calls (§5.5) and structured-output retries. The counter restarts each turn. |
+| `max_steps` | integer ≥ 1 | Model calls in one turn: every call of the agentic loop, including retries and fallback calls (§5.6) and structured-output retries. The counter restarts each turn. |
 | `max_tool_calls` | integer ≥ 1 | Tool calls the model asks for in the session, of every kind (function, agent, remote, tool-set and MCP tools), counted when the call is asked for, including calls a guard denies. |
-| `tokens.input`, `tokens.output`, `tokens.total` | token count as `model.min_context` | Tokens the providers report for the session's model calls, including summariser calls (§5.6). Cached input tokens count as input: the counts are what the model read and wrote, not what was billed. |
+| `tokens.input`, `tokens.output`, `tokens.total` | token count as `model.min_context` | Tokens the providers report for the session's model calls, including summariser calls (§5.7). Cached input tokens count as input: the counts are what the model read and wrote, not what was billed. |
 | `timeout` | duration `^[1-9][0-9]*(ms\|s\|m\|h)$` | Wall-clock time from the session's start. |
 | `turn_timeout` | duration | Wall-clock time from a turn's start. |
 | `budget_usd` | number > 0 | What the session's model calls cost, as the runtime reports it. |
@@ -632,7 +685,7 @@ Limits are enforced by the runtime, before the agent's guards (as a runtime laye
 
 **Reporting.** A session exposes its counters (`turns`, `steps` in the current turn, `tool_calls`, `tokens.input`, `tokens.output`, `tokens.total`, `cost_usd` and elapsed time), every turn result carries them, and `on_session_end` and `on_limit` see them, so hosts, evaluations and traces can show "used 3.20 of 5.00 USD". A runtime that stores sessions stores the counters with them, so resuming a session does not reset a budget.
 
-**Composition.** Each applicable limit is enforced on its own, and the strictest wins: an agent's limits bound each of its sessions, a crew's bound its run (`crew/v1` §10, `crew/v2` §13), and a crew member's or template's `overrides.limits` tighten the agent's (a value above the agent's own is the error `limit-widened`; a crew can never loosen an agent's limit). A `type: agent` sub-agent has its own limits, and what it spends (tokens and cost) also counts against the calling session's. Switching models (§5.5) never resets a counter.
+**Composition.** Each applicable limit is enforced on its own, and the strictest wins: an agent's limits bound each of its sessions, a crew's bound its run (`crew/v1` §10, `crew/v2` §13), and a crew member's or template's `overrides.limits` tighten the agent's (a value above the agent's own is the error `limit-widened`; a crew can never loosen an agent's limit). A `type: agent` sub-agent has its own limits, and what it spends (tokens and cost) also counts against the calling session's. Switching models (§5.6) never resets a counter.
 
 Limits that span sessions or users (concurrent sessions of one agent, per-user or per-day quotas, rate limits on a tool's real-world effects) are runtime policy, written as guard handlers with `with:` (for example a `rate-limit` guard on `before_tool_call`), not `limits`.
 
@@ -915,7 +968,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); catalogue `metadata` (§3.1); `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)); `output` (§5.4), the `schemas` and `ui-lib` reference kinds, `match: { component }` (for `ui@1`'s `after_ui`), extension block `references` (§8.2); and `limits` (§7.5), `model.fallback` (§5.5), `model.context` (§5.6) and the events `on_limit`, `on_model_switch`, `before_compaction` and `after_compaction` (§7.1). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. A file without limits, fallback or a context policy keeps its meaning: no limits, no fallback and the harness's own context handling. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`), UI component libraries (`ui-library/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); catalogue `metadata` (§3.1); `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)); `io`, file params and `match: { media: … }` (§5.5, §5.1, §7.3); `output` (§5.4), the `schemas` and `ui-lib` reference kinds, `match: { component }` (for `ui@1`'s `after_ui`), extension block `references` (§8.2); and `limits` (§7.5), `model.fallback` (§5.6), `model.context` (§5.7) and the events `on_limit`, `on_model_switch`, `before_compaction` and `after_compaction` (§7.1). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. A file without limits, fallback or a context policy keeps its meaning: no limits, no fallback and the harness's own context handling. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`), UI component libraries (`ui-library/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -932,9 +985,10 @@ A conforming validator MUST check, for one agent file:
 7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2). A `with:` that holds a template is checked when a session fills it instead (§5.2).
 8. Secrets (§10).
 9. Templates and conditions (§5.2, §5.3): each `{{params...}}` hole is a dotted path naming a declared param; each `when:` is a well-formed condition whose paths name declared params; and each guard with `when:` is marked `optional: true`. The text a `prompt_ref` resolves to is checked when it is resolved.
-10. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params` (§3.1).
-11. Eval suites named in `evals`, when they resolve (§3.2).
-12. `output`: one schema for `kind: json` that compiles (inline or by reference), `ui@1` declared for `kind: ui`, and a `ui.library` that is a valid `ui-library/v1` part whose schema compiles (§5.4, §8.4).
+10. Media: `io` patterns belong to their modality; file params have a media type pattern and only `base64` as an encoding; and no template hole names a file param itself (§5.1, §5.5).
+11. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params` (§3.1).
+12. Eval suites named in `evals`, when they resolve (§3.2).
+13. `output`: one schema for `kind: json` that compiles (inline or by reference), `ui@1` declared for `kind: ui`, and a `ui.library` that is a valid `ui-library/v1` part whose schema compiles (§5.4, §8.4).
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -966,6 +1020,7 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `unknown-param` | A template or condition reads a param the agent does not declare, or a condition reads something other than `params`. |
 | `condition` | A `when:` string is not one comparison of the allowed forms. |
 | `required-guard` | A guard has `when:` but is not marked `optional: true`. |
+| `io` | An `io` media type pattern under the wrong modality, a malformed file param, or a template that would inline one. |
 | `metadata-license` | `metadata.license` is not a valid SPDX license expression. |
 | `metadata-icon` | `metadata.icon` has the wrong type or size, or is an unsafe SVG. |
 | `metadata-locale` | A localised string lacks `metadata.default_locale`. |
@@ -978,7 +1033,7 @@ At run time, a turn whose answer never matched the declared output fails with th
 
 `crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15), among them `limit-widened`.
 
-A runtime additionally refuses, when it loads an agent, a part its harness cannot carry: a declared limit it cannot count (`limit-unsupported`, §7.5), and a `model.fallback` or `model.context` its harness cannot honour (§5.5, §5.6).
+A runtime additionally refuses, when it loads an agent, a part its harness cannot carry: a declared limit it cannot count (`limit-unsupported`, §7.5), and a `model.fallback` or `model.context` its harness cannot honour (§5.6, §5.7).
 
 ### 12.2 Handler catalogue
 
@@ -1046,6 +1101,7 @@ A `file:` icon (§3.1.1) is locked like any reference. Eval suites (§3.2) are n
 - **Supply chain.** Registry parts are pinned by version and hash in the lock file and can be pinned inline with `#sha256-`.
 - **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee.
 - **Params are data, not code.** Templates and conditions only read and compare values; a param can never run code, name a secret, or remove a guard that is not marked `optional: true`.
+- **Media.** A harness that cannot carry a modality refuses the agent instead of dropping media; URL parts are fetched only with the host's say, after guards have seen them; guards see media types and sizes, not bytes.
 
 ## Appendix A. What we borrowed from Omnigent, and what we did not
 

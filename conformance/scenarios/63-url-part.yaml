@@ -1,0 +1,18 @@
+description: A URL part is fetched by the host only after before_turn guards have seen the URL.
+fetch_media: true
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Describe images.
+  io: { input: { image: true } }
+  hooks:
+    before_turn: [{ handler: record, match: { media: image/png } }]
+turns:
+  - input: look
+    parts: [{ type: file, media_type: image/png, url: 'https://media.example/cat.png' }]
+    model:
+      - text: A cat.
+    expect: { status: ok, text: A cat. }
+expect:
+  records: [before_turn=allow]
+  model_saw_media: [image/png]

@@ -14,6 +14,7 @@ from agentspec.schemas import validate_issues
 
 from .adapter import UNSET, BoundTool, HarnessSession, HarnessTurn
 from .capabilities import Support
+from .media import Part
 from .policy import Policy
 from .types import JsonSchema, OutputSpec
 from .ui import UiEvent, library_guide, tree_components, tree_fallback, ui_problems
@@ -169,6 +170,8 @@ class Produced:
     #: Empty when `value` is valid (or absent and not required).
     errors: list[str]
     cost_usd: float | None = None
+    #: The accepted turn's message parts, when it has files (agent/v1 §5.5).
+    parts: list[Part] | None = None
 
 
 def harness_turn(sent: str | HarnessTurn) -> HarnessTurn:
@@ -189,7 +192,7 @@ async def produce(output: SessionOutput, harness: HarnessSession, first: Harness
         else:
             errors = output_errors(output.spec, value)
         if not errors or attempt >= output.spec.retries:
-            return Produced(turn.text, value, errors, cost)
+            return Produced(turn.text, value, errors, cost, turn.parts)
         turn = harness_turn(await harness.send(retry_message(output, errors)))
         if turn.cost_usd is not None:
             cost = (cost or 0) + turn.cost_usd

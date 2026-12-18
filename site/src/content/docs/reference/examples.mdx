@@ -1,6 +1,6 @@
 ---
 title: Examples
-description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee, a crew for every other pattern, a mixed local and remote crew and a crew guarded by Kest, each validated and locked in CI, and the eval suites beside them.
+description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an agent that takes photos and voice notes, an orchestrator crew, a committee, a crew for every other pattern, a mixed local and remote crew and a crew guarded by Kest, each validated and locked in CI, and the eval suites beside them.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -19,6 +19,7 @@ import longResearcher from '../../../../../examples/long-researcher/config.yaml?
 import prReviewer from '../../../../../examples/pr-reviewer/config.yaml?raw';
 import prReviewerSchema from '../../../../../examples/pr-reviewer/schemas/review.json?raw';
 import tripPlanner from '../../../../../examples/trip-planner/config.yaml?raw';
+import claimsAssistant from '../../../../../examples/claims-assistant/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
 import designReviewEvals from '../../../../../examples/design-review/evals/decisions.yaml?raw';
@@ -108,6 +109,12 @@ A reviewer whose every answer is a typed verdict: an [`output`](/spec/output/) s
 An agent that answers with UI: [`ui@1`](/spec/generative-ui/) with the `openui` component library, an allow-list that admits the host's own `acme.*` components, optional UI (`require: false`) and an `after_ui` guard that asks before showing a form.
 
 <Code code={tripPlanner} lang="yaml" title="examples/trip-planner/config.yaml" />
+
+## claims-assistant
+
+An agent that [takes and gives media](/spec/media/): photos and voice notes in, an optional spoken answer out, a PDF policy as a file param, a tool with a photo argument, and a hook matched by media type. A harness whose capability matrix lacks any of its `io` flags refuses it at load time. Try it in the [playground](/playground/?example=claims).
+
+<Code code={claimsAssistant} lang="yaml" title="examples/claims-assistant/config.yaml" />
 
 ## research-crew
 

@@ -18,6 +18,7 @@ CORE_KEYS: tuple[str, ...] = (
     "prompt",
     "prompt_ref",
     "model",
+    "io",
     "params",
     "tools",
     "mcp",

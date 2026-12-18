@@ -1,0 +1,23 @@
+description: A function tool that returns parts gives the model the image, and after_tool_call sees its media type.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Take snapshots.
+  io: { input: { image: true } }
+  tools:
+    snapshot:
+      type: function
+      description: Take a snapshot.
+  hooks:
+    after_tool_call: [{ handler: record, match: { media: image/png } }]
+turns:
+  - input: snap
+    model:
+      - tool_calls: [{ name: snapshot, args: {} }]
+      - text: Got it.
+    expect: { status: ok, text: Got it. }
+expect:
+  tool_runs: [{ tool: snapshot, args: {} }]
+  records: [after_tool_call:snapshot=allow]
+  model_saw: [snapshot taken]
+  model_saw_media: [image/png]

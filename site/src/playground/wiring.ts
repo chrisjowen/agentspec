@@ -7,6 +7,7 @@ import { renderTrace } from './trace.ts';
 import { settleAsk } from './chat.ts';
 import { API, newSession, scheduleCheck, send, sendStarter } from './network.ts';
 import { parseAll } from './parse.ts';
+import { attach, clearAttachments, detach } from './media.ts';
 
 /* ===================================================================== wiring */
 
@@ -17,6 +18,7 @@ export function loadPreset(k: string, keepSession = false): void {
   S.tab = 'file';
   S.check = undefined;
   parseAll();
+  clearAttachments();
   renderToolbar();
   renderTabs();
   renderEditor();
@@ -50,6 +52,36 @@ export function toast(message: string): void {
   t.dataset.on = '';
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => delete t.dataset.on, 2200);
+}
+
+/** The attach button, the file picker, and dropping files on the chat. */
+function wireAttachments(): void {
+  const picker = $('fileInput') as HTMLInputElement;
+  const add = async (files: Iterable<File>) => {
+    const refused = await attach(files);
+    if (refused.length) toast(refused.join(' · '));
+  };
+  $('attachBtn').addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => {
+    void add([...(picker.files ?? [])]);
+    picker.value = '';
+  });
+  const chat = document.querySelector('.panel.chat') as HTMLElement;
+  chat.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types.includes('Files') || ($('attachBtn') as HTMLButtonElement).disabled) return;
+    e.preventDefault();
+    chat.dataset.drop = '';
+  });
+  chat.addEventListener('dragleave', (e) => {
+    if (!chat.contains(e.relatedTarget as Node | null)) delete chat.dataset.drop;
+  });
+  chat.addEventListener('drop', (e) => {
+    delete chat.dataset.drop;
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    if (($('attachBtn') as HTMLButtonElement).disabled) return toast('Crews take text only in the playground');
+    void add([...e.dataTransfer.files]);
+  });
 }
 
 export function wire(): void {
@@ -141,6 +173,7 @@ export function wire(): void {
       if (starter) void sendStarter(starter);
       return;
     }
+    if (d.detach !== undefined) return detach(Number(d.detach));
     if (d.approve) return void settleAsk(d.approve, true);
     if (d.decline) return void settleAsk(d.decline, false);
     if (d.filter) {
@@ -171,6 +204,7 @@ export function wire(): void {
     }
   });
   $('input').addEventListener('input', autosize);
+  wireAttachments();
   $('themeBtn').addEventListener('click', () => {
     const root = document.documentElement;
     const next = root.dataset.theme === 'dark' ? 'light' : 'dark';

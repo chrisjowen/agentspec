@@ -1,0 +1,12 @@
+description: A URL part is refused when the host has not allowed fetching media.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Describe images.
+  io: { input: { image: true } }
+turns:
+  - input: look
+    parts: [{ type: file, media_type: image/png, url: 'https://media.example/cat.png' }]
+    expect: { error: MediaError }
+expect:
+  model_calls: 0

@@ -49,20 +49,20 @@ export interface Envelope {
   attachments: Attachment[];
   /** The message this one answers. */
   replyTo?: string;
-  /** Model switches the answering member's session made for this answer (agent/v1 §5.5). */
+  /** Model switches the answering member's session made for this answer (agent/v1 §5.6). */
   switches?: ModelSwitch[];
   /** A native delegate's own usage, informational only (§12): `null` when the harness cannot attribute it. */
   reportedCostUsd?: number | null;
 }
 
-/** A member's answer to one message. */
+/** A member's answer to one message. `attachments` are the file parts of its answer. */
 export type MemberReply =
-  /** `output` is the member's validated structured output (its declared `output`, or a remote agent's data part); `ui` its ui@1 tree. */
-  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent; switches?: ModelSwitch[]; reportedCostUsd?: number | null }
+  /** `output` is the member's validated structured output (its declared `output`, or a remote agent's data part); `ui` its ui@1 tree; `attachments` the file parts of its answer. */
+  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent; attachments?: Attachment[]; switches?: ModelSwitch[]; reportedCostUsd?: number | null }
   /**
    * The crew's or the member's own guards stopped the message or its answer, the answer did
    * not match its declared output, one of the member's limits ended its turn (agent/v1 §7.5),
-   * or its model failed past fallback (§5.5). `costUsd` and `reportedCostUsd` carry real spend
+   * or its model failed past fallback (§5.6). `costUsd` and `reportedCostUsd` carry real spend
    * the member made before withholding its answer, the same as on an `ok` reply.
    */
   | { status: 'denied' | 'withheld' | 'limit-exceeded' | 'failed'; reason: string; costUsd?: number; reportedCostUsd?: number | null };

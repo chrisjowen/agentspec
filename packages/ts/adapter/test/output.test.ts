@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import type { HarnessAdapter, SessionPlan } from '../src/adapter.ts';
+import type { HarnessAdapter, HarnessTurn, SessionPlan } from '../src/adapter.ts';
 import { assertSupported, createAgent, HandlerRegistry, typedChoice } from '../src/index.ts';
+import type { Part } from '../src/media.ts';
 import { inlineRefs } from '../src/output.ts';
 import { treeComponents, treeFallback } from '../src/ui.ts';
 import { typedVerdict } from '../src/workflow/gates.ts';
@@ -54,6 +55,46 @@ describe('declared output (§5.2)', () => {
     const capabilities = { ...adapter.capabilities, 'output.json': none };
     const refusing: HarnessAdapter = { ...adapter, capabilities, prepare: (agent) => assertSupported('native', agent, capabilities) };
     await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: refusing }), /output\.json at \/output: no structured output/);
+  });
+
+  async function agentWithScriptedTurns(turns: HarnessTurn[]) {
+    const dir = tempDir({ 'config.yaml': `spec: agent/v1\nname: a\nprompt: Review.\nio: { output: { image: true } }\n${VERDICT}` });
+    const native = { support: 'native' as const, note: 'native' };
+    const adapter: HarnessAdapter = {
+      id: 'native',
+      capabilities: { ...referenceCapabilities, 'output.json': native, 'output.ui': native },
+      crew: referenceCrew,
+      prepare() {},
+      async createSession() {
+        return { send: async () => turns.shift()!, async close() {} };
+      },
+    };
+    return createAgent(join(dir, 'config.yaml'), { adapter });
+  }
+
+  it('carries the accepted retry\'s files, not the rejected attempt\'s, and checks them against io.output', async () => {
+    const fileA: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([1]) };
+    const fileB: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([2]) };
+    const agent = await agentWithScriptedTurns([
+      { text: 'first', output: { verdict: 'maybe' }, parts: [{ type: 'text', text: 'first' }, fileA] },
+      { text: 'second', output: { verdict: 'pass' }, parts: [{ type: 'text', text: 'second' }, fileB] },
+    ]);
+    const result = await agent.run('review');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(result.status === 'ok' && result.output, { verdict: 'pass' });
+    assert.deepEqual(result.status === 'ok' ? result.parts?.filter((p) => p.type === 'file') : undefined, [fileB]);
+  });
+
+  it('drops the rejected attempt\'s files when the accepted retry carries none', async () => {
+    const fileA: Part = { type: 'file', media_type: 'image/png', data: new Uint8Array([1]) };
+    const agent = await agentWithScriptedTurns([
+      { text: 'first', output: { verdict: 'maybe' }, parts: [{ type: 'text', text: 'first' }, fileA] },
+      { text: 'second', output: { verdict: 'pass' } },
+    ]);
+    const result = await agent.run('review');
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(result.status === 'ok' && result.output, { verdict: 'pass' });
+    assert.deepEqual(result.status === 'ok' ? result.parts?.filter((p) => p.type === 'file') : undefined, []);
   });
 
   it('shows the before_response guards the typed value', async () => {

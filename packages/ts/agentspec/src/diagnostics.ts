@@ -19,6 +19,7 @@ export type DiagnosticCode =
   | 'handler-with'
   | 'literal-secret'
   | 'invalid-secret-placeholder'
+  | 'io'
   | 'metadata-license'
   | 'metadata-icon'
   | 'metadata-locale'

@@ -5,17 +5,20 @@ import type { HumanChannel } from '../human.ts';
 import type { Decision, Policy } from '../policy.ts';
 import type { RemoteConnection } from '../remote.ts';
 import type { Agent, CrewSessionOptions } from '../runtime.ts';
+import { textTool } from '../tools.ts';
 import { unitOf, viewOf } from './compose.ts';
 import type { Crew, CrewEvent, CrewMember, CrewResult } from './runtime.ts';
 import { LocalMemberSession, messageRefused, NativeDelegate, RemoteMemberSession, replyEvents } from './sessions.ts';
 import type { PatternOutcome, PatternStrategy } from './strategy.ts';
-import type { Envelope, LocalMemberSpec, MemberReply, MemberSession, ResolvedCrew } from './types.ts';
+import type { Attachment, Envelope, LocalMemberSpec, MemberReply, MemberSession, ResolvedCrew } from './types.ts';
 
-/** A message a pattern sends: the coordinator fills in the id and attachments. */
+/** A message a pattern sends: the coordinator fills in the id. */
 export interface Outgoing {
   from: string;
   to: string;
   content: string;
+  /** Files sent with the message; the recipient gets them as file parts after the text (crew/v1 §8). */
+  attachments?: Attachment[];
   round?: number;
   visibility?: Envelope['visibility'];
   replyTo?: string;
@@ -201,7 +204,7 @@ export class CrewContext {
       visibility: message.visibility ?? 'crew',
       ...(message.round !== undefined ? { round: message.round } : {}),
       content: message.content,
-      attachments: [],
+      attachments: message.attachments ?? [],
       ...(message.replyTo !== undefined ? { replyTo: message.replyTo } : {}),
     };
   }
@@ -249,7 +252,15 @@ export class CrewContext {
     // What a reply cost (even a withheld one) counts against the crew's budget (§7.5).
     this.#run.costUsd += reply.costUsd ?? 0;
     if (reply.status !== 'ok') return reply;
-    const answer = this.#envelope({ from: envelope.to, to: envelope.from, content: reply.text, visibility: envelope.visibility, replyTo: envelope.id, ...(envelope.round !== undefined ? { round: envelope.round } : {}) });
+    const answer = this.#envelope({
+      from: envelope.to,
+      to: envelope.from,
+      content: reply.text,
+      ...(reply.attachments ? { attachments: reply.attachments } : {}),
+      visibility: envelope.visibility,
+      replyTo: envelope.id,
+      ...(envelope.round !== undefined ? { round: envelope.round } : {}),
+    });
     // The coordinator records a member's model switches on its answer (crew/v1 §10).
     if (reply.switches) answer.switches = reply.switches;
     // A native delegate's own usage, when the harness can attribute it, is recorded the same way (§12).
@@ -266,7 +277,7 @@ export class CrewContext {
    */
   delegateTool(from: string, to: string, guard?: () => string | undefined): BoundTool {
     const member = this.member(to);
-    return {
+    return textTool({
       name: to,
       description: member.description,
       kind: 'agent',
@@ -277,7 +288,7 @@ export class CrewContext {
         const reply = await this.send({ from, to, content: String(args.prompt ?? ''), visibility: 'private' });
         return reply.status === 'ok' ? reply.text : messageRefused(to, reply);
       },
-    };
+    });
   }
 
   /**

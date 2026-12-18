@@ -9,6 +9,7 @@ import { addSys, addUser, thinking } from './chat.ts';
 import { renderTrace } from './trace.ts';
 import { onEvent } from './events.ts';
 import { autosize, toast } from './wiring.ts';
+import { attachments, sentMedia, takeAttachments } from './media.ts';
 
 export const API = '/api/playground';
 
@@ -139,10 +140,11 @@ export async function ensureSession(): Promise<boolean> {
 
 export async function send(raw: string): Promise<void> {
   const text = raw.trim();
-  if (!text || S.busy || !canRun()) return;
+  if ((!text && attachments.length === 0) || S.busy || !canRun()) return;
+  const files = takeAttachments();
   ($('input') as HTMLTextAreaElement).value = '';
   autosize();
-  await turn(text, { text });
+  await turn(text, { text, ...(files.length ? { parts: files.map((f) => ({ type: 'file', media_type: f.type, data: f.data, name: f.name })) } : {}) }, sentMedia(files));
 }
 
 /**
@@ -160,10 +162,10 @@ export async function sendStarter(starter: StarterView): Promise<void> {
   await turn(starter.prompt, starterTurn(starter));
 }
 
-async function turn(shown: string, body: { text: string } | { starter: string | number }): Promise<void> {
+async function turn(shown: string, body: { text: string; parts?: Json[] } | { starter: string | number }, media = ''): Promise<void> {
   S.busy = true;
   renderChatHead();
-  addUser(shown);
+  addUser(shown, media);
   thinking('starting a session…');
   try {
     if (!(await ensureSession())) return;

@@ -29,6 +29,19 @@ The agent's function tools are served by an in-process SDK MCP server named `age
 `setting_sources=[]` keeps user and project settings out. Skills are written into a
 temporary local plugin.
 
+## Media
+
+A turn with files is one streamed user message of Messages API content blocks, in order:
+JPEG, PNG, GIF and WebP images as `image` blocks, PDFs as base64 `document` blocks and
+`text/*` files as text `document` blocks. Any other file (another image type, audio,
+video) raises `MediaError` before the message is sent. A tool's images reach the model as
+MCP `image` content: the `agent_tools` server returns them for function, sub-agent and
+remote tools, and the PostToolUse hook reads them from any MCP server's result, passes them
+to `after_tool_call`, and replaces a result whose files `io.input` does not accept with an
+error. A tool result with any other file fails the call, so the model is told. Claude Code
+answers with text only, so every `io.output` modality is unsupported; the conformance
+scenario whose script answers with a file is skipped for that reason.
+
 ## Capability matrix
 
 <!-- capabilities:start -->
@@ -61,6 +74,14 @@ temporary local plugin.
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 | `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
 | `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
+| io: image input | native | JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content. |
+| io: audio input | unsupported | Claude Code passes no audio to the model. |
+| io: video input | unsupported | Claude Code passes no video to the model. |
+| io: file input | native | PDF and text files as `document` blocks in the user message; tool results carry images only. |
+| io: image output | unsupported | Claude Code answers with text only. |
+| io: audio output | unsupported | Claude Code answers with text only. |
+| io: video output | unsupported | Claude Code answers with text only. |
+| io: file output | unsupported | Claude Code answers with text only. |
 <!-- capabilities:end -->
 
 ## Crews

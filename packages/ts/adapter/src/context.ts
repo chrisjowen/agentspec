@@ -1,7 +1,7 @@
 import { ModelError } from './fallback.ts';
 import type { Policy } from './policy.ts';
 
-/** `model.context` (agent/v1 §5.6), parsed. */
+/** `model.context` (agent/v1 §5.7), parsed. */
 export interface ContextPolicy {
   strategy: 'compact' | 'truncate' | 'fail';
   /** The threshold: a share of the active window (0–1], or a token count. */
@@ -50,7 +50,7 @@ export function parseContextPolicy(raw: Record<string, unknown>, tokens: (value:
  * A session's context policy. Before each model call the adapter hands it the history and
  * the tokens the call would send; past the threshold it truncates, compacts (with
  * `before_compaction` and `after_compaction` guarding the summary) or fails with
- * `context_exceeded`, which fallback (§5.5) may answer with a larger model.
+ * `context_exceeded`, which fallback (§5.6) may answer with a larger model.
  */
 export class ContextManager {
   readonly policy: ContextPolicy;

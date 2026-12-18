@@ -1,0 +1,27 @@
+description: A sub-agent's image answer reaches the parent's model as a file part.
+files:
+  agents/artist.yaml: |
+    spec: agent/v1
+    name: artist
+    prompt: You are the artist sub-agent.
+    io: { output: { image: true } }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Delegate drawing.
+  io: { input: { image: true } }
+  tools:
+    artist:
+      type: agent
+      description: Draw a picture.
+      ref: file:./agents/artist.yaml
+turns:
+  - input: draw
+    model:
+      - tool_calls: [{ name: artist, args: { prompt: draw a dot } }]
+      - parts: [{ type: text, text: a dot }, { type: file, media_type: image/png, data: iVBORw== }]
+      - text: Drawn.
+    expect: { status: ok, text: Drawn. }
+expect:
+  model_saw: [a dot]
+  model_saw_media: [image/png]

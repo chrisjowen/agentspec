@@ -3,32 +3,51 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from agentspec import LimitCap
 
-from .adapter import UNSET, HarnessSession, TokenUsage
-from .errors import SessionDeniedError
+from .adapter import UNSET, HarnessSession, HarnessTurn, TokenUsage
+from .errors import MediaError, SessionDeniedError
 from .fallback import ModelError, ModelErrorClass, ModelFallback, ModelSwitch
 from .limits import ExternalCancellation, LimitExceededError, ReportedUsage, SessionMeter, Usage
-from .output import Answer, Produced, SessionOutput, answer, harness_turn, produce
+from .media import (
+    MediaFetcher,
+    Part,
+    TextPart,
+    TurnInput,
+    check_parts,
+    fetch_parts,
+    file_parts,
+    media_of,
+    normalise_input,
+    text_of,
+)
+from .output import Answer, SessionOutput, answer, harness_turn, produce
 from .policy import Decision, Policy
+from .types import IoSpec
 from .ui import UiEvent
+
+T = TypeVar("T")
+Cancellation = asyncio.Event | ExternalCancellation | None
 
 
 @dataclass(frozen=True, slots=True)
 class TurnResult:
     """What one turn came to.
 
-    `ok`; `denied` when a before_turn guard denied the input; `withheld` when a
-    before_response guard withheld the response; `invalid` (event `output`, code
-    `output-invalid`) when the answer did not match the declared output after every retry, so
-    nothing of it is delivered; `limit-exceeded` when a limit ended the turn (§7.5, `reason` is
-    `limit-exceeded: <limit>`); `failed` when the model failed and fallback (§5.5) could not recover.
+    `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response
+    guard withheld the response (`event="before_response"`) or it had a part outside `io.output`
+    (`event="io"`); `invalid` (event `output`, code `output-invalid`) when the answer did not match
+    the declared output after every retry, so nothing of it is delivered; `limit-exceeded` when a
+    limit ended the turn (§7.5, `reason` is `limit-exceeded: <limit>`); `failed` when the model
+    failed and fallback (§5.6) could not recover.
     """
 
     status: Literal["ok", "denied", "withheld", "invalid", "limit-exceeded", "failed"]
+    #: For `ok`: the response's text parts joined.
     text: str | None = None
     event: str | None = None
     reason: str | None = None
@@ -36,7 +55,7 @@ class TurnResult:
     ended: bool = False
     #: What the turn cost, when the harness reports it (`ok`, `withheld` and `invalid` turns).
     cost_usd: float | None = None
-    #: The model and tokens the turn used, when the harness reports them (`ok` turns only). Telemetry and run tracking read it.
+    #: The model and tokens the turn used, when the harness reports them (`ok` and `invalid` turns). Telemetry and run tracking read it.
     usage: TokenUsage | None = None
     #: The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree.
     #: `UNSET` (the default) when the turn has no output at all; `None` is a legitimate JSON `null`.
@@ -49,9 +68,11 @@ class TurnResult:
     code: str | None = None
     #: For an `invalid` turn: why the last answer did not match the declared output.
     errors: list[str] | None = None
+    #: For `ok`: the whole response as message parts, in order (§5.5).
+    parts: list[Part] | None = None
     #: The session's counters after the turn (§7.5); not on `denied` turns, which never reach the harness.
     counters: Usage | None = None
-    #: The model family that answered (§5.5), when the adapter reports it (`ok` turns only).
+    #: The model family that answered (§5.6), when the adapter reports it (`ok` turns only).
     model: str | None = None
     #: Model switches made during the turn, when there were any (`ok` and `failed` turns).
     switches: list[ModelSwitch] | None = None
@@ -63,10 +84,18 @@ class TurnResult:
 
 @dataclass(frozen=True, slots=True)
 class SessionModel:
-    """The model family in use, and every switch so far (§5.5)."""
+    """The model family in use, and every switch so far (§5.6)."""
 
     family: str | None
     switches: list[ModelSwitch]
+
+
+class _Ended(Exception):
+    """Harness work a limit or an unrecovered model failure ended: the turn's result."""
+
+    def __init__(self, result: TurnResult) -> None:
+        super().__init__(result.reason)
+        self.result = result
 
 
 class AgentSession:
@@ -80,13 +109,22 @@ class AgentSession:
         meter: SessionMeter,
         fallback: ModelFallback,
         output: SessionOutput | None = None,
+        *,
+        io: IoSpec | None = None,
+        harness_id: str = "harness",
+        fetch_media: MediaFetcher | None = None,
     ) -> None:
+        """`output` is how the session produces its declared output; `io` is what turns are held to
+        (default: text in, text out); `harness_id` names the adapter in errors."""
         self.id = session_id
         self.policy = policy
         self._harness = harness
         self._meter = meter
         self._fallback = fallback
         self._output = output
+        self._io = io or IoSpec()
+        self._harness_id = harness_id
+        self._fetch_media = fetch_media
         self._ended: Literal["denied", "limit-exceeded"] | None = None
         self._closed = False
         self._answers = 0
@@ -103,47 +141,67 @@ class AgentSession:
 
     @property
     def model(self) -> SessionModel:
-        """The model family in use, and every switch so far (§5.5)."""
+        """The model family in use, and every switch so far (§5.6)."""
         return SessionModel(self._fallback.current, list(self._fallback.switches))
 
-    async def turn(self, text: str, *, cancelled: asyncio.Event | ExternalCancellation | None = None) -> TurnResult:
+    async def turn(self, input: TurnInput, *, cancelled: Cancellation = None) -> TurnResult:
+        """Process one user turn (text, or message parts) through the limits, before_turn, the harness,
+        before_response and after_turn.
+
+        A part outside `io.input` raises MediaError before anything runs (agent/v1 §5.5).
+        """
         if self._ended is not None or self._closed:
             raise SessionDeniedError("after_turn", "the session has ended")
+        where = "turn input (io.input)"
+        parts = normalise_input(input)
+        refused = check_parts(self._io.input, parts, where)
+        if refused:
+            raise MediaError(refused)
         try:
             await self._meter.begin_turn()
         except LimitExceededError as error:
             return self._limited(error)
         self._fallback.begin_turn()
-        before = await self.policy.evaluate("before_turn", {"input": text})
+        try:
+            return await self._turn(parts, cancelled)
+        except _Ended as ended:
+            return ended.result
+
+    async def _turn(self, parts: list[Part], cancelled: Cancellation) -> TurnResult:
+        where = "turn input (io.input)"
+        text = text_of(parts)
+        sent_data, sent_media = media_of(parts)
+        before = await self.policy.evaluate("before_turn", {"input": text, **sent_data}, media=sent_media)
         if before.verdict == "deny":
             return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
+        # URL parts are fetched only now, after the guards have seen them, and checked again.
+        fetched = await fetch_parts(parts, self._fetch_media, where)
+        if fetched is not parts:
+            oversized = check_parts(self._io.input, fetched, where)
+            if oversized:
+                raise MediaError(oversized)
+            parts = fetched
+        sent = parts
 
-        async def work() -> tuple[Any, Produced | None]:
+        async def send() -> HarnessTurn:
+            return harness_turn(await self._send_parts(sent) if file_parts(sent) else await self._harness.send(text))
+
+        turn = await self._run(send, cancelled)
+        response_parts: list[Part] = list(turn.parts) if turn.parts is not None else [TextPart(turn.text)]
+        cost, usage = turn.cost_usd, turn.usage
+        outside = check_parts(self._io.output, response_parts, "response (io.output)")
+        if outside:
+            return await self._withheld_io(text, outside, cost, usage)
+
+        shaped = Answer(text_of(response_parts))
+        if self._output is not None:
+            output = self._output
             # The declared output's retries (§5.4) run under the same wall-clock limits as the turn.
-            first = harness_turn(await self._harness.send(text))
-            return first, (await produce(self._output, self._harness, first) if self._output is not None else None)
-
-        try:
-            turn, produced = await self._meter.run(work, cancelled)
-        except Exception as error:
-            if self._meter.tripped is not None:
-                return self._limited(self._meter.tripped)
-            if isinstance(error, LimitExceededError):
-                return self._limited(error)
-            if isinstance(error, ModelError):
-                return self._failed(error)
-            raise
-        # A harness that swallowed a limit's error still ends the turn with it.
-        if self._meter.tripped is not None:
-            return self._limited(self._meter.tripped)
-        cost = produced.cost_usd if produced is not None else turn.cost_usd
-        used = turn.usage or TokenUsage()
-        self._meter.settle_turn(ReportedUsage(used.input_tokens, used.output_tokens, cost))
-
-        shaped = Answer(turn.text)
-        if self._output is not None and produced is not None:
+            produced = await self._run(lambda: produce(output, self._harness, turn), cancelled)
+            cost = produced.cost_usd
             if produced.errors:
-                retries = self._output.spec.retries
+                self._settle(cost, usage)
+                retries = output.spec.retries
                 reason = f"the answer did not match the declared output after {retries + 1} attempt{'s' if retries else ''}: {'; '.join(produced.errors)}"
                 return TurnResult(
                     "invalid",
@@ -151,38 +209,37 @@ class AgentSession:
                     reason=reason,
                     ended=self.ended,
                     cost_usd=cost,
-                    usage=turn.usage,
-                    counters=self._meter.counters,
+                    usage=usage,
                     code="output-invalid",
                     errors=produced.errors,
+                    counters=self._meter.counters,
                 )
+            final_parts = produced.parts if produced.parts is not None else [TextPart(produced.text)]
+            outside_final = check_parts(self._io.output, final_parts, "response (io.output)")
+            if outside_final:
+                return await self._withheld_io(text, outside_final, cost, usage)
             self._answers += 1
-            shaped = await answer(self._output.spec, produced, self.policy, text, f"{self.id}:ui:{self._answers}")
+            shaped = await answer(output.spec, produced, self.policy, text, f"{self.id}:ui:{self._answers}")
+            # The declared output's text stands in for the text parts; any files the accepted turn carried stay.
+            response_parts = [TextPart(shaped.text), *(p for p in final_parts if not isinstance(p, TextPart))]
+        self._settle(cost, usage)
         response = shaped.text
         extra: dict[str, Any] = {}
         if shaped.output is not UNSET:
             extra["output"] = shaped.output
         if shaped.ui is not None:
             extra["ui"] = shaped.ui
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response, **extra})
-        spent: dict[str, Any] = {}
-        if cost is not None:
-            spent["cost_usd"] = cost
-        if turn.usage is not None:
-            spent["usage"] = turn.usage
-        after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
-        )
-        if after.verdict == "deny":
-            self._ended = "denied"
+        out_data, out_media = media_of(response_parts)
+        decision = await self.policy.evaluate("before_response", {"input": text, "response": response, **extra, **out_data}, media=out_media)
+        await self._after_turn(text, response if decision.verdict == "allow" else None, cost, usage)
         if decision.verdict == "deny":
             return TurnResult(
                 "withheld",
                 event="before_response",
                 reason=decision.reason or "withheld",
                 ended=self.ended,
-                counters=self._meter.counters,
                 cost_usd=cost,
+                counters=self._meter.counters,
             )
         switches = self._fallback.turn_switches
         return TurnResult(
@@ -190,14 +247,58 @@ class AgentSession:
             text=response,
             ended=self.ended,
             cost_usd=cost,
-            usage=turn.usage,
+            usage=usage,
             output=shaped.output,
             ui=shaped.ui,
             ui_withheld=shaped.ui_withheld,
+            parts=response_parts,
             counters=self._meter.counters,
             model=self._fallback.current,
             switches=switches or None,
         )
+
+    async def _run(self, work: Callable[[], Awaitable[T]], cancelled: Cancellation) -> T:
+        """Run harness work under the wall-clock limits; a tripped limit or an unrecovered model failure ends the turn."""
+        try:
+            value = await self._meter.run(work, cancelled)
+        except Exception as error:
+            if self._meter.tripped is not None:
+                raise _Ended(self._limited(self._meter.tripped)) from error
+            if isinstance(error, LimitExceededError):
+                raise _Ended(self._limited(error)) from error
+            if isinstance(error, ModelError):
+                raise _Ended(self._failed(error)) from error
+            raise
+        # A harness that swallowed a limit's error still ends the turn with it.
+        if self._meter.tripped is not None:
+            raise _Ended(self._limited(self._meter.tripped))
+        return value
+
+    def _settle(self, cost_usd: float | None, usage: TokenUsage | None) -> None:
+        """Count what the turn's calls reported that per-call reports did not already."""
+        used = usage or TokenUsage()
+        self._meter.settle_turn(ReportedUsage(used.input_tokens, used.output_tokens, cost_usd))
+
+    async def _withheld_io(self, text: str, outside: list[str], cost_usd: float | None, usage: TokenUsage | None) -> TurnResult:
+        self._settle(cost_usd, usage)
+        await self._after_turn(text, None, cost_usd, usage)
+        return TurnResult("withheld", event="io", reason="; ".join(outside), ended=self.ended, cost_usd=cost_usd, counters=self._meter.counters)
+
+    async def _after_turn(self, text: str, response: str | None, cost_usd: float | None = None, usage: TokenUsage | None = None) -> None:
+        spent: dict[str, Any] = {}
+        if cost_usd is not None:
+            spent["cost_usd"] = cost_usd
+        if usage is not None:
+            spent["usage"] = usage
+        after = await self.policy.evaluate("after_turn", {"input": text, "response": response, **spent})
+        if after.verdict == "deny":
+            self._ended = "denied"
+
+    async def _send_parts(self, parts: list[Part]) -> str | HarnessTurn:
+        send_parts = getattr(self._harness, "send_parts", None)
+        if send_parts is None:
+            raise MediaError([f"{self._harness_id}: this harness session cannot take file parts (no send_parts)"])
+        return await send_parts(parts)
 
     def _limited(self, error: LimitExceededError) -> TurnResult:
         if self._meter.session_ended:

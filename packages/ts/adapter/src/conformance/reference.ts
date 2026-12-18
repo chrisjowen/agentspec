@@ -1,11 +1,12 @@
-import type { BoundTool, HarnessAdapter, SessionPlan, ToolCallGate } from '../adapter.ts';
+import type { BoundTool, HarnessAdapter, HarnessTurn, SessionPlan, ToolCallGate } from '../adapter.ts';
 import { assertSupported, type CapabilityMatrix } from '../capabilities.ts';
 import type { TranscriptItem } from '../context.ts';
 import type { CrewCapabilities } from '../crew/types.ts';
 import { checkFallback, ModelError, type Serves } from '../fallback.ts';
 import { LimitExceededError } from '../limits.ts';
+import { fileParts, textOf, type Part } from '../media.ts';
 import { deniedMessage } from '../runtime.ts';
-import type { ScriptedModel, ScriptStep } from './scripted.ts';
+import { stepParts, type ScriptedModel, type ScriptStep } from './scripted.ts';
 
 const native = (note: string) => ({ support: 'native' as const, note });
 const none = (note: string) => ({ support: 'unsupported' as const, note });
@@ -39,6 +40,14 @@ export const referenceCapabilities: CapabilityMatrix = {
   extensions: native('Applied by the core.'),
   'output.json': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
   'output.ui': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
+  'io.input.image': native('Shown to the scripted model as a file part.'),
+  'io.input.audio': native('Shown to the scripted model as a file part.'),
+  'io.input.video': native('Shown to the scripted model as a file part.'),
+  'io.input.file': native('Shown to the scripted model as a file part.'),
+  'io.output.image': native('Returned from the script as a file part.'),
+  'io.output.audio': native('Returned from the script as a file part.'),
+  'io.output.video': native('Returned from the script as a file part.'),
+  'io.output.file': native('Returned from the script as a file part.'),
 };
 
 /** The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too. */
@@ -114,10 +123,23 @@ async function answer(model: ScriptedModel, plan: SessionPlan, convo: Conversati
  * Run the model/tool loop over a set of tools until the model answers. A call naming a
  * native sub-agent runs that sub-agent's own loop, its delegation reported to the crew.
  */
-async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly BoundTool[], gate: ToolCallGate, convo: Conversation, serves: Serves, signal?: AbortSignal): Promise<string> {
+async function loop(
+  model: ScriptedModel,
+  plan: SessionPlan,
+  tools: readonly BoundTool[],
+  gate: ToolCallGate,
+  convo: Conversation,
+  serves: Serves,
+  signal?: AbortSignal,
+  input: readonly Part[] = [],
+): Promise<HarnessTurn> {
+  for (const file of fileParts(input)) model.sawMedia(file.media_type);
   for (let i = 0; i < 25; i++) {
     const step = await call(model, plan, convo, serves, signal);
-    if (!step.tool_calls) return step.text ?? '';
+    if (!step.tool_calls) {
+      const parts = stepParts(step);
+      return step.parts ? { text: textOf(parts), parts } : { text: step.text ?? '' };
+    }
     for (const call of step.tool_calls) {
       const sub = plan.subagents.find((s) => s.name === call.name);
       const tool = tools.find((t) => t.name === call.name && (call.mcp === undefined || t.mcp === call.mcp));
@@ -133,6 +155,7 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
         continue;
       }
       let result: string;
+      let parts: Part[] = [];
       let isError = false;
       if (sub) {
         const task = String(call.args.prompt ?? '');
@@ -144,7 +167,7 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
           model.sawSystemPrompt(sub.plan.prompt);
           const subConvo = newConversation();
           try {
-            const answer = await loop(model, sub.plan, sub.plan.tools, sub.plan.gate, subConvo, servesFrom(model), signal);
+            const answer = (await loop(model, sub.plan, sub.plan.tools, sub.plan.gate, subConvo, servesFrom(model), signal)).text;
             const after = await sub.delegation.after(task, answer);
             result = after.text;
             isError = !after.allowed;
@@ -160,15 +183,17 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
         }
       } else {
         try {
-          result = await tool!.invoke(call.args, plan.limits.signal);
+          parts = await tool!.invokeParts(call.args, plan.limits.signal);
+          result = textOf(parts);
         } catch (error) {
           result = `error: ${(error as Error).message}`;
           isError = true;
         }
       }
-      const after = await gate.after(info, result, isError);
+      const after = await gate.after(info, result, isError, parts);
       const seen = after.allowed ? result : deniedMessage('after_tool_call', after.reason);
       model.sawToolResult(seen);
+      if (after.allowed) for (const file of fileParts(parts)) model.sawMedia(file.media_type);
       convo.history.push({ kind: 'tool', tool: call.name, text: seen, turn: convo.turn });
     }
   }
@@ -197,15 +222,17 @@ export function referenceAdapter(model: ScriptedModel): HarnessAdapter {
       const first = plan.model?.prefer.find((family) => serves({ family, tools: false }));
       if (first) plan.fallback.current = first;
       const convo = newConversation();
+      const turn = async (input: string, signal: AbortSignal | undefined, parts: readonly Part[] = []): Promise<HarnessTurn> => {
+        convo.turn++;
+        convo.costUsd = 0;
+        convo.history.push({ kind: 'user', text: input, turn: convo.turn });
+        const answer = await loop(model, plan, plan.tools, plan.gate, convo, serves, signal, parts);
+        convo.history.push({ kind: 'assistant', text: answer.text, turn: convo.turn });
+        return { ...answer, ...(convo.costUsd > 0 ? { costUsd: convo.costUsd } : {}) };
+      };
       return {
-        send: async (input, options) => {
-          convo.turn++;
-          convo.costUsd = 0;
-          convo.history.push({ kind: 'user', text: input, turn: convo.turn });
-          const text = await loop(model, plan, plan.tools, plan.gate, convo, serves, options?.signal);
-          convo.history.push({ kind: 'assistant', text, turn: convo.turn });
-          return { text, ...(convo.costUsd > 0 ? { costUsd: convo.costUsd } : {}) };
-        },
+        send: (input, options) => turn(input, options?.signal),
+        sendParts: (parts, options) => turn(textOf(parts), options?.signal, parts),
         async close() {},
       };
     },

@@ -25,6 +25,26 @@ tools:
 - `parameters`, when present, is a JSON Schema of the arguments.
 - There are no import paths, endpoints or code. The runtime binds the name to an implementation and must fail to load the agent if it cannot. In the adapters that is the `tools` option of `createAgent`; a missing implementation is a `BindingError` before any session starts.
 
+### File arguments and media results
+
+A file argument is a property with `contentMediaType` and `contentEncoding: base64`, as a [file param](/spec/params/#file-params) is:
+
+```yaml
+tools:
+  estimate_repair:
+    type: function
+    description: Estimate a repair from a photo of the damaged part.
+    parameters:
+      type: object
+      properties:
+        photo: { type: string, contentMediaType: "image/*", contentEncoding: base64 }
+      required: [photo]
+```
+
+The implementation gets the argument unchanged, as base64. `before_tool_call` guards see it as a file (media type, decoded size, the argument's name), never its content, and `match: { media: … }` matches it.
+
+A tool implementation may return [message parts](/spec/media/#message-parts) (text and files) instead of text, and the files reach the model. Each file part is checked against the agent's `io.input`, since the model reads tool results; a part outside it makes the call an error, so the model is told. MCP `image` and `audio` content, sub-agents' responses and remote agents' file parts arrive as parts the same way. See [Images, audio and files](/spec/media/#tools-and-media).
+
 ## Agent tools (sub-agents)
 
 An agent tool lets the model call another agent as a tool.

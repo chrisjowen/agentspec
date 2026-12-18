@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import httpx
 
 from .adapter import UNSET
 from .crew.types import CrewCapabilities
+from .media import FilePart, Part, TextPart, TurnInput
 from .types import RemoteSpec
 
 if TYPE_CHECKING:
@@ -33,6 +34,8 @@ class McpTool:
 class McpCallResult:
     text: str
     is_error: bool = False
+    #: The result's image, audio and embedded resource content, as file parts (see `mcp_files`).
+    files: list[FilePart] = field(default_factory=list)
 
 
 class McpToolClient(Protocol):
@@ -67,6 +70,8 @@ class RemoteReply:
     #: Structured output: the last A2A `DataPart`, or a non-string HTTP `output`.
     #: `UNSET` (the default) when the remote gave no structured output; `None` is a legitimate JSON `null`.
     output: Any = UNSET
+    #: The whole reply as message parts, when it has files (A2A file parts, HTTP `parts`); `text` is its text parts joined.
+    parts: list[Part] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,13 +93,20 @@ class RemoteConnection(Protocol):
     name: str | None
     description: str | None
 
-    async def send(self, text: str, *, context_id: str | None = None) -> RemoteReply: ...
+    async def send(self, input: TurnInput, *, context_id: str | None = None) -> RemoteReply:
+        """Send a message: text, or message parts with files (A2A file parts, HTTP `parts`; an MCP remote takes text only)."""
+        ...
 
-    def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
+    def stream(self, input: TurnInput, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
         """Stream the reply. Without streaming on the remote side this yields only the final `done`."""
         ...
 
     async def close(self) -> None: ...
+
+
+def _reply_parts(text: str, files: list[FilePart]) -> list[Part] | None:
+    """A reply's parts: its text, then its files; None when it has no files."""
+    return [TextPart(text), *files] if files else None
 
 
 def _none() -> CrewCapabilities:

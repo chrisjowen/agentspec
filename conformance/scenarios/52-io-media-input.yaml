@@ -1,0 +1,21 @@
+description: Audio, video and document inputs reach the model in order.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Summarise what you are given.
+  io:
+    input:
+      audio: true
+      video: { types: [video/mp4] }
+      file: { types: [application/pdf], max_parts: 1 }
+turns:
+  - input: summarise these
+    parts:
+      - { type: file, media_type: audio/wav, data: UklGRg== }
+      - { type: file, media_type: video/mp4, data: AAAA }
+      - { type: file, media_type: application/pdf, data: JVBERg==, name: policy.pdf }
+    model:
+      - text: Summarised.
+    expect: { status: ok, text: Summarised. }
+expect:
+  model_saw_media: [audio/wav, video/mp4, application/pdf]

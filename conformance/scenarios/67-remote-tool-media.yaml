@@ -1,0 +1,23 @@
+description: A remote agent's A2A file part reaches the model as a file part.
+remote: true
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Ask the research agent.
+  io: { input: { image: true } }
+  tools:
+    research:
+      type: agent
+      description: Deep research on a topic.
+      remote:
+        protocol: a2a
+        card: '@@A2A@@/.well-known/agent-card.json'
+turns:
+  - input: research
+    model:
+      - tool_calls: [{ name: research, args: { prompt: a picture of widgets } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  model_saw: ['Remote findings on "a picture of widgets"']
+  model_saw_media: [image/png]

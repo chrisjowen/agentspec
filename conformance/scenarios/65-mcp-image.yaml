@@ -1,0 +1,23 @@
+description: MCP image content reaches the model as a file part, and after_tool_call sees its media type.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use the fixture server.
+  io: { input: { image: true } }
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+      tools: [snapshot]
+  hooks:
+    after_tool_call: [{ handler: record, match: { media: image/* } }]
+turns:
+  - input: snap
+    model:
+      - tool_calls: [{ name: snapshot, mcp: fixture, args: {} }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  records: [after_tool_call:fixture/snapshot=allow]
+  model_saw: [snapshot taken]
+  model_saw_media: [image/png]
