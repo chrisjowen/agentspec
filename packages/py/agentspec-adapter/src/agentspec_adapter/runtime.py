@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
-import json
 import os
 import uuid
 from collections.abc import Callable
@@ -22,15 +20,11 @@ from .adapter import (
     SessionPlan,
     SubAgentPlan,
     ToolCallInfo,
-    ToolContext,
     ToolImplementation,
 )
 from .bindings import (
     SecretResolver,
     env_secrets,
-    fill_deep,
-    fill_remote_secrets,
-    fill_secrets,
     track_secrets,
     validate_params,
 )
@@ -46,49 +40,29 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
+from .memory.admin import MemoryOwner, forget_memories, list_memories
 from .memory.sources import SessionSources, check_providers, index_knowledge
 from .memory.types import (
     Identity,
     KnowledgeIndex,
     KnowledgeIndexer,
     MemoryItem,
-    MemoryProvider,
-    MemoryRequest,
-    ScopeKey,
 )
 from .policy import Approver, HookFailure, Policy, PolicyObserver
-from .remote import RemoteOptions, connect_remote
+from .remote import RemoteOptions
 from .session import AgentSession, Redactor, SessionRuntime, TurnResult
 from .session_agent import agent_for_session
 from .sessions.memory import MemorySessionStore
 from .sessions.recorder import HistoryTurn, TurnRecorder, history_of, transcript
 from .sessions.types import NewSession, SessionStore, SessionStoreError
-from .types import RemoteSpec, ResolvedAgent
-
-
-class MemoryOwner(Identity, total=False):
-    """The identities `memories` and `forget` act on: a user, a tenant, a crew run or one session."""
-
-    session: str
-
-
-def to_text(value: Any) -> str:
-    """Text a tool result is sent to the model as."""
-    if isinstance(value, str):
-        return value
-    if value is None:
-        return ""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
+from .types import ResolvedAgent
 
 
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
     """The message a model receives in place of a denied call or withheld result."""
     reason = reason or "denied by policy"
     return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
-
-
-async def _maybe_await(value: Any) -> Any:
-    return await value if inspect.isawaitable(value) else value
 
 
 def _lock_hash(lock: Lock) -> str:
@@ -123,6 +97,9 @@ class AgentOptions:
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
     #: Implementations of the agent's function tools (including tool-set tools), by name.
     tools: dict[str, ToolImplementation] = field(default_factory=dict)
+    #: Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation,
+    #: sub-agent or remote agent (eval doubles). A doubled sub-agent is not bound.
+    doubles: dict[str, ToolImplementation] = field(default_factory=dict)
     #: Decides guard `ask` verdicts. Without one, `ask` denies.
     approve: Approver | None = None
     #: Fills `${secret:NAME}` placeholders. Defaults to environment variables.
@@ -156,6 +133,7 @@ async def create_agent(
     *,
     handlers: HandlerRegistry | None = None,
     tools: dict[str, ToolImplementation] | None = None,
+    doubles: dict[str, ToolImplementation] | None = None,
     approve: Approver | None = None,
     secrets: SecretResolver | None = None,
     extensions: dict[str, ExtensionApplier] | None = None,
@@ -185,6 +163,7 @@ async def create_agent(
         adapter=adapter,
         handlers=handlers or HandlerRegistry(),
         tools=tools or {},
+        doubles=doubles or {},
         approve=approve,
         secrets=secrets or env_secrets,
         extensions=extensions or {},
@@ -255,7 +234,11 @@ class Agent:
         ]
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
-        missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
+        missing = [
+            t.name
+            for t in definition.tools
+            if t.kind == "function" and t.name not in options.tools and t.name not in options.doubles
+        ]
         if missing:
             raise BindingError(f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}")
         check_providers(definition, options.handlers)
@@ -266,7 +249,7 @@ class Agent:
         for server in definition.mcp:
             fill_secrets(server, options.secrets)
         for tool in definition.tools:
-            if tool.kind == "remote":
+            if tool.kind == "remote" and tool.name not in options.doubles:
                 fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
         options.adapter.prepare(definition)
         target = InstrumentedTarget(
@@ -279,7 +262,11 @@ class Agent:
             lock=definition.lock,
         )
         instrumented = bind_instrumentation(options.instrumentation, target)
-        sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
+        sub_agents = {
+            t.name: cls.bind(t.agent, options)
+            for t in definition.tools
+            if t.kind == "agent" and t.name not in options.doubles
+        }
         return cls(
             definition,
             options,
@@ -363,53 +350,14 @@ class Agent:
 
         A recall like any other: `after_recall` runs per memory, and a denied memory's items are withheld.
         """
-        out: dict[str, list[MemoryItem]] = {}
-        policy = self._admin_policy()
-        for name, provider, request in self._owned(owner):
-            items = await provider.list(request)
-            decision = await policy.evaluate("after_recall", {"items": [item.text for item in items], "scope": request.scope.scope}, memory=name)
-            out[name] = items if decision.verdict == "allow" else []
-        return out
+        return await list_memories(self.definition, self._options, owner)
 
     async def forget(self, owner: MemoryOwner, memory: str | None = None) -> dict[str, int]:
         """Delete everything the agent's memories hold for an owner ("forget me"), or one memory's. Returns the count deleted, by memory.
 
-        A deletion the person asked for, not a recall or a write: `on_memory_forget` runs hooks
-        only, so nothing here can be blocked or altered.
+        `on_memory_forget` runs hooks only, so nothing can block or alter the deletion.
         """
-        out: dict[str, int] = {}
-        policy = self._admin_policy()
-        for name, provider, request in self._owned(owner):
-            if memory is not None and memory != name:
-                continue
-            count = await provider.forget(request)
-            out[name] = count
-            await policy.evaluate("on_memory_forget", {"scope": request.scope.scope, "ids": "all", "count": count}, memory=name)
-        return out
-
-    def _admin_policy(self) -> Policy:
-        """A policy for the administrative memory API, which runs outside any one session."""
-        return Policy(
-            self.definition,
-            SessionInfo(str(uuid.uuid4()), self.definition.name, {}),
-            self._options.handlers,
-            self._options.approve,
-            self._options.on_hook_error,
-        )
-
-    def _owned(self, owner: MemoryOwner) -> list[tuple[str, MemoryProvider, MemoryRequest]]:
-        """The memories whose scope the owner names (user, tenant, crew or session), with their provider and the request that reaches them."""
-        out: list[tuple[str, MemoryProvider, MemoryRequest]] = []
-        for memory in self.definition.memory:
-            id = None if memory.scope == "agent" else owner.get(memory.scope)
-            if id is None or id == "":
-                continue
-            config = fill_deep(memory.with_, self._options.secrets, f'memory "{memory.name}"')
-            request = MemoryRequest(memory.name, self.definition.name, ScopeKey(memory.scope, id), config, memory.retention_ms)
-            provider = self._options.handlers.get_memory(memory.provider)
-            assert provider is not None  # checked when the agent was bound
-            out.append((memory.name, provider, request))
-        return out
+        return await forget_memories(self.definition, self._options, owner, memory)
 
     def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession) -> AgentSession:
         runtime = SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, self._options.redact, turns, resumed)
@@ -517,52 +465,12 @@ class Agent:
         return "\n\n".join(parts)
 
     def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], secrets: SecretResolver) -> list[BoundTool]:
-        bound: list[BoundTool] = []
-        for tool in definition.tools:
-            if tool.kind == "function":
-                impl = self._options.tools[tool.name]
-
-                async def invoke(args: dict[str, Any], impl: ToolImplementation = impl) -> str:
-                    return to_text(
-                        await _maybe_await(impl(args, ToolContext(session_id, self.definition.name, params)))
-                    )
-
-                bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
-                continue
-            if tool.kind == "remote":
-                spec = fill_remote_secrets(tool.remote, secrets, f'remote agent tool "{tool.name}"')
-
-                async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> str:
-                    # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-                    connection = await connect_remote(spec, self._options.remote)
-                    try:
-                        return (await connection.send(str(args.get("prompt", "")))).text
-                    finally:
-                        await connection.close()
-
-                parameters = {
-                    "type": "object",
-                    "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}},
-                    "required": ["prompt"],
-                }
-                bound.append(BoundTool(tool.name, tool.description, parameters, "agent", call_remote))
-                continue
-            sub = self._sub_agents[tool.name]
-            properties: dict[str, Any] = {"prompt": {"type": "string", "description": "The task for the sub-agent."}}
-            if tool.agent.params:
-                properties["params"] = {"type": "object", "properties": tool.agent.params}
-
-            async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
-                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {}, parent=SessionParent(session_id, name))
-                return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
-
-            bound.append(
-                BoundTool(
-                    tool.name,
-                    tool.description,
-                    {"type": "object", "properties": properties, "required": ["prompt"]},
-                    "agent",
-                    run_sub,
-                )
-            )
-        return bound
+        return bind_tools(
+            definition,
+            session_id,
+            params,
+            agent_name=self.definition.name,
+            options=self._options,
+            sub_agents=self._sub_agents,
+            secrets=secrets,
+        )

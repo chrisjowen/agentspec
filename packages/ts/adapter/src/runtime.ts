@@ -28,6 +28,8 @@ export interface AgentOptions {
   handlers?: HandlerRegistry | undefined;
   /** Implementations of the agent's function tools (including tool-set tools), by name. */
   tools?: Record<string, ToolImplementation> | undefined;
+  /** Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation, sub-agent or remote agent (eval doubles). */
+  doubles?: Record<string, ToolImplementation> | undefined;
   /** Decides guard `ask` verdicts. Without one, `ask` denies. */
   approve?: Approver | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
@@ -165,7 +167,7 @@ export class Agent {
     }
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
-    const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name]).map((t) => t.name);
+    const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
     checkProviders(definition, options.handlers);
     const sessions = options.sessions ?? new MemorySessionStore();
@@ -175,7 +177,9 @@ export class Agent {
 
     // Check every secret is available now; sessions fill their own copies, so the definition keeps its placeholders.
     for (const server of definition.mcp) fillSecrets(structuredClone(server), options.secrets ?? envSecrets);
-    for (const tool of definition.tools) if (tool.kind === 'remote') fillRemoteSecrets(tool.remote, options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
+    for (const tool of definition.tools) {
+      if (tool.kind === 'remote' && !options.doubles?.[tool.name]) fillRemoteSecrets(structuredClone(tool.remote), options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
+    }
     await options.adapter.prepare(definition);
     const instrumented = bindInstrumentation(options.instrumentation || [], {
       kind: 'agent',
@@ -189,7 +193,7 @@ export class Agent {
 
     const subAgents = new Map<string, Agent>();
     for (const tool of definition.tools) {
-      if (tool.kind === 'agent') subAgents.set(tool.name, await Agent.bind(tool.agent, options));
+      if (tool.kind === 'agent' && !options.doubles?.[tool.name]) subAgents.set(tool.name, await Agent.bind(tool.agent, options));
     }
     const indexes = await indexKnowledge(definition, options.knowledgeIndexer);
     return new Agent(definition, options, subAgents, appliers, sessions, indexes, composeObservers(options.observe, instrumented));
@@ -401,13 +405,15 @@ export class Agent {
 
   #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, secrets: SecretResolver): BoundTool[] {
     return definition.tools.map((tool): BoundTool => {
-      if (tool.kind === 'function') {
-        const impl = this.#options.tools![tool.name]!;
+      const double = this.#options.doubles?.[tool.name];
+      if (tool.kind === 'function' || double) {
+        const impl = double ?? this.#options.tools![tool.name]!;
         return {
           name: tool.name,
           description: tool.description,
-          parameters: tool.parameters,
-          kind: 'function',
+          parameters: tool.kind === 'function' ? tool.parameters : { type: 'object', properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] },
+          kind: tool.kind === 'function' ? 'function' : 'agent',
+          ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
           invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: this.definition.name, params, signal })),
         };
       }

@@ -131,6 +131,34 @@ The runner applies one more rule: when the crew asks for a capability the adapte
 `parallel_sessions`, `orchestrator.mode: native` needs `native_subagents`), the scenario
 must fail at load time with `UnsupportedFeatureError`.
 
+## Eval scenarios
+
+[`evals/`](evals) is the conformance suite for `agentspec eval` ([`EVALS_SPEC.md`](../EVALS_SPEC.md)),
+run by the eval runner in both languages (`@agentspec/adapter/conformance` `runEvalConformance`,
+and `agentspec_adapter.conformance`). Each scenario is a directory holding an agent or crew file
+whose `evals` names a suite beside it, and an `expected.yaml`:
+
+```yaml
+description: Tool doubles answer by condition, and each expectation is checked.
+subject: config.yaml          # the agent or crew file the runner evaluates
+error: input                  # optional: the run must stop before anything runs (exit 2)
+cases:                        # what the report must say, per case
+  doubled-tool:
+    passed: false
+    attempts: 1               # optional: the number of attempts reported
+    expectations: [true, false]   # attempt 1: whether each expectation passed, in order
+    exceeded: [max_tool_calls]    # optional: the case's caps attempt 1 went over
+```
+
+The runner's host is the reference adapter on the scripted model (each case's `script`), the
+sample handlers of `examples/handlers.yaml` (`record`, `audit-log`, `status-log`, `allow`,
+`ask-on`, `deny-on`, `redact-pii` and the judge `keyword-judge`), the judge `boom-judge`, which
+always throws, and the repository's sample registry for crew patterns. Scenarios cover tool and
+MCP doubles, live sub-agents, guards with scripted people, every expectation form, case caps,
+starter prompts, repeats, model overrides, judges failing closed, crew/v1 member doubles and
+message guards, crew/v2 command doubles and gates (TypeScript only: the Python runtime has no
+crew/v2), and an invalid suite.
+
 ## Registry cases
 
 [`registry/`](registry) is the conformance suite for the HTTP registry profile
@@ -141,7 +169,9 @@ must fail at load time with `UnsupportedFeatureError`.
 serves any directory in the `DirectoryRegistry` layout (`<kind>/<registry>/<name>/<version>/`)
 over the profile, serves a part's static `index.json` instead when there is one, requires a
 bearer token when the `REGISTRY_TOKEN` environment variable is set, and answers `/_received`
-with the requests it was sent. Run it over the repository's example registry with
+with the requests it was sent. When the `yaml` package is installed it also copies each version's
+catalogue `metadata` into the index (SPEC.md §3.1.3), with a `file:` icon as its path inside the
+version. Run it over the repository's example registry with
 `node conformance/fixtures/registry-server.mjs registry`.
 
 - `registry/parts/` is served as the registry `remote`: `skills://remote/code-review` has

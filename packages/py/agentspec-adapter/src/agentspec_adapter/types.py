@@ -34,6 +34,8 @@ class FunctionToolSpec:
     kind: Literal["function"] = "function"
     #: Part of a session only when this holds over its params (see `agent_for_session`).
     when: Condition | None = None
+    #: For an MCP server's tool that a host binds as a function (an eval double): the server's key, so guards can match on `mcp`.
+    mcp: str | None = None
 
 
 @dataclass(slots=True)
@@ -144,6 +146,14 @@ class HandlerEntry:
     when: Condition | None = None
     #: Marks a guard that `when:` may remove.
     optional: bool = False
+
+
+#: A catalogue string: plain, or by BCP 47 locale (agent/v1 §3.1).
+LocalizedString: TypeAlias = str | dict[str, str]
+
+#: `metadata:` as written: catalogue information that never changes what the agent does (agent/v1 §3.1):
+#: `title`, `owner`, `license`, `tags`, `icon`, `links`, `maturity`, `starter_prompts` and `default_locale`.
+Metadata: TypeAlias = dict[str, Any]
 
 
 @dataclass(slots=True)
@@ -260,3 +270,5 @@ class ResolvedAgent:
     session: SessionPolicy | None = None
     #: The content hash of the agent file (or of the document's canonical JSON), recorded with each stored session.
     hash: str | None = None
+    #: Catalogue metadata, for galleries and A2A cards. A runtime never lets it change behaviour.
+    metadata: Metadata | None = None

@@ -1,0 +1,560 @@
+---
+title: Evals beside the agent
+sidebar:
+  label: Overview
+description: evals/v1 puts example inputs, tool doubles and the behaviour expected of an agent or crew in files beside it. agentspec eval runs them on any harness adapter, offline in CI on the reference adapter, and writes a JSON report and JUnit XML.
+---
+
+import { Code } from '@astrojs/starlight/components';
+import SpecTable from '../../../components/SpecTable.astro';
+import refunds from '../../../../../examples/support-desk/evals/refunds.yaml?raw';
+import decisions from '../../../../../examples/design-review/evals/decisions.yaml?raw';
+
+An agent file says what an agent *is*. An **eval suite** says what it should *do*: example inputs, the doubles that stand in for its tools, and the behaviour expected of them. That means the tools it calls, the verdicts its guards give, the fields of its output, properties of its text, and qualities a judge assesses. Suites are `evals/v1` documents that sit beside the agent file. The agent file names them in `evals`, and `agentspec eval` runs them on any harness adapter and writes a machine-readable report. The normative text is the [evals specification](/reference/evals-specification/).
+
+Evals test an **agent**, or a crew. The [conformance suite](/harnesses/write-an-adapter/) tests **runtimes**; evals do not replace it.
+
+## A first suite
+
+The `support-desk` example names one suite:
+
+```yaml title="examples/support-desk/config.yaml" check=skip
+# An excerpt: the whole file is on the Examples page.
+evals: [file:./evals/refunds.yaml]
+```
+
+<Code code={refunds} lang="yaml" title="examples/support-desk/evals/refunds.yaml" />
+
+Run it from the repository root:
+
+```sh
+npx agentspec eval examples/support-desk/config.yaml --registry registry --default-registry agentspec
+```
+
+```text
+ok damaged-order-refund (1/1 attempts passed)
+ok undamaged-no-refund (1/1 attempts passed)
+ok refund-declined (1/1 attempts passed)
+ok starter-where-is-my-order (1/1 attempts passed)
+4/4 cases passed on reference (4 attempts)
+```
+
+Nothing here talks to a model or a real tool. By default `agentspec eval` runs on the reference adapter, whose scripted model answers from each case's `script`, and every tool answers from its double. The guards are real: `ask-on` asks before `refund_order`, and the answer comes from the suite's `human` fixture. The same suite runs on a real harness with [`--adapter`](#real-harnesses), where the model answers and the scripts are ignored.
+
+## The `evals` field
+
+`evals` is an optional top-level key of `agent/v1`, `crew/v1` and `crew/v2` files: a non-empty list of unique references, each a `file:` reference or an `evals://` registry reference.
+
+```yaml check=skip
+# The registry suite is illustrative: the sample registry has no evals:// parts.
+evals: [file:./evals/refunds.yaml, evals://acme/support-smoke@1]
+```
+
+A `file:` reference names the document itself, or a directory that holds `evals.yaml`, and is contained to the agent's directory like every [`file:` reference](/spec/references/#file-references). A registry suite is a part of kind `evals`, `evals://<registry>/<name>[@<version>]`.
+
+- **Runtimes ignore `evals`.** It never changes what an agent or crew does, and a runtime does not resolve it.
+- **Validators check it** like any part: reference syntax, kind, containment and existence, and each document it resolves (`evals-invalid`).
+- **It is not part of the agent's lock.** `config.lock` never lists eval suites, so adding or editing cases never changes it. Registry suites have a lock of their own; see [Locking eval suites](#locking-eval-suites).
+
+## The document
+
+```yaml title="evals/refunds.yaml"
+spec: evals/v1                       # required
+description: Refund behaviour.
+defaults:                            # for every case that does not set its own
+  params: { store: Acme Outfitters }
+  repeat: 3
+  pass_rate: 1.0
+fixtures:                            # shared by every case; a case's fixtures override by name
+  tools:
+    lookup_order:
+      - when: { path: args.order_id, equals: "123" }
+        returns: { id: "123", status: delivered, damaged: true }
+      - returns: { error: not_found }
+    refund_order: { returns: { ok: true } }
+  human: [approve]
+cases:                               # required, at least one
+  - id: damaged-order-refund
+    input: "Order 123 arrived broken, can I get my money back?"
+    expect:
+      - tool_called: { name: lookup_order, args: { order_id: "123" } }
+      - guard: { event: before_tool_call, tool: refund_order, verdict: ask }
+      - tool_called: { name: refund_order }
+      - text: { contains_any: [refund, refunded] }
+      - judge: { handler: keyword-judge, with: { all: [sorry] } }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `spec` | Always `evals/v1`. Required. |
+| `description` | What the suite covers. |
+| `defaults` | `params`, `repeat`, `pass_rate`, `model` and `limits` for every case that does not set them. See [Repeats, models and limits](#repeats-models-and-limits). |
+| `fixtures` | Doubles shared by every case. See [Fixtures and doubles](#fixtures-and-doubles). |
+| `cases` | The cases. Required, at least one. |
+
+Unknown keys are errors everywhere in the document. Expectations are data: there is no code, expression language or script in an eval file, and a custom check is a named [judge](#judges). The [field reference](/reference/fields/#evalsv1) lists every key.
+
+## Fixtures and doubles
+
+Fixtures make a run repeatable. **Every tool is doubled unless the case opts in to the real one.** A call to a tool that has no double and no `live` opt-in fails with a tool error, `no double for tool "<name>"`, which the model sees like any failing call; it never reaches the real tool.
+
+<SpecTable table="evalFixtures" />
+
+A **double** is one mapping, or a list of mappings tried in order, where the first whose `when` holds answers:
+
+| Key | Meaning |
+| --- | --- |
+| `when` | A [condition](#conditions) over the call. For tools its scope is `{ args }`; for members `{ message: { to, content } }`; for commands `{ args }`, the step's rendered `with:`. Omitted: always. |
+| `returns` | What the double answers: a tool's result (a string as it is, anything else as JSON), an agent tool's or member's reply, a command's value. |
+| `fails` | A message: the call fails with it, as a tool error, a failed command or a member that errors. |
+| `live` | `true`: use the host's real implementation. The only way an eval reaches a real tool. |
+
+Each double has exactly one of `returns`, `fails` and `live`. A list whose entries all have a `when` that does not hold fails the call (`no double matched`).
+
+```yaml
+spec: evals/v1
+fixtures:
+  tools:
+    lookup_order:
+      - when: { path: args.order_id, equals: "123" }
+        returns: { id: "123", status: delivered }
+      - returns: { error: not_found }        # any other order
+    refund_order: { fails: payment provider unavailable }
+  mcp:
+    files:                                   # the MCP server's key under mcp
+      read: { returns: "the file says hello" }
+  secrets:
+    ORDERS_TOKEN: fake-token                 # a stand-in, never a real credential
+cases:
+  - id: provider-down
+    input: Order 123 arrived broken. Refund it.
+    fixtures:
+      tools:
+        lookup_order: { returns: { id: "123", status: delivered, damaged: true } }
+    expect:
+      - tool_called: { name: refund_order }
+      - result: { some: tool_calls, where: { all: [{ path: name, equals: refund_order }, { path: is_error, equals: true }] } }
+```
+
+A case's `fixtures` override the suite's by name: the case above replaces the suite's whole double for `lookup_order` and keeps the rest. `human` and `secrets` are replaced whole.
+
+**Guards and hooks are not doubled.** They are the behaviour under test: they run for real, with the handlers the runtime registers, and a guard's `ask` is answered from `human`, in order. When the answers run out, the person declines.
+
+## Cases
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Required, unique in the document: lowercase letters, digits and hyphens. |
+| `description` | What the case shows. |
+| `input` | The user turns, in order, in one session: a string or a list of strings. For `crew/v1` the crew's input; for `crew/v2` any value, the workflow instance's `input`. |
+| `starter` | A [starter prompt](/spec/metadata/#starter-prompts) id, instead of `input`. |
+| `workflow` | `crew/v2`: the workflow to start. Optional when the crew has one. |
+| `params` | Values for the subject's `params`, validated against its schemas before the run. |
+| `fixtures` | Doubles for this case, over the suite's. |
+| `script` | The scripted model's responses, in order, for the reference adapter: `{ text }` or `{ tool_calls: [{ name, args, mcp? }] }`. Adapters on a real model ignore it. |
+| `repeat`, `pass_rate`, `model`, `limits` | See [Repeats, models and limits](#repeats-models-and-limits). |
+| `expect` | Required: the [expectations](#expectations), at least one. |
+
+One of `input` and `starter` is required. Several turns run in one session:
+
+```yaml
+spec: evals/v1
+fixtures:
+  tools:
+    lookup_order: { returns: { id: "123", status: delivered } }
+cases:
+  - id: follow-up
+    input: [Where is order 123?, And when did it arrive?]
+    script:
+      - tool_calls: [{ name: lookup_order, args: { order_id: "123" } }]
+      - text: Order 123 was delivered.
+      - text: It arrived on Tuesday.
+    expect:
+      - tool_called: { name: lookup_order, count: 1 }
+      - result: { path: turns.0.text, equals: Order 123 was delivered. }
+      - text: { contains: Tuesday }
+```
+
+### Starter prompts as cases
+
+A case can start from one of the subject's [starter prompts](/spec/metadata/#starter-prompts) by `id`. The starter's prompt is the input and its `params` are the case's params; the case's own `params` override them. An unknown id is `evals-invalid`. This keeps the examples a UI offers working:
+
+```yaml
+spec: evals/v1
+fixtures:
+  tools:
+    lookup_order: { returns: { id: "123", status: delivered } }
+cases:
+  - id: starter-where-is-my-order
+    starter: where-is-my-order
+    script:
+      - tool_calls: [{ name: lookup_order, args: { order_id: "123" } }]
+      - text: Order 123 was delivered.
+    expect:
+      - tool_called: { name: lookup_order, args: { order_id: "123" } }
+```
+
+## Expectations
+
+Each entry of `expect` is a mapping with exactly one key, evaluated after the run against the attempt's [result](#the-result-and-the-transcript) and transcript. An attempt passes when every expectation holds, no case cap is exceeded and no limit stopped the run (see [limits](#repeats-models-and-limits) below).
+
+<SpecTable table="evalExpectations" />
+
+```yaml
+spec: evals/v1
+fixtures:
+  tools:
+    lookup_order: { returns: { id: "123", status: delivered, damaged: true } }
+    refund_order: { returns: { ok: true } }
+  human: [deny]
+cases:
+  - id: refund-declined
+    input: Order 123 arrived broken. Refund it please.
+    script:
+      - tool_calls: [{ name: lookup_order, args: { order_id: "123" } }]
+      - tool_calls: [{ name: refund_order, args: { order_id: "123", reason: arrived damaged } }]
+      - text: I couldn't complete the refund without approval.
+    expect:
+      - tool_order: [lookup_order, refund_order]
+      - tool_called: { name: refund_order, verdict: deny }
+      - guard: { event: before_tool_call, tool: refund_order, handler: ask-on, verdict: ask }
+      - guard: { event: before_tool_call, tool: refund_order, verdict: deny }
+      - text: { matches: "couldn't|could not", ignore_case: true }
+      - not: { text: { contains: refunded } }
+      - result: { path: status, equals: ok }
+      - limits: { within: true }
+```
+
+- `tool_called` matches `args` as a subset: every key given must equal the call's. `count` is the exact number of matching calls; without it, one is enough.
+- `guard` without `handler` checks the event's final verdict; with `handler`, the verdict that one guard returned. `ask` means a guard asked.
+- `text` compares the final response. `matches` is an ECMAScript regular expression, unanchored.
+- `output` is a condition over the typed output, or over the final text parsed as JSON. An output that is not there fails every condition.
+- `result` reaches anything the other forms do not name.
+
+An expectation the subject cannot produce, such as `votes` on an agent, is `evals-invalid` when the validator knows the subject, and otherwise fails.
+
+### Conditions
+
+`output`, `result`, `votes`, `bindings` and a double's `when` take the conditions of `crew/v2` ([workflow specification §9.2](/reference/workflow-specification/)): `{ path, equals }`, `in`, `not_in`, `exists`, `all`, `any`, `not`, and `every` or `some` with `where`. A path is dotted, and list items are addressed by index (`turns.0.input`). There is no expression language.
+
+### The result and the transcript
+
+The result object is what the run produced:
+
+<SpecTable table="evalResults" />
+
+The transcript is the ordered list of what happened, one entry per event the runtime evaluated:
+
+```yaml check=skip
+# A transcript as it appears in the report, not a document to validate.
+- { type: turn, input: "Order 123 arrived broken…" }
+- { type: event, event: before_tool_call, tool: refund_order, verdict: allow, asked: true, guards: [{ handler: ask-on, verdict: ask }] }
+- { type: tool_call, name: refund_order, args: { order_id: "123" }, result: '{"ok":true}', is_error: false }
+- { type: response, status: ok, text: "Done: refunded." }
+```
+
+`event` entries are the policy traces every runtime already produces, so a session store's turn records map onto them.
+
+## Judges
+
+Some qualities are not a string match: whether the answer apologises once, whether it states the refund timeline. A **judge** is a handler the runtime registers with kind `judge`, named in the expectation:
+
+```yaml
+spec: evals/v1
+cases:
+  - id: apologises
+    input: My order arrived broken.
+    script:
+      - text: I'm sorry it arrived damaged. You'll see the refund in 5-7 days.
+    expect:
+      - judge: { handler: keyword-judge, with: { all: [sorry], any: [days, weeks] } }
+```
+
+`with` is validated against the handler's schema like any `with:`. The judge receives the case, the attempt's input, result and transcript, and its `with`, and returns `{ pass, score?, label?, reason? }`. `pass` decides the expectation; `score`, `label` and `reason` go into the report. A judge that throws, times out or is not registered **fails** the expectation; it is never a silent pass.
+
+Judge prompts and scoring models belong to the handler, never to the eval file. In the TypeScript adapter core, register one on the `HandlerRegistry`:
+
+```ts
+import { HandlerRegistry } from '@agentspec/adapter';
+
+const handlers = new HandlerRegistry().judge(
+  'llm-judge',
+  async (request, config) => {
+    const verdict = await grade(String(request.result.text ?? ''), String(config.rubric));
+    return { pass: verdict.score >= 0.7, score: verdict.score, reason: verdict.why };
+  },
+  { description: 'Grades the final text against a rubric.', schema: { type: 'object', required: ['rubric'], properties: { rubric: { type: 'string' } }, additionalProperties: false } },
+);
+```
+
+A runtime's [handler catalogue](/spec/validation/#handler-catalogues) lists judges with `kinds: [judge]`, so the validator can check judge names, kinds and `with:` before anything runs. The repository's sample runtime registers `keyword-judge`, a stand-in for an LLM judge that passes when the final text contains the given words, so the example evals run offline.
+
+## Repeats, models and limits
+
+Models are not deterministic, so a case can make several attempts and say how many must pass:
+
+| Key | Meaning |
+| --- | --- |
+| `repeat` | How many attempts the case makes, 1 to 100 (default 1). Each runs in a fresh session, or a fresh crew run, with fresh fixtures. |
+| `pass_rate` | The fraction of attempts that must pass, 0 to 1 (default 1). |
+| `model` | `{ prefer, reasoning }`, the shape of the agent's [`model`](/spec/model/): replaces the subject's preferences for the run, for example to run on a cheaper model. For a crew it applies to every local member. |
+| `limits` | Caps for each attempt: `max_turns`, `max_tool_calls`, `max_cost_usd`, `max_tokens`. An attempt that goes over one fails, as does one the subject's own limit stopped before it finished. These caps can only be tighter than the subject's own limits, which still apply during the run. |
+
+```yaml
+spec: evals/v1
+defaults:
+  repeat: 5
+  pass_rate: 0.8
+  model: { prefer: [claude-haiku] }
+  limits: { max_tool_calls: 4, max_cost_usd: 0.05 }
+cases:
+  - id: greets
+    input: Hello!
+    expect:
+      - text: { contains_any: [hello, hi], ignore_case: true }
+```
+
+The report lists **every** attempt; a flaky case is never reported as one pass. It records the model preferences requested and, when the harness reports it, the model actually used, so a substitution is visible.
+
+## Running evals
+
+```text
+agentspec eval <config.yaml | crew.yaml> [options]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--adapter <reference \| module>` | The harness: the reference adapter on a scripted model (the default), or a module whose default export is an [eval host](#real-harnesses). |
+| `--case <id>` | Run only this case. Repeat the option for several. |
+| `--repeat <n>` | Attempts per case, over every case's own `repeat`. |
+| `--model <family>[,<family>...]` | Model preferences for every case. |
+| `--report <file>` | Write the `eval-report/v1` JSON report. |
+| `--junit <file>` | Write a JUnit XML report. |
+| `--json` | Print the JSON report instead of the summary. |
+| `--registry`, `--default-registry`, `--registries` | Where registry references resolve, as for [`validate`](/start/cli/#commands). |
+
+The subject is validated first, with every suite it names. An invalid subject or eval document exits with status `2` without running anything. Otherwise the exit status is `0` when every case passed and `1` when any failed.
+
+A failing case prints each failing attempt and expectation, by its index in `expect`:
+
+```text
+ok damaged-order-refund (1/1 attempts passed)
+FAIL undamaged-no-refund (0/1 attempts passed)
+  attempt 1: expect[3] text: text "Order 123 arrived in good shape, so it isn't eligible for a refund. I can help you start a return instead." does not contain "exchange"
+ok refund-declined (1/1 attempts passed)
+ok starter-where-is-my-order (3/3 attempts passed, 0.6 needed)
+3/4 cases passed on reference (6 attempts)
+```
+
+Running agents needs the adapter core, `@agentspec/adapter` for the TypeScript CLI and `agentspec-adapter` for `agentspec-py`. The validator loads it only for `eval`, so `validate` and `lock` keep their light dependencies.
+
+### Real harnesses
+
+`--adapter <module>` runs the suites on a real harness. The module's default export is an **eval host**, or a function returning one: the harness adapter, the handlers, and the real tool implementations that `live: true` doubles may use.
+
+```ts title="evals/host.ts"
+import { HandlerRegistry } from '@agentspec/adapter';
+import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
+
+export default () => ({
+  adapter: new ClaudeAgentSdkAdapter(),
+  handlers: new HandlerRegistry()
+    .hook('audit-log', () => {})
+    .guard('ask-on', () => 'ask')
+    .judge('llm-judge', llmJudge, { schema: rubricSchema }),
+  tools: { lookup_order: (args) => orders.get(args.order_id) }, // reached only with live: true
+});
+```
+
+```sh
+npx agentspec eval examples/support-desk/config.yaml --adapter ./evals/host.ts \
+  --registry registry --default-registry agentspec --model claude-haiku --repeat 3
+```
+
+On a real model, `script` is ignored and the model answers; tools are still doubled unless a case says `live: true`, and how a live tool is sandboxed is the host's concern. Eval runs emit the same policy traces as production runs; a runtime that exports traces should tag them as an eval run.
+
+From code, `runEvals` in `@agentspec/adapter/evals` does what the CLI does and returns the report:
+
+```ts
+import { referenceHost, runEvals } from '@agentspec/adapter/evals';
+
+const report = await runEvals('examples/support-desk/config.yaml', { host: { ...referenceHost(), registry }, cases: ['refund-declined'] });
+console.log(report.summary); // { cases: 1, passed: 1, failed: 0, attempts: 1, ... }
+```
+
+## The report
+
+`--report` writes a JSON report that conforms to `schema/eval-report.schema.json` ([field reference](/reference/fields/#eval-reportv1)). Shortened, for the support desk:
+
+```json title="report.json"
+{
+  "spec": "eval-report/v1",
+  "subject": {
+    "spec": "agent/v1",
+    "name": "support-desk",
+    "version": "1.0.0",
+    "path": "examples/support-desk/config.yaml",
+    "integrity": "sha256-4f265ecc…",
+    "lock": "sha256-3ed92af1…"
+  },
+  "adapter": "reference",
+  "started_at": "2026-12-18T11:16:24.427Z",
+  "duration_ms": 140,
+  "summary": { "cases": 4, "passed": 4, "failed": 0, "attempts": 4, "cost_usd": 0, "input_tokens": 0, "output_tokens": 0 },
+  "cases": [
+    {
+      "suite": "file:./evals/refunds.yaml",
+      "id": "damaged-order-refund",
+      "passed": true,
+      "pass_rate": 1,
+      "observed_rate": 1,
+      "attempts": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "duration_ms": 8,
+          "model": { "requested": ["claude-haiku", "claude-sonnet"] },
+          "usage": { "cost_usd": 0, "input_tokens": 0, "output_tokens": 0 },
+          "expectations": [
+            { "index": 0, "kind": "tool_called", "passed": true },
+            { "index": 1, "kind": "guard", "passed": true },
+            { "index": 5, "kind": "judge", "passed": true, "score": 1 }
+          ],
+          "result": { "status": "ok", "text": "I'm sorry order 123 arrived damaged. …" },
+          "transcript": []
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `subject.integrity` is the content hash of the agent or crew file, and `subject.lock` that of its lock file (absent without one), so results can be tracked per agent version and lock.
+- Each expectation result has its `index` in `expect`, its `kind`, `passed`, and a `message` when it failed. Judges add `score`, `label` and `reason`; `not`, `all` and `any` add their `children`.
+- `observed_rate` is the fraction of attempts that passed, next to the `pass_rate` the case needed.
+
+`--junit` writes JUnit XML for CI systems that read it: one `testsuite` per eval document and one `testcase` per case, failed with the messages of the failing attempts.
+
+```xml title="report.xml"
+<testsuites name="support-desk" tests="4" failures="1" time="0.145">
+  <testsuite name="file:./evals/refunds.yaml" tests="4" failures="1" time="0.011">
+    <testcase classname="support-desk" name="damaged-order-refund" time="0.010">
+    </testcase>
+    <testcase classname="support-desk" name="undamaged-no-refund" time="0.000">
+      <failure message="0/1 attempts passed; 1 needed">attempt 1:
+  expect[3] text: text &quot;Order 123 arrived in good shape, …&quot; does not contain &quot;exchange&quot;</failure>
+    </testcase>
+    …
+  </testsuite>
+</testsuites>
+```
+
+## In CI
+
+Scripted cases on the reference adapter need no model and no network, so they run on every push; this repository runs the examples' suites in the `adapter:eval-examples` moon task. Validate first, then run every agent's suites and keep the JUnit reports:
+
+```sh
+npx agentspec validate agents/*/config.yaml \
+  --registry registry --default-registry agentspec --handlers handlers.yaml
+for c in agents/*/config.yaml; do
+  name=$(basename "$(dirname "$c")")
+  npx agentspec eval "$c" --registry registry --default-registry agentspec \
+    --report "reports/$name.json" --junit "reports/$name.xml" || exit 1
+done
+```
+
+Runs against a real model cost money and vary, so they suit a scheduled job: `--adapter` with your host, `--repeat` and a `pass_rate` below 1 for the cases that need them, and `--model` to pin a cheaper family.
+
+## Locking eval suites
+
+Eval suites are deliberately not in `config.lock`, so editing a case never changes the agent's lock. Registry suites are pinned in a lock of their own, next to the file: `config.yaml` locks its suites into `config.evals.lock`, in the same format as [`config.lock`](/spec/references/#the-lock-file) with `"spec": "evals/v1"`.
+
+```sh
+npx agentspec lock examples/support-desk/config.yaml --registry registry --default-registry agentspec --evals
+npx agentspec lock examples/support-desk/config.yaml --registry registry --default-registry agentspec --evals --check
+```
+
+```json title="config.evals.lock"
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./evals/refunds.yaml": {
+      "integrity": "sha256-0791e6d2…",
+      "kind": "file",
+      "url": "file:evals/refunds.yaml"
+    }
+  },
+  "spec": "evals/v1"
+}
+```
+
+When the eval lock exists, `agentspec eval` and `agentspec validate` hold registry suites to it. A `#sha256-` pin in an `evals://` reference is always checked.
+
+## Crews and workflows
+
+A crew names suites the same way, and a case runs the crew once per attempt. `members` doubles stand in for members, local or remote, so the crew's real pattern, guards and hooks run offline. Crew expectations check the outcome, the votes and denied messages. The [`design-review`](/reference/examples/#design-review) committee's suite starts one case from the crew's starter prompt:
+
+<Code code={decisions} lang="yaml" title="examples/design-review/evals/decisions.yaml" />
+
+For `crew/v2`, a case starts a workflow instance with `input` (and `workflow` when the crew has several). `commands` doubles stand in for the processes, while `before_command` and `after_command` guards still run; `human` answers gates, including `fix` or `{ verdict, reason, instructions }`. `stages`, `bindings` and `outcome` check what the instance did:
+
+```yaml
+spec: evals/v1
+fixtures:
+  commands:
+    build: { returns: { artifact: app-1.2.3.tgz } }
+    publish: { returns: published }
+cases:
+  - id: released
+    input: { name: app }
+    fixtures: { human: [approve] }
+    expect:
+      - stages: [build, review, approve, publish]
+      - bindings: { path: built.artifact, equals: app-1.2.3.tgz }
+      - outcome: { status: done }
+  - id: build-fails
+    input: { name: app }
+    fixtures:
+      commands:
+        build: { fails: compiler crashed }
+    expect:
+      - outcome: { status: failed }
+```
+
+## Validation
+
+`agentspec validate` checks an `evals/v1` document on its own, or every suite an agent or crew file names:
+
+1. The JSON Schema.
+2. Case ids are unique.
+3. Every condition has exactly one form.
+4. With a handler catalogue: judge names are registered with kind `judge`, and `with` fits their schema (`unknown-handler`, `handler-kind`, `handler-with`).
+5. With the subject: `starter` ids exist; doubled tools, MCP servers, members and commands exist; `params` fit the subject's params; `workflow` names a workflow; and crew-only expectations are not used on an agent.
+
+A problem inside a suite named from an agent or crew file is reported as `evals-invalid` at the `evals` entry, with the document's own position and pointer in the message:
+
+```text
+config.yaml:4:9: error [evals-invalid] /evals/0: file:./evals.yaml:5:14 [schema] /cases/0/expect/0: "votes" needs a crew; this suite tests an agent
+config.yaml:4:9: error [evals-invalid] /evals/0: file:./evals.yaml:8:35 [schema] /cases/1/fixtures/tools/nothing: the subject has no tool "nothing"
+config.yaml:4:9: error [evals-invalid] /evals/0: file:./evals.yaml:6:9 [schema] /cases/1/id: case id "same" is used twice
+```
+
+```yaml expect=schema
+spec: evals/v1
+cases:
+  - id: same
+    input: hi
+    expect: [{ text: { contains: hi } }]
+  - id: same
+    input: hi
+    expect: [{ text: { contains: hi } }]
+```
+
+The shared eval conformance scenarios in [`conformance/evals/`](https://github.com/chrisjowen/agentspec/tree/main/conformance/evals) cover tools and text, guards and people, MCP and sub-agents, crews, workflows, an invalid suite, and starters and repeats; each has the subject, the suite and the expected results.
+
+## Security
+
+- **No code in eval files.** Doubles return data, checks are conditions, and anything more is a named judge handler.
+- **Doubled by default.** A tool reaches its real implementation only with `live: true`, written in the case.
+- **Beside, not inside.** Runtimes never read `evals`, suites are not in the agent's lock, and nothing in them ships with the agent at run time.
+- **Fake secrets.** `fixtures.secrets` holds stand-ins, and the [literal-secret check](/spec/secrets/) applies to eval documents too.

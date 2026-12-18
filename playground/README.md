@@ -35,6 +35,25 @@ server, so it works the same on all three harnesses. The support desk's `lookup_
 `refund_order` and the Kest crew's `shell` and `fetch_page` get canned results, and any other
 tool a visitor invents gets a labelled mock; none of these touches the disk or the network.
 
+## Catalogue metadata and starter prompts
+
+`/check` and `POST /sessions` answer with the entry's `catalogue`: its `metadata` (agent/v1
+§3.1, or a crew's) ready to show, with `title` (falling back to `name`), `tags`, `maturity`,
+`owner`, `license`, `links`, `icon` and `starterPrompts`. Localised strings are in the request's
+`locale` when the map has it, else in the metadata's `default_locale`. Without `metadata` it is
+just the name. It is presentation only: nothing in it changes what runs.
+
+- `icon` is `{ url }` for an `https://` icon, which the runner never fetches, or `{ file }` for a
+  `file:` icon: its path in the file set the page sent, so the page shows its own copy. A
+  `file:` icon must be an `.svg` in the file set (it is text; PNGs cannot be sent), and the
+  validator refuses one that is not safe to render.
+- A turn may be `{ "starter": "<id>" }` (or the starter's index) instead of `{ "text": … }`. It
+  runs as an ordinary user turn with the starter's prompt, so `before_turn` and every other
+  guard see it, and a crew's starter prompt is its run's input. Its `params` are the agent's
+  params for the session, validated when the session starts, so they apply only on a session's
+  first turn; a later starter with params is refused (409) rather than run without them.
+- The playground otherwise has no params input: sessions start with each param's default.
+
 ## Kest
 
 Files that use [Kest](../packages/py/agentspec-kest) (a `kest` guard or hook, or an agent that
@@ -92,7 +111,7 @@ allows DNS and HTTPS to public addresses only.
 ## Limits
 
 Requests are capped at 96 KB; a file set at 16 files (`.yaml`, `.yml`, `.md`, `.txt`, `.json`,
-`.rego` and `.cedar`), 24 KB each and 64 KB in all; a message at 4,000 characters; a session at
+`.rego`, `.cedar` and `.svg`), 24 KB each and 64 KB in all; a message at 4,000 characters; a session at
 30 turns. Sessions close after 15 idle minutes. At most
 `MAX_ACTIVE_TURNS` turns run at once (2 in production) and `MAX_SESSIONS` sessions stay open.
 

@@ -27,6 +27,8 @@ CORE_KEYS: tuple[str, ...] = (
     "memory",
     "knowledge",
     "session",
+    "metadata",
+    "evals",
 )
 
 #: Hook and guard events defined by agent/v1. Extensions may add more.
@@ -59,6 +61,8 @@ CREW_KEYS: tuple[str, ...] = (
     "session",
     "hooks",
     "guards",
+    "metadata",
+    "evals",
 )
 
 #: Hook and guard events defined by crew/v1. Patterns may add more.
@@ -152,7 +156,32 @@ def reference_sites(doc: Any) -> list[ReferenceSite]:
             for i, entry in enumerate(entries):
                 if is_object(entry) and "use" in entry:
                     add(["guards", event, i, "use"], entry["use"], ParseReferenceOptions(kind="guardsets"))
+    sites.extend(_icon_sites(doc))
     return sites
+
+
+def _icon_sites(doc: dict[str, Any]) -> list[ReferenceSite]:
+    """A `file:` icon in `metadata` (agent/v1 §3.1.1): a reference like any other, so it is contained, hashed and locked.
+
+    An `https://` icon is not a reference.
+    """
+    icon = doc["metadata"].get("icon") if is_object(doc.get("metadata")) else None
+    if isinstance(icon, str) and icon.startswith("file:"):
+        return [ReferenceSite("/metadata/icon", icon, ParseReferenceOptions(file_only=True))]
+    return []
+
+
+def evals_sites(doc: Any) -> list[ReferenceSite]:
+    """The eval suites a file names in `evals` (EVALS_SPEC.md §1).
+
+    Not reference sites of the file: runtimes ignore them and its lock does not list them.
+    """
+    if not is_object(doc) or not isinstance(doc.get("evals"), list):
+        return []
+    return [
+        ReferenceSite(pointer(["evals", i]), raw, ParseReferenceOptions(kind="evals"))
+        for i, raw in enumerate(doc["evals"])
+    ]
 
 
 def crew_reference_sites(doc: Any) -> list[ReferenceSite]:
@@ -170,6 +199,7 @@ def crew_reference_sites(doc: Any) -> list[ReferenceSite]:
                         pointer(["members", name, "agent"]), member["agent"], ParseReferenceOptions(kind="agent")
                     )
                 )
+    sites.extend(_icon_sites(doc))
     return sites
 
 

@@ -6,11 +6,11 @@ dependsOn: ['agentspec']
 
 tasks:
   # Generates the field reference, the specification pages and the capability data from
-  # schema/, SPEC.md, CREW_SPEC.md, WORKFLOW_SPEC.md and the adapter READMEs (all gitignored).
+  # schema/, SPEC.md, CREW_SPEC.md, WORKFLOW_SPEC.md, EVALS_SPEC.md and the adapter READMEs (all gitignored).
   sync:
     script: node scripts/sync.ts
-    inputs: ['scripts/sync.ts', '/SPEC.md', '/CREW_SPEC.md', '/WORKFLOW_SPEC.md', '/schema/*', '/packages/*/*/README.md']
-    outputs: ['src/generated', 'src/content/docs/reference/fields.md', 'src/content/docs/reference/specification.md', 'src/content/docs/reference/crew-specification.md', 'src/content/docs/reference/workflow-specification.md']
+    inputs: ['scripts/sync.ts', '/SPEC.md', '/CREW_SPEC.md', '/WORKFLOW_SPEC.md', '/EVALS_SPEC.md', '/schema/*', '/packages/*/*/README.md']
+    outputs: ['src/generated', 'src/content/docs/reference/fields.md', 'src/content/docs/reference/specification.md', 'src/content/docs/reference/crew-specification.md', 'src/content/docs/reference/workflow-specification.md', 'src/content/docs/reference/evals-specification.md']
   typecheck:
     command: tsc --noEmit -p tsconfig.scripts.json
     deps: ['~:sync']

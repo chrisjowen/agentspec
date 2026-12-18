@@ -1,11 +1,19 @@
-"""agent/v1 and crew/v1 reference validator and lock-file resolver (Python port of packages/ts/agentspec)."""
+"""agent/v1, crew/v1 and evals/v1 reference validator and lock-file resolver (Python port of packages/ts/agentspec)."""
 
 from .agent_templates import AGENT_TEMPLATE_ROOTS, check_agent_templates, check_param_templates, has_param_template
 from .content import Content, FileContent, TreeContent, integrity_of
 from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, validate_crew
 from .diagnostics import Diagnostic, DiagnosticCode
+from .evals import (
+    EvalsFieldResult,
+    EvalsValidation,
+    LoadedSuite,
+    beside_diagnostics,
+    evals_field_diagnostics,
+    validate_evals,
+)
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
-from .http_registry import HttpRegistry, SecretResolver, env_secrets
+from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -14,6 +22,7 @@ from .locations import (
     HOOK_ONLY_EVENTS,
     ReferenceSite,
     crew_reference_sites,
+    evals_sites,
     reference_sites,
 )
 from .lock import (
@@ -27,6 +36,7 @@ from .lock import (
     resolve_pinned,
     serialize_lock,
 )
+from .metadata import MAX_ICON_BYTES, icon_problem, is_spdx_expression, metadata_diagnostics, unsafe_svg
 from .reference import (
     REGISTRY_KINDS,
     FileReference,
@@ -60,12 +70,16 @@ from .schemas import (
     SchemaIssue,
     agent_schema,
     crew_schema,
+    eval_report_schema,
+    evals_schema,
     extension_schema,
     handlers_schema,
     knowledge_schema,
     knowledge_validator,
     pattern_schema,
     schema_issues,
+    validate_eval_report_schema,
+    validate_evals_schema,
     validate_issues,
 )
 from .secrets import SecretFinding, find_secrets
@@ -95,6 +109,7 @@ __all__ = [
     "CREW_EVENTS",
     "CREW_KEYS",
     "HOOK_ONLY_EVENTS",
+    "MAX_ICON_BYTES",
     "REGISTRY_KINDS",
     "Condition",
     "ConditionError",
@@ -103,6 +118,8 @@ __all__ = [
     "Diagnostic",
     "DiagnosticCode",
     "DirectoryRegistry",
+    "EvalsFieldResult",
+    "EvalsValidation",
     "ExtensionInfo",
     "FileContent",
     "FileReference",
@@ -112,7 +129,9 @@ __all__ = [
     "HandlerInfo",
     "HandlerKind",
     "HttpRegistry",
+    "IndexVersion",
     "LiveEntry",
+    "LoadedSuite",
     "Lock",
     "LockEntry",
     "LockResult",
@@ -143,6 +162,7 @@ __all__ = [
     "TreeContent",
     "ValidationResult",
     "agent_schema",
+    "beside_diagnostics",
     "canonical_reference",
     "check_agent_templates",
     "check_param_templates",
@@ -154,16 +174,23 @@ __all__ = [
     "crew_schema",
     "default_cache_dir",
     "env_secrets",
+    "eval_report_schema",
+    "evals_field_diagnostics",
+    "evals_schema",
+    "evals_sites",
     "extension_schema",
     "find_secrets",
     "generated_tools",
     "handlers_schema",
     "has_param_template",
     "holds",
+    "icon_problem",
     "integrity_of",
     "is_exact_version",
+    "is_spdx_expression",
     "knowledge_schema",
     "knowledge_validator",
+    "metadata_diagnostics",
     "normalise_condition",
     "parse_condition",
     "parse_handler_catalog",
@@ -182,9 +209,13 @@ __all__ = [
     "schema_issues",
     "select_version",
     "serialize_lock",
+    "unsafe_svg",
     "validate_agent",
     "validate_crew",
     "validate_document",
+    "validate_eval_report_schema",
+    "validate_evals",
+    "validate_evals_schema",
     "validate_file",
     "validate_issues",
 ]

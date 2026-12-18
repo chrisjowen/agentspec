@@ -19,7 +19,8 @@ export const S = {
   status: undefined as Json | undefined,
   reachable: true,
   models: [] as Model[],
-  session: undefined as { id: string; key: string; check: Check } | undefined,
+  /** `turns`: how many turns the session has run; a starter prompt with params needs a session with none. */
+  session: undefined as { id: string; key: string; check: Check; turns: number } | undefined,
   busy: false,
   events: [] as TraceEntry[],
   filter: 'all',

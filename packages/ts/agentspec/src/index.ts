@@ -51,14 +51,30 @@ export {
   type RegistryKind,
   type RegistryReference,
 } from './reference.ts';
-export { envSecrets, HttpRegistry, type HttpRegistryOptions, type SecretResolver } from './http-registry.ts';
+export { envSecrets, HttpRegistry, type HttpRegistryOptions, type IndexVersion, type SecretResolver } from './http-registry.ts';
 export { defaultCacheDir, RegistryCache } from './registry-cache.ts';
 export { RegistryChain, registryChainFrom, type RegistriesConfig, type RegistryChainFromOptions, type RegistryChainOptions } from './registry-chain.ts';
 export { contentFile, integrityOf, type Content } from './content.ts';
 export { handlerWithValidator, parseHandlerCatalog, type HandlerCatalog, type HandlerInfo, type HandlerKind } from './handlers.ts';
 export { findSecrets, type SecretFinding } from './secrets.ts';
 export { checkSources, generatedTools, type GeneratedTool } from './sources.ts';
-export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, HOOK_ONLY_EVENTS, referenceSites } from './locations.ts';
+export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, evalsSites, HOOK_ONLY_EVENTS, referenceSites } from './locations.ts';
 export { parseYaml, type ParsedYaml } from './yaml.ts';
-export { agentSchema, crewSchema, crewV2Schema, extensionSchema, handlersSchema, knowledgeSchema, patternSchema, schemaIssues, validateKnowledgeSchema, type SchemaIssue } from './schemas.ts';
+export { besideDiagnostics, evalsFieldDiagnostics, validateEvals, type EvalsFieldOptions, type EvalsOptions, type LoadedSuite } from './evals.ts';
+export { iconProblem, isSpdxExpression, MAX_ICON_BYTES, metadataDiagnostics, unsafeSvg, type MetadataOptions } from './metadata.ts';
+export {
+  agentSchema,
+  crewSchema,
+  crewV2Schema,
+  evalReportSchema,
+  evalsSchema,
+  extensionSchema,
+  handlersSchema,
+  knowledgeSchema,
+  patternSchema,
+  schemaIssues,
+  validateEvalReportSchema,
+  validateKnowledgeSchema,
+  type SchemaIssue,
+} from './schemas.ts';
 export type { Diagnostic, DiagnosticCode } from './diagnostics.ts';

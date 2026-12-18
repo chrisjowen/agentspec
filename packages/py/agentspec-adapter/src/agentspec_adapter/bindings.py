@@ -6,13 +6,12 @@ import copy
 import os
 import re
 from collections.abc import Callable
-from dataclasses import replace
 from typing import Any, TypeVar
 
 from jsonschema import Draft202012Validator
 
 from .errors import BindingError, ParamsError
-from .types import McpServerSpec, RemoteSpec, ResolvedAgent
+from .types import ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
@@ -61,30 +60,6 @@ def track_secrets(secrets: SecretResolver) -> tuple[SecretResolver, dict[str, st
         return value
 
     return resolver, filled
-
-
-def fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
-    """A copy of an MCP server entry with its `${secret:NAME}` placeholders filled."""
-    where = f'mcp server "{server.name}"'
-    if server.transport == "http":
-        return replace(server, url=fill(server.url or "", secrets, where), headers={k: fill(v, secrets, where) for k, v in server.headers.items()})
-    return replace(
-        server,
-        command=fill(server.command or "", secrets, where),
-        args=[fill(a, secrets, where) for a in server.args],
-        env={k: fill(v, secrets, where) for k, v in server.env.items()},
-    )
-
-
-def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
-    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
-    return replace(
-        remote,
-        card=fill(remote.card, secrets, where) if remote.card is not None else None,
-        url=fill(remote.url, secrets, where) if remote.url is not None else None,
-        bearer=fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
-        headers={k: fill(v, secrets, where) for k, v in remote.headers.items()},
-    )
 
 
 def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:

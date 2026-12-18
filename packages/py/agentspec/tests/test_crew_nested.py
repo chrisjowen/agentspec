@@ -69,7 +69,10 @@ def test_accepts_a_member_in_place_of_a_nested_pattern(crew_dir: Path) -> None:
 
 def test_accepts_hooks_on_nested_patterns_events(crew_dir: Path) -> None:
     doc = parallel(
-        [{"key": "x", "run": "a"}, {"key": "y", "run": {"pattern": "loop@1", "loop": {"max_iterations": 2, "body": "b"}}}],
+        [
+            {"key": "x", "run": "a"},
+            {"key": "y", "run": {"pattern": "loop@1", "loop": {"max_iterations": 2, "body": "b"}}},
+        ],
         hooks={"on_iteration_end": [{"handler": "audit-log"}]},
     )
     assert check(doc, crew_dir).diagnostics == []
@@ -78,8 +81,16 @@ def test_accepts_hooks_on_nested_patterns_events(crew_dir: Path) -> None:
 @pytest.mark.parametrize(
     ("doc", "code", "pointer"),
     [
-        (loop({"pattern": "review@1", "review": {"generator": "a", "critic": "nobody"}}), "unknown-member", "/loop/body/review/critic"),
-        (parallel([{"key": "x", "run": "a"}, {"key": "y", "run": "nobody"}]), "unknown-member", "/parallel/branches/1/run"),
+        (
+            loop({"pattern": "review@1", "review": {"generator": "a", "critic": "nobody"}}),
+            "unknown-member",
+            "/loop/body/review/critic",
+        ),
+        (
+            parallel([{"key": "x", "run": "a"}, {"key": "y", "run": "nobody"}]),
+            "unknown-member",
+            "/parallel/branches/1/run",
+        ),
         (loop({"pattern": "review@1", "review": {"generator": "a"}}), "pattern-block", "/loop/body/review"),
         (loop({"pattern": "review@1"}), "pattern-block", "/loop/body"),
         (loop({**REVIEW, "extra": 1}), "unknown-key", "/loop/body/extra"),

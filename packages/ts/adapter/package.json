@@ -18,6 +18,11 @@
       "agentspec-source": "./src/conformance/index.ts",
       "types": "./dist/conformance/index.d.ts",
       "default": "./dist/conformance/index.js"
+    },
+    "./evals": {
+      "agentspec-source": "./src/evals/index.ts",
+      "types": "./dist/evals/index.d.ts",
+      "default": "./dist/evals/index.js"
     }
   },
   "files": [

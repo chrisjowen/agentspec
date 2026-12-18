@@ -13,11 +13,13 @@ import {
   type Crew,
   type HandlerRegistry,
   type HarnessAdapter,
+  type Metadata,
   type ModelPreferences,
   type ResolvedAgent,
   type ResolvedCrew,
 } from '@agentspec/adapter';
 import { parseYaml } from 'agentspec';
+import { catalogue as catalogueOf, type Catalogue } from './catalogue.ts';
 import { playgroundHandlers, playgroundTools, webSearch } from './host.ts';
 import { kestExtensions, kestIssues, KestStartError, registerKestForCheck, startKestSidecar, usesKest } from './kest.ts';
 import type { Ledger } from './ledger.ts';
@@ -26,8 +28,8 @@ import { PlaygroundSession } from './playground-session.ts';
 import { checkFiles, clampCrew, RequestError, sandboxed, sandboxIssues, writeFiles } from './sandbox.ts';
 import type { CheckResult, Problem, RunRequest, ServiceOptions, StreamEvent } from './session-types.ts';
 
-/** What a loaded file set is, before it is bound to a harness. */
-type Loaded = { kind: 'agent'; agent: ResolvedAgent } | { kind: 'crew'; crew: ResolvedCrew };
+/** What a loaded file set is, before it is bound to a harness, with the entry's catalogue `metadata`. */
+type Loaded = ({ kind: 'agent'; agent: ResolvedAgent } | { kind: 'crew'; crew: ResolvedCrew }) & { metadata: Metadata | undefined };
 
 interface Bound {
   check: CheckResult;
@@ -84,7 +86,7 @@ export class Playground {
         await session.close();
         return { check: bound.check };
       }
-      session.attach(bound.check.kind!, bound.agent, bound.crew);
+      session.attach(bound.check.kind!, bound.agent, bound.crew, bound.check.catalogue);
       this.#sessions.set(id, session);
       return { session, check: bound.check };
     } catch (error) {
@@ -117,12 +119,15 @@ export class Playground {
     await Promise.allSettled([...this.#sessions.keys()].map((id) => this.close(id)));
   }
 
-  /** Run one turn, unless too many are running already. */
-  async turn(session: PlaygroundSession, text: string, emit: (event: StreamEvent) => void): Promise<void> {
+  /**
+   * Run one turn, unless too many are running already. `params` (a starter prompt's) apply when
+   * the agent's session starts, so only on its first turn.
+   */
+  async turn(session: PlaygroundSession, text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined } = {}): Promise<void> {
     if (this.#activeTurns >= (this.#options.maxActiveTurns ?? 3)) throw new RequestError('the playground is busy; try again in a minute', 503);
     this.#activeTurns++;
     try {
-      await session.turn(text, emit);
+      await session.turn(text, emit, options);
     } finally {
       this.#activeTurns--;
     }
@@ -139,9 +144,15 @@ export class Playground {
     const handlers = this.#catalog();
     const path = join(dir, entry);
     const parsed = parseYaml(await readFile(path, 'utf8'));
-    const spec = (parsed.value as { spec?: unknown } | undefined)?.spec;
-    if (spec === 'crew/v1') return { kind: 'crew', crew: await loadCrew(path, { registry: this.#options.registry, handlers, lock: false }) };
-    return { kind: 'agent', agent: await loadAgent(path, { registry: this.#options.registry, handlers, lock: false }) };
+    const doc = parsed.value as { spec?: unknown; metadata?: unknown } | undefined;
+    if (doc?.spec === 'crew/v1') {
+      const crew = await loadCrew(path, { registry: this.#options.registry, handlers, lock: false });
+      // The crew validated, so its `metadata` (if any) has the agent/v1 §3.1 shape.
+      const metadata = (crew as { metadata?: Metadata }).metadata ?? (typeof doc.metadata === 'object' && doc.metadata !== null ? (doc.metadata as Metadata) : undefined);
+      return { kind: 'crew', crew, metadata };
+    }
+    const agent = await loadAgent(path, { registry: this.#options.registry, handlers, lock: false });
+    return { kind: 'agent', agent, metadata: agent.metadata };
   }
 
   async #bind(dir: string, files: Record<string, string>, entry: string, request: RunRequest, live: { session: PlaygroundSession; workDir: string } | undefined): Promise<Bound> {
@@ -154,8 +165,9 @@ export class Playground {
       const at = line !== undefined ? { line, column: column ?? 1 } : locate(file, pointer);
       return { file, code, pointer, message, ...(at ? { line: at.line, column: at.column } : {}) };
     };
+    let catalogue: Catalogue | undefined;
     const result = (stage: CheckResult['stage'], kind: CheckResult['kind'], problems: Problem[], extra: Partial<CheckResult> = {}): Bound => ({
-      check: { ok: stage === undefined, kind, ...(stage ? { stage } : {}), problems, bindings: [], clamped: [], ...extra },
+      check: { ok: stage === undefined, kind, ...(stage ? { stage } : {}), problems, bindings: [], clamped: [], ...(catalogue ? { catalogue } : {}), ...extra },
     });
 
     let loaded: Loaded;
@@ -166,6 +178,8 @@ export class Playground {
       throw error;
     }
     const kind = loaded.kind;
+    const identity = loaded.kind === 'agent' ? loaded.agent : loaded.crew;
+    catalogue = catalogueOf(identity, loaded.metadata, entry, request.locale);
 
     const refused = [...sandboxIssues(loaded), ...kestIssues(loaded, dir, this.#options.kestCommand !== undefined)];
     if (refused.length > 0) return result('sandbox', kind, refused.map((i) => problem(fileOf(i.file), 'sandbox', i.pointer, i.message)));
@@ -228,7 +242,7 @@ export class Playground {
     try {
       if (loaded.kind === 'agent') {
         const agent = await createAgent(loaded.agent, { ...common, adapter: adapterFor(loaded.agent.name), tools: playgroundTools([loaded.agent], search) });
-        return { check: { ok: true, kind, problems: [], bindings, clamped }, agent };
+        return { check: { ok: true, kind, problems: [], bindings, clamped, catalogue }, agent };
       }
       const members = loaded.crew.members.flatMap((m) => (m.kind === 'local' ? [m] : []));
       const adapters = Object.fromEntries(members.map((m) => [m.name, adapterFor(m.name)]));
@@ -241,7 +255,7 @@ export class Playground {
         human: live ? live.session.humanChannel() : { ask: async () => ({ verdict: 'deny' }) },
         registry: this.#options.registry,
       });
-      return { check: { ok: true, kind, problems: [], bindings, clamped }, crew };
+      return { check: { ok: true, kind, problems: [], bindings, clamped, catalogue }, crew };
     } catch (error) {
       if (error instanceof UnsupportedFeatureError) {
         return result('harness', kind, error.issues.map((i) => problem(entry, 'unsupported', i.pointer, `UnsupportedFeatureError: ${i.part}: ${i.message}`)), { bindings, clamped });

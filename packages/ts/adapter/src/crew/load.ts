@@ -72,7 +72,7 @@ export async function loadCrew(path: string, options: LoadCrewOptions = {}): Pro
     throw new AgentLoadError(file, [{ code: 'schema', pointer: '/spec', message: 'not a crew/v1 file' }]);
   }
   const baseDir = dirname(file);
-  const validation = await validateCrew(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock });
+  const validation = await validateCrew(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock, ignoreEvals: true });
   if (!validation.valid || !validation.pattern) throw new AgentLoadError(file, locate(validation.diagnostics));
   const pattern = validation.pattern;
 

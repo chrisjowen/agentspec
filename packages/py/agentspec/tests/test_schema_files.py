@@ -16,6 +16,8 @@ def test_every_canonical_schema_is_packaged() -> None:
         "agent.schema.json",
         "crew-v2.schema.json",
         "crew.schema.json",
+        "eval-report.schema.json",
+        "evals.schema.json",
         "extension.schema.json",
         "handlers.schema.json",
         "knowledge.schema.json",

@@ -14,6 +14,8 @@
  * - `spec: pattern/v1` manifests are served the same way as `pattern://docs/<id>`, and
  *   checked by validating a minimal crew that uses them.
  * - `spec: handlers/v1` catalogues must parse, and `spec: knowledge/v1` manifests must match their schema.
+ * - `spec: evals/v1` suites are validated on their own (schema, case ids, judge handlers);
+ *   checks against the subject (starters, doubles, params) need an agent file, which a block lacks.
  * - Tool set, guard set and MCP server parts are checked as the `tools`, `guards` or
  *   `mcp` entry they expand into.
  *
@@ -43,7 +45,7 @@ import {
 const SITE = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = join(SITE, '..');
 const DOCS = join(SITE, 'src/content/docs');
-const GENERATED = new Set(['reference/fields.md', 'reference/specification.md', 'reference/crew-specification.md', 'reference/workflow-specification.md']);
+const GENERATED = new Set(['reference/fields.md', 'reference/specification.md', 'reference/crew-specification.md', 'reference/workflow-specification.md', 'reference/evals-specification.md']);
 const CORE: ReadonlySet<string> = new Set(CORE_KEYS);
 
 type Json = Record<string, unknown>;
@@ -150,6 +152,16 @@ for (const pageBlocks of pages) {
     if (doc.spec === 'handlers/v1') {
       const { catalog, issues } = parseHandlerCatalog(doc);
       if (!catalog) failures.push(`${where(block)}: invalid handlers/v1: ${issues.map((i) => `${i.pointer} ${i.message}`).join('; ')}`);
+      continue;
+    }
+
+    if (doc.spec === 'evals/v1') {
+      const result = await validateDocument(doc, { handlers });
+      const codes = [...new Set(result.diagnostics.map((d) => d.code))].sort();
+      if (codes.join() !== expected.join()) {
+        const detail = result.diagnostics.map((d) => `  [${d.code}] ${d.pointer || '/'}: ${d.message}`).join('\n');
+        failures.push(expected.length > 0 ? `${where(block)}: expected [${expected.join(', ')}], got [${codes.join(', ')}]\n${detail}` : `${where(block)}: invalid\n${detail}`);
+      }
       continue;
     }
 

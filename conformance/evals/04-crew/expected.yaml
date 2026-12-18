@@ -1,0 +1,6 @@
+description: >-
+  A crew/v1 case runs the crew once: a member double answers for b, a before_message guard denies every
+  message to c, and outcome, votes, denied messages and rounds are checked.
+subject: crew.yaml
+cases:
+  majority-rejects: { passed: false, expectations: [true, true, false, true, true] }

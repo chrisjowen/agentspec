@@ -19,6 +19,10 @@ export const patternSchema = loadSchema('pattern.schema.json');
 export const crewV2Schema = loadSchema('crew-v2.schema.json');
 /** The knowledge/v1 manifest JSON Schema (schema/knowledge.schema.json). */
 export const knowledgeSchema = loadSchema('knowledge.schema.json');
+/** The evals/v1 JSON Schema (schema/evals.schema.json). */
+export const evalsSchema = loadSchema('evals.schema.json');
+/** The eval-report/v1 JSON Schema (schema/eval-report.schema.json). */
+export const evalReportSchema = loadSchema('eval-report.schema.json');
 
 /** A fresh Ajv instance configured the way the reference validator uses JSON Schema. */
 export function createAjv(): Ajv2020 {
@@ -33,6 +37,8 @@ export const validateCrewSchema: ValidateFunction = ajv.compile(crewSchema);
 export const validatePatternSchema: ValidateFunction = ajv.compile(patternSchema);
 export const validateCrewV2Schema: ValidateFunction = ajv.compile(crewV2Schema);
 export const validateKnowledgeSchema: ValidateFunction = ajv.compile(knowledgeSchema);
+export const validateEvalsSchema: ValidateFunction = ajv.compile(evalsSchema);
+export const validateEvalReportSchema: ValidateFunction = ajv.compile(evalReportSchema);
 
 /** Compile a third-party schema (extension block, pattern block or handler `with:`) in its own Ajv instance. */
 export function compileForeignSchema(schema: unknown): ValidateFunction {

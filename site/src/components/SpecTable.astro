@@ -1,10 +1,10 @@
 ---
-/** Renders a table lifted from SPEC.md or CREW_SPEC.md (see scripts/sync.ts), so the docs quote the spec exactly. */
+/** Renders a table lifted from SPEC.md, CREW_SPEC.md or EVALS_SPEC.md (see scripts/sync.ts), so the docs quote the spec exactly. */
 import * as data from '../lib/data.ts';
 import { inline } from '../lib/inline.ts';
 
 interface Props {
-  table: 'events' | 'diagnostics' | 'referenceKinds' | 'versions' | 'model' | 'match' | 'mcpForms' | 'topLevel' | 'crewEvents' | 'crewCodes' | 'crewCapabilities' | 'remoteProtocols';
+  table: 'events' | 'diagnostics' | 'referenceKinds' | 'versions' | 'model' | 'match' | 'mcpForms' | 'topLevel' | 'crewEvents' | 'crewCodes' | 'crewCapabilities' | 'remoteProtocols' | 'metadata' | 'evalFixtures' | 'evalExpectations' | 'evalResults';
 }
 
 const rows = data[Astro.props.table] as Record<string, string>[];

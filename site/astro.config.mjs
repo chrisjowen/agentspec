@@ -54,6 +54,7 @@ export default defineConfig({
             'spec/extensions',
             'spec/references',
             'spec/secrets',
+            'spec/metadata',
             'spec/validation',
           ],
         },
@@ -64,6 +65,10 @@ export default defineConfig({
         {
           label: 'Workflows',
           items: ['workflows/overview', 'workflows/firstmate'],
+        },
+        {
+          label: 'Evals',
+          items: ['evals/overview'],
         },
         {
           label: 'Integrations',
@@ -81,7 +86,7 @@ export default defineConfig({
         },
         {
           label: 'Reference',
-          items: ['reference/fields', 'reference/examples', 'reference/specification', 'reference/crew-specification', 'reference/workflow-specification'],
+          items: ['reference/fields', 'reference/examples', 'reference/specification', 'reference/crew-specification', 'reference/workflow-specification', 'reference/evals-specification'],
         },
       ],
     }),

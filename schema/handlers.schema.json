@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:agentspec:schema:handlers:v1",
   "title": "agentspec handlers/v1 catalogue",
-  "description": "The hook, guard and gate handler names and the memory and knowledge provider names a runtime registers, supplied to the reference validator so unknown handlers fail validation. Not part of an agent file.",
+  "description": "The hook, guard, gate and judge handler names and the memory and knowledge provider names a runtime registers, supplied to the reference validator so unknown handlers fail validation. Not part of an agent file.",
   "type": "object",
   "required": ["spec", "handlers"],
   "properties": {
@@ -15,11 +15,11 @@
         "properties": {
           "description": { "type": "string" },
           "kinds": {
-            "description": "Where the handler may be used: hooks, guards, crew/v2 gates (as a gate decider), or as a memory or knowledge provider. Defaults to hook and guard.",
+            "description": "Where the handler may be used: hooks, guards, crew/v2 gates (as a gate decider), eval judges (evals/v1), or as a memory or knowledge provider. Defaults to hook and guard.",
             "type": "array",
             "minItems": 1,
             "uniqueItems": true,
-            "items": { "enum": ["hook", "guard", "gate", "memory", "knowledge"] }
+            "items": { "enum": ["hook", "guard", "gate", "judge", "memory", "knowledge"] }
           },
           "schema": {
             "description": "JSON Schema for the entry's (or the memory or knowledge source's) `with:` value.",

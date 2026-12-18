@@ -47,6 +47,7 @@ guards:
 - **`members`** are local agent files (`agent:`, a `file:` or `agent://` reference) or remote agents (`remote:`, over A2A, MCP or plain HTTP). See [Members and remote agents](/crews/members/).
 - **`pattern`** names the interaction by reference, like an extension. The pattern's manifest owns one top-level block (`committee:` above) and validates it with its own JSON Schema. Seven patterns ship, each a package of its own, and they compose: [`orchestrator@1`, `committee@1`, `parallel@1`, `hierarchy@1`, `review@1`, `loop@1` and `human@1`](/crews/patterns/).
 - **`outcome`**, **`limits`**, **`hooks`** and **`guards`** say how the result is produced, what bounds a run, and what runs on each message. See [Messages, guards and outcomes](/crews/messages/).
+- **`metadata`** and **`evals`** work as they do for an agent: [catalogue metadata](/spec/metadata/) presents the crew in registries and UIs (a crew has no params, so its starter prompts take none), and [eval suites](/evals/overview/) run the crew against doubled members.
 
 ## Coordinated messaging
 

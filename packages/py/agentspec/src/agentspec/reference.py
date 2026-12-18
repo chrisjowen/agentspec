@@ -10,9 +10,11 @@ from typing import Literal, TypeAlias, get_args
 
 from ._jsregex import JS_WHITESPACE_CLASS
 
-RegistryKind: TypeAlias = Literal["skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "knowledge", "agent", "pattern"]
+RegistryKind: TypeAlias = Literal[
+    "skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "knowledge", "agent", "pattern", "evals"
+]
 
-#: Registry reference kinds: those of agent/v1, plus `agent` and `pattern`, which crew/v1 uses.
+#: Registry reference kinds: those of agent/v1 (including `evals`, for eval suites), plus `agent` and `pattern`, which crew/v1 uses.
 REGISTRY_KINDS: tuple[RegistryKind, ...] = get_args(RegistryKind)
 
 ReferenceErrorCode: TypeAlias = Literal["invalid-reference", "reference-kind", "file-escape"]

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, TypeAlias
 
 from .diagnostics import Diagnostic
-from .locations import is_object, reference_sites
+from .locations import evals_sites, is_object, reference_sites
 from .reference import REGISTRY_KINDS, FileReference, Reference, ReferenceParseError, RegistryKind, RegistryReference
 from .resolver import RegistryResolver, Resolved, ResolveError, resolve_reference
 
@@ -34,8 +34,8 @@ class LockEntry:
         return out
 
 
-#: The specs a lock file can belong to.
-LockSpec: TypeAlias = Literal["agent/v1", "crew/v1"]
+#: The specs a lock file can belong to. `evals/v1` is the eval lock (`<base>.evals.lock`) of a file's `evals` suites.
+LockSpec: TypeAlias = Literal["agent/v1", "crew/v1", "evals/v1"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,18 +119,20 @@ def create_lock(
     registry: RegistryResolver | None = None,
     previous: Lock | None = None,
     update: bool = False,
+    evals: bool = False,
 ) -> LockResult:
     """Resolve every reference in an agent or crew document into a lock.
 
     The `previous` lock's registry versions are kept unless `update` is set, which
-    re-resolves registry references to the newest matching versions.
+    re-resolves registry references to the newest matching versions. With `evals`, lock the
+    file's eval suites (`evals`) instead of its parts: the eval lock, `<base>.evals.lock`.
     """
     references: dict[str, LockEntry] = {}
     diagnostics: list[Diagnostic] = []
     held = None if update else previous
     from .crew import nested_pattern_sites  # crew imports this module
 
-    sites = [*reference_sites(doc), *nested_pattern_sites(doc, base_dir, registry, held)]
+    sites = evals_sites(doc) if evals else [*reference_sites(doc), *nested_pattern_sites(doc, base_dir, registry, held)]
     for site in sites:
         if not isinstance(site.raw, str) or site.raw in references:
             continue
@@ -151,7 +153,9 @@ def create_lock(
             url=resolved.url,
             integrity=resolved.integrity,
         )
-    spec: LockSpec = "crew/v1" if is_object(doc) and doc.get("spec") == "crew/v1" else "agent/v1"
+    spec: LockSpec = (
+        "evals/v1" if evals else "crew/v1" if is_object(doc) and doc.get("spec") == "crew/v1" else "agent/v1"
+    )
     return LockResult(Lock(references, spec=spec, live=_live_sources(doc)), diagnostics)
 
 
@@ -203,10 +207,10 @@ def parse_lock(text: str) -> Lock:
         not isinstance(value, dict)
         or isinstance(value.get("lockVersion"), bool)
         or value.get("lockVersion") != 1
-        or value.get("spec") not in ("agent/v1", "crew/v1")
+        or value.get("spec") not in ("agent/v1", "crew/v1", "evals/v1")
         or not isinstance(value.get("references"), dict)
     ):
-        raise ValueError("not an agent/v1 or crew/v1 lockVersion 1 lock file")
+        raise ValueError("not an agent/v1, crew/v1 or evals/v1 lockVersion 1 lock file")
     kinds = (*REGISTRY_KINDS, "file")
     references: dict[str, LockEntry] = {}
     for ref, entry in value["references"].items():

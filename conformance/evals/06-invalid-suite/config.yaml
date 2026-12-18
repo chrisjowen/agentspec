@@ -1,0 +1,4 @@
+spec: agent/v1
+name: broken
+prompt: Hi.
+evals: [file:./evals.yaml]

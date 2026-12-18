@@ -1,0 +1,6 @@
+description: Guards run for real; ask is answered from fixtures.human, in order, and declined once the answers run out.
+subject: config.yaml
+cases:
+  approved: { passed: true, expectations: [true, true, true, true] }
+  declined-and-denied: { passed: false, expectations: [true, true, false, true, true, false] }
+  no-answers-left: { passed: true, expectations: [true] }

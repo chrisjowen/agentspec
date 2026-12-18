@@ -22,6 +22,8 @@ export interface BoundTool {
   parameters: JsonSchema;
   /** `agent` for sub-agents, remote agents and a crew lead's delegates. */
   kind: 'function' | 'agent';
+  /** For an MCP server's tool bound as a function (an eval double): the server's key, which the gate reports as the call's `mcp`. */
+  mcp?: string;
   invoke(args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
 }
 

@@ -177,3 +177,29 @@ def test_rejects_a_registry_the_chain_does_not_know(server, tmp_path) -> None:
     with pytest.raises(ResolveError) as error:
         RegistryChain({}).resolve(bare)
     assert error.value.code == "no-default-registry"
+
+
+def test_serves_parts_metadata_in_the_reference_registry_servers_index(tmp_path) -> None:
+    part = tmp_path / "registry" / "agent" / "acme" / "desk" / "1.0.0"
+    part.mkdir(parents=True)
+    (part / "config.yaml").write_text(
+        "spec: agent/v1\nname: desk\nprompt: hi\nmetadata: { title: Desk, license: MIT, icon: file:./icon.svg }\n"
+    )
+    (part / "icon.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>'
+    )
+    process = subprocess.Popen(
+        ["node", str(ROOT / "conformance" / "fixtures" / "registry-server.mjs"), str(tmp_path / "registry")],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        line = process.stdout.readline()
+        match = re.match(r"ready (\S+)", line)
+        assert match, f"registry server did not start: {line!r}"
+        versions = HttpRegistry(match.group(1), cache_dir=False).versions(ref("agent://acme/desk"))
+        assert versions["1.0.0"].metadata == {"title": "Desk", "license": "MIT", "icon": "icon.svg"}
+    finally:
+        process.kill()
+        process.wait()
