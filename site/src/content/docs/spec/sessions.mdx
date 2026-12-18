@@ -22,13 +22,15 @@ The adapters define one small interface in TypeScript and Python, shaped like th
 ```ts
 interface SessionStore {
   readonly durable: boolean;
-  create(session: NewSession): Promise<SessionRecord>;
-  appendTurn(id: string, turn: TurnRecord): Promise<void>;   // atomic, in order, idempotent by index
+  create(session: NewSession): Promise<SessionRecord>;       // assigns a generation, returned on the record
+  appendTurn(id: string, generation: string, turn: TurnRecord): Promise<void>;   // atomic, in order, idempotent by index
   load(id: string): Promise<{ session: SessionRecord; turns: TurnRecord[] } | undefined>;
   list(filter?: { agent?: string; before?: string; limit?: number }): Promise<SessionRecord[]>;
   delete(id: string): Promise<void>;
 }
 ```
+
+`generation` is an opaque token `create` assigns, distinct from any earlier session the same id held. A session handle carries the generation it was created or resumed with; `appendTurn` is refused once the id is deleted and a new session created under it, rather than silently landing a stale turn on the new one.
 
 | Store | Durable | Notes |
 | --- | --- | --- |
@@ -39,7 +41,7 @@ Other backends (SQLite, Postgres, Redis, a durable-execution engine) are separat
 
 ## What is stored
 
-- **The session**: the agent's name, the hashes of the agent file and its lock, the params, the identity it runs for, and its times.
+- **The session**: the agent's name, a generation token distinct from any earlier session its id held, the hashes of the agent file and its lock, the params, the identity it runs for, and its times.
 - **Each finished turn**: the input as the user gave it, the response or why it was denied or withheld, every tool call with its arguments, result and verdicts, every guard decision, the ids of memories written, and the cost. Streamed deltas are not stored.
 - **Never**: filled `${secret:NAME}` values. They are written as their placeholders, and a host can pass `redact` to remove more before each write.
 

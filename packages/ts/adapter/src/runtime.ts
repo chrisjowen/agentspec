@@ -181,9 +181,9 @@ export class Agent {
     const { plan } = prepared;
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params, resumed: false });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
-    await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
+    const record = await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
     const harness = await this.adapter.createSession(plan);
-    return this.#session(prepared, 0, false, harness);
+    return this.#session(prepared, 0, false, harness, record.generation);
   }
 
   /**
@@ -206,7 +206,7 @@ export class Agent {
     const start = await prepared.plan.policy.evaluate('on_session_start', { params: prepared.plan.params, resumed: true });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(prepared.plan);
-    return this.#session(prepared, turns.length, true, harness);
+    return this.#session(prepared, turns.length, true, harness, session.generation);
   }
 
   /**
@@ -232,14 +232,14 @@ export class Agent {
     return { agent: this.definition, handlers, secrets: this.#needs.secrets, environment: this.#needs.environment, approve, onHookError, observe, now: this.#options.now?.() ?? new Date() };
   }
 
-  #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>): AgentSession {
+  #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>, generation: string): AgentSession {
     const { plan } = prepared;
     const rules = { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia };
-    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, this.#runtime(prepared, turns, resumed), prepared.output, rules);
+    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, this.#runtime(prepared, turns, resumed, generation), prepared.output, rules);
   }
 
-  #runtime(prepared: Prepared, turns: number, resumed: boolean): SessionRuntime {
-    return { store: this.sessions, sources: prepared.sources, recorder: prepared.recorder, filled: prepared.filled, redact: this.#options.redact, turns, resumed };
+  #runtime(prepared: Prepared, turns: number, resumed: boolean, generation: string): SessionRuntime {
+    return { store: this.sessions, sources: prepared.sources, recorder: prepared.recorder, filled: prepared.filled, redact: this.#options.redact, turns, resumed, generation };
   }
 
   /**
@@ -274,8 +274,8 @@ export class Agent {
       plan,
       ...(output ? { output } : {}),
       start: async () => {
-        await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
-        return new TurnStore(plan.sessionId, this.#runtime(prepared, 0, false));
+        const record = await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
+        return new TurnStore(plan.sessionId, this.#runtime(prepared, 0, false, record.generation));
       },
     };
   }

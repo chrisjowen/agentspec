@@ -15,14 +15,15 @@ export class MemorySessionStore implements SessionStore {
     const id = session.id ?? randomUUID();
     if (this.#sessions.has(id)) throw new SessionStoreError('conflict', `session ${id} already exists`);
     const at = this.#now().toISOString();
-    const record: SessionRecord = { ...structuredClone(session), version: 1, id, createdAt: at, updatedAt: at, status: 'active', turns: 0 };
+    const record: SessionRecord = { ...structuredClone(session), version: 1, id, generation: randomUUID(), createdAt: at, updatedAt: at, status: 'active', turns: 0 };
     this.#sessions.set(id, { session: record, turns: [] });
     return structuredClone(record);
   }
 
-  async appendTurn(id: string, turn: TurnRecord): Promise<void> {
+  async appendTurn(id: string, generation: string, turn: TurnRecord): Promise<void> {
     const stored = this.#sessions.get(id);
     if (!stored) throw new SessionStoreError('not-found', `no session ${id}`);
+    if (stored.session.generation !== generation) throw new SessionStoreError('not-found', `session ${id} was deleted and replaced; this is a different session`);
     if (checkAppend(id, stored.turns, turn) === 'retry') return;
     stored.turns.push(structuredClone(turn));
     stored.session = withTurns(stored.session, stored.turns);

@@ -69,7 +69,7 @@ class FileSessionStore:
         id = session.get("id") or str(uuid.uuid4())
         at = iso(self._now())
         rest = {k: copy.deepcopy(v) for k, v in session.items() if k != "id"}
-        record: SessionRecord = {**rest, "version": 1, "id": id, "createdAt": at, "updatedAt": at, "status": "active", "turns": 0}
+        record: SessionRecord = {**rest, "version": 1, "id": id, "generation": str(uuid.uuid4()), "createdAt": at, "updatedAt": at, "status": "active", "turns": 0}
         (self.dir / _IDS).mkdir(parents=True, exist_ok=True)
         try:
             with self._reservation(id).open("x", encoding="utf-8", newline="") as out:
@@ -92,7 +92,7 @@ class FileSessionStore:
             raise
         return record
 
-    async def append_turn(self, id: str, turn: TurnRecord) -> None:
+    async def append_turn(self, id: str, generation: str, turn: TurnRecord) -> None:
         file = self._find(id)
         if file is None:
             raise SessionStoreError("not-found", f"no session {id}")
@@ -101,6 +101,8 @@ class FileSessionStore:
                 stored = _read_session(file, id)
             except FileNotFoundError:
                 raise SessionStoreError("not-found", f"no session {id}") from None
+            if stored.session["generation"] != generation:
+                raise SessionStoreError("not-found", f"session {id} was deleted and replaced; this is a different session")
             if check_append(id, stored.turns, turn) == "retry":
                 return
             # Drop a torn last line before appending, so the new turn starts on a line of its own.

@@ -54,8 +54,8 @@ async def _rejects(code: str, action: Awaitable[Any]) -> None:
 async def _creates_and_loads(store: SessionStore) -> None:
     created = await store.create({"agent": "desk", "params": {"tier": "pro"}, "identity": {"user": "u1"}, "agentHash": "sha256-a"})
     _check(created["version"] == 1 and created["turns"] == 0 and created["status"] == "active", f"created {created}")
-    await store.append_turn(created["id"], turn_record(0))
-    await store.append_turn(created["id"], turn_record(1))
+    await store.append_turn(created["id"], created["generation"], turn_record(0))
+    await store.append_turn(created["id"], created["generation"], turn_record(1))
     loaded = await store.load(created["id"])
     _check(loaded is not None, "the session should load")
     assert loaded is not None
@@ -79,7 +79,7 @@ async def _creates_one_of_two_at_once(store: SessionStore) -> None:
     _check(len(created) == 1, f"exactly one create should succeed: {results}")
     refused = [r for r in results if isinstance(r, BaseException)]
     _check(all(isinstance(r, SessionStoreError) and r.code == "conflict" for r in refused), f"the other should be a conflict: {refused}")
-    await store.append_turn("raced", turn_record(0))
+    await store.append_turn("raced", created[0]["generation"], turn_record(0))
     loaded = await store.load("raced")
     _check(loaded is not None and loaded.session["agent"] == created[0]["agent"], "the session should be the one created")
     listed = [s["agent"] for s in await store.list() if s["id"] == "raced"]
@@ -87,47 +87,61 @@ async def _creates_one_of_two_at_once(store: SessionStore) -> None:
 
 
 async def _appends_idempotently(store: SessionStore) -> None:
-    id = (await store.create({"agent": "desk", "params": {}}))["id"]
-    await store.append_turn(id, turn_record(0))
-    await store.append_turn(id, turn_record(0))
-    await _rejects("conflict", store.append_turn(id, turn_record(0, output="different")))
-    await _rejects("conflict", store.append_turn(id, turn_record(2)))
+    created = await store.create({"agent": "desk", "params": {}})
+    id, generation = created["id"], created["generation"]
+    await store.append_turn(id, generation, turn_record(0))
+    await store.append_turn(id, generation, turn_record(0))
+    await _rejects("conflict", store.append_turn(id, generation, turn_record(0, output="different")))
+    await _rejects("conflict", store.append_turn(id, generation, turn_record(2)))
     loaded = await store.load(id)
     _check(loaded is not None and len(loaded.turns) == 1, "exactly one turn should be stored")
 
 
 async def _retry_in_another_order(store: SessionStore) -> None:
-    id = (await store.create({"agent": "desk", "params": {}}))["id"]
+    created = await store.create({"agent": "desk", "params": {}})
+    id, generation = created["id"], created["generation"]
     call = {"tool": "look", "args": {"query": "q", "options": {"limit": 2, "tags": ["a", "b"]}}, "verdict": "allow"}
-    await store.append_turn(id, turn_record(0, toolCalls=[call]))
+    await store.append_turn(id, generation, turn_record(0, toolCalls=[call]))
     reordered: Any = dict(reversed(turn_record(0).items()))
     reordered["toolCalls"] = [{"verdict": "allow", "args": {"options": {"tags": ["a", "b"], "limit": 2}, "query": "q"}, "tool": "look"}]
-    await store.append_turn(id, reordered)
+    await store.append_turn(id, generation, reordered)
     reordered["toolCalls"] = [{**call, "args": {"query": "q", "options": {"limit": 2, "tags": ["b", "a"]}}}]
-    await _rejects("conflict", store.append_turn(id, reordered))
+    await _rejects("conflict", store.append_turn(id, generation, reordered))
     loaded = await store.load(id)
     _check(loaded is not None and len(loaded.turns) == 1, "exactly one turn should be stored")
 
 
 async def _unknown_session(store: SessionStore) -> None:
-    await _rejects("not-found", store.append_turn("nope", turn_record(0)))
+    await _rejects("not-found", store.append_turn("nope", "g1", turn_record(0)))
     _check(await store.load("nope") is None, "an unknown session should load as None")
 
 
+async def _stale_generation_after_recreate(store: SessionStore) -> None:
+    first = await store.create({"id": "reused-gen", "agent": "desk", "params": {}})
+    await store.delete("reused-gen")
+    second = await store.create({"id": "reused-gen", "agent": "desk", "params": {}})
+    _check(first["generation"] != second["generation"], "a recreated session should get a new generation")
+    await _rejects("not-found", store.append_turn("reused-gen", first["generation"], turn_record(0)))
+    await store.append_turn("reused-gen", second["generation"], turn_record(0))
+    loaded = await store.load("reused-gen")
+    _check(loaded is not None and len(loaded.turns) == 1, "the append with the current generation should succeed")
+
+
 async def _marks_ended(store: SessionStore) -> None:
-    id = (await store.create({"agent": "desk", "params": {}}))["id"]
-    await store.append_turn(id, turn_record(0, ended=True))
-    loaded = await store.load(id)
+    created = await store.create({"agent": "desk", "params": {}})
+    await store.append_turn(created["id"], created["generation"], turn_record(0, ended=True))
+    loaded = await store.load(created["id"])
     _check(loaded is not None and loaded.session["status"] == "ended", "the session should be ended")
 
 
 async def _lists(store: SessionStore) -> None:
-    a = (await store.create({"agent": "alpha", "params": {}}))["id"]
-    b = (await store.create({"agent": "beta", "params": {}}))["id"]
-    c = (await store.create({"agent": "alpha", "params": {}}))["id"]
-    await store.append_turn(a, turn_record(0, at="2026-01-01T00:00:03.000Z"))
-    await store.append_turn(b, turn_record(0, at="2026-01-01T00:00:02.000Z"))
-    await store.append_turn(c, turn_record(0, at="2026-01-01T00:00:01.000Z"))
+    a = await store.create({"agent": "alpha", "params": {}})
+    b = await store.create({"agent": "beta", "params": {}})
+    c = await store.create({"agent": "alpha", "params": {}})
+    await store.append_turn(a["id"], a["generation"], turn_record(0, at="2026-01-01T00:00:03.000Z"))
+    await store.append_turn(b["id"], b["generation"], turn_record(0, at="2026-01-01T00:00:02.000Z"))
+    await store.append_turn(c["id"], c["generation"], turn_record(0, at="2026-01-01T00:00:01.000Z"))
+    a, b, c = a["id"], b["id"], c["id"]
     ids = [s["id"] for s in await store.list() if s["id"] in (a, b, c)]
     _check(ids == [a, b, c], f"newest first: {ids}")
     alpha = [s["id"] for s in await store.list(agent="alpha")]
@@ -138,8 +152,9 @@ async def _lists(store: SessionStore) -> None:
 
 
 async def _deletes(store: SessionStore) -> None:
-    id = (await store.create({"agent": "desk", "params": {}}))["id"]
-    await store.append_turn(id, turn_record(0))
+    created = await store.create({"agent": "desk", "params": {}})
+    id = created["id"]
+    await store.append_turn(id, created["generation"], turn_record(0))
     await store.delete(id)
     await store.delete(id)
     _check(await store.load(id) is None, "a deleted session should not load")
@@ -153,8 +168,9 @@ async def _deletes(store: SessionStore) -> None:
 
 
 async def _concurrent_appends(store: SessionStore) -> None:
-    id = (await store.create({"agent": "desk", "params": {}}))["id"]
-    results = await asyncio.gather(*(store.append_turn(id, turn_record(i)) for i in range(4)), return_exceptions=True)
+    created = await store.create({"agent": "desk", "params": {}})
+    id, generation = created["id"], created["generation"]
+    results = await asyncio.gather(*(store.append_turn(id, generation, turn_record(i)) for i in range(4)), return_exceptions=True)
     loaded = await store.load(id)
     assert loaded is not None
     _check([t["index"] for t in loaded.turns] == list(range(len(loaded.turns))), "stored turns are contiguous")
@@ -168,6 +184,7 @@ _CASES: dict[str, Callable[[SessionStore], Awaitable[None]]] = {
     "appends idempotently by turn index and refuses a turn out of order": _appends_idempotently,
     "takes a retried turn with its object members in another order as the same turn, but not reordered array items": _retry_in_another_order,
     "refuses a turn for an unknown session and loads nothing for one": _unknown_session,
+    "refuses a turn whose generation predates a delete and re-create under the same id, even at turn 0": _stale_generation_after_recreate,
     "marks a session ended by its last turn": _marks_ended,
     "lists sessions newest first, by agent, before a time and up to a limit": _lists,
     "deletes a session for good, and deleting an unknown one does nothing": _deletes,
@@ -180,12 +197,13 @@ _DURABLE = "is durable: a reopened store sees every session and turn"
 async def _durable(open_store: StoreFactory, reopen: StoreFactory) -> None:
     store = await _make(open_store)
     _check(store.durable is True, "the store should be durable")
-    id = (await store.create({"agent": "desk", "params": {"a": 1}}))["id"]
-    await store.append_turn(id, turn_record(0))
+    created = await store.create({"agent": "desk", "params": {"a": 1}})
+    id, generation = created["id"], created["generation"]
+    await store.append_turn(id, generation, turn_record(0))
     again = await _make(reopen)
     loaded = await again.load(id)
     _check(loaded is not None and loaded.turns == [turn_record(0)], "the reopened store should see the session")
-    await again.append_turn(id, turn_record(1))
+    await again.append_turn(id, generation, turn_record(1))
     seen = await store.load(id)
     _check(seen is not None and len(seen.turns) == 2, "the first store should see the turn the reopened one appended")
 

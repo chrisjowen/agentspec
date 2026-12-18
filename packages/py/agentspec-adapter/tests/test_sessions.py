@@ -58,7 +58,7 @@ def _release(token: Path) -> None:
 async def test_lays_sessions_out_one_line_per_turn(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
-    await store.append_turn(created["id"], turn_record(0))
+    await store.append_turn(created["id"], created["generation"], turn_record(0))
     lines = (tmp_path / "desk" / "s1.jsonl").read_text("utf-8").rstrip().split("\n")
     assert len(lines) == 2
     assert json.loads(lines[0])["id"] == "s1"
@@ -68,10 +68,10 @@ async def test_lays_sessions_out_one_line_per_turn(tmp_path: Path) -> None:
 
 async def test_keeps_session_ids_that_differ_only_in_case_in_different_files(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
-    await store.create({"id": "Abc", "agent": "desk", "params": {}})
-    await store.create({"id": "abc", "agent": "desk", "params": {}})
-    await store.append_turn("Abc", turn_record(0, input="upper"))
-    await store.append_turn("abc", turn_record(0, input="lower"))
+    upper = await store.create({"id": "Abc", "agent": "desk", "params": {}})
+    lower = await store.create({"id": "abc", "agent": "desk", "params": {}})
+    await store.append_turn("Abc", upper["generation"], turn_record(0, input="upper"))
+    await store.append_turn("abc", lower["generation"], turn_record(0, input="lower"))
     assert file_name("Abc").lower() != file_name("abc").lower()
     names = sorted(p.name for p in (tmp_path / "desk").iterdir() if p.name.endswith(".jsonl"))
     assert names == sorted([f"{file_name('Abc')}.jsonl", "abc.jsonl"])
@@ -83,11 +83,11 @@ async def test_keeps_session_ids_that_differ_only_in_case_in_different_files(tmp
 
 async def test_reserves_an_id_across_agents_a_session_file_no_reservation_names_is_not_found_by_it(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
-    await store.create({"id": "s1", "agent": "desk", "params": {}})
+    created = await store.create({"id": "s1", "agent": "desk", "params": {}})
     (tmp_path / "other").mkdir()
     header = {"version": 1, "id": "s1", "agent": "other", "params": {}, "createdAt": "2026-01-01T00:00:00.000Z"}
     (tmp_path / "other" / "s1.jsonl").write_text(json.dumps(header) + "\n", encoding="utf-8")
-    await store.append_turn("s1", turn_record(0))
+    await store.append_turn("s1", created["generation"], turn_record(0))
     loaded = await store.load("s1")
     assert loaded is not None and loaded.session["agent"] == "desk"
     await store.delete("s1")
@@ -98,12 +98,12 @@ async def test_reserves_an_id_across_agents_a_session_file_no_reservation_names_
 async def test_ignores_a_torn_last_line_and_the_next_turn_replaces_it(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
-    await store.append_turn(created["id"], turn_record(0))
+    await store.append_turn(created["id"], created["generation"], turn_record(0))
     with (tmp_path / "desk" / "s1.jsonl").open("a", encoding="utf-8") as out:
         out.write('{"version":1,"index":1,"inp')
     loaded = await store.load("s1")
     assert loaded is not None and len(loaded.turns) == 1
-    await store.append_turn("s1", turn_record(1))
+    await store.append_turn("s1", created["generation"], turn_record(1))
     loaded = await store.load("s1")
     assert loaded is not None and loaded.turns == [turn_record(0), turn_record(1)]
 
@@ -120,14 +120,14 @@ async def test_reports_a_damaged_line_in_the_middle_as_corrupt(tmp_path: Path) -
 
 async def test_recovers_the_complete_turns_when_a_torn_last_line_stops_part_way_through_a_character(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
-    await store.create({"id": "s1", "agent": "desk", "params": {}})
-    await store.append_turn("s1", turn_record(0, input="café"))
+    created = await store.create({"id": "s1", "agent": "desk", "params": {}})
+    await store.append_turn("s1", created["generation"], turn_record(0, input="café"))
     torn = '{"version":1,"index":1,"input":"café'.encode()
     with (tmp_path / "desk" / "s1.jsonl").open("ab") as out:
         out.write(torn[:-1])
     loaded = await store.load("s1")
     assert loaded is not None and loaded.turns == [turn_record(0, input="café")]
-    await store.append_turn("s1", turn_record(1))
+    await store.append_turn("s1", created["generation"], turn_record(1))
     loaded = await store.load("s1")
     assert loaded is not None and loaded.turns == [turn_record(0, input="café"), turn_record(1)]
 
@@ -175,7 +175,7 @@ async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_wai
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
     file = tmp_path / "desk" / "s1.jsonl"
     token = _hold_lock_as(file)
-    appending = asyncio.create_task(store.append_turn(created["id"], turn_record(0)))
+    appending = asyncio.create_task(store.append_turn(created["id"], created["generation"], turn_record(0)))
     await asyncio.sleep(0.05)
     file.unlink()
     _release(token)
@@ -183,6 +183,30 @@ async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_wai
         await appending
     assert caught.value.code == "not-found"
     assert not file.exists()
+
+
+async def test_rejects_an_append_whose_generation_predates_a_delete_and_recreate_while_it_waited_for_the_lock(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    first = await store.create({"id": "s1", "agent": "desk", "params": {}})
+    file = tmp_path / "desk" / "s1.jsonl"
+    token = _hold_lock_as(file)
+    appending = asyncio.create_task(store.append_turn("s1", first["generation"], turn_record(0)))
+    await asyncio.sleep(0.05)
+    # Simulate a concurrent delete() and create() for the same id finishing while append_turn still waits for the lock.
+    file.unlink()
+    (tmp_path / "@ids" / "s1").unlink()
+    with (tmp_path / "@ids" / "s1").open("x", encoding="utf-8") as out:
+        out.write("desk")
+    second_generation = "regenerated"
+    header = {"version": 1, "id": "s1", "agent": "desk", "params": {}, "generation": second_generation, "createdAt": "2026-01-02T00:00:00.000Z"}
+    file.write_text(json.dumps(header) + "\n", encoding="utf-8")
+    _release(token)
+    with pytest.raises(SessionStoreError) as caught:
+        await appending
+    assert caught.value.code == "not-found"
+    loaded = await store.load("s1")
+    assert loaded is not None and loaded.session["generation"] == second_generation
+    assert loaded.turns == []
 
 
 async def test_hold_lock_lets_exactly_one_of_many_waiters_reclaim_a_stale_lock(tmp_path: Path) -> None:

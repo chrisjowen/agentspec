@@ -41,8 +41,8 @@ describe('FileSessionStore', () => {
   it('lays sessions out as <dir>/<agent>/<id>.jsonl, one line per turn', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);
-    const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
-    await store.appendTurn(id, turnRecord(0));
+    const { id, generation } = await store.create({ id: 's1', agent: 'desk', params: {} });
+    await store.appendTurn(id, generation, turnRecord(0));
     const lines = readFileSync(join(dir, 'desk', 's1.jsonl'), 'utf8').trimEnd().split('\n');
     assert.equal(lines.length, 2);
     assert.equal(JSON.parse(lines[0]!).id, 's1');
@@ -53,10 +53,10 @@ describe('FileSessionStore', () => {
   it('keeps session ids that differ only in case in different files, each loading its own turns', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);
-    await store.create({ id: 'Abc', agent: 'desk', params: {} });
-    await store.create({ id: 'abc', agent: 'desk', params: {} });
-    await store.appendTurn('Abc', turnRecord(0, { input: 'upper' }));
-    await store.appendTurn('abc', turnRecord(0, { input: 'lower' }));
+    const upper = await store.create({ id: 'Abc', agent: 'desk', params: {} });
+    const lower = await store.create({ id: 'abc', agent: 'desk', params: {} });
+    await store.appendTurn('Abc', upper.generation, turnRecord(0, { input: 'upper' }));
+    await store.appendTurn('abc', lower.generation, turnRecord(0, { input: 'lower' }));
     assert.notEqual(fileName('Abc').toLowerCase(), fileName('abc').toLowerCase());
     assert.deepEqual(
       readdirSync(join(dir, 'desk')).filter((name) => name.endsWith('.jsonl')).sort(),
@@ -69,10 +69,10 @@ describe('FileSessionStore', () => {
   it('reserves an id across agents: a session file no reservation names is not found by it', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);
-    await store.create({ id: 's1', agent: 'desk', params: {} });
+    const created = await store.create({ id: 's1', agent: 'desk', params: {} });
     await mkdir(join(dir, 'other'));
     writeFileSync(join(dir, 'other', 's1.jsonl'), `${JSON.stringify({ version: 1, id: 's1', agent: 'other', params: {}, createdAt: '2026-01-01T00:00:00.000Z' })}\n`);
-    await store.appendTurn('s1', turnRecord(0));
+    await store.appendTurn('s1', created.generation, turnRecord(0));
     assert.equal((await store.load('s1'))!.session.agent, 'desk');
     await store.delete('s1');
     assert.equal(await store.load('s1'), undefined);
@@ -82,11 +82,11 @@ describe('FileSessionStore', () => {
   it('ignores a torn last line, and the next turn replaces it', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);
-    const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
-    await store.appendTurn(id, turnRecord(0));
+    const { id, generation } = await store.create({ id: 's1', agent: 'desk', params: {} });
+    await store.appendTurn(id, generation, turnRecord(0));
     appendFileSync(join(dir, 'desk', 's1.jsonl'), '{"version":1,"index":1,"inp');
     assert.equal((await store.load(id))!.turns.length, 1);
-    await store.appendTurn(id, turnRecord(1));
+    await store.appendTurn(id, generation, turnRecord(1));
     assert.deepEqual((await store.load(id))!.turns, [turnRecord(0), turnRecord(1)]);
   });
 
@@ -102,12 +102,12 @@ describe('FileSessionStore', () => {
   it('recovers the complete turns when a torn last line stops part-way through a character', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);
-    const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
-    await store.appendTurn(id, turnRecord(0, { input: 'café' }));
+    const { id, generation } = await store.create({ id: 's1', agent: 'desk', params: {} });
+    await store.appendTurn(id, generation, turnRecord(0, { input: 'café' }));
     const torn = Buffer.from('{"version":1,"index":1,"input":"café', 'utf8');
     appendFileSync(join(dir, 'desk', 's1.jsonl'), torn.subarray(0, torn.length - 1));
     assert.deepEqual((await store.load(id))!.turns, [turnRecord(0, { input: 'café' })]);
-    await store.appendTurn(id, turnRecord(1));
+    await store.appendTurn(id, generation, turnRecord(1));
     assert.deepEqual((await store.load(id))!.turns, [turnRecord(0, { input: 'café' }), turnRecord(1)]);
   });
 
@@ -160,15 +160,36 @@ describe('FileSessionStore', () => {
   it('appendTurn does not recreate a session file deleted while it waited for the lock', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);
-    const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
+    const { id, generation } = await store.create({ id: 's1', agent: 'desk', params: {} });
     const file = join(dir, 'desk', 's1.jsonl');
     const held = await holdLock(file);
-    const appending = store.appendTurn(id, turnRecord(0));
+    const appending = store.appendTurn(id, generation, turnRecord(0));
     await new Promise((resolve) => setTimeout(resolve, 50));
     await rm(file);
     await releaseLock(held);
     await assert.rejects(appending, { name: 'SessionStoreError', code: 'not-found' });
     assert.equal(existsSync(file), false);
+  });
+
+  it('rejects an append whose generation predates a delete and re-create that happened while it waited for the lock', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    const first = await store.create({ id: 's1', agent: 'desk', params: {} });
+    const file = join(dir, 'desk', 's1.jsonl');
+    const held = await holdLock(file);
+    const appending = store.appendTurn('s1', first.generation, turnRecord(0));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Simulate a concurrent delete() and create() for the same id finishing while appendTurn still waits for the lock.
+    await rm(file);
+    await rm(join(dir, '@ids', 's1'));
+    await writeFile(join(dir, '@ids', 's1'), 'desk', { flag: 'wx' });
+    const second = { ...first, generation: 'regenerated', createdAt: '2026-01-02T00:00:00.000Z' };
+    writeFileSync(file, `${JSON.stringify({ version: 1, id: 's1', agent: 'desk', params: {}, generation: second.generation, createdAt: second.createdAt })}\n`);
+    await releaseLock(held);
+    await assert.rejects(appending, { name: 'SessionStoreError', code: 'not-found' });
+    const loaded = await store.load('s1');
+    assert.equal(loaded!.session.generation, second.generation);
+    assert.equal(loaded!.turns.length, 0);
   });
 
   it('withLock lets exactly one of many waiters reclaim a stale lock, and never two hold it at once', async () => {

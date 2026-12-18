@@ -30,6 +30,9 @@ class SessionRuntime:
     recorder: TurnRecorder
     #: Filled secret values (value → name), kept out of stored turns.
     filled: dict[str, str]
+    #: The generation the store's `create` (or `load`, when resumed) returned for this session:
+    #: append_turn is refused once a delete and re-create under the same id gives it a new one.
+    generation: str
     #: The host's own redaction, applied after secrets are replaced.
     redact: Redactor | None = None
     #: How many turns are already stored (a resumed session continues after them).
@@ -43,6 +46,7 @@ class TurnStore:
 
     def __init__(self, session_id: str, runtime: SessionRuntime) -> None:
         self._id = session_id
+        self._generation = runtime.generation
         self._runtime = runtime
         self._turns = runtime.turns
 
@@ -82,7 +86,7 @@ class TurnStore:
         if runtime.redact is not None:
             redacted = runtime.redact(turn)
             turn = await redacted if inspect.isawaitable(redacted) else redacted
-        await runtime.store.append_turn(self._id, turn)
+        await runtime.store.append_turn(self._id, self._generation, turn)
         self._turns += 1
 
 

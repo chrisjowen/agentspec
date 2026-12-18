@@ -81,16 +81,20 @@ export interface SessionRuntime {
   turns: number;
   /** Whether the session was resumed from its store. */
   resumed: boolean;
+  /** The generation the store's `create` (or `load`, when resumed) returned for this session: appendTurn is refused once a delete and re-create under the same id gives it a new one. */
+  generation: string;
 }
 
 /** Where one session's finished turns go: its store, filled secrets replaced by their placeholders and the host's redaction applied. */
 export class TurnStore {
   readonly #id: string;
+  readonly #generation: string;
   readonly #runtime: SessionRuntime;
   #turns: number;
 
   constructor(id: string, runtime: SessionRuntime) {
     this.#id = id;
+    this.#generation = runtime.generation;
     this.#runtime = runtime;
     this.#turns = runtime.turns;
   }
@@ -113,7 +117,7 @@ export class TurnStore {
     if (after) turn.counters = after;
     turn = redactSecrets(turn, runtime.filled);
     if (runtime.redact) turn = await runtime.redact(turn);
-    await runtime.store.appendTurn(this.#id, turn);
+    await runtime.store.appendTurn(this.#id, this.#generation, turn);
     this.#turns += 1;
   }
 }

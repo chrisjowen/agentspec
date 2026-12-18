@@ -18,6 +18,10 @@ class SessionRecord(TypedDict):
 
     version: Literal[1]
     id: str
+    #: An opaque token the store assigns at creation, distinct from any earlier session this id held.
+    #: append_turn checks it, so a call made against a session that was deleted and recreated under
+    #: the same id is refused rather than landing on the new one.
+    generation: str
     #: The agent's name.
     agent: str
     #: Content hash of the agent file the session started with.
@@ -138,11 +142,13 @@ class SessionStore(Protocol):
         """Store a new session. An id that is already taken is a `conflict`."""
         ...
 
-    async def append_turn(self, id: str, turn: TurnRecord) -> None:
+    async def append_turn(self, id: str, generation: str, turn: TurnRecord) -> None:
         """Append the next turn, atomically and in order: `turn["index"]` must equal the stored turn count.
 
         Appending an index that is already stored with the same content does nothing (a retry);
-        with other content it is a `conflict`. An unknown session is `not-found`.
+        with other content it is a `conflict`. An unknown session is `not-found`, and so is
+        `generation` not matching the session currently stored under `id` (it was deleted and a
+        new session created with the same id).
         """
         ...
 

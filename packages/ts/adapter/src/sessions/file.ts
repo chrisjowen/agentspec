@@ -41,7 +41,7 @@ export class FileSessionStore implements SessionStore {
     const id = session.id ?? randomUUID();
     const at = this.#now().toISOString();
     const { id: _ignored, ...rest } = session;
-    const record: SessionRecord = { ...structuredClone(rest), version: 1, id, createdAt: at, updatedAt: at, status: 'active', turns: 0 };
+    const record: SessionRecord = { ...structuredClone(rest), version: 1, id, generation: randomUUID(), createdAt: at, updatedAt: at, status: 'active', turns: 0 };
     await mkdir(join(this.dir, IDS), { recursive: true });
     try {
       await writeFile(this.#reservation(id), session.agent, { flag: 'wx' });
@@ -64,7 +64,7 @@ export class FileSessionStore implements SessionStore {
     return record;
   }
 
-  async appendTurn(id: string, turn: TurnRecord): Promise<void> {
+  async appendTurn(id: string, generation: string, turn: TurnRecord): Promise<void> {
     const file = await this.#find(id);
     if (file === undefined) throw new SessionStoreError('not-found', `no session ${id}`);
     await withLock(file, async () => {
@@ -72,6 +72,7 @@ export class FileSessionStore implements SessionStore {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new SessionStoreError('not-found', `no session ${id}`);
         throw error;
       });
+      if (stored.session.generation !== generation) throw new SessionStoreError('not-found', `session ${id} was deleted and replaced; this is a different session`);
       if (checkAppend(id, stored.turns, turn) === 'retry') return;
       // Drop a torn last line before appending, so the new turn starts on a line of its own.
       const data = await readFile(file);

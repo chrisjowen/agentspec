@@ -34,14 +34,18 @@ class MemorySessionStore:
         if id in self._sessions:
             raise SessionStoreError("conflict", f"session {id} already exists")
         at = iso(self._now())
-        record: SessionRecord = {**copy.deepcopy(session), "version": 1, "id": id, "createdAt": at, "updatedAt": at, "status": "active", "turns": 0}
+        record: SessionRecord = {
+            **copy.deepcopy(session), "version": 1, "id": id, "generation": str(uuid.uuid4()), "createdAt": at, "updatedAt": at, "status": "active", "turns": 0
+        }
         self._sessions[id] = StoredSession(record, [])
         return copy.deepcopy(record)
 
-    async def append_turn(self, id: str, turn: TurnRecord) -> None:
+    async def append_turn(self, id: str, generation: str, turn: TurnRecord) -> None:
         stored = self._sessions.get(id)
         if stored is None:
             raise SessionStoreError("not-found", f"no session {id}")
+        if stored.session["generation"] != generation:
+            raise SessionStoreError("not-found", f"session {id} was deleted and replaced; this is a different session")
         if check_append(id, stored.turns, turn) == "retry":
             return
         turns = [*stored.turns, copy.deepcopy(turn)]

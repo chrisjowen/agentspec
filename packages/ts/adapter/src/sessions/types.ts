@@ -5,6 +5,8 @@ import type { Identity } from '../memory/types.ts';
 export interface SessionRecord {
   version: 1;
   id: string;
+  /** An opaque token the store assigns at creation, distinct from any earlier session this id held. appendTurn checks it, so a call made against a session that was deleted and recreated under the same id is refused rather than landing on the new one. */
+  generation: string;
   /** The agent's name. */
   agent: string;
   /** Content hash of the agent file the session started with. */
@@ -24,8 +26,8 @@ export interface SessionRecord {
   turns: number;
 }
 
-/** What `create` is given; the store fills in times, status and the turn count. */
-export type NewSession = Omit<SessionRecord, 'version' | 'id' | 'createdAt' | 'updatedAt' | 'status' | 'turns'> & { id?: string };
+/** What `create` is given; the store fills in the generation, times, status and the turn count. */
+export type NewSession = Omit<SessionRecord, 'version' | 'id' | 'generation' | 'createdAt' | 'updatedAt' | 'status' | 'turns'> & { id?: string };
 
 /** One tool call of a turn, as the agent's guards saw it. */
 export interface ToolCallRecord {
@@ -118,9 +120,11 @@ export interface SessionStore {
   /**
    * Append the next turn, atomically and in order: `turn.index` must equal the stored turn
    * count. Appending an index that is already stored with the same content does nothing (a
-   * retry); with other content it is a `conflict`. An unknown session is `not-found`.
+   * retry); with other content it is a `conflict`. An unknown session is `not-found`, and so is
+   * `generation` not matching the session currently stored under `id` (it was deleted and a new
+   * session created with the same id).
    */
-  appendTurn(id: string, turn: TurnRecord): Promise<void>;
+  appendTurn(id: string, generation: string, turn: TurnRecord): Promise<void>;
   load(id: string): Promise<StoredSession | undefined>;
   /** Sessions, most recently updated first. */
   list(filter?: SessionFilter): Promise<SessionRecord[]>;

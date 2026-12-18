@@ -246,9 +246,9 @@ class Agent:
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params, "resumed": False})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
-        await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
+        record = await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
         harness = await self.adapter.create_session(plan)
-        return self._session(prepared, 0, False, harness)
+        return self._session(prepared, 0, False, harness, record["generation"])
 
     async def resume_session(self, session_id: str, *, identity: Identity | None = None, allow_changed: bool = False) -> AgentSession:
         """Resume a stored session on this agent's harness.
@@ -274,7 +274,7 @@ class Agent:
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(prepared.plan)
-        return self._session(prepared, len(turns), True, harness)
+        return self._session(prepared, len(turns), True, harness, session["generation"])
 
     async def memories(self, owner: MemoryOwner) -> dict[str, list[MemoryItem]]:
         """Every item the agent's memories hold for an owner, by memory: how a user sees what the agent remembers about them.
@@ -290,8 +290,8 @@ class Agent:
         """
         return await forget_memories(self.definition, self._options, owner, memory)
 
-    def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession) -> AgentSession:
-        plan, runtime = prepared.plan, self._runtime(prepared, turns, resumed)
+    def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession, generation: str) -> AgentSession:
+        plan, runtime = prepared.plan, self._runtime(prepared, turns, resumed, generation)
         return AgentSession(
             plan.session_id,
             plan.policy,
@@ -305,8 +305,8 @@ class Agent:
             fetch_media=self._options.fetch_media,
         )
 
-    def _runtime(self, prepared: _Prepared, turns: int, resumed: bool) -> SessionRuntime:
-        return SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, self._options.redact, turns, resumed)
+    def _runtime(self, prepared: _Prepared, turns: int, resumed: bool, generation: str) -> SessionRuntime:
+        return SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, generation, self._options.redact, turns, resumed)
 
     def session_output(self, support: Support | None = None) -> SessionOutput | None:
         """How one session of this agent produces its declared output: natively, or by the generated
@@ -380,8 +380,8 @@ class Agent:
         plan = prepared.plan
 
         async def start() -> TurnStore:
-            await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
-            return TurnStore(plan.session_id, self._runtime(prepared, 0, False))
+            record = await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
+            return TurnStore(plan.session_id, self._runtime(prepared, 0, False, record["generation"]))
 
         return NativeSession(plan, start)
 
