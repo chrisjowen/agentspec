@@ -28,6 +28,8 @@ EXAMPLES = [
     "remote-tool",
     "tiered-support",
     "telemetry",
+    "pr-reviewer",
+    "trip-planner",
     "claims-assistant",
 ]
 LOCKED = [name for name in EXAMPLES if (ROOT / "examples" / name / "config.lock").exists()]
@@ -49,15 +51,17 @@ def test_example_is_valid(name: str) -> None:
     assert result.handlers_checked is True
 
 
-def test_six_examples_have_locks() -> None:
+def test_examples_with_locks() -> None:
     assert sorted(LOCKED) == [
         "mcp-heavy",
         "persona",
+        "pr-reviewer",
         "remote-tool",
         "reviewer",
         "support-desk",
         "telemetry",
         "tiered-support",
+        "trip-planner",
     ]
 
 

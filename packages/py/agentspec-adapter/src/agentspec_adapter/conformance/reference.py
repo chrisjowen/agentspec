@@ -14,10 +14,14 @@ _none = Capability("unsupported", "The reference harness has no MCP client.")
 _input = Capability("native", "Shown to the scripted model as a file part.")
 _output = Capability("native", "Returned from the script as a file part.")
 
+_respond = Capability("emulated", "The core's `respond` tool, called in the loop.")
+
 
 def _capability(part: str) -> Capability:
     if part.startswith("mcp."):
         return _none
+    if part.startswith("output."):
+        return _respond
     if part.startswith("io.input."):
         return _input
     return _output if part.startswith("io.output.") else _native
@@ -29,7 +33,7 @@ CAPABILITIES = {part: _capability(part) for part in CAPABILITY_PARTS}
 CREW: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": False,
 }

@@ -66,7 +66,7 @@ model and tokens of a turn returns them as `HarnessTurn(text, usage=TokenUsage(.
 
 ## Media
 
-An agent that declares `io` (agent/v1 §5.4) takes and gives more than text. A turn is
+An agent that declares `io` (agent/v1 §5.5) takes and gives more than text. A turn is
 a string or a list of **message parts**, each a `TextPart` or a `FilePart` with a media
 type, and an `ok` result has the whole response as `parts` beside the joined `text`:
 

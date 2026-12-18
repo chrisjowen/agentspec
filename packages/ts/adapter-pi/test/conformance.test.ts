@@ -5,6 +5,6 @@ const textOnly = 'Pi assistant messages carry text only, so a model cannot answe
 runConformance({
   name: 'pi',
   adapter: (script) => scriptedPiAdapter(script),
-  skip: { '45-io-output-refused': textOnly },
+  skip: { '55-io-output-refused': textOnly },
 });
 runCrewConformance({ name: 'pi', adapter: (script) => scriptedPiAdapter(script) });

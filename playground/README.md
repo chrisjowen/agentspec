@@ -118,7 +118,7 @@ all; a message at 4,000 characters; a session at 30 turns. Sessions close after 
 ## Media
 
 A turn is `{ "text": "…", "parts": [ … ] }`, where `parts` are the visitor's files in the wire form
-of agent/v1 §5.4: `{ "type": "file", "media_type": "image/png", "data": "<base64>", "name": "…" }`.
+of agent/v1 §5.5: `{ "type": "file", "media_type": "image/png", "data": "<base64>", "name": "…" }`.
 `src/media.ts` holds them to the upload limits before the agent runs: at most 4 files, 5 MB each and
 12 MB in all (decimal megabytes, as `io.max_bytes` counts them). URL parts are refused, because the
 playground never fetches media, and crews take text only. The text and the files go to

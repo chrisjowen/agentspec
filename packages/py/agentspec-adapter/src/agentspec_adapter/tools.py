@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from .adapter import BoundTool, GateDecision, ToolCallGate, ToolCallInfo, ToolContext, ToolImplementation
+from .adapter import UNSET, BoundTool, GateDecision, ToolCallGate, ToolCallInfo, ToolContext, ToolImplementation
 from .errors import MediaError
 from .media import (
     MediaFetcher,
@@ -23,6 +23,7 @@ from .media import (
     media_of,
     text_of,
 )
+from .output import json_text
 from .policy import Policy
 from .remote import RemoteOptions, connect_remote
 from .types import IoDirection, IoSpec, JsonSchema, RemoteSpec, ToolSpec
@@ -142,7 +143,11 @@ def bind_tools(tools: list[ToolSpec], binding: ToolBinding) -> list[BoundTool]:
                 connection = await connect_remote(spec, binding.remote)
                 try:
                     reply = await connection.send(str(args.get("prompt", "")))
-                    return list(reply.parts) if reply.parts is not None else [TextPart(reply.text)]
+                    parts = list(reply.parts) if reply.parts is not None else [TextPart(reply.text)]
+                    if reply.output is UNSET:
+                        return parts
+                    # A remote agent's structured output is its tool result, as JSON, with any files it returned.
+                    return [TextPart(json_text(reply.output)), *(p for p in parts if not isinstance(p, TextPart))]
                 finally:
                     await connection.close()
 

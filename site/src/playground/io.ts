@@ -4,7 +4,7 @@ import { esc } from './utils.ts';
 import { HARNESSES } from './harnesses.ts';
 import { mainDoc } from './parse.ts';
 
-/* ===================================================================== io: media in and out (agent/v1 §5.4) */
+/* ===================================================================== io: media in and out (agent/v1 §5.5) */
 
 export const MODALITIES = ['image', 'audio', 'video', 'file'] as const;
 export type Modality = (typeof MODALITIES)[number];

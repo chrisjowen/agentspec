@@ -1,4 +1,4 @@
-"""Message parts (agent/v1 §5.4): text and files, the `io` block, and the checks the runtime holds parts to."""
+"""Message parts (agent/v1 §5.5): text and files, the `io` block, and the checks the runtime holds parts to."""
 
 from __future__ import annotations
 

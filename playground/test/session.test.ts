@@ -177,6 +177,27 @@ describe('sessions', () => {
     await pg.closeAll();
   });
 
+  it('streams a ui@1 event for a kind ui answer, payload unchanged, next to its text fallback', async () => {
+    script = new ScriptedModel();
+    script.push([
+      { tool_calls: [{ name: 'respond', args: { component: 'card', props: { title: 'Lisbon: €420' } } }] },
+      { text: '' },
+    ]);
+    const pg = playground({ adapters: scripted });
+    const files = {
+      'config.yaml': 'spec: agent/v1\nname: trip-planner\nprompt: Plan trips.\nextensions: [ui@1]\nui: { library: ui-lib://agentspec/openui@1 }\noutput: { kind: ui }\n',
+    };
+    const { events } = await run(pg, files, 'config.yaml', 'trips under 500 euros');
+    const ui = events.find((e) => e.type === 'ui');
+    assert.ok(ui && ui.type === 'ui');
+    assert.deepEqual(ui.payload, { component: 'card', props: { title: 'Lisbon: €420' } });
+    assert.equal(ui.library, 'ui-lib://agentspec/openui@1.0.0');
+    assert.equal(ui.fallback, 'Lisbon: €420');
+    const reply = events.find((e) => e.type === 'reply');
+    assert.deepEqual(reply && reply.type === 'reply' && [reply.status, reply.text], ['ok', 'Lisbon: €420']);
+    await pg.closeAll();
+  });
+
   it('declines an ask nobody answers', async () => {
     script = new ScriptedModel();
     script.push([{ tool_calls: [{ name: 'refund_order', args: { order_id: 'A-1', reason: 'x' } }] }, { text: 'Could not refund.' }]);

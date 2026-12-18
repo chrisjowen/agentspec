@@ -1,6 +1,7 @@
 import type { CapabilityMatrix } from './capabilities.ts';
 import type { Part } from './media.ts';
 import type { CrewCapabilities } from './crew/types.ts';
+import type { OutputPlan } from './output.ts';
 import type { Policy } from './policy.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
 
@@ -99,6 +100,12 @@ export interface SessionPlan {
    * `crew.native_subagents` and a crew's pattern asked for them.
    */
   subagents: SubAgentPlan[];
+  /**
+   * The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
+   * already added the `respond` tool and its instructions; a native adapter has its harness
+   * produce a value matching `schema` and returns it as {@link HarnessTurn.output}.
+   */
+  output?: OutputPlan;
 }
 
 /** The tokens a turn used, as the harness reports them. */
@@ -112,12 +119,17 @@ export interface TokenUsage {
 /** What a harness returns for one user turn. */
 export interface HarnessTurn {
   text: string;
-  /** The response as message parts, when it has files (agent/v1 §5.4); `text` is then its text parts joined. */
+  /** The response as message parts, when it has files (agent/v1 §5.5); `text` is then its text parts joined. */
   parts?: Part[];
   /** What the turn cost, for adapters that declare `crew.cost_reporting`. */
   costUsd?: number;
   /** The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it. */
   usage?: TokenUsage;
+  /**
+   * The answer's structured value, from a harness with native structured output (`output.json`
+   * or `output.ui` declared `native`). The runtime validates it; an adapter never repairs it.
+   */
+  output?: unknown;
 }
 
 /** One running harness session. */

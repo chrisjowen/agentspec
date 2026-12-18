@@ -128,6 +128,32 @@ export const PRESETS: Record<string, PresetMeta> = {
       ['Drop the legacy sessions table.', 'decline it and nothing runs'],
     ],
   },
+  typed: {
+    label: 'Typed answers',
+    kind: 'agent',
+    main: 'config.yaml',
+    avatar: 'PR',
+    color: 'var(--m2)',
+    blurb: 'Paste a diff or describe a change. Every answer is a verdict matching schemas/review.json: the runtime validates it, retries, and fails the turn closed if it never matches.',
+    suggestions: [
+      ['Review: we added `retry(3)` around the payment call but no test.', 'a typed fail with findings'],
+      ['Review: renamed a local variable from x to count.', 'a typed pass; the summary is the text'],
+      ['Just say hi, no JSON please.', 'require: true; the runtime asks again for the schema'],
+    ],
+  },
+  ui: {
+    label: 'Generative UI',
+    kind: 'agent',
+    main: 'config.yaml',
+    avatar: 'TP',
+    color: 'var(--m3)',
+    blurb: 'Ask for trip ideas. Answers are ui@1 component trees from the openui library, rendered here, with a text fallback; an after_ui guard asks you before a form is shown.',
+    suggestions: [
+      ['Three weekend trips from London under £400, as cards.', 'a stack of cards: the ui event and its fallback'],
+      ['Help me book Lisbon: ask me for my dates.', 'a form: the after_ui guard asks you first'],
+      ['Compare Porto and Seville in a table.', 'a table component from the same library'],
+    ],
+  },
   kest: {
     label: 'Kest-guarded crew',
     kind: 'crew',

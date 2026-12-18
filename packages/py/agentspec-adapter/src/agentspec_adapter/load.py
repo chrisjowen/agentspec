@@ -30,6 +30,7 @@ from agentspec.content import content_file
 
 from .errors import AgentLoadError
 from .media import resolve_io
+from .output_load import resolve_output
 from .specs import conditional, handler_entry, model_preferences, remote_spec, server_spec, skill_front_matter
 from .types import (
     AgentToolSpec,
@@ -179,6 +180,7 @@ def _resolve_document(
     skills = _resolve_skills(state, doc.get("skills"))
     guards = _resolve_handlers(state, doc.get("guards"), "guards")
     hooks = _resolve_handlers(state, doc.get("hooks"), "hooks")
+    output = resolve_output(doc, extensions, lambda raw, ptr, kind: _fetch(state, raw, ptr, kind=kind), state.diagnostics)
     if state.diagnostics:
         raise AgentLoadError(file, state.diagnostics)
 
@@ -199,6 +201,7 @@ def _resolve_document(
         version=doc.get("version") if isinstance(doc.get("version"), str) else None,
         description=doc.get("description") if isinstance(doc.get("description"), str) else None,
         model=model_preferences(model) if isinstance(model, dict) else None,
+        output=output,
         lock=lock,
         metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,
         io=resolve_io(doc.get("io")),

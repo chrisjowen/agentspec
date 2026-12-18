@@ -6,6 +6,6 @@ const textOnly = 'Claude Code answers with text only, so a model cannot answer w
 runConformance({
   name: 'claude-agent-sdk (ts)',
   adapter,
-  skip: { '45-io-output-refused': textOnly },
+  skip: { '55-io-output-refused': textOnly },
 });
 runCrewConformance({ name: 'claude-agent-sdk (ts)', adapter });

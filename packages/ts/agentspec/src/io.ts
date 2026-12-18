@@ -14,7 +14,7 @@ export interface IoIssue {
 }
 
 /**
- * The `io` rules beyond the schema (SPEC.md §5.4): an `image`, `audio` or `video` pattern
+ * The `io` rules beyond the schema (SPEC.md §5.5): an `image`, `audio` or `video` pattern
  * must name that top-level type, a `file` pattern must not name one of them, and a file
  * param's `contentMediaType` must be a media type pattern with `base64` as its only encoding,
  * and no template hole names a file param itself, which would put the file into text.

@@ -1,5 +1,6 @@
 import { nestedPatternSites } from './crew.ts';
 import type { Diagnostic } from './diagnostics.ts';
+import { extensionReferenceSites } from './extension-manifest.ts';
 import { evalsSites, isObject, referenceSites } from './locations.ts';
 import { parseReference, REGISTRY_KINDS, type Reference, type RegistryKind } from './reference.ts';
 import { resolveReference, ResolveError, type Resolved, type ResolveContext } from './resolver.ts';
@@ -76,7 +77,13 @@ export async function createLock(doc: unknown, options: CreateLockOptions): Prom
   const references: Record<string, LockEntry> = {};
   const diagnostics: Diagnostic[] = [];
   const previous = options.update ? undefined : options.previous;
-  const sites = options.evals ? evalsSites(doc) : [...referenceSites(doc), ...(await nestedPatternSites(doc, { ...options, lock: previous }))];
+  const sites = options.evals
+    ? evalsSites(doc)
+    : [
+        ...referenceSites(doc),
+        ...(await nestedPatternSites(doc, { ...options, lock: previous })),
+        ...(await extensionReferenceSites(doc, options, previous)),
+      ];
   for (const site of sites) {
     if (typeof site.raw !== 'string' || Object.hasOwn(references, site.raw)) continue;
     const parsed = parseReference(site.raw, site.options);

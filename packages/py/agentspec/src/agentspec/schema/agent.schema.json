@@ -56,7 +56,8 @@
     "hooks": { "$ref": "#/$defs/hooks" },
     "guards": { "$ref": "#/$defs/guards" },
     "metadata": { "$ref": "#/$defs/metadata" },
-    "evals": { "$ref": "#/$defs/evals" }
+    "evals": { "$ref": "#/$defs/evals" },
+    "output": { "$ref": "#/$defs/output" }
   },
   "patternProperties": {
     "^[a-z][a-z0-9_]*$": {
@@ -136,6 +137,55 @@
         { "pattern": "^mcp://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
         { "$ref": "#/$defs/fileRef" }
       ]
+    },
+    "schemaRef": {
+      "description": "schemas://<registry>/<name>[@<version>][#sha256-<hex>] or file:<path>: a JSON Schema document.",
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^schemas://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "output": {
+      "description": "The shape of every answer: typed JSON matching a schema (kind json), or a component tree from the library the ui@1 block declares (kind ui). The runtime validates each answer, retries on a mismatch and fails the turn closed.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "json (the default): a value matching schema or schema_ref. ui: a component tree from ui.library (requires the ui@1 extension).",
+          "enum": ["json", "ui"]
+        },
+        "schema": {
+          "description": "Inline JSON Schema (draft 2020-12) of the answer. kind json only; exactly one of schema and schema_ref.",
+          "$ref": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "schema_ref": {
+          "description": "The answer's JSON Schema by reference. kind json only; exactly one of schema and schema_ref.",
+          "$ref": "#/$defs/schemaRef"
+        },
+        "text": {
+          "description": "kind json only: a JSON Pointer to the string field used as the answer's text (transcript and fallback).",
+          "type": "string",
+          "pattern": "^(/([^~/]|~[01])*)*$"
+        },
+        "require": {
+          "description": "Whether every answer must carry the output. false lets the model answer in plain text instead. Default true.",
+          "type": "boolean"
+        },
+        "on_invalid": {
+          "description": "What the runtime does with an answer that does not validate.",
+          "type": "object",
+          "properties": {
+            "retries": {
+              "description": "How many times the model is asked again, with the validation errors, before the turn fails with output-invalid. Default 1.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "model": {
       "description": "Model preferences only. Never a provider, endpoint or credential.",
@@ -410,13 +460,14 @@
       ]
     },
     "match": {
-      "description": "Narrows an entry to calls whose tool, MCP server or skill name matches a glob. All given keys must match.",
+      "description": "Narrows an entry to calls whose tool, MCP server or skill name (or, for ui@1 events, any component in the tree) matches a glob. All given keys must match.",
       "type": "object",
       "minProperties": 1,
       "properties": {
         "tool": { "$ref": "#/$defs/glob" },
         "mcp": { "$ref": "#/$defs/glob" },
         "skill": { "$ref": "#/$defs/glob" },
+        "component": { "$ref": "#/$defs/glob" },
         "media": {
           "description": "Media types of the event's file parts (image/png, audio/*). Matches when any part's media type matches.",
           "$ref": "#/$defs/glob"

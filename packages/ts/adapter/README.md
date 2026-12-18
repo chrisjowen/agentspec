@@ -88,7 +88,7 @@ only ever sees the session's view. `renderPrompt` still runs, after the template
 
 ## Media
 
-An agent that declares `io` (agent/v1 §5.4) takes and gives more than text. A turn is
+An agent that declares `io` (agent/v1 §5.5) takes and gives more than text. A turn is
 a string or a list of **message parts**, each text or a file with a media type, and an
 `ok` result has the whole response as `parts` beside the joined `text`:
 

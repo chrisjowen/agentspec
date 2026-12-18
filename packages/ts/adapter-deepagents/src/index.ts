@@ -100,6 +100,8 @@ export const capabilities: CapabilityMatrix = {
   'events.extension': { support: 'emulated', note: 'Fired by the host with `session.dispatch`.' },
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the middleware (no checkpoint interrupt).' },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
   'io.input.image': { support: 'native', note: 'Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results.' },
   'io.input.audio': { support: 'native', note: 'Sent as a standard `audio` content block; the chosen model must accept audio.' },
   'io.input.video': { support: 'native', note: 'Sent as a standard `video` content block; the chosen model must accept video.' },
@@ -114,7 +116,7 @@ export const capabilities: CapabilityMatrix = {
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: true,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: false,
 };

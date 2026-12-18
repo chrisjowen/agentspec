@@ -1,9 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { parse as parseYamlValue } from 'yaml';
 import type { ValidateFunction } from 'ajv/dist/2020.js';
 import { checkAgentTemplates, hasParamTemplate } from './agent-templates.ts';
-import { contentFile } from './content.ts';
 import { sortDiagnostics, type Diagnostic, type DiagnosticCode } from './diagnostics.ts';
 import { handlerWithValidator, type HandlerCatalog } from './handlers.ts';
 import {
@@ -15,10 +13,12 @@ import {
   referenceSites,
   suggest,
 } from './locations.ts';
+import { blockReferenceSites, loadExtension, type ExtensionInfo, type ExtensionManifest } from './extension-manifest.ts';
 import { resolvePinned, type Lock } from './lock.ts';
+import { outputProblems } from './output.ts';
 import { parseReference, type Reference } from './reference.ts';
 import { ResolveError, type RegistryResolver } from './resolver.ts';
-import { compileForeignSchema, schemaIssues, validateAgentSchema, validateExtensionSchema } from './schemas.ts';
+import { compileForeignSchema, schemaIssues, validateAgentSchema } from './schemas.ts';
 import { findSecrets } from './secrets.ts';
 import { ioIssues } from './io.ts';
 import { validateCrew, type PatternInfo } from './crew.ts';
@@ -41,14 +41,7 @@ export interface ValidateOptions {
   ignoreEvals?: boolean | undefined;
 }
 
-/** A declared extension that resolved and loaded. */
-export interface ExtensionInfo {
-  ref: string;
-  id: string;
-  version: string;
-  blocks: string[];
-  events: string[];
-}
+export type { ExtensionInfo } from './extension-manifest.ts';
 
 export interface ValidationResult {
   valid: boolean;
@@ -63,7 +56,6 @@ export interface ValidationResult {
 }
 
 const coreKeys: ReadonlySet<string> = new Set(CORE_KEYS);
-const EXTENSION_MANIFESTS = ['extension.yaml', 'extension.yml', 'extension.json'];
 
 /** Validate a parsed agent/v1 document. */
 export async function validateAgent(doc: unknown, options: ValidateOptions = {}): Promise<ValidationResult> {
@@ -92,8 +84,9 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
     }
   }
   for (const ptr of badEvalsPointers(doc)) badReferences.add(ptr);
-  if (options.baseDir !== undefined) {
-    for (const { pointer: ptr, ref } of references) {
+  const checkFiles = async (sites: { pointer: string; ref: Reference }[]) => {
+    if (options.baseDir === undefined) return;
+    for (const { pointer: ptr, ref } of sites) {
       if (ref.scheme !== 'file' || ptr.startsWith('/extensions/')) continue;
       try {
         await resolvePinned(ref, { baseDir: options.baseDir }, options.lock, { pinFiles: true });
@@ -104,7 +97,8 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
         add(code, ptr, error.message);
       }
     }
-  }
+  };
+  await checkFiles(references);
 
   // Core schema.
   if (!validateAgentSchema(doc)) {
@@ -133,13 +127,14 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
 
   // Extensions.
   const extensions: ExtensionInfo[] = [];
+  const manifests: ExtensionManifest[] = [];
   const owners = new Map<string, string>();
   const blockValidators: { key: string; ext: string; validate: ValidateFunction }[] = [];
   const events = new Set<string>(CORE_EVENTS);
   const ids = new Map<string, string>();
   for (const { pointer: ptr, ref } of references) {
     if (!ptr.startsWith('/extensions/')) continue;
-    const loaded = await loadExtension(ref, options);
+    const loaded = await loadExtension(ref, options, options.lock);
     if ('code' in loaded) {
       add(loaded.code, ptr, loaded.message);
       continue;
@@ -168,6 +163,7 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
     }
     for (const event of manifest.events ?? []) events.add(event.name);
     extensions.push(info);
+    manifests.push(manifest);
   }
 
   // Unknown top-level keys.
@@ -188,6 +184,19 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
       add('extension-block', pointer([key]) + issue.pointer, `${issue.message} (schema from ${ext})`);
     }
   }
+
+  // References inside extension blocks (ui@1's `library`), named by their manifests.
+  const blockReferences: { pointer: string; ref: Reference }[] = [];
+  for (const site of blockReferenceSites(doc, manifests)) {
+    if (typeof site.raw !== 'string') continue;
+    const parsed = parseReference(site.raw, site.options);
+    if (parsed.ok) blockReferences.push({ pointer: site.pointer, ref: parsed.ref });
+    else add(parsed.code, site.pointer, parsed.message);
+  }
+  await checkFiles(blockReferences);
+
+  // Output (§5.4).
+  for (const problem of await outputProblems(doc, extensions, options, options.lock)) add(problem.code, problem.pointer, problem.message);
 
   // Events.
   for (const section of ['hooks', 'guards'] as const) {
@@ -234,59 +243,6 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
 
   diagnostics.push(...(await besideDiagnostics(doc, options)));
   return result(extensions);
-}
-
-interface ExtensionManifest {
-  spec: 'extension/v1';
-  id: string;
-  version: string;
-  blocks?: Record<string, { schema: unknown }>;
-  events?: { name: string }[];
-}
-
-async function loadExtension(
-  ref: Reference,
-  options: ValidateOptions,
-): Promise<{ manifest: ExtensionManifest; info: ExtensionInfo } | { code: DiagnosticCode; message: string }> {
-  let resolved;
-  try {
-    resolved = await resolvePinned(ref, options, options.lock, { pinFiles: true });
-  } catch (error) {
-    if (!(error instanceof ResolveError)) throw error;
-    const code: DiagnosticCode =
-      error.code === 'file-escape' ? 'file-escape' : error.code === 'integrity-mismatch' ? 'integrity-mismatch' : 'extension-unresolved';
-    return { code, message: error.message };
-  }
-
-  const file = EXTENSION_MANIFESTS.map((name) => contentFile(resolved.content, name)).find((data) => data !== undefined);
-  if (!file) return { code: 'extension-invalid', message: `${ref.raw} has no ${EXTENSION_MANIFESTS.join(' or ')}` };
-  let manifest: unknown;
-  try {
-    manifest = parseYamlValue(new TextDecoder().decode(file));
-  } catch (error) {
-    return { code: 'extension-invalid', message: `${ref.raw}: manifest is not valid YAML: ${(error as Error).message}` };
-  }
-  if (!validateExtensionSchema(manifest)) {
-    const issues = schemaIssues(validateExtensionSchema.errors).map((i) => `${i.pointer || '/'} ${i.message}`);
-    return { code: 'extension-invalid', message: `${ref.raw}: invalid extension manifest: ${issues.join('; ')}` };
-  }
-  const m = manifest as ExtensionManifest;
-  if (ref.scheme === 'registry' && m.id !== ref.name) {
-    return { code: 'extension-invalid', message: `${ref.raw} resolved to extension "${m.id}", not "${ref.name}"` };
-  }
-  if (resolved.version !== undefined && m.version !== resolved.version) {
-    return { code: 'extension-invalid', message: `${ref.raw} resolved to version ${resolved.version} but its manifest says ${m.version}` };
-  }
-  return {
-    manifest: m,
-    info: {
-      ref: ref.raw,
-      id: m.id,
-      version: m.version,
-      blocks: Object.keys(m.blocks ?? {}),
-      events: (m.events ?? []).map((e) => e.name),
-    },
-  };
 }
 
 /** Validate a parsed agent/v1, crew/v1, crew/v2 or evals/v1 document, by its `spec`. */

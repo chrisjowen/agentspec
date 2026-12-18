@@ -16,7 +16,7 @@ export interface FilePart {
   name?: string;
 }
 
-/** One part of a message (agent/v1 §5.4): text, or a file. */
+/** One part of a message (agent/v1 §5.5): text, or a file. */
 export type Part = TextPart | FilePart;
 
 /** What a turn takes: a string (one text part) or parts, in order. */

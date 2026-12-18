@@ -1,0 +1,93 @@
+---
+title: Generative UI (ui@1)
+description: Let an agent answer with a component tree from a declared, locked component library (OpenUI style). Trees are validated against the library's schema, pass through every adapter unchanged, are checked by after_ui guards and always carry a text fallback.
+---
+
+The `ui@1` extension lets an agent answer with UI: cards, tables, forms. The model emits a tree of components from a declared **component library**, the runtime validates it against the library's own schema, guards check it, and the host renders it. agentspec never interprets components and ties no agent to one UI framework: a library is data, and every UI answer has a text fallback.
+
+```yaml
+spec: agent/v1
+name: trip-planner
+prompt: Plan trips. Show options as cards and ask for dates with a form.
+extensions: [ui@1]
+ui:
+  library: ui-lib://agentspec/openui@1          # resolved, hashed and locked like any part
+  components: [stack, card, text, form, "acme.*"]  # optional allow-list (globs), checked on every node
+  fallback: text                                # text (default), markdown or omit
+  max_bytes: 65536                              # the largest tree, as compact JSON
+output:
+  kind: ui                                      # answers are trees from ui.library
+  require: false                                # the model may still answer in plain text
+guards:
+  after_ui:                                     # once per tree, before the host sees it
+    - handler: ask-on
+      match: { component: form }                # any node of the tree, nested ones too
+```
+
+`output: { kind: ui }` is the [declared output](/spec/output/) for UI: the model produces a tree, the runtime validates it, retries with the errors and fails the turn closed. `kind: ui` without `ui@1` is an error:
+
+```yaml expect=output-kind
+output: { kind: ui }
+```
+
+## Component libraries
+
+`ui.library` is a `ui-lib://` reference or a `file:` reference to a `ui-library/v1` part: `library.yaml` in a directory part.
+
+```yaml title="registry/ui-lib/agentspec/openui/1.0.0/library.yaml"
+spec: ui-library/v1
+id: openui
+version: 1.0.0
+format: openui-json
+tree:
+  component: component            # the field naming a node's component
+  children: [children, slots/*]   # where children live: a field, or every value of a mapping
+components:                       # what each is for (told to the model) and its text fallback
+  card: { description: A titled card; its children are its body., fallback: "{{props.title}}" }
+  text: { description: A paragraph of text., fallback: "{{props.text}}" }
+schema:                           # the JSON Schema of a whole tree
+  $ref: "#/$defs/node"
+  $defs:
+    node:
+      type: object
+      required: [component]
+      properties:
+        component: { type: string }
+        props: { type: object }
+        children: { type: array, items: { $ref: "#/$defs/node" } }
+        slots: { type: object, additionalProperties: { $ref: "#/$defs/node" } }
+      additionalProperties: false
+```
+
+**Whatever the schema accepts is a valid tree.** A component the catalogue does not list, such as a host's own `acme.trip-carousel`, passes when the schema accepts it: there is nothing else to register. A library that wants an open world accepts any component name (as `openui` does); one that wants a closed set enumerates them in its schema. The runtime only walks a tree, by the `tree` rules, to list its components for `ui.components` and for guards; it never reads props.
+
+## The ui event
+
+A valid tree reaches the host unchanged, as a `ui` event next to the answer's text. Adapters pass it through and never rewrite, drop or re-encode it.
+
+```json
+{
+  "type": "ui",
+  "id": "s1:ui:1",
+  "library": "ui-lib://agentspec/openui@1.0.0",
+  "payload": { "component": "card", "props": { "title": "Lisbon: €420" } },
+  "fallback": "Lisbon: €420",
+  "fallbackType": "text/plain"
+}
+```
+
+`library` is the exact version. `fallback` is the tree as text, from the catalogue's `fallback` templates (`{{props.title}}` reads the node's own fields; `{{path?}}` for optional ones), one line per node with children after their parent. When the model writes no text of its own, the answer's text is the fallback, so a host that cannot render UI still shows something. In a crew the member's answer carries the tree, and a streamed run emits it as a `ui` event before the reply.
+
+## Guards
+
+`ui@1` adds the event `after_ui`: once per tree, after it validates and before the host sees it. `match: { component }` matches when **any** node has a matching component. The event's data holds `ui` (the event above), `input` and `response`. A `deny`, or a guard that fails, withholds the tree: the user gets the text fallback instead, and the turn still answers. `before_response` then sees the answer as it will be delivered.
+
+## Not in ui@1
+
+- **No code.** Payloads are data validated against a schema; never scripts, inline handlers or HTML. A renderer that executes anything from a payload is outside the spec.
+- **Whole trees.** No partial trees or patches while the model streams.
+- **Interactions are the host's.** How a form submission or a button press comes back is up to the host; the `openui` library says a host sends it back as the user's next message.
+
+## In the playground
+
+The [playground](/playground/) runs the `trip-planner` example: it renders each `ui` event with the `openui` components, shows its fallback, and lists the `after_ui` verdict in the trace.

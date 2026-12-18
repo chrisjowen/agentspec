@@ -1,20 +1,20 @@
-"""The MCP side of the remote adapter: a remote agent published as a tool on an MCP server."""
+"""The MCP remote connector: calls one tool of an MCP server over Streamable HTTP."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import Sequence
 from datetime import timedelta
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 
-from .crew.types import CrewCapabilities
 from .errors import MediaError
 from .media import FilePart, TurnInput, decode_base64, file_parts, normalise_input, text_of
-from .remote import (
+from .remote_base import (
     McpCallResult,
+    McpConnector,
     McpTool,
     McpToolClient,
     RemoteAgentError,
@@ -25,7 +25,12 @@ from .remote import (
     _none,
     _reply_parts,
 )
-from .types import RemoteSpec
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from .crew.types import CrewCapabilities
+    from .types import RemoteSpec
 
 #: The argument names a remote agent's MCP tool is most likely to take its task in.
 TASK_ARGUMENTS = ("prompt", "input", "task", "query", "question", "message", "text")
@@ -67,13 +72,7 @@ def mcp_files(content: Sequence[Any]) -> list[FilePart]:
             data = decode_base64(_get(resource, "blob"))
             if data is None:
                 raise MediaError(["the MCP tool's resource content has an invalid base64 blob"])
-            files.append(
-                FilePart(
-                    str(_get(resource, "mimeType") or "application/octet-stream"),
-                    data=data,
-                    name=str(_get(resource, "uri") or ""),
-                )
-            )
+            files.append(FilePart(str(_get(resource, "mimeType") or "application/octet-stream"), data=data, name=str(_get(resource, "uri") or "")))
     return files
 
 
@@ -135,9 +134,7 @@ async def _sdk_mcp_client(url: str, headers: dict[str, str]) -> McpToolClient:
     return await _SdkMcpClient.open(url, headers)
 
 
-class McpConnection:
-    """A remote agent behind one MCP tool. It takes text only; its reply may carry files."""
-
+class _McpConnection:
     protocol: Literal["mcp"] = "mcp"
     name: str | None = None
 
@@ -149,9 +146,10 @@ class McpConnection:
         self.description = description
 
     @classmethod
-    async def connect(cls, spec: RemoteSpec, options: RemoteOptions) -> McpConnection:
+    async def connect(cls, spec: RemoteSpec, options: RemoteOptions) -> _McpConnection:
+        connector: McpConnector = options.mcp or _sdk_mcp_client
         try:
-            client = await (options.mcp or _sdk_mcp_client)(spec.url or "", _headers_of(spec))
+            client = await connector(spec.url or "", _headers_of(spec))
         except Exception as error:
             raise RemoteAgentError(f"cannot connect to the MCP server at {spec.url}: {error}") from error
         try:

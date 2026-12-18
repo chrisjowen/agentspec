@@ -7,6 +7,10 @@ import { markdown } from './render-text.ts';
 import { describe, EVENT_KIND, searchResults, trace, viaOf } from './trace.ts';
 import { addBot, addSys, askCard, thinking, toolLine } from './chat.ts';
 import { chairOf, crewMessage, divider, memberColor, runCard } from './crew-run.ts';
+import { addUi } from './ui-render.ts';
+
+/** The last ui@1 tree's fallback, so a reply whose text is only that fallback is not shown twice. */
+let shownFallback: string | undefined;
 import { replyMedia } from './media.ts';
 
 /* ---------------- one streamed event */
@@ -63,8 +67,14 @@ export function onEvent(e: Json): void {
       );
       break;
     }
+    case 'ui':
+      trace({ kind: 'ext', name: 'ui', what: `${e.member ?? e.agent}: a ${String(e.payload?.component ?? 'component')} tree from ${e.library}`, verdict: 'allow', data: e });
+      shownFallback = e.fallback;
+      addUi(e);
+      break;
     case 'reply':
       onReply(e, crew);
+      shownFallback = undefined;
       break;
     case 'error':
       thinking(undefined);
@@ -170,9 +180,15 @@ function onReply(e: Json, crew: boolean): void {
   if (e.status === 'ok' || e.status === 'no-decision') {
     const doc = mainDoc() ?? {};
     const byline = crew ? `<span>outcome by ${esc(doc.outcome?.by ?? 'lead')}${doc.outcome?.report_by ? ` · report by ${esc(doc.outcome.report_by)}` : ''}</span><span>${run?.messages ?? 0} messages</span>` : `<span>${esc(H().name)}</span>`;
+    // A declared output (agent/v1 §5.4) shows as the typed value under the text; returned files as media.
+    const typed = e.output !== undefined ? `<details class="typed-output" open><summary>output</summary><pre>${esc(JSON.stringify(e.output, null, 2))}</pre></details>` : '';
     const media = replyMedia(e.parts);
-    addBot(`${e.text || !media ? markdown(e.text || '(no text)') : ''}${media}`, `${byline}<span>${usd(S.sessionUsd)} so far</span>`);
+    if (e.text !== shownFallback || typed || media) addBot(`${e.text || !media ? markdown(e.text || '(no text)') : ''}${media}${typed}`, `${byline}<span>${usd(S.sessionUsd)} so far</span>`);
+    if (e.uiWithheld) addSys(`An after_ui guard withheld the UI; the reply is its text fallback: ${esc(e.uiWithheld)}`, 'deny');
     if (e.ended) addSys('An after_turn guard ended the session. Start a new one to keep going.', 'deny');
+  } else if (e.status === 'invalid') {
+    const errors = (e.errors ?? []).map((x: string) => `<li>${esc(x)}</li>`).join('');
+    addBot(`<p><b>Answer invalid</b> (output-invalid): it never matched the declared output, so nothing of it was delivered.</p>${errors ? `<ul>${errors}</ul>` : ''}`, '', 'withheld');
   } else if (e.event === 'io') {
     const refused = e.status === 'refused';
     addBot(`<p><b>${refused ? 'Turn refused' : 'Response withheld'}</b> by the runtime: ${refused ? "a file is outside this agent's <code>io.input</code>, so the harness never saw the turn" : "the response had a part outside this agent's <code>io.output</code>"}.</p><p>${esc(e.reason ?? '')}</p>`, '', refused ? 'denied' : 'withheld');

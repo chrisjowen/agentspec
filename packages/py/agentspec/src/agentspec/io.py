@@ -1,4 +1,4 @@
-"""The ``io`` rules a JSON Schema cannot express (SPEC.md §5.4)."""
+"""The ``io`` rules a JSON Schema cannot express (SPEC.md §5.5)."""
 
 from __future__ import annotations
 

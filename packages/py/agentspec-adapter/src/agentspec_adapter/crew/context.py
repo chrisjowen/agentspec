@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from ..adapter import BoundTool, HarnessAdapter, SubAgentPlan
+from ..adapter import UNSET, BoundTool, HarnessAdapter, SubAgentPlan
 from ..handlers import HandlerRegistry, SessionParent
 from ..human import HumanChannel
 from ..policy import Decision, Policy
@@ -17,7 +17,7 @@ from ..remote import RemoteConnection
 from ..runtime import Agent
 from ..tools import text_tool
 from .compose import unit_of, view_of
-from .sessions import Delegation, LocalMemberSession, NativeDelegate, RemoteMemberSession, message_refused
+from .sessions import Delegation, LocalMemberSession, NativeDelegate, RemoteMemberSession, message_refused, reply_events
 from .strategy import PatternOutcome, PatternStrategy
 from .types import Attachment, CrewEvent, CrewMember, CrewResult, Envelope, MemberReply, MemberSession, ResolvedCrew
 
@@ -157,7 +157,7 @@ class CrewContext:
                 from_="coordinator", to=unit.member, content=input, round=round, visibility=visibility
             )
             if reply.status == "ok":
-                return PatternOutcome("ok", answer=reply.text)
+                return PatternOutcome("ok", answer=reply.text, output=reply.output if reply.output is not UNSET else None)
             return PatternOutcome("no-decision", answer=message_refused(unit.member, reply))
         finally:
             await child.stop_all()
@@ -274,12 +274,16 @@ class CrewContext:
         on_event = self._run.on_event
         if on_event is not None and self.member(to).capabilities.get("streaming", False):
             async for event in session.stream(envelope):
-                if event.type == "delta":
-                    on_event(CrewEvent("delta", member=to, text=event.text))
-                else:
+                if event.type == "reply":
                     reply = event.reply
+                else:
+                    on_event(CrewEvent(event.type, member=to, text=event.text, output=event.output, ui=event.ui))
         else:
             reply = await session.send(envelope)
+            # Without streaming the answer's typed output and ui tree still reach the host, before the reply.
+            if on_event is not None:
+                for event in reply_events(reply)[:-1]:
+                    on_event(CrewEvent(event.type, member=to, output=event.output, ui=event.ui))
         if reply is None:
             raise RuntimeError(f'member "{to}" ended its stream without a reply')
         return await self._replied(envelope, reply)
@@ -326,18 +330,26 @@ class CrewContext:
 
     def native_subagent(self, from_: str, to: str, guard: Callable[[], str | None] | None = None) -> SubAgentPlan:
         """A local delegate for `from_`'s harness to run as a native sub-agent. The returned plan's
-        delegation gate runs the same crew guards and delegate events as the coordinated path."""
+        delegation gate runs the same crew guards and delegate events as the coordinated path.
+
+        The delegate always produces its declared output through the emulated `respond` tool, even
+        when its own adapter declares `output.json`/`output.ui` native: the delegation gate's
+        `after` only carries text back from the harness's native-sub-agent interception point, so
+        there is no channel for a native structured value to reach validation."""
         member = self.member(to)
         spec = member.spec
         if spec.kind != "local":
             raise ValueError(f'member "{to}" is remote and cannot be a native sub-agent')
-        plan = self._run.agents[to].plan(
+        agent = self._run.agents[to]
+        output = agent.session_output(support="emulated")
+        plan = agent.plan(
             spec.params,
             f"{self.run_id}:{to}{self._scope}",
             prompt_append=spec.overrides.prompt_append,
             parent=SessionParent(self.run_id),
+            output=output,
         )
-        delegate = NativeDelegate(to, plan.policy, plan.params)
+        delegate = NativeDelegate(to, plan.policy, plan.params, output)
         self._native[to] = delegate
         return SubAgentPlan(to, member.description, plan, Delegation(self, from_, to, delegate, guard))
 

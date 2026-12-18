@@ -108,7 +108,9 @@ export function bindTools(tools: readonly ToolSpec[], binding: ToolBinding): Bou
           const connection = await connectRemote(spec, binding.remote);
           try {
             const reply = await connection.send(String(args.prompt ?? ''), { signal });
-            return reply.parts ?? [{ type: 'text', text: reply.text }];
+            const parts = reply.parts ?? [{ type: 'text' as const, text: reply.text }];
+            // A remote agent's structured output is its tool result, as JSON, with any files it returned.
+            return reply.output !== undefined ? [{ type: 'text', text: JSON.stringify(reply.output) }, ...fileParts(parts)] : parts;
           } finally {
             await connection.close();
           }

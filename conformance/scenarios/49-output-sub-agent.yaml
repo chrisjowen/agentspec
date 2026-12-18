@@ -1,0 +1,27 @@
+description: A sub-agent that declares an output gives its validated value to the parent as its tool result, as JSON.
+files:
+  agents/reviewer.yaml: |
+    spec: agent/v1
+    name: reviewer
+    prompt: Review.
+    output:
+      schema: { type: object, required: [verdict], properties: { verdict: { enum: [pass, fail] } } }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Delegate reviews.
+  tools:
+    review:
+      type: agent
+      description: Reviews a change.
+      ref: file:./agents/reviewer.yaml
+turns:
+  - input: review it
+    model:
+      - tool_calls: [{ name: review, args: { prompt: review the change } }]
+      - tool_calls: [{ name: respond, args: { verdict: fail } }]
+      - text: Needs work.
+      - text: The reviewer failed it.
+    expect: { status: ok, text: The reviewer failed it. }
+expect:
+  model_saw: ['{"verdict":"fail"}']

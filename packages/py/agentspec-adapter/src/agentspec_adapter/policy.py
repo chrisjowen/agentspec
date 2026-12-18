@@ -24,7 +24,7 @@ class PolicySource(Protocol):
 
 
 #: The event fields `match:` can narrow on: the Match attribute and the PolicyEvent attribute.
-_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "media")
+_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "component", "media")
 
 
 def glob_match(glob: str, name: str) -> bool:
@@ -36,7 +36,8 @@ def glob_match(glob: str, name: str) -> bool:
 def matches(match: Match | None, event: PolicyEvent) -> bool:
     """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches.
 
-    `media` lists the event's file parts and matches when any of them does.
+    `component` holds a whole UI tree's components, and `media` the event's file parts' media types;
+    each matches if any of its values does.
     """
     if match is None:
         return True
@@ -46,7 +47,7 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
             continue
         value = getattr(event, key)
         values = [] if value is None else value if isinstance(value, list) else [value]
-        if not any(glob_match(g, v) for v in values for g in globs):
+        if not any(glob_match(g, v) for g in globs for v in values):
             return False
     return True
 
@@ -148,6 +149,7 @@ class Policy:
         skill: str | None = None,
         from_: str | None = None,
         to: str | None = None,
+        component: list[str] | None = None,
         media: list[str] | None = None,
     ) -> Decision:
         """Evaluate guards and run hooks for one event. `media` is the media types of the event's file parts."""
@@ -160,6 +162,7 @@ class Policy:
             skill=skill,
             from_=from_,
             to=to,
+            component=component,
             media=media,
         )
         trace = PolicyTrace(event, Decision("allow"))

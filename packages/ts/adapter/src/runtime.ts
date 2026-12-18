@@ -1,16 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type {
-  BoundTool,
-  HarnessAdapter,
-  HarnessSession,
-  HarnessTurn,
-  SessionPlan,
-  SubAgentPlan,
-  TokenUsage,
-  ToolImplementation,
-} from './adapter.ts';
-import { IO_PARTS, unsupportedIssues } from './capabilities.ts';
+import type { BoundTool, HarnessAdapter, HarnessSession, HarnessTurn, SessionPlan, SubAgentPlan, TokenUsage, ToolImplementation } from './adapter.ts';
+import { IO_PARTS, unsupportedIssues, type Support } from './capabilities.ts';
 import { BindingError, MediaError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
@@ -18,11 +9,13 @@ import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentat
 import { loadAgent } from './load.ts';
 import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, type MediaFetcher, type Part, type TurnInput } from './media.ts';
 import { describeParams, validateParams } from './params.ts';
+import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
 import { bindTools, toolGate } from './tools.ts';
 import type { IoSpec, McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+import type { UiEvent } from './ui.ts';
 
 export { deniedMessage, toText } from './tools.ts';
 export { validateParams } from './params.ts';
@@ -65,7 +58,7 @@ export interface AgentOptions {
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
   /**
-   * Fetches URL parts (agent/v1 §5.4), after `before_turn` guards have seen the URL. Without
+   * Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without
    * one, a URL part in a turn or a tool result is refused with `MediaError`.
    */
   fetchMedia?: MediaFetcher | undefined;
@@ -90,7 +83,31 @@ export interface CrewSessionOptions extends SessionOptions {
 
 export type TurnResult =
   /** `text` is the response's text parts joined; `parts` is the whole response, in order. */
-  | { status: 'ok'; text: string; parts: Part[]; ended: boolean; costUsd?: number; usage?: TokenUsage }
+  | {
+      status: 'ok';
+      text: string;
+      parts: Part[];
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+      /** The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree. */
+      output?: unknown;
+      /** For kind ui: the tree as the `ui` stream event, next to its text fallback. */
+      ui?: UiEvent;
+      /** For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead. */
+      uiWithheld?: string;
+    }
+  /** The answer did not match the declared output after every retry; nothing of it is delivered. */
+  | {
+      status: 'invalid';
+      event: 'output';
+      code: 'output-invalid';
+      reason: string;
+      errors: string[];
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+    }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
   /** A `before_response` guard withheld the response, or (`io`) it had a part outside `io.output`. */
@@ -185,11 +202,23 @@ export class Agent {
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
   async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
-    const plan = this.plan(options);
+    const output = this.sessionOutput();
+    const plan = this.plan(options, output);
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
+    return new AgentSession(plan.sessionId, plan.policy, harness, output, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
+  }
+
+  /**
+   * How one session of this agent produces its declared output: natively, or by the generated
+   * `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+   * must always use the emulated path (a native sub-agent's `DelegationGate` has no channel for
+   * a native structured value).
+   */
+  sessionOutput(support?: Support): SessionOutput | undefined {
+    const spec = this.definition.output;
+    return spec ? sessionOutput(spec, support ?? this.adapter.capabilities[spec.kind === 'ui' ? 'output.ui' : 'output.json'].support) : undefined;
   }
 
   /**
@@ -197,7 +226,7 @@ export class Agent {
    * session. A crew uses it to hand a delegate to its lead's harness as a native sub-agent;
    * the caller then owns the plan's policy events.
    */
-  plan(options: CrewSessionOptions = {}): SessionPlan {
+  plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
     const params = validateParams(this.definition, options.params ?? {});
     // File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
     const described = describeParams(this.definition, params, options.params ?? {});
@@ -211,12 +240,12 @@ export class Agent {
       onHookError: this.#options.onHookError,
       observe: this.#observe,
     });
-    const prompt = this.#prompt(definition, described);
-    const tools = [...this.#tools(definition, sessionId, params), ...(options.tools ?? [])];
+    const prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    const tools = [...this.#tools(definition, sessionId, params), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
     return {
       agent: definition,
       sessionId,
-      prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
+      prompt,
       model: definition.model,
       params,
       tools,
@@ -225,6 +254,7 @@ export class Agent {
       gate: toolGate(policy, tools),
       policy,
       subagents: options.subagents ?? [],
+      ...(output ? { output: output.plan } : {}),
     };
   }
 
@@ -269,7 +299,10 @@ export class Agent {
       doubles: this.#options.doubles,
       runSubAgent: async (name, prompt, subParams) => {
         const result = await this.#subAgents.get(name)!.run(prompt, { params: subParams, parent: { id: sessionId, tool: name } });
-        return result.status === 'ok' ? result.parts : [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
+        if (result.status !== 'ok') return [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
+        if (result.output === undefined) return result.parts;
+        // A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+        return [{ type: 'text', text: JSON.stringify(result.output) }, ...fileParts(result.parts)];
       },
     });
   }
@@ -287,15 +320,24 @@ export class AgentSession {
   readonly id: string;
   readonly policy: Policy;
   readonly #harness: HarnessSession;
+  readonly #output: SessionOutput | undefined;
   #ended = false;
   #closed = false;
+  #answers = 0;
 
   readonly #rules: TurnRules;
 
-  constructor(id: string, policy: Policy, harness: HarnessSession, rules: TurnRules = { io: { input: { text: true }, output: { text: true } }, harness: 'harness' }) {
+  constructor(
+    id: string,
+    policy: Policy,
+    harness: HarnessSession,
+    output?: SessionOutput,
+    rules: TurnRules = { io: { input: { text: true }, output: { text: true } }, harness: 'harness' },
+  ) {
     this.id = id;
     this.policy = policy;
     this.#harness = harness;
+    this.#output = output;
     this.#rules = rules;
   }
 
@@ -306,7 +348,7 @@ export class AgentSession {
 
   /**
    * Process one user turn through `before_turn`, the harness, `before_response` and `after_turn`.
-   * A part outside `io.input` throws `MediaError` before anything runs (agent/v1 §5.4).
+   * A part outside `io.input` throws `MediaError` before anything runs (agent/v1 §5.5).
    */
   async turn(input: TurnInput): Promise<TurnResult> {
     if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
@@ -327,17 +369,42 @@ export class AgentSession {
       parts = fetched;
     }
     const turn = fileParts(parts).length > 0 ? await this.#sendParts(parts) : await this.#harness.send(text);
-    const responseParts: Part[] = turn.parts ?? [{ type: 'text', text: turn.text }];
-    const responseText = turn.parts ? textOf(turn.parts) : turn.text;
+    let responseParts: Part[] = turn.parts ?? [{ type: 'text', text: turn.text }];
     const outside = checkParts(this.#rules.io.output, responseParts, 'response (io.output)');
     if (outside.length > 0) {
       await this.#afterTurn(text, undefined, turn.costUsd, turn.usage);
       return { status: 'withheld', event: 'io', reason: outside.join('; '), ended: this.#ended };
     }
 
+    let shaped: Awaited<ReturnType<typeof answer>> = { text: textOf(responseParts) };
+    let costUsd = turn.costUsd;
+    const usage = turn.usage;
+    if (this.#output) {
+      const produced = await produce(this.#output, this.#harness, turn);
+      costUsd = produced.costUsd;
+      if (produced.errors.length > 0) {
+        const reason = `the answer did not match the declared output after ${this.#output.spec.retries + 1} attempt${this.#output.spec.retries ? 's' : ''}: ${produced.errors.join('; ')}`;
+        return {
+          status: 'invalid',
+          event: 'output',
+          code: 'output-invalid',
+          reason,
+          errors: produced.errors,
+          ended: this.#ended,
+          ...(costUsd !== undefined ? { costUsd } : {}),
+          ...(usage !== undefined ? { usage } : {}),
+        };
+      }
+      shaped = await answer(this.#output.spec, produced, this.policy, text, `${this.id}:ui:${++this.#answers}`);
+      // The declared output's text stands in for the text parts; any files the answer carried stay.
+      responseParts = [{ type: 'text', text: shaped.text }, ...fileParts(responseParts)];
+    }
+    const responseText = shaped.text;
+    const extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };
+    const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
     const out = mediaOf(responseParts);
-    const response = await this.policy.evaluate('before_response', { input: text, response: responseText, ...out.data }, out.media ? { media: out.media } : {});
-    await this.#afterTurn(text, response.verdict === 'allow' ? responseText : undefined, turn.costUsd, turn.usage);
+    const response = await this.policy.evaluate('before_response', { input: text, response: responseText, ...extra, ...out.data }, out.media ? { media: out.media } : {});
+    await this.#afterTurn(text, response.verdict === 'allow' ? responseText : undefined, costUsd, usage);
     if (response.verdict === 'deny') {
       return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
     }
@@ -346,8 +413,9 @@ export class AgentSession {
       text: responseText,
       parts: responseParts,
       ended: this.#ended,
-      ...(turn.costUsd !== undefined ? { costUsd: turn.costUsd } : {}),
-      ...(turn.usage !== undefined ? { usage: turn.usage } : {}),
+      ...spent,
+      ...extra,
+      ...(shaped.uiWithheld !== undefined ? { uiWithheld: shaped.uiWithheld } : {}),
     };
   }
 

@@ -118,7 +118,7 @@ describe('capabilities', () => {
   it('renders a Markdown table', () => {
     const table = capabilityTable(referenceCapabilities);
     assert.match(table, /^\| Part \| Support \| How \|\n\| --- \| --- \| --- \|\n\| `prompt` \/ `prompt_ref` \| native \|/);
-    assert.equal(table.split('\n').length, 31);
+    assert.equal(table.split('\n').length, 33);
   });
 });
 

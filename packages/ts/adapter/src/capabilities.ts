@@ -36,6 +36,8 @@ export const CAPABILITY_PARTS = [
   'events.extension',
   'guards.ask',
   'extensions',
+  'output.json',
+  'output.ui',
   'io.input.image',
   'io.input.audio',
   'io.input.video',
@@ -72,6 +74,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'events.extension': 'extension-defined events',
   'guards.ask': 'guard verdict `ask`',
   extensions: 'extension blocks',
+  'output.json': '`output` (`kind: json`)',
+  'output.ui': '`output` (`kind: ui`, ui@1)',
   'io.input.image': 'io: image input',
   'io.input.audio': 'io: audio input',
   'io.input.video': 'io: video input',
@@ -82,7 +86,7 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'io.output.file': 'io: file output',
 };
 
-/** The io capability parts (agent/v1 §5.4), which the core enforces itself. */
+/** The io capability parts (agent/v1 §5.5), which the core enforces itself. */
 export const IO_PARTS = CAPABILITY_PARTS.filter((part) => part.startsWith('io.'));
 
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
@@ -145,6 +149,7 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   for (const ext of agent.extensions) {
     for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
   }
+  if (agent.output) used.push({ part: agent.output.kind === 'ui' ? 'output.ui' : 'output.json', pointer: '/output' });
   for (const direction of ['input', 'output'] as const) {
     for (const modality of MODALITIES) {
       if (agent.io[direction][modality]) used.push({ part: `io.${direction}.${modality}`, pointer: `/io/${direction}/${modality}` });

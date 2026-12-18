@@ -12,13 +12,14 @@ from typing import Any, Literal
 from agentspec import Lock, RegistryResolver
 
 from .adapter import (
+    UNSET,
     BoundTool,
     HarnessAdapter,
     SessionPlan,
     SubAgentPlan,
     ToolImplementation,
 )
-from .capabilities import IO_PARTS, unsupported_issues
+from .capabilities import IO_PARTS, Support, unsupported_issues
 from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
@@ -32,6 +33,7 @@ from .instrumentation import (
 )
 from .load import AUTO, load_agent
 from .media import MediaFetcher, Part, TextPart, TurnInput
+from .output import SessionOutput, json_text, session_output
 from .params import describe_params
 from .params import validate_params as validate_params
 from .policy import Approver, HookFailure, Policy, PolicyObserver
@@ -46,6 +48,9 @@ from .types import McpServerSpec, RemoteSpec, ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
+
+#: `Agent.plan`'s default output: a fresh `session_output()`.
+_NEW_OUTPUT: Any = object()
 
 
 _PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
@@ -116,7 +121,7 @@ class AgentOptions:
     observe: PolicyObserver | None = None
     #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
     instrumentation: list[Instrumentation] = field(default_factory=list)
-    #: Fetches URL parts (agent/v1 §5.4), after `before_turn` guards have seen the URL. Without one, a
+    #: Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without one, a
     #: URL part in a turn or a tool result is refused with MediaError.
     fetch_media: MediaFetcher | None = None
 
@@ -255,12 +260,34 @@ class Agent:
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent)
+        output = self.session_output()
+        plan = self.plan(
+            params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent, output=output
+        )
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness, io=self.definition.io, harness_id=self.adapter.id, fetch_media=self._options.fetch_media)
+        return AgentSession(
+            plan.session_id,
+            plan.policy,
+            harness,
+            output,
+            io=self.definition.io,
+            harness_id=self.adapter.id,
+            fetch_media=self._options.fetch_media,
+        )
+
+    def session_output(self, support: Support | None = None) -> SessionOutput | None:
+        """How one session of this agent produces its declared output: natively, or by the generated
+        `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+        must always use the emulated path (a native sub-agent's delegation gate has no channel for
+        a native structured value)."""
+        spec = self.definition.output
+        if spec is None:
+            return None
+        resolved = support if support is not None else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
+        return session_output(spec, resolved)
 
     def plan(
         self,
@@ -271,6 +298,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        output: SessionOutput | None = _NEW_OUTPUT,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -279,8 +307,10 @@ class Agent:
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
-        started from, for telemetry.
+        started from, for telemetry. `output` is how the session produces its declared output
+        (by default a fresh `session_output()`); its `respond` tool and prompt are added.
         """
+        out = self.session_output() if output is _NEW_OUTPUT else output
         supplied = params or {}
         params = validate_params(self.definition, supplied)
         # File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
@@ -296,12 +326,12 @@ class Agent:
             self._options.on_hook_error,
             observe=self._observe,
         )
-        prompt = self._prompt(definition, described)
-        bound = [*self._tools(definition, session_id, params), *(tools or [])]
+        prompt = "\n\n".join(p for p in (self._prompt(definition, described), prompt_append, out.prompt if out else None) if p)
+        bound = [*self._tools(definition, session_id, params), *(tools or []), *([out.tool] if out and out.tool else [])]
         return SessionPlan(
             agent=definition,
             session_id=session_id,
-            prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
+            prompt=prompt,
             model=definition.model,
             params=params,
             tools=bound,
@@ -310,6 +340,7 @@ class Agent:
             gate=tool_gate(policy, bound),
             policy=policy,
             subagents=list(subagents or []),
+            output=out.plan if out else None,
         )
 
     async def run(
@@ -344,9 +375,13 @@ class Agent:
 
         async def run_sub_agent(name: str, prompt: str, sub_params: dict[str, Any]) -> list[Part]:
             result = await self._sub_agents[name].run(prompt, sub_params, parent=SessionParent(session_id, name))
-            if result.status == "ok":
-                return list(result.parts) if result.parts is not None else [TextPart(result.text or "")]
-            return [TextPart(f"[sub-agent {name}: {result.reason}]")]
+            if result.status != "ok":
+                return [TextPart(f"[sub-agent {name}: {result.reason}]")]
+            parts = list(result.parts) if result.parts is not None else [TextPart(result.text or "")]
+            if result.output is UNSET:
+                return parts
+            # A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+            return [TextPart(json_text(result.output)), *(p for p in parts if not isinstance(p, TextPart))]
 
         return bind_tools(
             definition.tools,

@@ -2,7 +2,7 @@
 
 Status: draft · internal
 
-This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, the media it accepts and produces, typed parameters, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
+This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, the shape of its answers, the media it accepts and produces, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
 
 `agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. A *runtime* (the platform that reads these files) owns all of that.
 
@@ -17,10 +17,10 @@ The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are
 - **Agent file**: a YAML document conforming to this specification.
 - **Runtime**: software that loads agent files and runs agents.
 - **Validator**: software that checks agent files against this specification without running them.
-- **Part**: anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition or sub-agent file.
+- **Part**: anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition, output schema, UI component library or sub-agent file.
 - **Registry**: a service that serves parts by name and version. This specification defines how parts are named, not how a registry is implemented (see §9.6).
 - **Handler**: a named piece of runtime code that a hook or guard invokes.
-- **Message part**: one piece of a message between the user, the agent and its tools: text, or a file (a **file part**) with a media type (§5.4). Unrelated to parts pulled in by reference.
+- **Message part**: one piece of a message between the user, the agent and its tools: text, or a file (a **file part**) with a media type (§5.5). Unrelated to parts pulled in by reference.
 
 A conforming runtime MUST reject any agent file that a conforming validator rejects. Every rule in this specification that makes a file invalid is an error; `agent/v1` has no warnings. Nothing in an invalid file is loaded.
 
@@ -57,6 +57,7 @@ hooks: {}
 guards: {}
 metadata: { title: Reviewer }  # catalogue metadata (§3.1)
 evals: [file:./evals/review.yaml]   # eval suites (§3.2)
+output: { schema_ref: file:./schemas/review.json }  # typed answer shape (§5.4)
 persona: { name: Aunty Chan }  # owned by the persona extension
 ```
 
@@ -70,7 +71,7 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `prompt` | non-empty string | one of `prompt`, `prompt_ref` | §4 |
 | `prompt_ref` | prompt reference | one of `prompt`, `prompt_ref` | §4 |
 | `model` | mapping | no | §5 |
-| `io` | mapping | no | §5.4 |
+| `io` | mapping | no | §5.5 |
 | `params` | mapping | no | §5.1 |
 | `tools` | mapping | no | §6 |
 | `mcp` | mapping | no | §6.4 |
@@ -79,10 +80,11 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `guards` | mapping | no | §7 |
 | `metadata` | mapping | no | §3.1 |
 | `evals` | sequence of eval suite references | no | §3.2 |
+| `output` | mapping | no | §5.4 |
 
 `name` is the agent's stable identifier. `version` versions the agent definition itself and is independent of `spec`.
 
-**Unknown keys are errors.** A top-level key that is not in the table above MUST be rejected unless a declared extension owns it (§8). A key that is not in a nested mapping's definition MUST be rejected wherever the schema closes that mapping, which is everywhere except `params` values, tool `parameters`, `with:` values and extension blocks, whose contents are defined by their own schemas.
+**Unknown keys are errors.** A top-level key that is not in the table above MUST be rejected unless a declared extension owns it (§8). A key that is not in a nested mapping's definition MUST be rejected wherever the schema closes that mapping, which is everywhere except `params` values, tool `parameters`, `output.schema`, `with:` values and extension blocks, whose contents are defined by their own schemas.
 
 ### 3.1 Catalogue metadata
 
@@ -193,7 +195,7 @@ params:
   photo: { type: string, contentMediaType: "image/*", format: uri }      # a URL
 ```
 
-`contentMediaType` MUST be a media type or pattern (§5.4); `contentEncoding`, when present, MUST be `base64`, and without it the value is a URL. The runtime MUST check at session start that a base64 value decodes and that a file the host supplies with a media type matches `contentMediaType`.
+`contentMediaType` MUST be a media type or pattern (§5.5); `contentEncoding`, when present, MUST be `base64`, and without it the value is a URL. The runtime MUST check at session start that a base64 value decodes and that a file the host supplies with a media type matches `contentMediaType`.
 
 A file param's content never reaches text. Templates (§5.2), conditions (§5.3), extension appliers and guards see a description of the file in its place: `{ type: file, media_type, size }` (with `name` when the host gave one, and `url` instead of `size` for a URL). So `{{params.policy_document.size}}` and `{ path: params.photo.media_type, equals: image/png }` read the file's size and type, and `{ path: params.policy_document, exists: true }` whether one was given. A hole that names a file param itself (`{{params.policy_document}}`) MUST be rejected (`io`): it would put a file into text. Tool implementations receive the value itself.
 
@@ -270,7 +272,40 @@ Conditions are decided once, when a session is set up, after its params are vali
 
 A guard constrains the agent, so `when:` never removes one by accident: a guard entry with `when:` MUST also say `optional: true`, or the file fails to load (`required-guard`). A guard without `when:` is always part of the session. Hooks cannot block and take no `when:`.
 
-### 5.4 Input and output (`io`)
+### 5.4 Output
+
+`output` declares the shape of the agent's answers: typed JSON that matches a JSON Schema (`kind: json`), or a UI component tree from the component library the `ui@1` extension declares (`kind: ui`, §8.4). The runtime has the model produce it, validates it, asks again or fails the turn when it does not validate, and returns it as a typed value next to the text.
+
+```yaml
+output:
+  kind: json                                # json (default) or ui
+  schema_ref: file:./schemas/review.json    # or schema: (inline); exactly one for kind json
+  text: /summary                            # optional: the string field used as the answer's text
+  require: true                             # default true; false lets the model answer in plain text
+  on_invalid: { retries: 2 }                # default 1; then the turn fails with output-invalid
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `kind` | `json` \| `ui` | Default `json`. `ui` requires the `ui@1` extension to be declared (`output-kind`). |
+| `schema` | JSON Schema (draft 2020-12) | `kind: json` only: the answer's schema, inline. |
+| `schema_ref` | reference of kind `schemas`, or `file:` | `kind: json` only: the answer's schema, by reference (§9). A schema part is a JSON or YAML document, or a directory holding `schema.json` (or `schema.yaml`); it is resolved, hashed and locked like any part. |
+| `text` | JSON Pointer | `kind: json` only: the string field whose value is the answer's text (transcript, hosts that show text). Without it, the text is the model's own text, or else the value as JSON. |
+| `require` | boolean | Default `true`: every answer carries the output. `false` lets the model answer in plain text when it has nothing typed to give; a value it does give is still validated. |
+| `on_invalid.retries` | integer 0–10 | Default 1. How many times the model is asked again, with the validation errors, before the turn fails. |
+
+For `kind: json` exactly one of `schema` and `schema_ref` MUST be given, and the schema MUST compile (`output-schema`). For `kind: ui`, `schema`, `schema_ref` and `text` MUST NOT be given (`output-kind`): the tree's schema is the library's.
+
+Rules for runtimes:
+
+- **Every answer.** The declared output applies to every response of the agent: each turn's answer is validated. An interactive agent whose answers are not always typed says `require: false`.
+- **Producing it.** A runtime uses its harness's native structured output where it has one. Otherwise it emulates it: it gives the model a generated tool named `respond` whose parameters are the schema (the value under a `value` parameter when the schema does not describe an object) and tells the model to answer by calling it. An emulated `respond` call is a tool call like any other, so `before_tool_call` and `after_tool_call` guards see it. A runtime MUST NOT silently drop a declared output: if it can neither produce it natively nor emulate it, it MUST refuse to load the agent. A member run as a harness's own native sub-agent (crew/v1 `native_subagents`) always produces its declared output through the emulated `respond` tool, whatever the adapter declares: the native-sub-agent interception point carries only text back, with no channel for a native structured value (CREW_SPEC.md §12).
+- **Validation.** The runtime validates every answer against the schema itself, even when the harness or provider claims a strict mode. An answer that does not validate, or that is missing while `require` is true, is sent back to the model with the errors, up to `on_invalid.retries` times. When it still does not validate, the turn fails with the code `output-invalid`: nothing of the answer is delivered, and `before_response` does not run. A runtime MUST NOT hand over unvalidated output as if it were valid.
+- **What a turn returns.** A valid answer carries `text` and `output` (the validated value; for `kind: ui` the tree), and for `kind: ui` a `ui` event (§8.4). `before_response` guards see `output` (and `ui`) next to `response`, so they check the typed value before the user does.
+- **Sub-agents and remote agents.** A sub-agent that declares an output gives its validated value to the parent as its tool result, as JSON. A remote agent's structured result (an A2A `DataPart`, or a JSON `output` that is not a string from an `http` remote) is its output.
+- **Portability.** The schema is plain JSON Schema draft 2020-12. Providers' strict modes accept different subsets; a runtime whose native mode cannot take a schema emulates instead. `agent/v1` has no warnings, so a validator does not flag keywords a provider might not accept.
+
+### 5.5 Input and output (`io`)
 
 `io` declares the **modalities** a session accepts from the user and produces in its responses. A message is a sequence of **message parts** (§1), each text or a file part with a media type; `io` says which files may appear.
 
@@ -505,7 +540,8 @@ A guard entry MAY instead be `use: <guard set reference>` with no other keys tha
 | `tool` | The tool's name: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes. |
 | `mcp` | The MCP server's key under `mcp`, for MCP tools. |
 | `skill` | The skill's name, for events caused by a skill. |
-| `media` | The media types of the event's file parts (§5.4). It matches when any part's media type matches; an event with no file parts does not match. |
+| `component` | For `ui@1`'s `after_ui`: every component in the tree; the entry runs if any matches (§8.4). |
+| `media` | The media types of the event's file parts (§5.5). It matches when any part's media type matches; an event with no file parts does not match. |
 
 Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
 
@@ -575,16 +611,78 @@ Rules:
 - Event names MUST match `^[a-z][a-z0-9_]*$`. An extension that adds an event documents when it fires and what a `deny` means.
 - A manifest MAY carry `metadata` (§3.1) for registries and galleries (owner, licence, tags). An icon there is presentation only: an `https://` URL.
 
+A block MAY declare `references`: the strings inside the block that are part references, by JSON Pointer into the block's value, each with the registry kind it accepts (`file:` references are always accepted as well):
+
+```yaml
+blocks:
+  ui:
+    references: { /library: ui-lib }
+    schema: { type: object, properties: { library: { type: string } } }
+```
+
+A validator checks each such reference like a core one (§9: syntax, kind, `file:` containment and existence), and a lock file pins it (§12.3).
+
 This repository ships two sample extensions, [`persona@1`](registry/ext/agentspec/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/agentspec/emoji/1.0.0/extension.yaml), and the bundled extensions of §8.3.
 
 ### 8.3 Bundled extensions (informative)
 
-Two extensions describe what most runtimes want to know about every agent, and this repository's runtimes act on them by default:
+Three extensions describe what most runtimes want to know about every agent, and this repository's runtimes act on them by default:
 
 - [`otel@1`](registry/ext/agentspec/otel/1.0.0/extension.yaml): OpenTelemetry traces, metrics and logs for every session, turn, model call, tool call, guard check and crew step, named and attributed by the OpenTelemetry semantic conventions for generative AI (`invoke_agent`, `chat`, `execute_tool`, `gen_ai.usage.input_tokens` and so on), so any collector or dashboard reads them. Telemetry is on whenever an OTLP endpoint is configured, by the OpenTelemetry environment variables or by the block's `endpoint`, and is a no-op otherwise; the `otel:` block only tunes it (service name, protocol, signals, sampling, resource attributes, and whether prompt and response content is recorded, off by default).
 - [`mlops@1`](registry/ext/agentspec/mlops/1.0.0/extension.yaml): each run (a session) is recorded as an experiment run, with its params, token use, cost and outcome, its evaluation scores, and which prompt and model version produced it: the prompt's content hash and its locked integrity (§12.3), the lock file's hash, the preferred models and the model the harness reported. The `mlops:` block names an exporter (`mlflow`, `langfuse`, `wandb` or one the runtime registers) and the evaluators to score each run with; it never carries a tracking server's address or credentials, which the runtime holds.
+- [`ui@1`](registry/ext/agentspec/ui/1.0.0/extension.yaml): generative UI — an agent answers with a tree of components from a declared component library, in place of (or next to) prose (§8.4).
 
 Endpoints and headers in an `otel:` block are `${secret:NAME}` placeholders only (§10). A runtime that cannot honour a declared `mlops:` block (no such exporter, an evaluator it does not have, a missing credential) refuses to bind the agent rather than run it untracked.
+
+### 8.4 Generative UI: `ui@1`
+
+The `ui@1` extension lets an agent answer with UI: a tree of components from a declared component library, which the host renders, in place of (or next to) prose. agentspec stays out of UI frameworks: a library is data (a JSON Schema and walk rules), components are opaque, and every UI answer has a text fallback.
+
+```yaml
+extensions: [ui@1]
+ui:
+  library: ui-lib://agentspec/openui@1     # the component library; locked like any part
+  components: [card, table, form, "acme.*"] # optional allow-list (globs) checked on every node
+  fallback: text                            # text (default), markdown or omit
+  max_bytes: 65536                          # the largest tree, as compact JSON
+output: { kind: ui }                        # answers are trees from ui.library (§5.4)
+guards:
+  after_ui:
+    - { handler: deny-on, match: { component: form } }
+```
+
+**Component library parts.** `ui.library` is a reference of kind `ui-lib` or a `file:` reference. A library part is a `ui-library/v1` manifest ([`schema/ui-library.schema.json`](schema/ui-library.schema.json)), `library.yaml` (or `.yml`, `.json`) in a directory part or the file itself:
+
+```yaml
+spec: ui-library/v1
+id: openui                        # MUST equal the reference's name
+version: 1.0.0                    # MUST equal the resolved version
+format: openui-json               # the wire format's name, informative
+tree:
+  component: component            # the field that names a node's component (default component)
+  children: [children, slots/*]   # where children live: a field, or every value of a mapping (default [children])
+components:                       # optional catalogue: what each is for, and its text fallback
+  card: { description: A titled card., fallback: "{{props.title}}" }
+schema: { $ref: "#/$defs/node", $defs: { node: { type: object, required: [component] } } }
+```
+
+The library's `schema` is the JSON Schema of a whole tree. **Whatever it accepts is a valid tree**, including components the catalogue does not list (a host's own, such as `acme.trip-carousel`): a library that wants an open world accepts any component name, and one that wants a closed set enumerates them. No component needs registering beyond that. agentspec never interprets component names or props; it only walks a tree by the library's `tree` rules to list its components.
+
+**Answers.** With `output: { kind: ui }` (§5.4) the model produces a tree, which the runtime validates against the library's schema, the `ui.components` allow-list (when given; checked on every node) and `max_bytes`, retrying and failing closed like any declared output. Runtimes and adapters MUST NOT rewrite, drop or re-encode a valid tree: the host receives the same JSON value that was validated. Declaring `ui@1` without `output: { kind: ui }` declares the library only. UI that the model may give or not is `output: { kind: ui, require: false }`.
+
+**The `ui` event.** A valid tree travels as a `ui` event next to the answer's text:
+
+```json
+{ "type": "ui", "id": "s1:ui:1", "library": "ui-lib://agentspec/openui@1.0.0",
+  "payload": { "component": "card", "props": { "title": "Lisbon: €420" } },
+  "fallback": "Lisbon: €420", "fallbackType": "text/plain" }
+```
+
+`library` names the exact resolved version. `fallback` is the tree as text: each node's catalogue `fallback` template, where `{{path}}` reads the node's own fields (the crew/v2 template syntax, `{{path?}}` for optional ones), one line per node, children after their parent. With `fallback: markdown` the library's templates are Markdown (`fallbackType: text/markdown`); with `fallback: omit` there is none. When the model gives no text of its own, the answer's text is the fallback. A host that cannot render UI shows the text and the fallback; it never loses the answer silently.
+
+**Guards.** `ui@1` adds the event `after_ui`: a tree validated and about to reach the host, once per tree. Its `match` takes `component`, which matches when **any** node of the tree has a matching component (found by the library's walk rules). The event's data holds `ui` (the event above), `input` and `response`. A `deny` (or a guard that fails) withholds the tree: the user gets the text fallback instead, and the turn still answers. `before_response` then sees the answer as it will be delivered.
+
+**Not in `ui@1`.** Trees are whole values: there are no partial trees or patches while the model streams. Payloads are data validated against a schema; they never carry executable code (scripts, inline handlers, raw HTML), and a renderer that executes anything from a payload is outside this specification. How a user's interaction with UI (a form submission, a button) comes back is the host's: the reference library says a host sends it back as the user's next message.
 
 ## 9. References
 
@@ -599,6 +697,7 @@ bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
 file-ref      = "file:" relative-path
 
 kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp" / "evals"
+              / "schemas" / "ui-lib"
               / "agent" / "pattern"                         ; crew/v1 only
 registry      = lower-digit *( lower-digit / "." / "-" )
 name          = lower-digit *( lower-digit / "." / "_" / "-" )
@@ -623,6 +722,8 @@ Examples: `skills://skillhub/xyz`, `skills://skillhub/code-review@1.4`, `prompts
 | `guards.<event>[].use` | `guardsets://`, `file:` |
 | `metadata.icon` | `file:` (or an `https://` URL, which is not a reference) |
 | `evals[]` | `evals://`, `file:` |
+| `output.schema_ref` | `schemas://`, `file:` |
+| an extension block's `references` (§8.2), e.g. `ui.library` of `ui@1` | the kind the manifest names, `file:` |
 
 The kinds `agent://` and `pattern://` are used by crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §13); no field of an agent file accepts them.
 
@@ -734,7 +835,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); `io`, file params and `match: { media: … }` (§5.4, §5.1, §7.3); catalogue `metadata` (§3.1); and `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); catalogue `metadata` (§3.1); `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)); `io`, file params and `match: { media: … }` (§5.5, §5.1, §7.3); and `output` (§5.4), the `schemas` and `ui-lib` reference kinds, `match: { component }` (for `ui@1`'s `after_ui`) and extension block `references` (§8.2). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`), UI component libraries (`ui-library/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -751,9 +852,10 @@ A conforming validator MUST check, for one agent file:
 7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2). A `with:` that holds a template is checked when a session fills it instead (§5.2).
 8. Secrets (§10).
 9. Templates and conditions (§5.2, §5.3): each `{{params...}}` hole is a dotted path naming a declared param; each `when:` is a well-formed condition whose paths name declared params; and each guard with `when:` is marked `optional: true`. The text a `prompt_ref` resolves to is checked when it is resolved.
-10. Media: `io` patterns belong to their modality; file params have a media type pattern and only `base64` as an encoding; and no template hole names a file param itself (§5.1, §5.4).
+10. Media: `io` patterns belong to their modality; file params have a media type pattern and only `base64` as an encoding; and no template hole names a file param itself (§5.1, §5.5).
 11. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params` (§3.1).
 12. Eval suites named in `evals`, when they resolve (§3.2).
+13. `output`: one schema for `kind: json` that compiles (inline or by reference), `ui@1` declared for `kind: ui`, and a `ui.library` that is a valid `ui-library/v1` part whose schema compiles (§5.4, §8.4).
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -791,6 +893,10 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `metadata-locale` | A localised string lacks `metadata.default_locale`. |
 | `metadata-params` | A starter prompt's `params` names an unknown param or fails its schema. |
 | `evals-invalid` | An eval suite named in `evals` is not a valid `evals/v1` document. |
+| `output-schema` | `output` has neither or both of `schema` and `schema_ref`, a schema that does not compile, or a `ui.library` that is not a valid component library. |
+| `output-kind` | `kind: ui` without `ui@1` declared, or with `schema`, `schema_ref` or `text`. |
+
+At run time, a turn whose answer never matched the declared output fails with the code `output-invalid` (§5.4).
 
 `crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15).
 

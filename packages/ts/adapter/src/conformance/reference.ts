@@ -31,6 +31,8 @@ export const referenceCapabilities: CapabilityMatrix = {
   'events.extension': native('Dispatched by the host.'),
   'guards.ask': native('Resolved by the approver.'),
   extensions: native('Applied by the core.'),
+  'output.json': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
+  'output.ui': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
   'io.input.image': native('Shown to the scripted model as a file part.'),
   'io.input.audio': native('Shown to the scripted model as a file part.'),
   'io.input.video': native('Shown to the scripted model as a file part.'),
@@ -45,7 +47,7 @@ export const referenceCapabilities: CapabilityMatrix = {
 export const referenceCrew: CrewCapabilities = {
   native_subagents: true,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: false,
 };

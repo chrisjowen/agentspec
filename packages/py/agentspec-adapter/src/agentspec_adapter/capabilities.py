@@ -47,6 +47,8 @@ CAPABILITY_PARTS = (
     "events.extension",
     "guards.ask",
     "extensions",
+    "output.json",
+    "output.ui",
     "io.input.image",
     "io.input.audio",
     "io.input.video",
@@ -57,7 +59,7 @@ CAPABILITY_PARTS = (
     "io.output.file",
 )
 
-#: The io capability parts (agent/v1 §5.4), which the core enforces itself.
+#: The io capability parts (agent/v1 §5.5), which the core enforces itself.
 IO_PARTS = tuple(part for part in CAPABILITY_PARTS if part.startswith("io."))
 
 CapabilityMatrix: TypeAlias = dict[str, Capability]
@@ -84,6 +86,8 @@ _LABELS = {
     "events.extension": "extension-defined events",
     "guards.ask": "guard verdict `ask`",
     "extensions": "extension blocks",
+    "output.json": "`output` (`kind: json`)",
+    "output.ui": "`output` (`kind: ui`, ui@1)",
     "io.input.image": "io: image input",
     "io.input.audio": "io: audio input",
     "io.input.video": "io: video input",
@@ -171,6 +175,8 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
                 used.append(("events.extension", pointer))
     for ext in agent.extensions:
         used.extend(("extensions", f"/{key}") for key in ext.blocks)
+    if agent.output is not None:
+        used.append(("output.ui" if agent.output.kind == "ui" else "output.json", "/output"))
     for direction in ("input", "output"):
         for modality in MODALITIES:
             if getattr(getattr(agent.io, direction), modality) is not None:

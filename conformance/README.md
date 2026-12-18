@@ -17,6 +17,7 @@ agent:                       # the agent file, written as config.yaml
   spec: agent/v1
   ...
 approve: false               # the approver's answer; omit for no approver
+registry: true               # optional: resolve registry references (ui@1, ui-lib://) against the repository's registry/
 ignore_extensions: [mood]    # optional
 harness_lacks: [io.input.image]   # optional: capability rows to mark unsupported, so the core's refusal runs everywhere
 fetch_media: true            # optional: the host fetches URL parts (every URL answers the bytes `fetched`)
@@ -27,6 +28,8 @@ turns:
       - tool_calls: [{ name: echo, args: { text: hi } }]   # `mcp: <server>` for MCP tools
       - text: It was denied.
     expect: { status: ok, text: It was denied. }           # also reason_contains, ended, error, verdict
+    # declared output (agent/v1 §5.4): status invalid, output (exact), ui (null for none, else
+    # fields of the ui event that must match exactly) and ui_withheld
   - input: what is this?     # `parts` follow the input's text part, in their JSON form (base64 `data`, or `url`)
     parts: [{ type: file, media_type: image/png, data: iVBORw== }]
     model:
@@ -35,7 +38,7 @@ turns:
 expect:
   error: { at: create, type: BindingError }   # or at: session; with message_contains
   tool_runs: [{ tool: echo, args: { text: hi } }]
-  records: [before_tool_call:echo=deny]        # what the `record` hook saw: event[:mcp/tool]=verdict[:is_error]
+  records: [before_tool_call:echo=deny]        # what the `record` hook saw: event[:mcp/tool]=verdict[:is_error]; after_ui:<components>=verdict
   approvals: 1
   model_saw: [echo is off limits]              # substrings of the tool results the model received
   model_did_not_see: [...]
@@ -67,6 +70,11 @@ Every runner provides the same host:
   stdio MCP server with the tools `echo`, `shout`, `whoami` and `snapshot` (MCP image content), and `a2a-server.mjs`, a
   fake remote agent. A scenario with `remote: true` starts the latter, and `@@A2A@@`
   becomes its base URL.
+
+A scripted model answers a declared output by calling the generated `respond` tool, since
+every adapter here emulates it; scenarios 42 to 49 cover typed JSON, retries, failing closed,
+optional output, a ui@1 tree with a custom component, `after_ui` guards, the component
+allow-list and a sub-agent's typed result.
 
 The runner also applies one rule to every scenario. If the agent uses a part the
 adapter's capability matrix marks `unsupported`, the scenario must fail at load

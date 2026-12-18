@@ -56,7 +56,9 @@ export type StreamEvent =
    * says what stopped it: `before_turn`, `before_response`, or `io` (status `refused`: a part outside
    * `io.input`; status `withheld`: a part outside `io.output`).
    */
-  | { type: 'reply'; at: number; status: string; text: string; parts?: WirePart[]; event?: string; reason?: string; decision?: string; votes?: Record<string, string | null>; ended?: boolean }
+  | { type: 'reply'; at: number; status: string; text: string; parts?: WirePart[]; event?: string; reason?: string; decision?: string; votes?: Record<string, string | null>; ended?: boolean; output?: unknown; uiWithheld?: string; errors?: string[] }
+  /** A ui@1 tree, passed through unchanged, before the reply that carries it. `member` for a crew member's. */
+  | { type: 'ui'; at: number; agent: string; member?: string; id: string; library: string; payload: unknown; fallback?: string; fallbackType?: string }
   | { type: 'error'; at: number; message: string }
   | { type: 'done'; at: number; sessionUsd: number };
 

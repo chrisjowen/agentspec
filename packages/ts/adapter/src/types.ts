@@ -1,4 +1,4 @@
-import type { Condition, Lock } from 'agentspec';
+import type { Condition, Lock, UiLibraryManifest } from 'agentspec';
 
 /** A JSON Schema object (draft 2020-12). */
 export type JsonSchema = Record<string, unknown>;
@@ -106,7 +106,7 @@ export interface SkillSpec {
   when?: Condition;
 }
 
-/** `match:` with every value normalised to a list of globs. `media` matches file parts' media types. `from` and `to` are crew/v1's; `command`, `workflow`, `stage`, `gate` and `trigger` are crew/v2's. */
+/** `match:` with every value normalised to a list of globs. `from` and `to` are crew/v1's; `command`, `workflow`, `stage`, `gate` and `trigger` are crew/v2's; `component` is ui@1's; `media` matches file parts' media types. */
 export interface Match {
   tool?: string[];
   mcp?: string[];
@@ -118,7 +118,8 @@ export interface Match {
   stage?: string[];
   gate?: string[];
   trigger?: string[];
-  /** Media types of the event's file parts (agent/v1 §5.4). */
+  component?: string[];
+  /** Media types of the event's file parts (agent/v1 §5.5). */
   media?: string[];
 }
 
@@ -169,6 +170,43 @@ export interface ExtensionSpec {
   events: string[];
 }
 
+/** A ui@1 component library, resolved and held to the lock. */
+export interface UiLibrarySpec {
+  /** The reference as written in `ui.library`. */
+  ref: string;
+  /** Where it resolved: the exact version for a registry reference (`ui-lib://agentspec/openui@1.0.0`). */
+  url: string;
+  integrity: string;
+  manifest: UiLibraryManifest;
+}
+
+interface OutputBase {
+  /** Whether every answer must carry the output; false lets the model answer in plain text. */
+  require: boolean;
+  /** How often the model is asked again before the turn fails with `output-invalid`. */
+  retries: number;
+}
+
+/** `output:` with `kind: json`: every answer is a value matching `schema`. */
+export interface JsonOutputSpec extends OutputBase {
+  kind: 'json';
+  schema: JsonSchema;
+  /** JSON Pointer to the string field used as the answer's text. */
+  text?: string;
+}
+
+/** `output:` with `kind: ui`: every answer is a component tree from the ui@1 block's library. */
+export interface UiOutputSpec extends OutputBase {
+  kind: 'ui';
+  library: UiLibrarySpec;
+  /** The `ui.components` allow-list (globs), checked on every node. */
+  components?: string[];
+  fallback: 'text' | 'markdown' | 'omit';
+  maxBytes: number;
+}
+
+export type OutputSpec = JsonOutputSpec | UiOutputSpec;
+
 /** One modality of `io` after parsing: `true` is `{}`. */
 export interface ModalitySpec {
   /** Media type patterns, e.g. `image/png` or `audio/*`; absent means any of the modality. */
@@ -218,6 +256,8 @@ export interface ResolvedAgent {
   extensions: ExtensionSpec[];
   /** Every event hooks and guards may use: the core events plus those of declared extensions. */
   events: string[];
+  /** The declared shape of every answer (§5.4), with its schema or component library resolved. */
+  output?: OutputSpec;
   /** The lock the references were held to, if there was one. */
   lock?: Lock;
   /** Catalogue metadata, for galleries and A2A cards. A runtime never lets it change behaviour. */

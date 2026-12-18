@@ -153,10 +153,25 @@ A **step** is `do:` a target, with what it needs:
 | `do` | What it does | Value |
 | --- | --- | --- |
 | `command:<name>` | Runs the command with `with:` as its `{{args}}`. | The parsed output (§6). |
-| `agent:<member>` | Sends `prompt` (REQUIRED) to the member, in its session for this instance. | `{ text, cost_usd }` |
-| `template:<name>` | Sends `prompt` (REQUIRED) to the template's instance for `key` (default the workflow instance's key), started in `cwd` when it is new. | `{ text, cost_usd }` |
+| `agent:<member>` | Sends `prompt` (REQUIRED) to the member, in its session for this instance. | `{ text, output?, cost_usd }` |
+| `template:<name>` | Sends `prompt` (REQUIRED) to the template's instance for `key` (default the workflow instance's key), started in `cwd` when it is new. | `{ text, output?, cost_usd }` |
 | `workflow:<name>` | Runs that workflow with `with:` as its input, to its end, as a nested instance keyed `<parent key>/<stage>`. | Its `output`. A nested instance that fails fails the step. A workflow MUST NOT run itself. |
 | `gate:<name>` | Decides the gate (§8). | The decision. |
+
+`output` is the answer's validated value when the agent declares an `output` (`agent/v1` §5.2), so a condition or a template reads its fields directly, with no agent or command to parse the text:
+
+```yaml
+- id: review
+  do: agent:reviewer            # reviewer.yaml declares output: { schema: { ... verdict ... } }
+  prompt: "Review {{input.pr}}"
+  as: review
+  on:
+    - when: { path: review.output.verdict, equals: fail }
+      goto: implement
+      max: 3
+```
+
+An answer that does not match the agent's declared output after its retries fails the step, like a refused answer.
 
 A **stage** is a step with an `id` and:
 
@@ -204,7 +219,7 @@ gates:
 A gate is raised by a route (`gate:`) or by a `gate:` stage. Its decision, `{ verdict, by, reason, instructions, data, at }`, is recorded on the instance as `{{gates.<name>}}` (the latest decision of each gate) and is the instance's `{{decision}}` until the next one, and `on_gate` runs with it. A guard that denies `on_gate` fails the instance. The decision is checkpointed before `then` runs: resuming a visit whose decision was already recorded does not decide it again, and a `then` already recorded as done for that decision does not run again. A crash while `then` is still running runs it again on resume, so a `then` with a real side effect should carry an `idempotency` key or be safe to repeat.
 
 - A **handler** decider is code the runtime registers by name with kind `gate` (§12.2). It receives the request (`id`, `workflow`, `key`, `gate`, `stage`, `question`, `context` and the deciders that passed it on) and returns a verdict.
-- An **agent** decider is sent the question and the context and answers with a line `VERDICT: approve|fix|deny|ask`, optionally `REASON:` and `INSTRUCTIONS:`. A reply with no readable verdict passes the gate on.
+- An **agent** decider is sent the question and the context and answers with a line `VERDICT: approve|fix|deny|ask`, optionally `REASON:` and `INSTRUCTIONS:`. A decider that declares an `output` (`agent/v1` §5.4) with a `verdict` field (`approve`, `fix`, `deny` or `ask`) and optional `reason` and `instructions` strings is read from that value instead. A reply with no readable verdict passes the gate on.
 - A **command** decider runs the command with the context as its `{{args}}`; its value is a verdict, or `{ verdict, reason, instructions }`.
 - **`human`** asks a person through the host's human channel. The request's `id` is stable for that visit of the gate, across restarts, so a person is never asked the same question twice. While a person decides, the instance is `waiting`.
 

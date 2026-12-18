@@ -17,6 +17,7 @@ from agentspec_adapter import (
     ResolvedCrew,
     UnsupportedIssue,
     block_of,
+    typed_choice,
 )
 
 
@@ -48,11 +49,14 @@ def _loop_block(crew: ResolvedCrew) -> _LoopBlock:
 
 
 def meets(outcome: PatternOutcome, until: Until | None) -> bool:
-    """Whether an iteration's outcome meets the bar."""
+    """Whether an iteration's outcome meets the bar. `says` reads a typed `verdict` (or `decision`) field first, then the answer's first line."""
     if until is None:
         return False
     if until.decision is not None:
         return outcome.decision == until.decision
+    typed = typed_choice(outcome.output)
+    if typed is not None:
+        return typed.lower() == (until.says or "").lower()
     first = re.sub(r"[.!:]+$", "", (outcome.answer or "").split("\n")[0].strip())
     return first.lower() == (until.says or "").lower()
 
