@@ -105,7 +105,7 @@ class ExternalCancellation:
     """
 
     event: asyncio.Event
-    _meter: "SessionMeter"
+    _meter: SessionMeter
 
     @property
     def reason(self) -> LimitExceededError | None:
