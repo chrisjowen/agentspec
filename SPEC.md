@@ -771,6 +771,7 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `extension-conflict` | Extension claims a core key or another extension's key, or is declared twice. |
 | `extension-block` | Block fails its extension's schema. |
 | `unknown-event` | Hook or guard event that is not defined. |
+| `hook-only-event` | A `guards:` entry on an event that only runs hooks. |
 | `unknown-handler` | Handler not in the runtime's catalogue. |
 | `handler-kind` | Hook-only handler used as a guard, or the reverse. |
 | `handler-with` | `with:` fails the handler's schema. |
