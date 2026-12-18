@@ -13,6 +13,7 @@ import mcpHeavy from '../../../../../examples/mcp-heavy/config.yaml?raw';
 import handlers from '../../../../../examples/handlers.yaml?raw';
 import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import tieredSupport from '../../../../../examples/tiered-support/config.yaml?raw';
+import telemetry from '../../../../../examples/telemetry/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
 import mixedCrew from '../../../../../examples/mixed-crew/crew.yaml?raw';
@@ -71,6 +72,12 @@ An agent that calls a remote research agent over A2A as a tool, with no crew.
 One agent file for every plan. Its [params](/spec/params/) fill the prompt, a tool description, an MCP header and a guard's budget (`{{params.name}}`), and `when:` decides once per session which tools, skills, MCP servers and optional guards it has: a free customer gets no refunds, a gold customer's refunds ask first, and only platinum reaches the CRM.
 
 <Code code={tieredSupport} lang="yaml" title="examples/tiered-support/config.yaml" />
+
+## telemetry
+
+An issue triager that declares the bundled [`otel@1`](/integrations/otel/) and [`mlops@1`](/integrations/mlops/) extensions: OpenTelemetry traces, metrics and logs whenever an OTLP endpoint is configured, and each session tracked as an MLflow run scored by a `labelled` evaluator. `run.ts` and `run.py` next to it run it on a scripted model.
+
+<Code code={telemetry} lang="yaml" title="examples/telemetry/config.yaml" />
 
 ## research-crew
 

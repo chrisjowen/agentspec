@@ -1,0 +1,99 @@
+---
+title: OpenTelemetry
+description: The bundled otel@1 extension sends OpenTelemetry traces, metrics and logs for every session, turn, model call, tool call, guard check and crew step, named by the GenAI semantic conventions, to any OTLP collector. On by default whenever an endpoint is configured.
+---
+
+The `otel@1` extension makes every agent and crew observable with [OpenTelemetry](https://opentelemetry.io/). Spans, metrics and logs follow the OpenTelemetry [semantic conventions for generative AI](https://opentelemetry.io/docs/specs/semconv/gen-ai/), so a collector, Jaeger, Grafana, Honeycomb, Datadog or any GenAI dashboard reads them without a mapping.
+
+## On by default
+
+Install the handlers next to your adapter, then point the standard OpenTelemetry variables at a collector:
+
+```sh
+npm install @agentspec/otel            # TypeScript
+pip install agentspec-otel             # Python (agentspec-otel[grpc] for OTLP over gRPC)
+
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+```
+
+That is all. Whenever an OTLP endpoint is configured, `createAgent`, `createCrew` and `createWorkflowCrew` (`create_agent` and `create_crew` in Python) load the package by themselves and attach it to every agent, sub-agent, crew member and crew they bind. With no endpoint nothing is loaded and nothing is sent. `OTEL_SDK_DISABLED=true` turns it off, and so does passing `instrumentation: false`.
+
+An agent file does not need to declare anything. It declares `otel@1` only to tune its own telemetry:
+
+```yaml
+spec: agent/v1
+name: triage
+prompt: You triage incoming issues.
+extensions: [otel@1]
+otel:
+  service_name: issue-triage                 # default OTEL_SERVICE_NAME, else the agent's name
+  endpoint: "${secret:OTLP_ENDPOINT}"         # default the OTEL_EXPORTER_OTLP_* variables
+  protocol: grpc                              # http/protobuf (default), http/json or grpc
+  headers: { x-honeycomb-team: "${secret:HONEYCOMB_KEY}" }
+  signals: { logs: false }                    # traces, metrics and logs are each on by default
+  capture_content: false                      # prompts, responses and tool arguments stay out
+  sample_ratio: 0.25                          # trace a quarter of sessions
+  attributes: { deployment.environment: prod, team: support }
+```
+
+The endpoint and headers are secret names, never values: the runtime's secret store (or environment) fills them. Prompt and response content is left out unless `capture_content` (or `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`) asks for it, as the GenAI conventions advise.
+
+## What it records
+
+### Traces
+
+Each session is a trace, and spans nest the way the work did. A crew member's session sits under its crew run, and a sub-agent's under the tool call that started it, through the session's `parent`.
+
+| Span | Kind | Attributes |
+| --- | --- | --- |
+| `session <agent>` | internal | `gen_ai.agent.name`, `gen_ai.agent.version`, `gen_ai.conversation.id`, `agentspec.model.prefer`, `agentspec.reason` |
+| `invoke_agent <agent>` (one per turn) | internal | `gen_ai.operation.name=invoke_agent`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `agentspec.cost.usd`, `gen_ai.input.messages` (content) |
+| `chat <model>` | client | `gen_ai.operation.name=chat`, `gen_ai.request.model`, `gen_ai.response.model`, the token counts, `gen_ai.output.messages` (content) |
+| `execute_tool <tool>` | internal | `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.type` (`function`, or `extension` for MCP tools), `agentspec.mcp.server`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` (content); an error result sets the span's status |
+| `guard <handler>` | internal | `agentspec.guard.handler`, `agentspec.guard.verdict` (`allow`, `deny`, `ask` or `error`), `agentspec.guard.reason`, `agentspec.event` |
+| `crew <crew>` | internal | `agentspec.crew.name`, `agentspec.status` |
+| `message <from> -> <to>` | internal | `agentspec.message.from`, `agentspec.message.to` |
+| `workflow <name>`, `stage <id>`, `command <program>` | internal | crew/v2: `agentspec.workflow`, `agentspec.workflow.key`, `agentspec.stage`, `agentspec.status`; a failed instance or a command that exits non-zero is an error |
+| `event <name>` | internal | rounds, votes, gates, triggers and extension events, as points in time |
+
+A denied event marks its span with `agentspec.<event>.verdict=deny` and `agentspec.<event>.reason`; a guard's `ask` adds `agentspec.<event>.approved`.
+
+The model and token counts come from the harness: an adapter reports them as `usage` on the turn it returns (`{ model, inputTokens, outputTokens }`), next to `costUsd`. `gen_ai.request.model` is the file's first `model.prefer` family.
+
+### Metrics
+
+| Metric | Unit | Attributes |
+| --- | --- | --- |
+| `gen_ai.client.token.usage` | `{token}` | `gen_ai.token.type` (`input`, `output`), `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.response.model` |
+| `gen_ai.client.operation.duration` | `s` | as above |
+| `agentspec.turn.duration` | `s` | `gen_ai.agent.name` |
+| `agentspec.tool.duration` | `s` | `gen_ai.tool.name`, `error` |
+| `agentspec.guard.checks` | `{check}` | `agentspec.guard.handler`, `agentspec.guard.verdict`, `agentspec.event` |
+| `agentspec.guard.denials` | `{denial}` | `agentspec.guard.handler`, `agentspec.event` |
+| `agentspec.cost` | `USD` | `gen_ai.agent.name`, `gen_ai.response.model` |
+| `agentspec.sessions` | `{session}` | `gen_ai.agent.name` or `agentspec.crew.name` |
+
+### Logs
+
+One log record per evaluated event (`agentspec.<event>`), in its span's trace: `INFO` when allowed, `WARN` when denied, `ERROR` when a guard or hook failed, with the verdict, the reason and each guard's verdict.
+
+## From code
+
+The default instrumentation builds one OTLP pipeline per distinct configuration and flushes it when the process exits; call `shutdown()` to flush sooner, as a serverless handler should. To send through providers you already set up, or to test, pass your own:
+
+```ts
+import { createAgent } from '@agentspec/adapter';
+import { otel, shutdown } from '@agentspec/otel';
+
+// Use the providers your own NodeSDK registered with the OpenTelemetry API.
+const agent = await createAgent('config.yaml', { adapter, instrumentation: [otel({ providers: 'global' })] });
+```
+
+```python
+from agentspec_adapter import create_agent
+from agentspec_otel import Providers, otel
+
+agent = await create_agent("config.yaml", adapter, instrumentation=[otel(Providers(tracer_provider, meter_provider, logger_provider))])
+```
+
+The tests in `packages/ts/otel` and `packages/py/agentspec-otel` use the SDK's in-memory exporters this way. [`examples/telemetry`](https://github.com/chrisjowen/agentspec/tree/main/examples/telemetry) runs an agent with both `otel@1` and [`mlops@1`](/integrations/mlops/).

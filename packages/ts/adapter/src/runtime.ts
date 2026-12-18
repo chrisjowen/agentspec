@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
+import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, SubAgentPlan, TokenUsage, ToolCallGate, ToolImplementation } from './adapter.ts';
 import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
-import { HandlerRegistry } from './handlers.ts';
+import { HandlerRegistry, type SessionParent } from './handlers.ts';
+import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
@@ -34,6 +35,12 @@ export interface AgentOptions {
   onHookError?: ((failure: HookFailure) => void) | undefined;
   /** Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run. */
   observe?: PolicyObserver | undefined;
+  /**
+   * Telemetry and run tracking for every session. Default: `@agentspec/otel` when an OTLP endpoint
+   * is configured and `@agentspec/mlops` when the file has an `mlops` block (see defaultInstrumentation).
+   * `false` turns both off.
+   */
+  instrumentation?: Instrumentation[] | false | undefined;
   /** For loading by path: the registry for registry references. */
   registry?: RegistryResolver | undefined;
   /** For loading by path: the lock to hold references to (default: the sibling .lock file). */
@@ -45,6 +52,8 @@ export interface AgentOptions {
 export interface SessionOptions {
   params?: Record<string, unknown>;
   sessionId?: string;
+  /** The session or crew run this one is started from, for telemetry. */
+  parent?: SessionParent | undefined;
 }
 
 /** What a crew adds to a member's session. */
@@ -58,7 +67,7 @@ export interface CrewSessionOptions extends SessionOptions {
 }
 
 export type TurnResult =
-  | { status: 'ok'; text: string; ended: boolean; costUsd?: number }
+  | { status: 'ok'; text: string; ended: boolean; costUsd?: number; usage?: TokenUsage }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
   /** A `before_response` guard withheld the response. */
@@ -75,10 +84,16 @@ export async function createAgent(source: string | ResolvedAgent, options: Agent
     typeof source === 'string'
       ? await loadAgent(source, { registry: options.registry, handlers: handlers.catalog(), lock: options.lock })
       : source;
-  return Agent.bind(resolved, { ...options, handlers });
+  const instrumentation = await resolveInstrumentation(options.instrumentation, agentBlocks(resolved));
+  return Agent.bind(resolved, { ...options, handlers, instrumentation });
 }
 
 type BoundOptions = AgentOptions & { handlers: HandlerRegistry };
+
+/** The extension blocks an agent file carries, by key. */
+function blocksOf(definition: ResolvedAgent): Record<string, unknown> {
+  return Object.assign({}, ...definition.extensions.map((e) => e.blocks));
+}
 
 export class Agent {
   readonly definition: ResolvedAgent;
@@ -86,13 +101,21 @@ export class Agent {
   readonly #options: BoundOptions;
   readonly #subAgents: Map<string, Agent>;
   readonly #appliers: Record<string, ExtensionApplier>;
+  readonly #observe: PolicyObserver | undefined;
 
-  private constructor(definition: ResolvedAgent, options: BoundOptions, subAgents: Map<string, Agent>, appliers: Record<string, ExtensionApplier>) {
+  private constructor(
+    definition: ResolvedAgent,
+    options: BoundOptions,
+    subAgents: Map<string, Agent>,
+    appliers: Record<string, ExtensionApplier>,
+    observe: PolicyObserver | undefined,
+  ) {
     this.definition = definition;
     this.adapter = options.adapter;
     this.#options = options;
     this.#subAgents = subAgents;
     this.#appliers = appliers;
+    this.#observe = observe;
   }
 
   static async bind(definition: ResolvedAgent, options: BoundOptions): Promise<Agent> {
@@ -115,12 +138,21 @@ export class Agent {
     for (const server of definition.mcp) fillSecrets(structuredClone(server), options.secrets ?? envSecrets);
     for (const tool of definition.tools) if (tool.kind === 'remote') fillRemoteSecrets(tool.remote, options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
     await options.adapter.prepare(definition);
+    const instrumented = bindInstrumentation(options.instrumentation || [], {
+      kind: 'agent',
+      name: definition.name,
+      ...(definition.version !== undefined ? { version: definition.version } : {}),
+      blocks: blocksOf(definition),
+      agent: definition,
+      ...(definition.lock ? { lock: definition.lock } : {}),
+      secrets: options.secrets ?? envSecrets,
+    });
 
     const subAgents = new Map<string, Agent>();
     for (const tool of definition.tools) {
       if (tool.kind === 'agent') subAgents.set(tool.name, await Agent.bind(tool.agent, options));
     }
-    return new Agent(definition, options, subAgents, appliers);
+    return new Agent(definition, options, subAgents, appliers, composeObservers(options.observe, instrumented));
   }
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
@@ -142,11 +174,12 @@ export class Agent {
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
-    const policy = new Policy(definition, { id: sessionId, agent: definition.name, params }, {
+    const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
+    const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
-      observe: this.#options.observe,
+      observe: this.#observe,
     });
     const prompt = this.#prompt(definition, params);
     return {
@@ -233,7 +266,8 @@ export class Agent {
           required: ['prompt'],
         },
         invoke: async (args) => {
-          const result = await sub.run(String(args.prompt ?? ''), { params: (args.params as Record<string, unknown> | undefined) ?? {} });
+          const params = (args.params as Record<string, unknown> | undefined) ?? {};
+          const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name } });
           return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
         },
       };
@@ -265,14 +299,15 @@ export class AgentSession {
     const before = await this.policy.evaluate('before_turn', { input });
     if (before.verdict === 'deny') return { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false };
 
-    const { text, costUsd } = await this.#harness.send(input);
+    const { text, costUsd, usage } = await this.#harness.send(input);
     const response = await this.policy.evaluate('before_response', { input, response: text });
-    const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined });
+    const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
+    const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined, ...spent });
     if (after.verdict === 'deny') this.#ended = true;
     if (response.verdict === 'deny') {
       return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
     }
-    return { status: 'ok', text, ended: this.#ended, ...(costUsd !== undefined ? { costUsd } : {}) };
+    return { status: 'ok', text, ended: this.#ended, ...spent };
   }
 
   /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */

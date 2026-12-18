@@ -57,6 +57,13 @@ harness's own interception point. Guards follow §7.4:
 Tool implementations, guards, hooks and the approver may each be plain or async
 functions.
 
+`observe` sees every evaluated event as a `PolicyTrace` (each guard's verdict, the
+decision, each hook run). `instrumentation` attaches telemetry and run tracking to every
+agent, sub-agent, crew member and crew bound: by default [`agentspec-otel`](../agentspec-otel)
+whenever an OTLP endpoint is configured and [`agentspec-mlops`](../agentspec-mlops) whenever a
+file has an `mlops` block; `instrumentation=False` turns both off. A harness that knows the
+model and tokens of a turn returns them as `HarnessTurn(text, usage=TokenUsage(...))`.
+
 ## Crews
 
 `create_crew` loads a `crew/v1` file (its pattern from the registry, every local member's

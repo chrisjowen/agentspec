@@ -1,5 +1,7 @@
 import { BindingError } from '../errors.ts';
 import { HandlerRegistry } from '../handlers.ts';
+import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation } from '../instrumentation.ts';
+import { envSecrets } from '../runtime.ts';
 import { importPatternPackage, patternPackage } from '../crew/registry.ts';
 import type { Agent } from '../runtime.ts';
 import { bindAgent } from './agents.ts';
@@ -40,7 +42,12 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
     }
   }
   if (crew.members.some((m) => m.kind === 'remote')) throw new BindingError(`crew "${crew.name}": remote members are not supported by this runtime's crew/v2 workflows yet`);
-  const bound = { ...options, handlers };
+  const instrumentation = await resolveInstrumentation(options.instrumentation, [
+    ...crew.members.flatMap((m) => (m.kind === 'local' ? agentBlocks(m.agent) : [])),
+    ...crew.templates.flatMap((t) => agentBlocks(t.agent)),
+  ]);
+  const crewTarget = { kind: 'crew' as const, name: crew.name, blocks: {}, ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets };
+  const bound = { ...options, handlers, instrumentation };
   // Bind every member and template once now, so an agent its harness cannot carry fails here, before anything runs.
   const agents = new Map<string, Agent>();
   for (const member of crew.members) {
@@ -49,5 +56,7 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
   for (const template of crew.templates) {
     agents.set(`template:${template.name}`, await bindAgent(template.agent, { kind: 'template', name: template.name, key: '', workflow: '', agent: template.agent }, bound));
   }
-  return new WorkflowCrew(crew, bound, store, runner, agents);
+  // Agents get the instrumentation itself; the crew's own events go to its crew observer.
+  const crewObserve = composeObservers(options.observe, bindInstrumentation(instrumentation, crewTarget));
+  return new WorkflowCrew(crew, bound, store, runner, agents, crewObserve);
 }

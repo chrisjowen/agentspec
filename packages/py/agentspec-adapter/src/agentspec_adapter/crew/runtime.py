@@ -8,7 +8,7 @@ import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from agentspec import Lock, RegistryResolver
 
@@ -17,8 +17,16 @@ from ..errors import BindingError, CrewLimitError, SessionDeniedError, Unsupport
 from ..extensions import ExtensionApplier
 from ..handlers import HandlerRegistry, SessionInfo
 from ..human import HumanChannel
+from ..instrumentation import (
+    Instrumentation,
+    InstrumentedTarget,
+    agent_blocks,
+    bind_instrumentation,
+    compose_observers,
+    resolve_instrumentation,
+)
 from ..load import AUTO
-from ..policy import Approver, HookFailure, Policy
+from ..policy import Approver, HookFailure, Policy, PolicyObserver
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
 from ..runtime import Agent, AgentOptions, SecretResolver, fill_remote_secrets
 from .compose import crew_views
@@ -52,6 +60,8 @@ async def create_crew(
     remote: RemoteOptions | None = None,
     registry: RegistryResolver | None = None,
     lock: Lock | bool | str = AUTO,
+    observe: PolicyObserver | None = None,
+    instrumentation: list[Instrumentation] | Literal[False] | None = None,
 ) -> Crew:
     """Load (if given a path), validate and bind a crew.
 
@@ -69,6 +79,8 @@ async def create_crew(
     * `human`: reaches a person, for patterns that ask one (human@1).
     * `remote`: how remote members and remote tools are reached.
     * `registry`, `lock`: for loading by path.
+    * `observe`: sees every event the crew evaluates and every event of its local members' sessions.
+    * `instrumentation`: telemetry and run tracking, as for `create_agent`.
     """
     handlers = handlers or HandlerRegistry()
     secrets = secrets or os.environ.get
@@ -89,6 +101,7 @@ async def create_crew(
             )
         strategies[key] = strategy
 
+    instruments = resolve_instrumentation(instrumentation, [b for m in crew.members if m.kind == "local" for b in agent_blocks(m.agent)])
     agents: dict[str, Agent] = {}
     bound_adapters: dict[str, HarnessAdapter] = {}
     connections: dict[str, RemoteConnection] = {}
@@ -109,6 +122,8 @@ async def create_crew(
                         ignore_extensions=ignore_extensions or [],
                         on_hook_error=on_hook_error,
                         remote=remote,
+                        observe=observe,
+                        instrumentation=instruments,
                     ),
                 )
                 bound_adapters[spec.name] = member_adapter
@@ -149,7 +164,8 @@ async def create_crew(
             with contextlib.suppress(Exception):
                 await connection.close()
         raise
-    options = _CrewOptions(handlers, approve, on_hook_error, human)
+    crew_observe = compose_observers(observe, bind_instrumentation(instruments, InstrumentedTarget("crew", crew.name, secrets, version=crew.version)))
+    options = _CrewOptions(handlers, approve, on_hook_error, human, crew_observe)
     return Crew(crew, strategies, members, agents, bound_adapters, connections, options)
 
 
@@ -159,6 +175,7 @@ class _CrewOptions:
     approve: Approver | None
     on_hook_error: Callable[[HookFailure], None] | None
     human: HumanChannel | None
+    observe: PolicyObserver | None = None
 
 
 class Crew:
@@ -196,7 +213,14 @@ class Crew:
         `on_event` receives each delivered message, and text as streaming members produce it.
         """
         run_id = str(uuid.uuid4())
-        policy = Policy(self.definition, SessionInfo(run_id, self.definition.name, {}), self._options.handlers, self._options.approve, self._options.on_hook_error)
+        policy = Policy(
+            self.definition,
+            SessionInfo(run_id, self.definition.name, {}),
+            self._options.handlers,
+            self._options.approve,
+            self._options.on_hook_error,
+            observe=self._options.observe,
+        )
         start = await policy.evaluate("on_crew_start", {"input": input})
         if start.verdict == "deny":
             raise SessionDeniedError("on_crew_start", start.reason)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import re
 from collections.abc import Awaitable, Callable
@@ -74,6 +75,44 @@ class HookFailure:
     error: BaseException
 
 
+@dataclass(slots=True)
+class GuardTrace:
+    """What one guard said about an event. A guard that raised (or is not registered) shows as `error`, which denies."""
+
+    handler: str
+    verdict: Literal["allow", "deny", "ask", "error"]
+    reason: str | None = None
+
+
+@dataclass(slots=True)
+class HookTrace:
+    """Whether one hook ran cleanly."""
+
+    handler: str
+    ok: bool
+    error: str | None = None
+
+
+@dataclass(slots=True)
+class PolicyTrace:
+    """One evaluated event, as an observer sees it: each guard's verdict, the approver's answer, the decision and each hook.
+
+    Events with no hooks or guards attached are reported too, so an observer sees the whole session.
+    """
+
+    event: PolicyEvent
+    decision: Decision
+    guards: list[GuardTrace] = field(default_factory=list)
+    hooks: list[HookTrace] = field(default_factory=list)
+    #: Present when a guard said `ask`: the guards that asked, and whether the approver approved.
+    approval: tuple[list[str], bool] | None = None
+
+
+#: Receives every evaluated event. It may return an awaitable, which the policy awaits (run tracking
+#: uses this to deliver a finished run before the session's close returns). It must not raise; if it does, the error is ignored.
+PolicyObserver: TypeAlias = Callable[[PolicyTrace], "Awaitable[None] | None"]
+
+
 async def _maybe_await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
 
@@ -88,6 +127,8 @@ class Policy:
     approve: Approver | None = None
     on_hook_error: Callable[[HookFailure], None] | None = None
     hook_failures: list[HookFailure] = field(default_factory=list)
+    #: Called after every event is evaluated, for tracing, telemetry and audit.
+    observe: PolicyObserver | None = None
 
     def watches(self, event: str) -> bool:
         """Whether any guard or hook is attached to `event`."""
@@ -106,11 +147,15 @@ class Policy:
     ) -> Decision:
         """Evaluate guards and run hooks for one event."""
         event = PolicyEvent(name=name, data=data or {}, session=self.session, tool=tool, mcp=mcp, skill=skill, from_=from_, to=to)
-        decision = await self._guards(event, self.agent.guards.get(name, []))
-        await self._hooks(event, self.agent.hooks.get(name, []), decision.verdict)
+        trace = PolicyTrace(event, Decision("allow"))
+        trace.decision = decision = await self._guards(event, self.agent.guards.get(name, []), trace)
+        await self._hooks(event, self.agent.hooks.get(name, []), decision.verdict, trace)
+        if self.observe is not None:
+            with contextlib.suppress(Exception):  # an observer never changes the outcome
+                await _maybe_await(self.observe(trace))
         return decision
 
-    async def _guards(self, event: PolicyEvent, entries: list[HandlerEntry]) -> Decision:
+    async def _guards(self, event: PolicyEvent, entries: list[HandlerEntry], trace: PolicyTrace) -> Decision:
         asking: list[str] = []
         reasons: list[str] = []
         for entry in entries:
@@ -123,7 +168,10 @@ class Policy:
                 result = await _maybe_await(guard(event, entry.with_))
                 decision = result if isinstance(result, GuardDecision) else GuardDecision(result)
             except Exception as error:
-                return Decision("deny", f'guard "{entry.handler}" failed: {error}')
+                reason = f'guard "{entry.handler}" failed: {error}'
+                trace.guards.append(GuardTrace(entry.handler, "error", reason))
+                return Decision("deny", reason)
+            trace.guards.append(GuardTrace(entry.handler, decision.verdict, decision.reason))
             if decision.verdict == "deny":
                 return Decision("deny", decision.reason or f'denied by guard "{entry.handler}"')
             if decision.verdict == "ask":
@@ -138,6 +186,7 @@ class Policy:
                 approved = bool(await _maybe_await(self.approve(ApprovalRequest(event, asking, reasons))))
             except Exception:
                 approved = False
+        trace.approval = (asking, approved)
         if approved:
             return Decision("allow", asked=True)
         reason = (
@@ -147,7 +196,7 @@ class Policy:
         )
         return Decision("deny", reason, asked=True)
 
-    async def _hooks(self, event: PolicyEvent, entries: list[HandlerEntry], verdict: Literal["allow", "deny"]) -> None:
+    async def _hooks(self, event: PolicyEvent, entries: list[HandlerEntry], verdict: Literal["allow", "deny"], trace: PolicyTrace) -> None:
         for entry in entries:
             if not matches(entry.match, event):
                 continue
@@ -157,7 +206,9 @@ class Policy:
                     raise LookupError(f'hook handler "{entry.handler}" is not registered')
                 observed = replace(event, verdict=verdict)
                 await _maybe_await(hook(observed, entry.with_))
+                trace.hooks.append(HookTrace(entry.handler, True))
             except Exception as error:
+                trace.hooks.append(HookTrace(entry.handler, False, str(error)))
                 failure = HookFailure(event.name, entry.handler, error)
                 self.hook_failures.append(failure)
                 if self.on_hook_error is not None:

@@ -47,5 +47,15 @@ def emoji_applier(block: Any, params: dict[str, Any]) -> ExtensionEffect:
     return ExtensionEffect("\n".join(lines))
 
 
+def instrumentation_applier(block: Any, params: dict[str, Any]) -> ExtensionEffect:
+    """Applier for the bundled `otel@1` and `mlops@1` extensions: their blocks configure the instrumentation and add nothing to the prompt."""
+    return ExtensionEffect()
+
+
 #: Appliers for the extensions this repository ships, keyed by block.
-DEFAULT_EXTENSION_APPLIERS: dict[str, ExtensionApplier] = {"persona": persona_applier, "emoji": emoji_applier}
+DEFAULT_EXTENSION_APPLIERS: dict[str, ExtensionApplier] = {
+    "persona": persona_applier,
+    "emoji": emoji_applier,
+    "otel": instrumentation_applier,
+    "mlops": instrumentation_applier,
+}

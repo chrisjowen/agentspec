@@ -4,7 +4,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { BoundTool } from '../adapter.ts';
 import { BindingError, SessionDeniedError } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
-import { globMatch, Policy, type Subject } from '../policy.ts';
+import { globMatch, Policy, type PolicyObserver, type Subject } from '../policy.ts';
 import { envSecrets, type Agent } from '../runtime.ts';
 import { bindAgent, Slots, type LiveSession } from './agents.ts';
 import { runCommand, type CommandResult } from './command.ts';
@@ -48,6 +48,7 @@ export class WorkflowCrew {
     store: StateStore,
     runner: CrewPatternRunner,
     agents: Map<string, Agent>,
+    crewObserve: PolicyObserver | undefined = options.observe,
   ) {
     this.definition = definition;
     this.#options = options;
@@ -59,7 +60,7 @@ export class WorkflowCrew {
       handlers: options.handlers,
       approve: options.approve,
       onHookError: options.onHookError,
-      observe: options.observe,
+      observe: crewObserve,
     });
     for (const template of definition.templates) if (template.max !== undefined) this.#slots.set(template.name, new Slots(template.max));
     for (const [name, schema] of Object.entries(definition.params)) {
@@ -421,6 +422,7 @@ export class WorkflowCrew {
       const promptAppend = member?.kind === 'local' ? member.overrides.promptAppend : template?.promptAppend;
       const session = await agent.startSession({
         params: (member?.kind === 'local' ? member.params : template?.params) ?? {},
+        parent: { id: this.#policy.session.id },
         ...(promptAppend !== undefined ? { promptAppend } : {}),
         tools: commands.map((command) => this.#commandTool(command, record)),
       });

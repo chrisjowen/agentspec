@@ -3,6 +3,7 @@ import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import type { HandlerRegistry } from '../handlers.ts';
 import type { HumanChannel } from '../human.ts';
+import type { Instrumentation } from '../instrumentation.ts';
 import type { Approver, HookFailure, PolicyObserver } from '../policy.ts';
 import type { SecretResolver } from '../runtime.ts';
 import type { ResolvedAgent } from '../types.ts';
@@ -59,6 +60,8 @@ export interface WorkflowCrewOptions {
   onHookError?: ((failure: HookFailure) => void) | undefined;
   /** Sees every event the crew and its agents evaluate. */
   observe?: PolicyObserver | undefined;
+  /** Telemetry and run tracking for the crew and its agents (see AgentOptions.instrumentation). */
+  instrumentation?: Instrumentation[] | false | undefined;
   /** Sees every entry written to an instance's event log, and the crew's own activity. */
   onEvent?: ((event: CrewActivity) => void) | undefined;
   /** Crew pattern runners, by `<id>@<major>`. Default: the installed pattern packages (`@agentspec/pattern-<id>`, its `workflowPattern` export). */

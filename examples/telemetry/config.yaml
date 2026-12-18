@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: triage
+version: 1.0.0
+description: Triages incoming issues, with OpenTelemetry telemetry and MLflow run tracking.
+
+extensions:
+  - otel@1                        # traces, metrics and logs; on whenever an OTLP endpoint is configured
+  - mlops@1                       # each session is a tracked, scored run
+
+prompt_ref: file:./prompts/triage.md
+
+model:
+  prefer: [claude-sonnet]
+  reasoning: medium
+
+params:
+  repo: { type: string, default: acme/api }
+
+tools:
+  search_issues:
+    type: function
+    description: Search existing issues for duplicates.
+    parameters:
+      type: object
+      properties: { q: { type: string } }
+      required: [q]
+
+otel:                             # owned by otel@1; the endpoint comes from OTEL_EXPORTER_OTLP_ENDPOINT
+  service_name: issue-triage
+  attributes: { deployment.environment: dev, team: support }
+  # capture_content: true         # add prompts, responses and tool arguments to spans
+
+mlops:                            # owned by mlops@1; MLFLOW_TRACKING_URI comes from the runtime
+  exporter: mlflow                # or langfuse, or wandb
+  experiment: issue-triage
+  tags: { team: support }
+  evaluators: [labelled]          # the host registers the code for each name

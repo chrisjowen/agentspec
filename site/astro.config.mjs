@@ -65,7 +65,7 @@ export default defineConfig({
         },
         {
           label: 'Integrations',
-          items: ['integrations/kest'],
+          items: ['integrations/otel', 'integrations/mlops', 'integrations/kest'],
         },
         {
           label: 'Harnesses',

@@ -1,0 +1,23 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./prompts/triage.md": {
+      "integrity": "sha256-6f72acf2c51b04f3e3bf7f579f99b714fc2cf2489b5beae9c2cca42960f22544",
+      "kind": "file",
+      "url": "file:prompts/triage.md"
+    },
+    "mlops@1": {
+      "integrity": "sha256-ce4a03a6d43214873c020a4323c6da93b9bc4913a901bef5b513af8764b3d1d3",
+      "kind": "ext",
+      "url": "ext://agentspec/mlops@1.0.0",
+      "version": "1.0.0"
+    },
+    "otel@1": {
+      "integrity": "sha256-958a1bc38c439fd890390397b06a0b4e45bd25c6de01f7779633ddf95066f6b2",
+      "kind": "ext",
+      "url": "ext://agentspec/otel@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "agent/v1"
+}

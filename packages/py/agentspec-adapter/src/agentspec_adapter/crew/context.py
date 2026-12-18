@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import BoundTool, HarnessAdapter, SubAgentPlan
-from ..handlers import HandlerRegistry
+from ..handlers import HandlerRegistry, SessionParent
 from ..human import HumanChannel
 from ..policy import Decision, Policy
 from ..remote import RemoteConnection
@@ -169,6 +169,7 @@ class CrewContext:
             prompt_append=spec.overrides.prompt_append,
             tools=tools,
             subagents=subagents,
+            parent=SessionParent(self.run_id),
         )
         return LocalMemberSession(name, session)
 
@@ -278,7 +279,7 @@ class CrewContext:
         spec = member.spec
         if spec.kind != "local":
             raise ValueError(f'member "{to}" is remote and cannot be a native sub-agent')
-        plan = self._run.agents[to].plan(spec.params, f"{self.run_id}:{to}{self._scope}", prompt_append=spec.overrides.prompt_append)
+        plan = self._run.agents[to].plan(spec.params, f"{self.run_id}:{to}{self._scope}", prompt_append=spec.overrides.prompt_append, parent=SessionParent(self.run_id))
         delegate = NativeDelegate(to, plan.policy, plan.params)
         self._native[to] = delegate
         return SubAgentPlan(to, member.description, plan, Delegation(self, from_, to, delegate, guard))

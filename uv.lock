@@ -27,6 +27,8 @@ members = [
     "agentspec-claude-agent-sdk",
     "agentspec-deepagents",
     "agentspec-kest",
+    "agentspec-mlops",
+    "agentspec-otel",
     "agentspec-pattern-committee",
     "agentspec-pattern-hierarchy",
     "agentspec-pattern-human",
@@ -256,6 +258,71 @@ dev = [
     { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
     { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
     { name = "kest", extras = ["rego", "cedar"], specifier = ">=0.3.0,<0.4" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+]
+
+[[package]]
+name = "agentspec-mlops"
+version = "0.1.0"
+source = { editable = "packages/py/agentspec-mlops" }
+dependencies = [
+    { name = "agentspec-adapter" },
+    { name = "httpx" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" },
+    { name = "httpx", specifier = ">=0.28" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+]
+
+[[package]]
+name = "agentspec-otel"
+version = "0.1.0"
+source = { editable = "packages/py/agentspec-otel" }
+dependencies = [
+    { name = "agentspec-adapter" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-sdk" },
+]
+
+[package.optional-dependencies]
+grpc = [
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" },
+    { name = "opentelemetry-api", specifier = ">=1.46" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", marker = "extra == 'grpc'", specifier = ">=1.46" },
+    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46" },
+    { name = "opentelemetry-sdk", specifier = ">=1.46" },
+]
+provides-extras = ["grpc"]
+
+[package.metadata.requires-dev]
+dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]

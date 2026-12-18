@@ -23,12 +23,24 @@ class GuardDecision:
 GuardResult: TypeAlias = Verdict | GuardDecision
 
 
+@dataclass(frozen=True, slots=True)
+class SessionParent:
+    """The session or crew run a session was started from."""
+
+    #: The parent session's id, or the crew run's.
+    id: str
+    #: The parent's tool call that started this session, for a sub-agent.
+    tool: str | None = None
+
+
 @dataclass(slots=True)
 class SessionInfo:
     id: str
     #: The agent's name, or the crew's for crew events.
     agent: str
     params: dict[str, Any]
+    #: What this session runs inside: the crew run for a member, or the session and tool call for a sub-agent. Telemetry nests spans by it.
+    parent: SessionParent | None = None
 
 
 @dataclass(slots=True)

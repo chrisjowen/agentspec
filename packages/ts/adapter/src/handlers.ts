@@ -35,6 +35,19 @@ export interface SessionInfo {
   /** The agent's name, or the crew's for crew events. */
   agent: string;
   params: Record<string, unknown>;
+  /**
+   * What this session runs inside: the crew run (its id) for a member, or the session and
+   * tool call for a sub-agent. Telemetry nests spans by it.
+   */
+  parent?: SessionParent;
+}
+
+/** The session or crew run a session was started from. */
+export interface SessionParent {
+  /** The parent session's id, or the crew run's. */
+  id: string;
+  /** The parent's tool call that started this session, for a sub-agent. */
+  tool?: string;
 }
 
 export type GuardHandler = (event: PolicyEvent, config: Record<string, unknown>) => GuardResult | Promise<GuardResult>;

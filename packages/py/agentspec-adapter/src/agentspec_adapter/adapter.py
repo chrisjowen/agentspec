@@ -130,12 +130,24 @@ class SubAgentPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class TokenUsage:
+    """The tokens a turn used, as the harness reports them."""
+
+    #: The model that answered, as the provider names it.
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessTurn:
     """What a harness returns for one user turn, when it has more to say than the text."""
 
     text: str
     #: What the turn cost, for adapters that declare `crew["cost_reporting"]`.
     cost_usd: float | None = None
+    #: The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it.
+    usage: TokenUsage | None = None
 
 
 class HarnessSession(Protocol):

@@ -92,11 +92,21 @@ export interface SessionPlan {
   subagents: SubAgentPlan[];
 }
 
+/** The tokens a turn used, as the harness reports them. */
+export interface TokenUsage {
+  /** The model that answered, as the provider names it, e.g. `claude-opus-4-1`. */
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
 /** What a harness returns for one user turn. */
 export interface HarnessTurn {
   text: string;
   /** What the turn cost, for adapters that declare `crew.cost_reporting`. */
   costUsd?: number;
+  /** The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it. */
+  usage?: TokenUsage;
 }
 
 /** One running harness session. */
