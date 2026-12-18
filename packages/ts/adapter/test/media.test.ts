@@ -217,5 +217,6 @@ describe('file params in templates and when:', () => {
     assert.equal(png.params.photo, 'iVBORw==');
     const jpeg = agent.plan({ params: { photo: { type: 'file', media_type: 'image/jpeg', data: new Uint8Array([0xff, 0xd8, 0xff]) } } });
     assert.deepEqual(jpeg.tools.map((t) => t.name), []);
+    assert.throws(() => agent.plan({ params: { photo: { type: 'file', media_type: 'image/png', data: 'iVBORw==' } } }), ParamsError, 'wire-shaped data (a string, not bytes) is refused, not re-encoded');
   });
 });

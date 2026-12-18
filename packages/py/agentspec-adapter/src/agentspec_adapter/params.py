@@ -9,7 +9,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from .errors import ParamsError
-from .media import FilePart, decode_base64, media_matches
+from .media import FilePart, _is_part, decode_base64, media_matches
 from .types import JsonSchema, ResolvedAgent
 
 
@@ -47,7 +47,7 @@ def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str,
     for key, schema in agent.params.items():
         if key in supplied:
             value = supplied[key]
-            params[key] = _file_value(key, schema, value, problems) if _is_file_param(schema) and isinstance(value, FilePart) else value
+            params[key] = _file_value(key, schema, value, problems) if _is_file_param(schema) and isinstance(value, FilePart) and _is_part(value) else value
         elif "default" in schema:
             params[key] = copy.deepcopy(schema["default"])
         else:
@@ -74,7 +74,7 @@ def describe_params(agent: ResolvedAgent, params: dict[str, Any], supplied: dict
         if not _is_file_param(schema) or not isinstance(value, str):
             continue
         part = (supplied or {}).get(key)
-        part = part if isinstance(part, FilePart) else None
+        part = part if isinstance(part, FilePart) and _is_part(part) else None
         info: dict[str, Any] = {"type": "file", "media_type": part.media_type if part else schema["contentMediaType"]}
         if _is_base64_param(schema):
             decoded = decode_base64(value)

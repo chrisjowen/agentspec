@@ -260,6 +260,8 @@ async def test_file_params(tmp_path: Path) -> None:
     assert refused.value.problems == ['param "doc": is not valid base64', 'param "photo": audio/mpeg does not match contentMediaType image/*']
     with pytest.raises(ParamsError, match="give the file's bytes"):
         validate_params(resolved, {"doc": FilePart("application/pdf", url="https://x/a.pdf")})
+    with pytest.raises(ParamsError):
+        validate_params(resolved, {"doc": FilePart("application/pdf", data="JVBERg==")})  # type: ignore[arg-type]
 
     described = describe_params(resolved, {"doc": "JVBERg==", "photo": "https://x/p.png"})
     assert described == {

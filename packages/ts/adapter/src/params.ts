@@ -9,7 +9,10 @@ const isFileParam = (schema: JsonSchema): boolean => typeof schema.contentMediaT
 const isBase64Param = (schema: JsonSchema): boolean => isFileParam(schema) && schema.contentEncoding === 'base64';
 
 function isFilePart(value: unknown): value is FilePart {
-  return typeof value === 'object' && value !== null && (value as { type?: unknown }).type === 'file' && typeof (value as { media_type?: unknown }).media_type === 'string';
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as { type?: unknown; media_type?: unknown; data?: unknown; url?: unknown };
+  if (v.type !== 'file' || typeof v.media_type !== 'string') return false;
+  return (v.data instanceof Uint8Array) !== (typeof v.url === 'string');
 }
 
 /**
