@@ -8,7 +8,15 @@ from typing import Any
 
 import pytest
 
-from agentspec_adapter import Attachment, Envelope, FilePart, MediaError, attachment_to_part, create_agent, part_to_attachment
+from agentspec_adapter import (
+    Attachment,
+    Envelope,
+    FilePart,
+    MediaError,
+    attachment_to_part,
+    create_agent,
+    part_to_attachment,
+)
 from agentspec_adapter.conformance import ScriptedModel
 from agentspec_adapter.crew.sessions import LocalMemberSession
 from reference_adapter import ReferenceAdapter
