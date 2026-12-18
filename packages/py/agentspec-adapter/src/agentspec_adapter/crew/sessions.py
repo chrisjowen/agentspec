@@ -7,8 +7,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import DelegationResult, GateDecision
+from ..output import Produced, SessionOutput, answer, output_errors
 from ..policy import Policy
-from ..remote import RemoteConnection
+from ..remote import RemoteConnection, RemoteReply
 from ..runtime import AgentSession
 from .types import Envelope, MemberReply, SessionEvent
 
@@ -71,14 +72,32 @@ class LocalMemberSession:
             return MemberReply("denied", reason=f"{self.member}'s session has ended")
         result = await self._session.turn(message.content)
         if result.status == "ok":
-            return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd)
+            return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd, output=result.output, ui=result.ui)
+        if result.status == "invalid":
+            # An answer that never matched the member's declared output is withheld like a denied response.
+            return MemberReply("withheld", reason=f"{result.code}: {result.reason}")
         return MemberReply(result.status, reason=result.reason)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
-        yield SessionEvent("reply", reply=await self.send(message))
+        for event in reply_events(await self.send(message)):
+            yield event
 
     async def stop(self) -> None:
         await self._session.close()
+
+
+def reply_events(reply: MemberReply) -> list[SessionEvent]:
+    """The events that close a member's answer: its typed output and ui tree, when it has them, then the reply."""
+    events: list[SessionEvent] = []
+    if reply.status == "ok" and reply.output is not None:
+        events.append(SessionEvent("output", output=reply.output))
+    if reply.status == "ok" and reply.ui is not None:
+        events.append(SessionEvent("ui", ui=reply.ui))
+    return [*events, SessionEvent("reply", reply=reply)]
+
+
+def _remote_reply(reply: RemoteReply) -> MemberReply:
+    return MemberReply("ok", text=reply.text, output=reply.output)
 
 
 class RemoteMemberSession:
@@ -93,7 +112,7 @@ class RemoteMemberSession:
         reply = await self._connection.send(message.content, context_id=self._context_id)
         if reply.context_id:
             self._context_id = reply.context_id
-        return MemberReply("ok", text=reply.text)
+        return _remote_reply(reply)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
         async for event in self._connection.stream(message.content, context_id=self._context_id):
@@ -102,7 +121,8 @@ class RemoteMemberSession:
             elif event.reply is not None:
                 if event.reply.context_id:
                     self._context_id = event.reply.context_id
-                yield SessionEvent("reply", reply=MemberReply("ok", text=event.reply.text))
+                for closing in reply_events(_remote_reply(event.reply)):
+                    yield closing
 
     async def stop(self) -> None:
         pass
@@ -112,11 +132,13 @@ class NativeDelegate:
     """A delegate the lead's harness runs as a native sub-agent. The harness runs the model; this
     runs the delegate's own session and turn events around each delegation, as an agent session would."""
 
-    def __init__(self, name: str, policy: Policy, params: dict[str, Any]) -> None:
+    def __init__(self, name: str, policy: Policy, params: dict[str, Any], output: SessionOutput | None = None) -> None:
         self._name = name
         self._policy = policy
         self._params = params
+        self._output = output
         self._state: Literal["new", "open", "refused", "ended"] = "new"
+        self._answers = 0
 
     async def before(self, task: str) -> MemberReply | None:
         if self._state == "new":
@@ -129,14 +151,29 @@ class NativeDelegate:
         before = await self._policy.evaluate("before_turn", {"input": task})
         return MemberReply("denied", reason=before.reason or "denied") if before.verdict == "deny" else None
 
-    async def after(self, task: str, text: str) -> MemberReply:
-        response = await self._policy.evaluate("before_response", {"input": task, "response": text})
+    async def after(self, task: str, result: str) -> MemberReply:
+        text, output, ui = result, None, None
+        if self._output is not None:
+            # The harness ran the delegate, so there is no retry: an answer that does not match its declared output is withheld.
+            spec = self._output.spec
+            value = self._output.slot.take()
+            if value is None:
+                errors = ["no answer was given in the declared output"] if spec.require else []
+            else:
+                errors = output_errors(spec, value)
+            if errors:
+                return MemberReply("withheld", reason=f"output-invalid: {'; '.join(errors)}")
+            self._answers += 1
+            shaped = await answer(spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}")
+            text, output, ui = shaped.text, shaped.output, shaped.ui
+        extra = {k: v for k, v in (("output", output), ("ui", ui)) if v is not None}
+        response = await self._policy.evaluate("before_response", {"input": task, "response": text, **extra})
         after = await self._policy.evaluate("after_turn", {"input": task, "response": text if response.verdict == "allow" else None})
         if after.verdict == "deny":
             self._state = "ended"
         if response.verdict == "deny":
             return MemberReply("withheld", reason=response.reason or "withheld")
-        return MemberReply("ok", text=text)
+        return MemberReply("ok", text=text, output=output, ui=ui)
 
     async def stop(self) -> None:
         if self._state in ("new", "refused"):

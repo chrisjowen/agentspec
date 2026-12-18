@@ -74,6 +74,8 @@ CAPABILITIES: CapabilityMatrix = {
     "events.extension": Capability("emulated", "Fired by the host with `session.dispatch`."),
     "guards.ask": Capability("emulated", "Resolved by the host approver inside the middleware (no checkpoint interrupt)."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
+    "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
+    "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
 }
 
 
@@ -81,7 +83,7 @@ CAPABILITIES: CapabilityMatrix = {
 CREW_CAPABILITIES: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": False,
 }

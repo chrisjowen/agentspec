@@ -7,10 +7,12 @@ import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
+import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
 import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+import type { UiEvent } from './ui.ts';
 
 /** Looks up a secret by name. Returns undefined when the secret is not available. */
 export type SecretResolver = (name: string) => string | undefined;
@@ -69,7 +71,30 @@ export interface CrewSessionOptions extends SessionOptions {
 }
 
 export type TurnResult =
-  | { status: 'ok'; text: string; ended: boolean; costUsd?: number; usage?: TokenUsage }
+  | {
+      status: 'ok';
+      text: string;
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+      /** The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree. */
+      output?: unknown;
+      /** For kind ui: the tree as the `ui` stream event, next to its text fallback. */
+      ui?: UiEvent;
+      /** For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead. */
+      uiWithheld?: string;
+    }
+  /** The answer did not match the declared output after every retry; nothing of it is delivered. */
+  | {
+      status: 'invalid';
+      event: 'output';
+      code: 'output-invalid';
+      reason: string;
+      errors: string[];
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+    }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
   /** A `before_response` guard withheld the response. */
@@ -161,11 +186,18 @@ export class Agent {
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
   async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
-    const plan = this.plan(options);
+    const output = this.sessionOutput();
+    const plan = this.plan(options, output);
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness);
+    return new AgentSession(plan.sessionId, plan.policy, harness, output);
+  }
+
+  /** How one session of this agent produces its declared output: natively, or by the generated `respond` tool. */
+  sessionOutput(): SessionOutput | undefined {
+    const spec = this.definition.output;
+    return spec ? sessionOutput(spec, this.adapter.capabilities[spec.kind === 'ui' ? 'output.ui' : 'output.json'].support) : undefined;
   }
 
   /**
@@ -173,7 +205,7 @@ export class Agent {
    * session. A crew uses it to hand a delegate to its lead's harness as a native sub-agent;
    * the caller then owns the plan's policy events.
    */
-  plan(options: CrewSessionOptions = {}): SessionPlan {
+  plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
     const params = validateParams(this.definition, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
@@ -185,19 +217,20 @@ export class Agent {
       onHookError: this.#options.onHookError,
       observe: this.#observe,
     });
-    const prompt = this.#prompt(definition, params);
+    const prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
     return {
       agent: definition,
       sessionId,
-      prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
+      prompt,
       model: definition.model,
       params,
-      tools: [...this.#tools(definition, sessionId, params), ...(options.tools ?? [])],
+      tools: [...this.#tools(definition, sessionId, params), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])],
       mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
       skills: definition.skills,
       gate: gate(policy),
       policy,
       subagents: options.subagents ?? [],
+      ...(output ? { output: output.plan } : {}),
     };
   }
 
@@ -250,7 +283,8 @@ export class Agent {
             // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
             const connection = await connectRemote(spec, remoteOptions);
             try {
-              return (await connection.send(String(args.prompt ?? ''), { signal })).text;
+              const reply = await connection.send(String(args.prompt ?? ''), { signal });
+              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
             } finally {
               await connection.close();
             }
@@ -274,7 +308,9 @@ export class Agent {
         invoke: async (args) => {
           const params = (args.params as Record<string, unknown> | undefined) ?? {};
           const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name } });
-          return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
+          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
+          // A sub-agent's declared output is its tool result, as JSON.
+          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
         },
       };
     });
@@ -285,13 +321,16 @@ export class AgentSession {
   readonly id: string;
   readonly policy: Policy;
   readonly #harness: HarnessSession;
+  readonly #output: SessionOutput | undefined;
   #ended = false;
   #closed = false;
+  #answers = 0;
 
-  constructor(id: string, policy: Policy, harness: HarnessSession) {
+  constructor(id: string, policy: Policy, harness: HarnessSession, output?: SessionOutput) {
     this.id = id;
     this.policy = policy;
     this.#harness = harness;
+    this.#output = output;
   }
 
   /** True once an `after_turn` guard has denied: no further turns run. */
@@ -305,15 +344,45 @@ export class AgentSession {
     const before = await this.policy.evaluate('before_turn', { input });
     if (before.verdict === 'deny') return { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false };
 
-    const { text, costUsd, usage } = await this.#harness.send(input);
-    const response = await this.policy.evaluate('before_response', { input, response: text });
+    const turn = await this.#harness.send(input);
+    let shaped: Awaited<ReturnType<typeof answer>> = { text: turn.text };
+    let costUsd = turn.costUsd;
+    const usage = turn.usage;
+    if (this.#output) {
+      const produced = await produce(this.#output, this.#harness, turn);
+      costUsd = produced.costUsd;
+      if (produced.errors.length > 0) {
+        const reason = `the answer did not match the declared output after ${this.#output.spec.retries + 1} attempt${this.#output.spec.retries ? 's' : ''}: ${produced.errors.join('; ')}`;
+        return {
+          status: 'invalid',
+          event: 'output',
+          code: 'output-invalid',
+          reason,
+          errors: produced.errors,
+          ended: this.#ended,
+          ...(costUsd !== undefined ? { costUsd } : {}),
+          ...(usage !== undefined ? { usage } : {}),
+        };
+      }
+      shaped = await answer(this.#output.spec, produced, this.policy, input, `${this.id}:ui:${++this.#answers}`);
+    }
+    const { text } = shaped;
+    const extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };
     const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
+    const response = await this.policy.evaluate('before_response', { input, response: text, ...extra });
     const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined, ...spent });
     if (after.verdict === 'deny') this.#ended = true;
     if (response.verdict === 'deny') {
       return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
     }
-    return { status: 'ok', text, ended: this.#ended, ...spent };
+    return {
+      status: 'ok',
+      text,
+      ended: this.#ended,
+      ...spent,
+      ...extra,
+      ...(shaped.uiWithheld !== undefined ? { uiWithheld: shaped.uiWithheld } : {}),
+    };
   }
 
   /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */

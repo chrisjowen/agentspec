@@ -9,6 +9,7 @@ import type { HumanChannel } from '../human.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from '../policy.ts';
 import { connectRemote, type RemoteConnection, type RemoteOptions } from '../remote.ts';
 import { Agent, envSecrets, fillRemoteSecrets, type SecretResolver } from '../runtime.ts';
+import type { UiEvent } from '../ui.ts';
 import { crewViews } from './compose.ts';
 import { CrewContext } from './context.ts';
 import { loadCrew } from './load.ts';
@@ -53,7 +54,12 @@ export interface CrewOptions {
 }
 
 /** What a run streams to `onEvent`: each delivered message, and text as streaming members produce it. */
-export type CrewEvent = { type: 'message'; message: Envelope } | { type: 'delta'; member: string; text: string };
+/** What a crew run streams: each message, members' text as it comes, and their typed output and ui@1 trees. */
+export type CrewEvent =
+  | { type: 'message'; message: Envelope }
+  | { type: 'delta'; member: string; text: string }
+  | { type: 'output'; member: string; output: unknown }
+  | (UiEvent & { member: string });
 
 export interface CrewRunOptions {
   onEvent?: ((event: CrewEvent) => void) | undefined;

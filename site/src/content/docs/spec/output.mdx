@@ -1,0 +1,97 @@
+---
+title: Output
+description: Declare the shape of an agent's answers with a JSON Schema; the runtime has the model produce it, validates every answer, retries and fails closed, and returns a typed value crews and workflows route on.
+---
+
+`output` declares what the agent's answers look like. With a JSON Schema, every answer is typed JSON instead of prose: the runtime has the model produce it, validates it, asks again with the errors when it does not validate, and otherwise fails the turn closed. The typed value travels next to the text, so a crew or a workflow reads `review.output.verdict` instead of parsing a first line.
+
+```yaml
+spec: agent/v1
+name: pr-reviewer
+prompt: Review the pull request.
+output:
+  schema:
+    type: object
+    required: [verdict, summary]
+    properties:
+      verdict: { enum: [pass, fail] }
+      summary: { type: string }
+      findings:
+        type: array
+        items: { type: object, required: [file, message] }
+    additionalProperties: false
+  text: /summary              # the string field used as the answer's text
+  on_invalid: { retries: 2 }  # ask again twice, then fail the turn
+```
+
+| Key | Meaning |
+| --- | --- |
+| `kind` | `json` (the default) or `ui`: a component tree from the [`ui@1`](/spec/generative-ui/) library. |
+| `schema` | The answer's JSON Schema (draft 2020-12), inline. |
+| `schema_ref` | The schema by reference: `file:./schemas/review.json`, or a shared `schemas://<registry>/<name>@<version>` part. Resolved, hashed and locked like any part. |
+| `text` | A JSON Pointer to the string field that is the answer's text. Without it the text is the model's own text, or else the value as JSON. |
+| `require` | Default `true`. `false` lets the model answer in plain text when it has nothing typed to say; a value it gives is still validated. |
+| `on_invalid.retries` | Default `1` (0 to 10). How often the model is asked again with the validation errors before the turn fails. |
+
+For `kind: json` exactly one of `schema` and `schema_ref` is required, and it must compile:
+
+```yaml expect=output-schema
+output:
+  kind: json
+```
+
+A shared schema from a registry:
+
+```yaml
+output:
+  schema_ref: schemas://agentspec/review-verdict@1
+  text: /summary
+```
+
+## What the runtime does
+
+- **Every answer.** The output applies to every response, turn by turn. An interactive agent whose answers are not always typed sets `require: false`.
+- **Native or emulated.** A harness with native structured output produces the value itself. Otherwise the runtime emulates it: it gives the model a generated tool, `respond`, whose parameters are the schema, and tells the model to answer by calling it. `respond` is a tool call like any other, so tool guards see it (`match: { tool: respond }`). A runtime that can do neither refuses to load the agent; it never drops the schema.
+- **Always validated.** The runtime validates every answer itself, whatever the provider claims. An answer that does not validate, or is missing, goes back to the model with the errors, up to `on_invalid.retries` times.
+- **Fails closed.** When the retries run out, the turn fails with the code `output-invalid`. Nothing of the answer reaches the user, a crew or a workflow binding, and `before_response` does not run.
+- **Guards see the value.** `before_response` gets `output` next to `response`, so a guard (or [Kest](/integrations/kest/)) checks the typed value before the user does.
+
+## Where the value goes
+
+| Where | What you get |
+| --- | --- |
+| `session.turn()` | `{ status: 'ok', text, output }`, or `{ status: 'invalid', code: 'output-invalid', reason, errors }`. |
+| A sub-agent tool | Its validated value is the tool result, as JSON. |
+| A crew member | The answer carries `output`; `review@1` reads a critic's `verdict` field, and `loop@1`'s `until.says` reads `verdict` or `decision`, before falling back to the first line. |
+| A crew/v2 step | `agent:` and `template:` steps' value is `{ text, output, cost_usd }`, so `when:` and templates read its fields. An agent gate decider with a `verdict` field (approve, fix, deny or ask) is read from it. |
+| A remote agent | An A2A `DataPart`, or a JSON `output` that is not a string from an `http` remote, is its output. |
+
+```yaml title="crew.yaml (crew/v2)" check=skip
+- id: review
+  do: agent:reviewer
+  prompt: "Review {{input.pr}}"
+  as: review
+  on:
+    - when: { path: review.output.verdict, equals: fail }
+      goto: implement
+      max: 3
+```
+
+## In the adapters
+
+Every adapter in this repository emulates `output.json` and `output.ui` through the core's `respond` tool; the [capability matrix](/harnesses/overview/#every-part-every-adapter) says so per harness. An adapter with native structured output declares `native`, reads `plan.output.schema` and returns the value as `HarnessTurn.output`; the core still validates it and runs the retries.
+
+```ts
+const agent = await createAgent('examples/pr-reviewer/config.yaml', { adapter });
+const result = await agent.run('Review https://github.com/acme/app/pull/7', { params: { repo: 'acme/app' } });
+if (result.status === 'ok') route(result.output as { verdict: 'pass' | 'fail' });
+else if (result.status === 'invalid') console.error(result.errors);
+```
+
+## Choices made
+
+- **Every response, not a "final" one.** The schema checks each turn's answer; `require: false` covers chat agents.
+- **Inline, `file:` and `schemas://`.** Short schemas inline, a team's in a file, shared ones in a registry, all locked.
+- **One kind per agent.** An answer is typed JSON or a UI tree, not both; a library's tree can carry data in its props.
+- **No portable subset.** The schema is plain draft 2020-12 and the validator does not warn about keywords a provider's strict mode rejects (`agent/v1` has no warnings); an adapter whose native mode cannot take a schema emulates instead.
+- **Whole values.** No partial JSON while the model streams.

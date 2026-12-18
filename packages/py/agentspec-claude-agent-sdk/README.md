@@ -55,6 +55,8 @@ temporary local plugin.
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the PreToolUse callback. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
+| `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
 <!-- capabilities:end -->
 
 ## Crews
@@ -66,7 +68,7 @@ In an `orchestrator@1` crew, the lead's local delegates on the same adapter run 
 | --- | --- | --- |
 | `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |
 | `parallel_sessions` | yes | Runs several sessions at once (committee@1 `parallel`). |
-| `structured_output` | no | Returns output that follows a JSON Schema. |
+| `structured_output` | yes | Returns output that follows a JSON Schema. |
 | `streaming` | no | Streams a reply as it is produced. |
 | `cost_reporting` | yes | Reports what each turn cost (crew `limits.budget_usd`). |
 <!-- crew-capabilities:end -->

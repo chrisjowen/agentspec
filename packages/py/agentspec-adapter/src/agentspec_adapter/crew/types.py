@@ -9,6 +9,7 @@ from typing import Any, Literal, Protocol, TypedDict
 from agentspec import Lock, OutcomeKind, PatternInfo
 
 from ..types import HandlerEntry, RemoteSpec, ResolvedAgent
+from ..ui import UiEvent
 
 
 class CrewCapabilities(TypedDict):
@@ -70,21 +71,29 @@ class Envelope:
 @dataclass(frozen=True, slots=True)
 class MemberReply:
     """A member's answer to one message: `ok` with its text, or `denied`/`withheld` with a reason
-    when the crew's or the member's own guards stopped the message or its answer."""
+    when the crew's or the member's own guards stopped the message or its answer, or the answer
+    did not match the member's declared output."""
 
     status: Literal["ok", "denied", "withheld"]
     text: str = ""
     reason: str | None = None
     cost_usd: float | None = None
+    #: The member's validated structured output (its declared `output`, or a remote agent's data part).
+    output: Any = None
+    #: The member's ui@1 tree, as the `ui` event.
+    ui: UiEvent | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class SessionEvent:
-    """What a member session streams while it answers: a `delta` of text, then the `reply`."""
+    """What a member session streams while it answers: `delta` text as it comes, then the typed
+    `output` and the `ui` tree (ui@1) when the answer has them, then the `reply`."""
 
-    type: Literal["delta", "reply"]
+    type: Literal["delta", "output", "ui", "reply"]
     text: str = ""
     reply: MemberReply | None = None
+    output: Any = None
+    ui: UiEvent | None = None
 
 
 class MemberSession(Protocol):
@@ -188,12 +197,15 @@ class ResolvedCrew:
 
 @dataclass(frozen=True, slots=True)
 class CrewEvent:
-    """What a run streams to `on_event`: each delivered `message`, and `delta` text as streaming members produce it."""
+    """What a run streams to `on_event`: each delivered `message`, `delta` text as streaming members
+    produce it, and members' typed `output` and ui@1 trees (`ui`)."""
 
-    type: Literal["message", "delta"]
+    type: Literal["message", "delta", "output", "ui"]
     message: Envelope | None = None
     member: str | None = None
     text: str = ""
+    output: Any = None
+    ui: UiEvent | None = None
 
 
 @dataclass(slots=True)

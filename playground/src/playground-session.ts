@@ -6,9 +6,11 @@ import {
   type Agent,
   type AgentSession,
   type Crew,
+  type CrewEvent,
   type HandlerRegistry,
   type HumanChannel,
   type PolicyTrace,
+  type UiEvent,
 } from '@agentspec/adapter';
 import { registerKest } from '@agentspec/kest';
 import { findStarter, type Catalogue, type StarterView } from './catalogue.ts';
@@ -227,14 +229,22 @@ export class PlaygroundSession {
     this.#emit = emit;
     try {
       if (this.#kind === 'crew') {
-        const result = await this.#crew!.run(text);
+        const onEvent = (event: CrewEvent) => {
+          if (event.type === 'ui') emit(uiEvent(event, event.member, event.member));
+        };
+        const result = await this.#crew!.run(text, { onEvent });
         emit({ type: 'reply', at: Date.now(), status: result.status, text: result.text, ...(result.decision !== undefined ? { decision: result.decision } : {}), ...(result.votes ? { votes: result.votes } : {}) });
       } else {
         // The params are validated here, against the agent's `params`, like any session's.
         this.#agentSession ??= await this.#agent!.startSession(params !== undefined ? { params } : {});
         const result = await this.#agentSession.turn(text);
-        if (result.status === 'ok') emit({ type: 'reply', at: Date.now(), status: 'ok', text: result.text, ended: result.ended });
-        else emit({ type: 'reply', at: Date.now(), status: result.status, text: '', reason: result.reason, ended: result.ended });
+        if (result.status === 'ok') {
+          if (result.ui) emit(uiEvent(result.ui, this.#agent!.definition.name));
+          const typed = { ...(result.output !== undefined && !result.ui ? { output: result.output } : {}), ...(result.uiWithheld !== undefined ? { uiWithheld: result.uiWithheld } : {}) };
+          emit({ type: 'reply', at: Date.now(), status: 'ok', text: result.text, ended: result.ended, ...typed });
+        } else {
+          emit({ type: 'reply', at: Date.now(), status: result.status, text: '', reason: result.reason, ended: result.ended, ...(result.status === 'invalid' ? { errors: result.errors } : {}) });
+        }
       }
     } catch (error) {
       emit({ type: 'error', at: Date.now(), message: describe(error) });
@@ -259,6 +269,11 @@ export class PlaygroundSession {
     for (const token of this.#tokens) this.#options.proxy.unregister(token);
     await rm(this.#root, { recursive: true, force: true });
   }
+}
+
+/** A ui@1 event for the browser: the tree as the runtime validated it, never rewritten. */
+function uiEvent(ui: UiEvent, agent: string, member?: string): StreamEvent {
+  return { type: 'ui', at: Date.now(), agent, ...(member !== undefined ? { member } : {}), id: ui.id, library: ui.library, payload: ui.payload, ...(ui.fallback !== undefined ? { fallback: ui.fallback, fallbackType: ui.fallbackType } : {}) };
 }
 
 /** A run's failure as the visitor sees it. */

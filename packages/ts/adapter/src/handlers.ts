@@ -25,6 +25,8 @@ export interface PolicyEvent {
   stage?: string;
   gate?: string;
   trigger?: string;
+  /** ui@1 events: every component in the UI tree, in walk order. `match: { component }` matches any of them. */
+  component?: string[];
   /** Event payload: `input`, `args`, `result`, `response`, ... depending on the event. */
   data: Record<string, unknown>;
   session: SessionInfo;

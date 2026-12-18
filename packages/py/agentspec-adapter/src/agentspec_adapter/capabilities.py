@@ -46,6 +46,8 @@ CAPABILITY_PARTS = (
     "events.extension",
     "guards.ask",
     "extensions",
+    "output.json",
+    "output.ui",
 )
 
 CapabilityMatrix: TypeAlias = dict[str, Capability]
@@ -72,6 +74,8 @@ _LABELS = {
     "events.extension": "extension-defined events",
     "guards.ask": "guard verdict `ask`",
     "extensions": "extension blocks",
+    "output.json": "`output` (`kind: json`)",
+    "output.ui": "`output` (`kind: ui`, ui@1)",
 }
 
 
@@ -148,6 +152,8 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
                 used.append(("events.extension", pointer))
     for ext in agent.extensions:
         used.extend(("extensions", f"/{key}") for key in ext.blocks)
+    if agent.output is not None:
+        used.append(("output.ui" if agent.output.kind == "ui" else "output.json", "/output"))
     return used
 
 

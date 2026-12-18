@@ -7,7 +7,7 @@ import type { RemoteConnection } from '../remote.ts';
 import type { Agent, CrewSessionOptions } from '../runtime.ts';
 import { unitOf, viewOf } from './compose.ts';
 import type { Crew, CrewEvent, CrewMember, CrewResult } from './runtime.ts';
-import { LocalMemberSession, messageRefused, NativeDelegate, RemoteMemberSession } from './sessions.ts';
+import { LocalMemberSession, messageRefused, NativeDelegate, RemoteMemberSession, replyEvents } from './sessions.ts';
 import type { PatternOutcome, PatternStrategy } from './strategy.ts';
 import type { Envelope, LocalMemberSpec, MemberReply, MemberSession, ResolvedCrew } from './types.ts';
 
@@ -153,7 +153,8 @@ export class CrewContext {
     const child = new CrewContext(this.#run, this.crew, input, `${this.#scope}:${++this.#run.nestedRuns}`);
     try {
       const reply = await child.send({ from: 'coordinator', to: unit.member, content: input, ...options });
-      return reply.status === 'ok' ? { status: 'ok', answer: reply.text } : { status: 'no-decision', answer: messageRefused(unit.member, reply) };
+      if (reply.status !== 'ok') return { status: 'no-decision', answer: messageRefused(unit.member, reply) };
+      return { status: 'ok', answer: reply.text, ...(reply.output !== undefined ? { output: reply.output } : {}) };
     } finally {
       await child.stopAll();
     }
@@ -230,11 +231,14 @@ export class CrewContext {
     const onEvent = this.#run.onEvent;
     if (onEvent && this.member(message.to).capabilities.streaming) {
       for await (const event of session.stream(envelope, this.signal)) {
-        if (event.type === 'delta') onEvent({ type: 'delta', member: message.to, text: event.text });
-        else reply = event.reply;
+        if (event.type === 'reply') reply = event.reply;
+        else if (event.type === 'delta') onEvent({ type: 'delta', member: message.to, text: event.text });
+        else onEvent({ ...event, member: message.to });
       }
     } else {
       reply = await session.send(envelope, this.signal);
+      // Without streaming the answer's typed output and ui tree still reach the host, before the reply.
+      if (onEvent) for (const event of replyEvents(reply)) if (event.type === 'output' || event.type === 'ui') onEvent({ ...event, member: message.to });
     }
     if (!reply) throw new Error(`member "${message.to}" ended its stream without a reply`);
     return this.#replied(envelope, reply);
@@ -278,8 +282,18 @@ export class CrewContext {
     const member = this.member(to);
     if (member.spec.kind !== 'local') throw new Error(`member "${to}" is remote and cannot be a native sub-agent`);
     const spec: LocalMemberSpec = member.spec;
-    const plan = this.#run.agents.get(to)!.plan({ params: spec.params, sessionId: `${this.runId}:${to}${this.#scope}`, parent: { id: this.runId }, promptAppend: spec.overrides.promptAppend });
-    const delegate = new NativeDelegate(to, plan.policy, plan.params);
+    const agent = this.#run.agents.get(to)!;
+    const output = agent.sessionOutput();
+    const plan = agent.plan(
+      {
+        params: spec.params,
+        sessionId: `${this.runId}:${to}${this.#scope}`,
+        parent: { id: this.runId },
+        promptAppend: spec.overrides.promptAppend,
+      },
+      output,
+    );
+    const delegate = new NativeDelegate(to, plan.policy, plan.params, output);
     this.#native.set(to, delegate);
     let pending: Envelope | undefined;
     return {

@@ -73,6 +73,8 @@ class RemoteReply:
     text: str
     #: The conversation the remote agent keeps (A2A `contextId`, HTTP `context_id`); send it back to continue.
     context_id: str | None = None
+    #: Structured output: the last A2A `DataPart`, or a non-string HTTP `output`.
+    output: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,26 +162,34 @@ _TERMINAL = {"completed", "failed", "canceled", "rejected", "input-required", "a
 _FAILED = {"failed", "rejected", "canceled"}
 
 
+def _parts_data(parts: Any) -> Any:
+    """The structured output of A2A parts: the last data part's data."""
+    data = [p.get("data") for p in (parts if isinstance(parts, list) else []) if isinstance(p, dict) and (p.get("kind") == "data" or ("data" in p and not isinstance(p.get("text"), str)))]
+    return data[-1] if data else None
+
+
 @dataclass(slots=True)
 class _Read:
     text: str
     state: str | None = None
     context_id: str | None = None
     task_id: str | None = None
+    output: Any = None
 
 
 def _result_text(result: Any) -> _Read:
-    """The reply text of an A2A `Message` or `Task` result."""
+    """The reply text and structured output of an A2A `Message` or `Task` result."""
     if not isinstance(result, dict):
         return _Read("")
     context_id = result.get("contextId") or None
     if result.get("kind") == "message" or (result.get("role") is not None and result.get("parts") is not None):
-        return _Read(_parts_text(result.get("parts")), context_id=context_id)
-    artifacts = result.get("artifacts")
-    artifact_text = "\n".join(t for t in (_parts_text(a.get("parts")) for a in artifacts if isinstance(a, dict)) if t) if isinstance(artifacts, list) else ""
+        return _Read(_parts_text(result.get("parts")), context_id=context_id, output=_parts_data(result.get("parts")))
+    artifacts = [a for a in result["artifacts"] if isinstance(a, dict)] if isinstance(result.get("artifacts"), list) else []
+    artifact_text = "\n".join(t for t in (_parts_text(a.get("parts")) for a in artifacts) if t)
+    data = [d for d in (_parts_data(a.get("parts")) for a in artifacts) if d is not None]
     status = result.get("status") if isinstance(result.get("status"), dict) else {}
     message = status.get("message") if isinstance(status.get("message"), dict) else {}
-    return _Read(artifact_text or _parts_text(message.get("parts")), status.get("state"), context_id, result.get("id") or None)
+    return _Read(artifact_text or _parts_text(message.get("parts")), status.get("state"), context_id, result.get("id") or None, data[-1] if data else None)
 
 
 async def _sse_data(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -263,7 +273,7 @@ class _A2AConnection:
             i += 1
         if read.state in _FAILED:
             raise RemoteAgentError(f"the remote agent's task {read.state}{f': {read.text}' if read.text else ''}")
-        return RemoteReply(read.text, read.context_id)
+        return RemoteReply(read.text, read.context_id, read.output)
 
     async def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
         if not self.capabilities["streaming"]:
@@ -272,6 +282,7 @@ class _A2AConnection:
         body = self._body("message/stream", {"message": self._message(text, context_id)})
         artifacts: dict[str, str] = {}
         context: str | None = None
+        output: Any = None
         status = ""
         state: str | None = None
         async with self._client.stream("POST", self._endpoint, json=body, headers=self._request_headers("text/event-stream"), timeout=_timeout(self._spec)) as response:
@@ -292,6 +303,7 @@ class _A2AConnection:
                     artifact = event.get("artifact") if isinstance(event.get("artifact"), dict) else {}
                     artifact_id = str(artifact.get("artifactId") or "")
                     chunk = _parts_text(artifact.get("parts"))
+                    output = data if (data := _parts_data(artifact.get("parts"))) is not None else output
                     artifacts[artifact_id] = (artifacts.get(artifact_id, "") if event.get("append") else "") + chunk
                     if chunk:
                         yield RemoteEvent("delta", text=chunk)
@@ -303,13 +315,14 @@ class _A2AConnection:
                         status = text_of
                 elif kind in ("message", "task"):
                     read = _result_text(event)
+                    output = read.output if read.output is not None else output
                     state = read.state or state
                     if read.text:
                         status = read.text
         if state in _FAILED:
             raise RemoteAgentError(f"the remote agent's task {state}{f': {status}' if status else ''}")
         out = "\n".join(artifacts.values()) if artifacts else status
-        yield RemoteEvent("done", reply=RemoteReply(out, context))
+        yield RemoteEvent("done", reply=RemoteReply(out, context, output))
 
     async def close(self) -> None:
         if self._owned:
@@ -471,9 +484,11 @@ class _HttpConnection:
         if "json" not in response.headers.get("content-type", ""):
             return RemoteReply(response.text)
         body = response.json()
-        if not isinstance(body, dict) or not isinstance(body.get("output"), str):
-            raise RemoteAgentError(f'the remote agent at {url} answered JSON without an "output" string')
-        return RemoteReply(body["output"], body["context_id"] if isinstance(body.get("context_id"), str) else None)
+        if not isinstance(body, dict) or body.get("output") is None:
+            raise RemoteAgentError(f'the remote agent at {url} answered JSON without an "output"')
+        # A JSON value other than a string is the remote agent's structured output.
+        out, context = body["output"], body["context_id"] if isinstance(body.get("context_id"), str) else None
+        return RemoteReply(out, context) if isinstance(out, str) else RemoteReply(json.dumps(out, separators=(",", ":"), ensure_ascii=False), context, out)
 
     async def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
         yield RemoteEvent("done", reply=await self.send(text, context_id=context_id))

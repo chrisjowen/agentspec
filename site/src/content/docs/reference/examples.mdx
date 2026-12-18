@@ -15,6 +15,9 @@ import handlers from '../../../../../examples/handlers.yaml?raw';
 import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import tieredSupport from '../../../../../examples/tiered-support/config.yaml?raw';
 import telemetry from '../../../../../examples/telemetry/config.yaml?raw';
+import prReviewer from '../../../../../examples/pr-reviewer/config.yaml?raw';
+import prReviewerSchema from '../../../../../examples/pr-reviewer/schemas/review.json?raw';
+import tripPlanner from '../../../../../examples/trip-planner/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
 import designReviewEvals from '../../../../../examples/design-review/evals/decisions.yaml?raw';
@@ -84,6 +87,20 @@ One agent file for every plan. Its [params](/spec/params/) fill the prompt, a to
 An issue triager that declares the bundled [`otel@1`](/integrations/otel/) and [`mlops@1`](/integrations/mlops/) extensions: OpenTelemetry traces, metrics and logs whenever an OTLP endpoint is configured, and each session tracked as an MLflow run scored by a `labelled` evaluator. `run.ts` and `run.py` next to it run it on a scripted model.
 
 <Code code={telemetry} lang="yaml" title="examples/telemetry/config.yaml" />
+
+## pr-reviewer
+
+A reviewer whose every answer is a typed verdict: an [`output`](/spec/output/) schema in a file, the summary as the answer's text, and two retries before the turn fails closed. A crew or workflow routes on `output.verdict`.
+
+<Code code={prReviewer} lang="yaml" title="examples/pr-reviewer/config.yaml" />
+
+<Code code={prReviewerSchema} lang="json" title="examples/pr-reviewer/schemas/review.json" />
+
+## trip-planner
+
+An agent that answers with UI: [`ui@1`](/spec/generative-ui/) with the `openui` component library, an allow-list that admits the host's own `acme.*` components, optional UI (`require: false`) and an `after_ui` guard that asks before showing a form.
+
+<Code code={tripPlanner} lang="yaml" title="examples/trip-planner/config.yaml" />
 
 ## research-crew
 

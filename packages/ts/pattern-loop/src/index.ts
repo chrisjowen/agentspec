@@ -1,4 +1,4 @@
-import { blockOf, type PatternOutcome, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@agentspec/adapter';
+import { blockOf, typedChoice, type PatternOutcome, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@agentspec/adapter';
 
 interface LoopBlock {
   body: unknown;
@@ -15,10 +15,12 @@ function loopBlock(crew: ResolvedCrew): LoopBlock {
   return out;
 }
 
-/** Whether an iteration's outcome meets the bar. */
+/** Whether an iteration's outcome meets the bar. `says` reads a typed `verdict` (or `decision`) field first, then the answer's first line. */
 export function meets(outcome: PatternOutcome, until: LoopBlock['until']): boolean {
   if (!until) return false;
   if ('decision' in until) return outcome.decision === until.decision;
+  const typed = typedChoice(outcome.output);
+  if (typed !== undefined) return typed.toLowerCase() === until.says.toLowerCase();
   const first = (outcome.answer ?? '').split('\n')[0]!.trim().replace(/[.!:]+$/, '');
   return first.toLowerCase() === until.says.toLowerCase();
 }

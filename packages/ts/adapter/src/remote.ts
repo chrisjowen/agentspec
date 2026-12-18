@@ -33,6 +33,8 @@ export interface RemoteOptions {
 
 export interface RemoteReply {
   text: string;
+  /** Structured output: the last A2A `DataPart`, or a non-string HTTP `output`. */
+  output?: unknown;
   /** The conversation the remote agent keeps (A2A `contextId`, HTTP `context_id`); send it back to continue. */
   contextId?: string;
 }
@@ -90,17 +92,26 @@ function partsText(parts: unknown): string {
     .join('\n');
 }
 
+/** The structured output of A2A parts: the last data part's data. */
+function partsData(parts: unknown): unknown {
+  if (!Array.isArray(parts)) return undefined;
+  return parts.filter((p: Json) => p?.kind === 'data' || (p?.data !== undefined && typeof p?.text !== 'string')).at(-1)?.data;
+}
+
 const TERMINAL = new Set(['completed', 'failed', 'canceled', 'rejected', 'input-required', 'auth-required', 'unknown']);
 
 /** The reply text of an A2A `Message` or `Task` result. */
-function resultText(result: Json): { text: string; state?: string; contextId?: string; taskId?: string } {
+function resultText(result: Json): { text: string; output?: unknown; state?: string; contextId?: string; taskId?: string } {
   if (result.kind === 'message' || (result.role !== undefined && result.parts !== undefined)) {
-    return { text: partsText(result.parts), ...(result.contextId ? { contextId: result.contextId } : {}) };
+    const output = partsData(result.parts);
+    return { text: partsText(result.parts), ...(output !== undefined ? { output } : {}), ...(result.contextId ? { contextId: result.contextId } : {}) };
   }
   const artifacts = Array.isArray(result.artifacts) ? result.artifacts.map((a: Json) => partsText(a.parts)).filter(Boolean).join('\n') : '';
   const status = partsText(result.status?.message?.parts);
+  const output = Array.isArray(result.artifacts) ? result.artifacts.map((a: Json) => partsData(a.parts)).filter((d: unknown) => d !== undefined).at(-1) : undefined;
   return {
     text: artifacts || status,
+    ...(output !== undefined ? { output } : {}),
     state: result.status?.state,
     ...(result.contextId ? { contextId: result.contextId } : {}),
     ...(result.id ? { taskId: result.id } : {}),
@@ -174,7 +185,7 @@ class A2AConnection implements RemoteConnection {
     if (read.state === 'failed' || read.state === 'rejected' || read.state === 'canceled') {
       throw new RemoteAgentError(`the remote agent's task ${read.state}${read.text ? `: ${read.text}` : ''}`);
     }
-    return { text: read.text, ...(read.contextId ? { contextId: read.contextId } : {}) };
+    return { text: read.text, ...(read.output !== undefined ? { output: read.output } : {}), ...(read.contextId ? { contextId: read.contextId } : {}) };
   }
 
   async *stream(text: string, options: CallOptions = {}): AsyncIterable<RemoteEvent> {
@@ -184,6 +195,7 @@ class A2AConnection implements RemoteConnection {
     }
     const response = await this.#rpc('message/stream', { message: this.#message(text, options.contextId) }, options.signal, 'text/event-stream');
     const artifacts = new Map<string, string>();
+    let output: unknown;
     let contextId: string | undefined;
     let status = '';
     let state: string | undefined;
@@ -195,6 +207,7 @@ class A2AConnection implements RemoteConnection {
       if (event?.kind === 'artifact-update') {
         const id = String(event.artifact?.artifactId ?? '');
         const chunk = partsText(event.artifact?.parts);
+        output = partsData(event.artifact?.parts) ?? output;
         artifacts.set(id, (event.append ? (artifacts.get(id) ?? '') : '') + chunk);
         if (chunk) yield { type: 'delta', text: chunk };
       } else if (event?.kind === 'status-update') {
@@ -203,13 +216,14 @@ class A2AConnection implements RemoteConnection {
         if (message) status = message;
       } else if (event?.kind === 'message' || event?.kind === 'task') {
         const read = resultText(event);
+        output = read.output ?? output;
         state = read.state ?? state;
         if (read.text) status = read.text;
       }
     }
     if (state === 'failed' || state === 'rejected' || state === 'canceled') throw new RemoteAgentError(`the remote agent's task ${state}${status ? `: ${status}` : ''}`);
     const textOut = artifacts.size > 0 ? [...artifacts.values()].join('\n') : status;
-    yield { type: 'done', reply: { text: textOut, ...(contextId ? { contextId } : {}) } };
+    yield { type: 'done', reply: { text: textOut, ...(output !== undefined ? { output } : {}), ...(contextId ? { contextId } : {}) } };
   }
 
   async close(): Promise<void> {}
@@ -354,8 +368,10 @@ class HttpConnection implements RemoteConnection {
     const body = await response.text();
     if (!(response.headers.get('content-type') ?? '').includes('json')) return { text: body };
     const json = JSON.parse(body) as Json;
-    if (typeof json.output !== 'string') throw new RemoteAgentError(`the remote agent at ${this.#spec.url} answered JSON without an "output" string`);
-    return { text: json.output, ...(typeof json.context_id === 'string' ? { contextId: json.context_id } : {}) };
+    if (json.output === undefined || json.output === null) throw new RemoteAgentError(`the remote agent at ${this.#spec.url} answered JSON without an "output"`);
+    // A JSON value other than a string is the remote agent's structured output.
+    const structured = typeof json.output === 'string' ? {} : { output: json.output as unknown };
+    return { text: typeof json.output === 'string' ? json.output : JSON.stringify(json.output), ...structured, ...(typeof json.context_id === 'string' ? { contextId: json.context_id } : {}) };
   }
 
   async *stream(text: string, options: CallOptions = {}): AsyncIterable<RemoteEvent> {

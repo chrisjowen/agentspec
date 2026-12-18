@@ -1,0 +1,21 @@
+description: When every retry fails to validate, the turn fails closed with output-invalid; nothing of the answer reaches before_response or the user.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Classify the message.
+  output:
+    schema: { type: object, required: [label], properties: { label: { enum: [bug, feature] } } }
+    on_invalid: { retries: 1 }
+  hooks:
+    before_response: [{ handler: record }]
+turns:
+  - input: the app crashes
+    model:
+      - tool_calls: [{ name: respond, args: { label: crash } }]
+      - text: Done.
+      - tool_calls: [{ name: respond, args: { kind: bug } }]
+      - text: Done.
+    expect: { status: invalid, reason_contains: did not match the declared output }
+expect:
+  model_calls: 4
+  records: []

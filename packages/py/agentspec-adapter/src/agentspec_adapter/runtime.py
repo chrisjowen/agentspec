@@ -18,7 +18,6 @@ from .adapter import (
     GateDecision,
     HarnessAdapter,
     HarnessSession,
-    HarnessTurn,
     SessionPlan,
     SubAgentPlan,
     TokenUsage,
@@ -37,29 +36,46 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
+from .output import Answer, SessionOutput, answer, harness_turn, produce, session_output
 from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions
 from .session_agent import agent_for_session
 from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
 from .types import ResolvedAgent
+from .ui import UiEvent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
 
+#: `Agent.plan`'s default output: a fresh `session_output()`.
+_NEW_OUTPUT: Any = object()
+
 
 @dataclass(frozen=True, slots=True)
 class TurnResult:
-    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld the response.
-    status: Literal["ok", "denied", "withheld"]
+    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld
+    #: the response; `invalid` (event `output`, code `output-invalid`) when the answer did not match the declared
+    #: output after every retry, so nothing of it is delivered.
+    status: Literal["ok", "denied", "withheld", "invalid"]
     text: str | None = None
     event: str | None = None
     reason: str | None = None
     #: True once an after_turn guard has denied: no further turns run.
     ended: bool = False
-    #: What the turn cost, when the harness reports it (`ok` turns only).
+    #: What the turn cost, when the harness reports it (`ok` and `invalid` turns).
     cost_usd: float | None = None
     #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
     usage: TokenUsage | None = None
+    #: The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree.
+    output: Any = None
+    #: For kind ui: the tree as the `ui` stream event, next to its text fallback.
+    ui: UiEvent | None = None
+    #: For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead.
+    ui_withheld: str | None = None
+    #: `output-invalid` for an `invalid` turn.
+    code: str | None = None
+    #: For an `invalid` turn: why the last answer did not match the declared output.
+    errors: list[str] | None = None
 
 
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
@@ -263,12 +279,22 @@ class Agent:
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent)
+        output = self.session_output()
+        plan = self.plan(
+            params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent, output=output
+        )
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness)
+        return AgentSession(plan.session_id, plan.policy, harness, output)
+
+    def session_output(self) -> SessionOutput | None:
+        """How one session of this agent produces its declared output: natively, or by the generated `respond` tool."""
+        spec = self.definition.output
+        if spec is None:
+            return None
+        return session_output(spec, self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support)
 
     def plan(
         self,
@@ -279,6 +305,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        output: SessionOutput | None = _NEW_OUTPUT,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -287,8 +314,10 @@ class Agent:
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
-        started from, for telemetry.
+        started from, for telemetry. `output` is how the session produces its declared output
+        (by default a fresh `session_output()`); its `respond` tool and prompt are added.
         """
+        out = self.session_output() if output is _NEW_OUTPUT else output
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
         definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
@@ -301,19 +330,20 @@ class Agent:
             self._options.on_hook_error,
             observe=self._observe,
         )
-        prompt = self._prompt(definition, params)
+        prompt = "\n\n".join(p for p in (self._prompt(definition, params), prompt_append, out.prompt if out else None) if p)
         return SessionPlan(
             agent=definition,
             session_id=session_id,
-            prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
+            prompt=prompt,
             model=definition.model,
             params=params,
-            tools=[*self._tools(definition, session_id, params), *(tools or [])],
+            tools=[*self._tools(definition, session_id, params), *(tools or []), *([out.tool] if out and out.tool else [])],
             mcp=[fill_secrets(server, self._options.secrets) for server in definition.mcp],
             skills=definition.skills,
             gate=_Gate(policy),
             policy=policy,
             subagents=list(subagents or []),
+            output=out.plan if out else None,
         )
 
     async def run(self, text: str, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None) -> TurnResult:
@@ -351,12 +381,14 @@ class Agent:
 class AgentSession:
     """One session: turns pass through before_turn, the harness, before_response and after_turn."""
 
-    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession) -> None:
+    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession, output: SessionOutput | None = None) -> None:
         self.id = session_id
         self.policy = policy
         self._harness = harness
+        self._output = output
         self._ended = False
         self._closed = False
+        self._answers = 0
 
     @property
     def ended(self) -> bool:
@@ -369,24 +401,51 @@ class AgentSession:
         before = await self.policy.evaluate("before_turn", {"input": text})
         if before.verdict == "deny":
             return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
-        sent = await self._harness.send(text)
-        response, cost, usage = (sent.text, sent.cost_usd, sent.usage) if isinstance(sent, HarnessTurn) else (sent, None, None)
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
+        turn = harness_turn(await self._harness.send(text))
+        shaped, cost, usage = Answer(turn.text), turn.cost_usd, turn.usage
+        if self._output is not None:
+            produced = await produce(self._output, self._harness, turn)
+            cost = produced.cost_usd
+            if produced.errors:
+                retries = self._output.spec.retries
+                reason = f"the answer did not match the declared output after {retries + 1} attempt{'s' if retries else ''}: {'; '.join(produced.errors)}"
+                return TurnResult(
+                    "invalid",
+                    event="output",
+                    reason=reason,
+                    ended=self._ended,
+                    cost_usd=cost,
+                    usage=usage,
+                    code="output-invalid",
+                    errors=produced.errors,
+                )
+            self._answers += 1
+            shaped = await answer(self._output.spec, produced, self.policy, text, f"{self.id}:ui:{self._answers}")
+        response = shaped.text
+        extra: dict[str, Any] = {k: v for k, v in (("output", shaped.output), ("ui", shaped.ui)) if v is not None}
         spent: dict[str, Any] = {}
         if cost is not None:
             spent["cost_usd"] = cost
         if usage is not None:
             spent["usage"] = usage
+        decision = await self.policy.evaluate("before_response", {"input": text, "response": response, **extra})
         after = await self.policy.evaluate(
             "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
         )
         if after.verdict == "deny":
             self._ended = True
         if decision.verdict == "deny":
-            return TurnResult(
-                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended
-            )
-        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost, usage=usage)
+            return TurnResult("withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended)
+        return TurnResult(
+            "ok",
+            text=response,
+            ended=self._ended,
+            cost_usd=cost,
+            usage=usage,
+            output=shaped.output,
+            ui=shaped.ui,
+            ui_withheld=shaped.ui_withheld,
+        )
 
     async def dispatch(
         self,

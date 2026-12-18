@@ -35,7 +35,7 @@ from .capabilities import (
     unsupported_issues,
 )
 from .conditions import MISSING, Condition, holds, json_equal, lookup
-from .crew.compose import Unit, block_of, crew_views, parse_choice, unit_members, unit_of, view_of
+from .crew.compose import Unit, block_of, crew_views, parse_choice, typed_choice, unit_members, unit_of, view_of
 from .crew.context import CrewContext, CrewRun
 from .crew.load import load_crew
 from .crew.registry import (
@@ -47,7 +47,7 @@ from .crew.registry import (
     standard_patterns,
 )
 from .crew.runtime import Crew, create_crew
-from .crew.sessions import message_refused
+from .crew.sessions import message_refused, reply_events
 from .crew.strategy import (
     CapabilityRequirement,
     PatternCheck,
@@ -91,6 +91,7 @@ from .extensions import (
     emoji_applier,
     instrumentation_applier,
     persona_applier,
+    ui_applier,
 )
 from .handlers import (
     GuardDecision,
@@ -120,6 +121,22 @@ from .instrumentation import (
 )
 from .load import load_agent, load_agent_document, lock_path_for
 from .models import ModelChoice, ModelOption, select_model
+from .output import (
+    RESPOND_TOOL,
+    Answer,
+    OutputPlan,
+    OutputSlot,
+    Produced,
+    SessionOutput,
+    answer,
+    inline_refs,
+    output_errors,
+    produce,
+    retry_message,
+    session_output,
+    value_schema,
+)
+from .output_load import resolve_output
 from .policy import (
     ApprovalRequest,
     Approver,
@@ -166,18 +183,23 @@ from .types import (
     ExtensionSpec,
     FunctionToolSpec,
     HandlerEntry,
+    JsonOutputSpec,
     LocalizedString,
     Match,
     McpServerSpec,
     Metadata,
     ModelPreferences,
+    OutputSpec,
     Reasoning,
     RemoteAgentToolSpec,
     RemoteSpec,
     ResolvedAgent,
     SkillSpec,
     ToolSpec,
+    UiLibrarySpec,
+    UiOutputSpec,
 )
+from .ui import UiEvent, library_guide, tree_components, tree_fallback, ui_problems, walk_tree
 
 __all__ = [
     "CAPABILITY_PARTS",
@@ -186,11 +208,13 @@ __all__ = [
     "INSTRUMENTATION_PACKAGES",
     "MISSING",
     "NO_CREW_CAPABILITIES",
+    "RESPOND_TOOL",
     "TASK_ARGUMENTS",
     "Agent",
     "AgentLoadError",
     "AgentSession",
     "AgentToolSpec",
+    "Answer",
     "ApprovalRequest",
     "Approver",
     "Attachment",
@@ -236,6 +260,7 @@ __all__ = [
     "HumanRequest",
     "Instrumentation",
     "InstrumentedTarget",
+    "JsonOutputSpec",
     "JudgeHandler",
     "JudgeRequest",
     "JudgeResult",
@@ -257,6 +282,9 @@ __all__ = [
     "ModelOption",
     "ModelPreferences",
     "OutcomeSpec",
+    "OutputPlan",
+    "OutputSlot",
+    "OutputSpec",
     "ParamsError",
     "PatternCheck",
     "PatternCheckContext",
@@ -269,6 +297,7 @@ __all__ = [
     "PolicyObserver",
     "PolicySource",
     "PolicyTrace",
+    "Produced",
     "Reasoning",
     "RemoteAgentError",
     "RemoteAgentToolSpec",
@@ -284,6 +313,7 @@ __all__ = [
     "SessionDeniedError",
     "SessionEvent",
     "SessionInfo",
+    "SessionOutput",
     "SessionParent",
     "SessionPlan",
     "SkillSpec",
@@ -296,6 +326,9 @@ __all__ = [
     "ToolImplementation",
     "ToolSpec",
     "TurnResult",
+    "UiEvent",
+    "UiLibrarySpec",
+    "UiOutputSpec",
     "Unit",
     "UnsupportedFeatureError",
     "UnsupportedIssue",
@@ -303,6 +336,7 @@ __all__ = [
     "agent_blocks",
     "agent_card",
     "agent_for_session",
+    "answer",
     "assert_supported",
     "bind_instrumentation",
     "block_of",
@@ -321,9 +355,11 @@ __all__ = [
     "glob_match",
     "handler_entry",
     "holds",
+    "inline_refs",
     "installed_pattern",
     "instrumentation_applier",
     "json_equal",
+    "library_guide",
     "load_agent",
     "load_agent_document",
     "load_crew",
@@ -334,23 +370,36 @@ __all__ = [
     "materialize_skills",
     "message_refused",
     "otel_wanted",
+    "output_errors",
     "parse_choice",
     "parse_context",
     "parse_duration",
     "parts_used",
     "pattern_package",
     "persona_applier",
+    "produce",
     "register_pattern",
     "remote_spec",
+    "reply_events",
     "resolve_instrumentation",
+    "resolve_output",
+    "retry_message",
     "select_model",
+    "session_output",
     "skill_front_matter",
     "standard_patterns",
     "task_argument",
     "to_text",
+    "tree_components",
+    "tree_fallback",
+    "typed_choice",
+    "ui_applier",
+    "ui_problems",
     "unit_members",
     "unit_of",
     "unsupported_issues",
     "validate_params",
+    "value_schema",
     "view_of",
+    "walk_tree",
 ]
