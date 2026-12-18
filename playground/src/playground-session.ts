@@ -214,10 +214,11 @@ export class PlaygroundSession {
    * Run one turn. `params` (a starter prompt's) are the agent's params for its session, so they
    * apply only on the turn that starts it; a crew has no params. `files` are the visitor's
    * attachments, already held to the upload limits (src/media.ts).
+   * The caller must hold `busy` (through {@link Playground.reserveTurn}) for the duration of this call; it
+   * is not set here, so that a caller can reserve it before this turn's body is even read.
    */
   async turn(text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined; files?: FilePart[] } = {}): Promise<void> {
     if (this.#closed) throw new RequestError('this session has ended; start a new one', 410);
-    if (this.busy) throw new RequestError('a turn is already running in this session', 409);
     const params = options.params;
     const files = options.files ?? [];
     if (params !== undefined && this.#kind === 'crew') throw new RequestError('a crew has no params');
@@ -227,7 +228,6 @@ export class PlaygroundSession {
     if (files.length > 0 && this.#kind === 'crew') throw new RequestError('the playground attaches files to single agents only; a crew takes text');
     if (this.#turns >= LIMITS.turnsPerSession) throw new RequestError(`a session has at most ${LIMITS.turnsPerSession} turns; start a new one`, 429);
     if (!this.#options.ledger.open) throw new RequestError("the playground has spent today's budget; it reopens at 00:00 UTC", 402);
-    this.busy = true;
     this.#turns++;
     this.#searches = 0;
     this.#emit = emit;
@@ -251,7 +251,6 @@ export class PlaygroundSession {
       await this.#reportLineages(emit);
       emit({ type: 'done', at: Date.now(), sessionUsd: this.spentUsd });
       this.#emit = undefined;
-      this.busy = false;
       this.touch();
     }
   }

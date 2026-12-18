@@ -120,32 +120,37 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
     return send(res, 200, { answered: true });
   }
   if (method === 'POST' && parts.length === 3 && parts[2] === 'turns') {
-    // Checked before buffering the (up to 17 MB) body, so a request that cannot run yet is refused without being read.
-    if (session.busy) throw new RequestError('a turn is already running in this session', 409);
-    if (!playground.turnsAvailable()) throw new RequestError('the playground is busy; try again in a minute', 503);
-    const body = await readJson(req, LIMITS.turnBodyBytes);
-    // A starter prompt is an ordinary user turn: its prompt is the text, and its params (if any)
-    // are the agent's params, validated when the agent's session starts.
-    const starter = body.starter !== undefined ? session.starter(body.starter) : undefined;
-    const text = starter ? starter.prompt : (body.text ?? '');
-    if (typeof text !== 'string') throw new RequestError('text must be a string');
-    // Attached files are checked against the upload limits here, before the agent runs.
-    const files = uploadedParts(body.parts);
-    let started = false;
-    const heartbeat = setInterval(() => started && res.write('{"type":"ping"}\n'), 15_000);
-    const emit = (event: StreamEvent) => {
-      if (!started) {
-        started = true;
-        res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
-      }
-      if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
-    };
+    // Claimed synchronously, before buffering the (up to 17 MB) body: a request that cannot run yet is
+    // refused without being read, and nothing else can claim this session or the server-wide cap while
+    // this request's body is still arriving.
+    playground.reserveTurn(session);
     try {
-      await playground.turn(session, text, emit, { params: starter?.params, files });
+      const body = await readJson(req, LIMITS.turnBodyBytes);
+      // A starter prompt is an ordinary user turn: its prompt is the text, and its params (if any)
+      // are the agent's params, validated when the agent's session starts.
+      const starter = body.starter !== undefined ? session.starter(body.starter) : undefined;
+      const text = starter ? starter.prompt : (body.text ?? '');
+      if (typeof text !== 'string') throw new RequestError('text must be a string');
+      // Attached files are checked against the upload limits here, before the agent runs.
+      const files = uploadedParts(body.parts);
+      let started = false;
+      const heartbeat = setInterval(() => started && res.write('{"type":"ping"}\n'), 15_000);
+      const emit = (event: StreamEvent) => {
+        if (!started) {
+          started = true;
+          res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+        }
+        if (!res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+      };
+      try {
+        await session.turn(text, emit, { params: starter?.params, files });
+      } finally {
+        clearInterval(heartbeat);
+      }
+      if (started) res.end();
     } finally {
-      clearInterval(heartbeat);
+      playground.releaseTurn(session);
     }
-    if (started) res.end();
     return;
   }
   send(res, 404, { error: 'not found' });

@@ -178,4 +178,62 @@ describe('the turn route', () => {
       await pg.closeAll();
     }
   });
+
+  it('releases the reservation after a refused body, so the next turn on the same session can run', async () => {
+    script = new ScriptedModel();
+    script.push([{ text: 'ok now' }]);
+    const pg = playground();
+    const server = playgroundServer(pg, { live: true });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/playground`;
+    const { session } = await pg.create({ files: CLAIMS, entry: 'config.yaml', harness: 'deepagents' });
+    const post = (body: unknown) => fetch(`${base}/sessions/${session!.id}/turns`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    try {
+      const refused = await post({ text: 'look', parts: Array.from({ length: 5 }, () => file(PNG)) });
+      assert.equal(refused.status, 400);
+      assert.equal(session!.busy, false, 'the refused body must release the reservation it claimed');
+      const ok = await post({ text: 'hello' });
+      assert.equal(ok.status, 200);
+      const lines = (await ok.text()).trim().split('\n').map((l) => JSON.parse(l) as StreamEvent);
+      assert.ok(lines.some((e) => e.type === 'reply' && e.text === 'ok now'), JSON.stringify(lines));
+    } finally {
+      server.close();
+      await pg.closeAll();
+    }
+  });
+
+  it("reserves a turn before reading its body, so a second request to the same session is refused while the first's body is still arriving", async () => {
+    script = new ScriptedModel();
+    script.push([{ text: 'answered' }]);
+    const pg = playground();
+    const server = playgroundServer(pg, { live: true });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/playground`;
+    const { session } = await pg.create({ files: CLAIMS, entry: 'config.yaml', harness: 'deepagents' });
+    try {
+      const payload = JSON.stringify({ text: 'hello' });
+      let release: () => void = () => {};
+      const hold = new Promise<void>((resolve) => (release = resolve));
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(new TextEncoder().encode(payload.slice(0, 5)));
+          await hold;
+          controller.enqueue(new TextEncoder().encode(payload.slice(5)));
+          controller.close();
+        },
+      });
+      const first = fetch(`${base}/sessions/${session!.id}/turns`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, duplex: 'half' } as RequestInit);
+      const deadline = Date.now() + 2000;
+      while (!session!.busy && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 1));
+      assert.ok(session!.busy, 'the first request should reserve the session before its body finishes arriving');
+      const second = await fetch(`${base}/sessions/${session!.id}/turns`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload });
+      assert.equal(second.status, 409);
+      release();
+      assert.equal((await first).status, 200);
+      assert.equal(session!.busy, false);
+    } finally {
+      server.close();
+      await pg.closeAll();
+    }
+  });
 });

@@ -120,9 +120,27 @@ export class Playground {
     await Promise.allSettled([...this.#sessions.keys()].map((id) => this.close(id)));
   }
 
-  /** Whether a turn could start right now: checked before buffering a turn's body, so an over-cap request is refused without reading it. */
+  /** Whether a turn could start right now: checked (and re-checked, atomically, by {@link reserveTurn}) before buffering a turn's body. */
   turnsAvailable(): boolean {
     return this.#activeTurns < (this.#options.maxActiveTurns ?? 3);
+  }
+
+  /**
+   * Claims the session and a server-wide slot for one turn, synchronously: no `await` happens between
+   * the busy/cap check and claiming them, so two requests racing to buffer a turn's body cannot both
+   * pass. Throws the same errors `turn()` would, before anything is read. Release with {@link releaseTurn}.
+   */
+  reserveTurn(session: PlaygroundSession): void {
+    if (session.busy) throw new RequestError('a turn is already running in this session', 409);
+    if (!this.turnsAvailable()) throw new RequestError('the playground is busy; try again in a minute', 503);
+    session.busy = true;
+    this.#activeTurns++;
+  }
+
+  /** Releases a slot {@link reserveTurn} claimed, however the turn ended. */
+  releaseTurn(session: PlaygroundSession): void {
+    this.#activeTurns--;
+    session.busy = false;
   }
 
   /**
@@ -131,12 +149,11 @@ export class Playground {
    * upload limits.
    */
   async turn(session: PlaygroundSession, text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined; files?: FilePart[] } = {}): Promise<void> {
-    if (!this.turnsAvailable()) throw new RequestError('the playground is busy; try again in a minute', 503);
-    this.#activeTurns++;
+    this.reserveTurn(session);
     try {
       await session.turn(text, emit, options);
     } finally {
-      this.#activeTurns--;
+      this.releaseTurn(session);
     }
   }
 
