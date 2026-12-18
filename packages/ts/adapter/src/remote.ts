@@ -7,7 +7,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { CrewCapabilities } from './crew/types.ts';
-import { fileParts, normaliseInput, partsFromJson, partsToJson, textOf, type FilePart, type Part, type TurnInput, type WirePart } from './media.ts';
+import { MediaError } from './errors.ts';
+import { decodeBase64, fileParts, normaliseInput, partsFromJson, partsToJson, textOf, type FilePart, type Part, type TurnInput, type WirePart } from './media.ts';
 import type { RemoteSpec } from './types.ts';
 
 /** A remote agent failed, timed out or answered with something we cannot read. */
@@ -95,17 +96,19 @@ function partsText(parts: unknown): string {
     .join('\n');
 }
 
-/** The file parts of A2A parts: `{ kind: 'file', file: { bytes | uri, mimeType, name } }`. */
+/** The file parts of A2A parts: `{ kind: 'file', file: { bytes | uri, mimeType, name } }`. Invalid base64 refuses the reply. */
 function partsFiles(parts: unknown): FilePart[] {
   if (!Array.isArray(parts)) return [];
   return parts
     .filter((p: Json) => p?.kind === 'file' && (typeof p.file?.bytes === 'string' || typeof p.file?.uri === 'string'))
-    .map((p: Json): FilePart => ({
-      type: 'file',
-      media_type: typeof p.file.mimeType === 'string' ? p.file.mimeType : 'application/octet-stream',
-      ...(typeof p.file.bytes === 'string' ? { data: new Uint8Array(Buffer.from(p.file.bytes, 'base64')) } : { url: p.file.uri }),
-      ...(typeof p.file.name === 'string' ? { name: p.file.name } : {}),
-    }));
+    .map((p: Json): FilePart => {
+      const mediaType = typeof p.file.mimeType === 'string' ? p.file.mimeType : 'application/octet-stream';
+      const name = typeof p.file.name === 'string' ? { name: p.file.name } : {};
+      if (typeof p.file.bytes !== 'string') return { type: 'file', media_type: mediaType, url: p.file.uri, ...name };
+      const data = decodeBase64(p.file.bytes);
+      if (!data) throw new MediaError([`the remote agent's A2A file part "${mediaType}" has invalid base64 bytes`]);
+      return { type: 'file', media_type: mediaType, data, ...name };
+    });
 }
 
 /** A reply's parts: its text, then its files; none when it has no files. */
@@ -311,14 +314,18 @@ async function sdkMcpClient(url: string, headers: Record<string, string>): Promi
   };
 }
 
-/** MCP image, audio and embedded blob resource content as file parts. */
+/** MCP image, audio and embedded blob resource content as file parts. Invalid base64 refuses the result. */
 export function mcpFiles(content: readonly Json[]): FilePart[] {
   const files: FilePart[] = [];
   for (const c of content) {
     if ((c.type === 'image' || c.type === 'audio') && typeof c.data === 'string') {
-      files.push({ type: 'file', media_type: String(c.mimeType ?? 'application/octet-stream'), data: new Uint8Array(Buffer.from(c.data, 'base64')) });
+      const data = decodeBase64(c.data);
+      if (!data) throw new MediaError([`the MCP tool's ${c.type} content has invalid base64 data`]);
+      files.push({ type: 'file', media_type: String(c.mimeType ?? 'application/octet-stream'), data });
     } else if (c.type === 'resource' && typeof c.resource?.blob === 'string') {
-      files.push({ type: 'file', media_type: String(c.resource.mimeType ?? 'application/octet-stream'), data: new Uint8Array(Buffer.from(c.resource.blob, 'base64')), name: String(c.resource.uri ?? '') });
+      const data = decodeBase64(c.resource.blob);
+      if (!data) throw new MediaError([`the MCP tool's resource content has an invalid base64 blob`]);
+      files.push({ type: 'file', media_type: String(c.resource.mimeType ?? 'application/octet-stream'), data, name: String(c.resource.uri ?? '') });
     }
   }
   return files;

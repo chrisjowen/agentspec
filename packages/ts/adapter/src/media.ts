@@ -187,14 +187,16 @@ export async function fetchParts(parts: Part[], fetcher: MediaFetcher | undefine
   );
 }
 
-/** Parts from their JSON form (base64 `data`). */
+/** Parts from their JSON form (base64 `data`); invalid base64 refuses the part. */
 export function partsFromJson(parts: readonly WirePart[]): Part[] {
   return parts.map((p): Part => {
     if (p.type === 'text') return { type: 'text', text: p.text };
+    const data = p.data !== undefined ? decodeBase64(p.data) : undefined;
+    if (p.data !== undefined && !data) throw new MediaError([`part "${p.media_type}"${p.name ? ` (${p.name})` : ''}: data is not valid base64`]);
     return {
       type: 'file',
       media_type: p.media_type,
-      ...(p.data !== undefined ? { data: new Uint8Array(Buffer.from(p.data, 'base64')) } : {}),
+      ...(data ? { data } : {}),
       ...(p.url !== undefined ? { url: p.url } : {}),
       ...(p.name !== undefined ? { name: p.name } : {}),
     };

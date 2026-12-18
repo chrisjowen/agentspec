@@ -218,19 +218,24 @@ async def fetch_parts(parts: list[Part], fetcher: MediaFetcher | None, where: st
 
 
 def parts_from_json(parts: Sequence[dict[str, Any]]) -> list[Part]:
-    """Parts from their JSON form (base64 `data`)."""
+    """Parts from their JSON form (base64 `data`); invalid base64 refuses the part."""
     out: list[Part] = []
     for p in parts:
         if p.get("type") == "text":
             out.append(TextPart(str(p.get("text", ""))))
             continue
-        data = p.get("data")
+        raw = p.get("data")
+        media_type = str(p.get("media_type"))
+        name = p["name"] if isinstance(p.get("name"), str) else None
+        data = decode_base64(raw) if isinstance(raw, str) else None
+        if isinstance(raw, str) and data is None:
+            raise MediaError([f'part "{media_type}"{f" ({name})" if name else ""}: data is not valid base64'])
         out.append(
             FilePart(
-                str(p.get("media_type")),
-                data=base64.b64decode(data) if isinstance(data, str) else None,
+                media_type,
+                data=data,
                 url=p["url"] if isinstance(p.get("url"), str) else None,
-                name=p["name"] if isinstance(p.get("name"), str) else None,
+                name=name,
             )
         )
     return out

@@ -102,6 +102,8 @@ def test_wire_form_and_base64() -> None:
     assert parts_to_json(parts_from_json(wire)) == wire
     assert decode_base64("iVBO Rw==") == b"\x89PNG"
     assert decode_base64("not base64!") is None and decode_base64("abc") is None
+    with pytest.raises(MediaError, match="not valid base64"):
+        parts_from_json([{"type": "file", "media_type": "image/png", "data": "not base64!"}])
 
 
 def test_check_parts_lists_every_problem() -> None:
@@ -284,6 +286,38 @@ async def test_http_remote_carries_parts() -> None:
     assert sent[-1] == {"input": "just text", "context_id": None}
 
 
+async def test_http_remote_refuses_malformed_base64_parts() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"output": "here", "parts": [{"type": "file", "media_type": "image/png", "data": "not base64!"}]})
+
+    options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    connection = await connect_remote(RemoteSpec("http", url="http://agent/json"), options)
+    with pytest.raises(MediaError, match="not valid base64"):
+        await connection.send("look")
+
+
+async def test_a2a_remote_refuses_malformed_base64_file_part() -> None:
+    card = {"url": "http://agent/a2a", "capabilities": {"streaming": False}, "defaultOutputModes": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json=card)
+        body = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {"kind": "message", "role": "agent", "parts": [{"kind": "file", "file": {"bytes": "not base64!", "mimeType": "image/png"}}]},
+            },
+        )
+
+    options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    connection = await connect_remote(RemoteSpec("a2a", card="http://agent/card"), options)
+    with pytest.raises(MediaError, match="invalid base64"):
+        await connection.send("hi")
+
+
 def test_mcp_files() -> None:
     content = [
         {"type": "text", "text": "hi"},
@@ -297,6 +331,10 @@ def test_mcp_files() -> None:
         FilePart("audio/mpeg", data=b"ID3"),
         FilePart("application/pdf", data=b"%PDF", name="file:///a.pdf"),
     ]
+    with pytest.raises(MediaError, match="invalid base64"):
+        mcp_files([{"type": "image", "data": "not base64!", "mimeType": "image/png"}])
+    with pytest.raises(MediaError, match="invalid base64"):
+        mcp_files([{"type": "resource", "resource": {"uri": "file:///a.pdf", "mimeType": "application/pdf", "blob": "not base64!"}}])
 
 
 async def test_templates_and_when_read_a_file_params_description(tmp_path: Path) -> None:

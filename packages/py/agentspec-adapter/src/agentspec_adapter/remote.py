@@ -21,11 +21,13 @@ from urllib.parse import urljoin
 import httpx
 
 from .crew.types import CrewCapabilities
+from .errors import MediaError
 from .media import (
     FilePart,
     Part,
     TextPart,
     TurnInput,
+    decode_base64,
     file_parts,
     normalise_input,
     parts_from_json,
@@ -175,7 +177,10 @@ def _parts_text(parts: Any) -> str:
 
 
 def _parts_files(parts: Any) -> list[FilePart]:
-    """The file parts of A2A parts: `{"kind": "file", "file": {"bytes" | "uri", "mimeType", "name"}}`."""
+    """The file parts of A2A parts: `{"kind": "file", "file": {"bytes" | "uri", "mimeType", "name"}}`.
+
+    Invalid base64 refuses the reply.
+    """
     files: list[FilePart] = []
     for part in parts if isinstance(parts, list) else []:
         file = part.get("file") if isinstance(part, dict) and part.get("kind") == "file" else None
@@ -184,7 +189,10 @@ def _parts_files(parts: Any) -> list[FilePart]:
         media_type = file["mimeType"] if isinstance(file.get("mimeType"), str) else "application/octet-stream"
         name = file["name"] if isinstance(file.get("name"), str) else None
         if isinstance(file.get("bytes"), str):
-            files.append(FilePart(media_type, data=base64.b64decode(file["bytes"]), name=name))
+            data = decode_base64(file["bytes"])
+            if data is None:
+                raise MediaError([f'the remote agent\'s A2A file part "{media_type}" has invalid base64 bytes'])
+            files.append(FilePart(media_type, data=data, name=name))
         else:
             files.append(FilePart(media_type, url=file["uri"], name=name))
     return files

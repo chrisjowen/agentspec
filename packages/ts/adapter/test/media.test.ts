@@ -7,7 +7,7 @@ import { attachmentToPart, partToAttachment } from '../src/crew/attachments.ts';
 import { LocalMemberSession } from '../src/crew/sessions.ts';
 import { MediaError, ParamsError, UnsupportedFeatureError } from '../src/errors.ts';
 import { decodeBase64, isParts, mediaMatches, modalityOf, normaliseInput, parseBytes, partsFromJson, partsToJson, resolveIo, type FilePart } from '../src/media.ts';
-import { connectRemote } from '../src/remote.ts';
+import { connectRemote, mcpFiles } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
 import { referenceAdapter } from './reference-adapter.ts';
 import { tempDir } from './helpers.ts';
@@ -62,6 +62,13 @@ describe('media helpers', () => {
     assert.ok(isParts([png()]));
     assert.ok(!isParts([{ type: 'file', media_type: 'image/png' }]), 'neither data nor url');
     assert.ok(!isParts([{ type: 'file', media_type: 'image/png', data: PNG, url: 'https://x.example/a.png' }]), 'both data and url');
+  });
+
+  it('refuses malformed base64 in a wire part or MCP tool content, instead of corrupting it', () => {
+    assert.throws(() => partsFromJson([{ type: 'file', media_type: 'image/png', data: 'not base64!' }]), MediaError);
+    assert.throws(() => mcpFiles([{ type: 'image', mimeType: 'image/png', data: 'not base64!' }]), MediaError);
+    assert.throws(() => mcpFiles([{ type: 'resource', resource: { uri: 'file:///a.pdf', mimeType: 'application/pdf', blob: 'not base64!' } }]), MediaError);
+    assert.deepEqual(mcpFiles([{ type: 'image', mimeType: 'image/png', data: 'iVBORw==' }]), [png()]);
   });
 });
 
@@ -169,6 +176,28 @@ describe('remote agents with media', () => {
     const reply = await connection.send([{ type: 'text', text: 'a picture please' }, png()]);
     assert.deepEqual(reply.parts?.slice(1), [png('remote.png')]);
     assert.deepEqual((await remote.received()).at(-1)?.files, ['image/png']);
+  });
+
+  it('refuses malformed base64 in an A2A file part, instead of corrupting it', async () => {
+    const card = { url: 'http://fake/a2a', capabilities: { streaming: false }, defaultOutputModes: [] };
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    const fetchMock = (async (url: string | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/card')) return json(card);
+      const { id } = JSON.parse(String(init?.body ?? '{}'));
+      return json({ jsonrpc: '2.0', id, result: { kind: 'message', role: 'agent', parts: [{ kind: 'file', file: { bytes: 'not base64!', mimeType: 'image/png' } }] } });
+    }) as typeof fetch;
+    const connection = await connectRemote({ protocol: 'a2a', card: 'http://fake/card', headers: {} }, { fetch: fetchMock });
+    await assert.rejects(connection.send('hi'), MediaError);
+  });
+
+  it('refuses malformed base64 in an HTTP remote reply, instead of corrupting it', async () => {
+    const fetchMock = (async () =>
+      new Response(JSON.stringify({ output: 'hi', parts: [{ type: 'file', media_type: 'image/png', data: 'not base64!' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof fetch;
+    const connection = await connectRemote({ protocol: 'http', url: 'http://fake/http', headers: {} }, { fetch: fetchMock });
+    await assert.rejects(connection.send('hi'), MediaError);
   });
 });
 

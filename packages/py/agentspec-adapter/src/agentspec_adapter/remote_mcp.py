@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 from collections.abc import AsyncIterator, Sequence
 from datetime import timedelta
@@ -12,7 +11,8 @@ from typing import Any, Literal
 import httpx
 
 from .crew.types import CrewCapabilities
-from .media import FilePart, TurnInput, file_parts, normalise_input, text_of
+from .errors import MediaError
+from .media import FilePart, TurnInput, decode_base64, file_parts, normalise_input, text_of
 from .remote import (
     McpCallResult,
     McpTool,
@@ -50,18 +50,27 @@ def _get(item: Any, key: str) -> Any:
 
 
 def mcp_files(content: Sequence[Any]) -> list[FilePart]:
-    """MCP image, audio and embedded blob resource content as file parts (content as dicts or `mcp` SDK objects)."""
+    """MCP image, audio and embedded blob resource content as file parts (content as dicts or `mcp` SDK objects).
+
+    Invalid base64 refuses the result.
+    """
     files: list[FilePart] = []
     for c in content:
         kind = _get(c, "type")
         if kind in ("image", "audio") and isinstance(_get(c, "data"), str):
-            files.append(FilePart(str(_get(c, "mimeType") or "application/octet-stream"), data=base64.b64decode(_get(c, "data"))))
+            data = decode_base64(_get(c, "data"))
+            if data is None:
+                raise MediaError([f"the MCP tool's {kind} content has invalid base64 data"])
+            files.append(FilePart(str(_get(c, "mimeType") or "application/octet-stream"), data=data))
         elif kind == "resource" and isinstance(_get(_get(c, "resource"), "blob"), str):
             resource = _get(c, "resource")
+            data = decode_base64(_get(resource, "blob"))
+            if data is None:
+                raise MediaError(["the MCP tool's resource content has an invalid base64 blob"])
             files.append(
                 FilePart(
                     str(_get(resource, "mimeType") or "application/octet-stream"),
-                    data=base64.b64decode(_get(resource, "blob")),
+                    data=data,
                     name=str(_get(resource, "uri") or ""),
                 )
             )
