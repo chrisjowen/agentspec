@@ -1,4 +1,4 @@
-import type { Lock, RegistryResolver } from 'agentspec';
+import type { Lock, RegistryResolver } from 'crewcompose';
 import type { BoundTool, HarnessAdapter, SubAgentPlan, ToolImplementation } from './adapter.ts';
 import type { Summarizer } from './context.ts';
 import type { ExtensionApplier } from './extensions.ts';
@@ -43,8 +43,8 @@ export interface AgentOptions {
   /** Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run. */
   observe?: PolicyObserver | undefined;
   /**
-   * Telemetry and run tracking for every session. Default: `@agentspec/otel` when an OTLP endpoint
-   * is configured and `@agentspec/mlops` when the file has an `mlops` block (see defaultInstrumentation).
+   * Telemetry and run tracking for every session. Default: `@crewcompose/otel` when an OTLP endpoint
+   * is configured and `@crewcompose/mlops` when the file has an `mlops` block (see defaultInstrumentation).
    * `false` turns both off.
    */
   instrumentation?: Instrumentation[] | false | undefined;

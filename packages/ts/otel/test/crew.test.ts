@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { PolicyEvent, PolicyObserver, PolicyTrace, SessionInfo } from '@agentspec/adapter';
+import type { PolicyEvent, PolicyObserver, PolicyTrace, SessionInfo } from '@crewcompose/adapter';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider, type ReadableSpan } from '@opentelemetry/sdk-trace';
 import { otel } from '../src/index.ts';
 
@@ -66,8 +66,8 @@ describe('crew telemetry', () => {
     assert.equal(parent(session), id(root));
     assert.equal(parent(find(all, 'invoke_agent writer')), id(session));
     assert.equal(command.status.code, 2, 'a failed command is an error');
-    assert.equal(command.attributes['agentspec.command'], 'gh', 'only the program unless content is captured');
-    assert.equal(workflow.attributes['agentspec.status'], 'done');
+    assert.equal(command.attributes['crewcompose.command'], 'gh', 'only the program unless content is captured');
+    assert.equal(workflow.attributes['crewcompose.status'], 'done');
     assert.equal(new Set(all.map((s) => s.spanContext().traceId)).size, 1);
   });
 
@@ -77,6 +77,6 @@ describe('crew telemetry', () => {
     emit(crew, run, 'on_crew_start');
     emit(crew, run, 'before_message', { from: 'lead', to: 'writer' }, {}, 'deny');
     const message = find(spans.getFinishedSpans(), 'message lead -> writer');
-    assert.equal(message.attributes['agentspec.before_message.verdict'], 'deny');
+    assert.equal(message.attributes['crewcompose.before_message.verdict'], 'deny');
   });
 });

@@ -1,16 +1,16 @@
 {
   "lockVersion": 1,
   "references": {
-    "agent://agentspec/security-reviewer@1": {
+    "agent://crewcompose/security-reviewer@1": {
       "integrity": "sha256-72790f949779e4e5e94a95d5c19921a67c5796e756a53f6bceb7f2697b9a3361",
       "kind": "agent",
-      "url": "agent://agentspec/security-reviewer@1.0.0",
+      "url": "agent://crewcompose/security-reviewer@1.0.0",
       "version": "1.0.0"
     },
     "committee@1": {
       "integrity": "sha256-073ac7a5a43462083b5607599c0b2625843d15d69177af802da4a267e716886b",
       "kind": "pattern",
-      "url": "pattern://agentspec/committee@1.0.0",
+      "url": "pattern://crewcompose/committee@1.0.0",
       "version": "1.0.0"
     },
     "file:./agents/chair.yaml": {

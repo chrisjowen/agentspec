@@ -14,7 +14,7 @@
     "supervisor@1": {
       "integrity": "sha256-b4bd55bf3b8cf1ddabfb077b3ca72f8ecd645ef8ad3346b0122686522820808b",
       "kind": "pattern",
-      "url": "pattern://agentspec/supervisor@1.0.0",
+      "url": "pattern://crewcompose/supervisor@1.0.0",
       "version": "1.0.0"
     }
   },

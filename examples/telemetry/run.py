@@ -11,11 +11,11 @@ import asyncio
 import re
 from pathlib import Path
 
-from agentspec import DirectoryRegistry
-from agentspec_adapter import create_agent
-from agentspec_adapter.conformance import ReferenceAdapter, ScriptedModel
-from agentspec_mlops import register_evaluator
-from agentspec_otel import shutdown
+from crewcompose import DirectoryRegistry
+from crewcompose_adapter import create_agent
+from crewcompose_adapter.conformance import ReferenceAdapter, ScriptedModel
+from crewcompose_mlops import register_evaluator
+from crewcompose_otel import shutdown
 
 HERE = Path(__file__).parent
 
@@ -34,7 +34,7 @@ async def main() -> None:
     agent = await create_agent(
         HERE / "config.yaml",
         ReferenceAdapter(model),
-        registry=DirectoryRegistry(HERE.parents[1] / "registry", default_registry="agentspec"),
+        registry=DirectoryRegistry(HERE.parents[1] / "registry", default_registry="crewcompose"),
         tools={"search_issues": lambda args, context: []},
     )
     print(await agent.run("Login fails on Safari"))

@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { createAgent, defaultInstrumentation, HandlerRegistry, otelWanted, type InstrumentedTarget } from '@agentspec/adapter';
+import { createAgent, defaultInstrumentation, HandlerRegistry, otelWanted, type InstrumentedTarget } from '@crewcompose/adapter';
 import { InMemoryLogRecordExporter, LoggerProvider, SimpleLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { AggregationTemporality, InMemoryMetricExporter, MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider, type ReadableSpan } from '@opentelemetry/sdk-trace';
@@ -104,19 +104,19 @@ describe('the otel instrumentation', () => {
     assert.equal(turn.attributes['gen_ai.operation.name'], 'invoke_agent');
     assert.equal(turn.attributes['gen_ai.agent.name'], 'researcher');
     assert.equal(turn.attributes['gen_ai.agent.version'], '1.2.0');
-    assert.equal(turn.attributes['gen_ai.conversation.id'], session.attributes['agentspec.session.id']);
+    assert.equal(turn.attributes['gen_ai.conversation.id'], session.attributes['crewcompose.session.id']);
     assert.equal(chat.attributes['gen_ai.operation.name'], 'chat');
     assert.equal(chat.attributes['gen_ai.request.model'], 'claude-opus');
     assert.equal(chat.attributes['gen_ai.response.model'], 'claude-test-1');
     assert.equal(chat.attributes['gen_ai.usage.input_tokens'], 12);
     assert.equal(chat.attributes['gen_ai.usage.output_tokens'], 5);
-    assert.equal(turn.attributes['agentspec.cost.usd'], 0.01);
+    assert.equal(turn.attributes['crewcompose.cost.usd'], 0.01);
     assert.equal(lookup.attributes['gen_ai.tool.name'], 'lookup');
     assert.equal(lookup.attributes['gen_ai.tool.type'], 'function');
-    assert.equal(drop.attributes['agentspec.before_tool_call.verdict'], 'deny');
-    assert.equal(drop.attributes['agentspec.before_tool_call.reason'], undefined, 'no denial reason unless captureContent');
-    assert.equal(guard.attributes['agentspec.guard.verdict'], 'deny');
-    assert.equal(guard.attributes['agentspec.guard.reason'], undefined, 'no guard reason unless captureContent');
+    assert.equal(drop.attributes['crewcompose.before_tool_call.verdict'], 'deny');
+    assert.equal(drop.attributes['crewcompose.before_tool_call.reason'], undefined, 'no denial reason unless captureContent');
+    assert.equal(guard.attributes['crewcompose.guard.verdict'], 'deny');
+    assert.equal(guard.attributes['crewcompose.guard.reason'], undefined, 'no guard reason unless captureContent');
     assert.equal(lookup.attributes['gen_ai.tool.call.arguments'], undefined, 'no content unless asked');
     assert.equal(chat.attributes['gen_ai.output.messages'], undefined);
   });
@@ -137,24 +137,24 @@ describe('the otel instrumentation', () => {
     assert.deepEqual(tokens.map((p) => [p.attributes['gen_ai.token.type'], (p.value as { sum: number }).sum]).sort(), [['input', 12], ['output', 5]]);
     assert.equal(tokens[0]!.attributes['gen_ai.response.model'], 'claude-test-1');
     assert.ok(metrics.get('gen_ai.client.operation.duration'));
-    assert.ok(metrics.get('agentspec.tool.duration'));
-    assert.deepEqual(metrics.get('agentspec.guard.denials')!.map((p) => [p.attributes['agentspec.guard.handler'], p.value]), [['no-drop', 1]]);
-    assert.equal(metrics.get('agentspec.cost')![0]!.value, 0.01);
+    assert.ok(metrics.get('crewcompose.tool.duration'));
+    assert.deepEqual(metrics.get('crewcompose.guard.denials')!.map((p) => [p.attributes['crewcompose.guard.handler'], p.value]), [['no-drop', 1]]);
+    assert.equal(metrics.get('crewcompose.cost')![0]!.value, 0.01);
 
     const records = t.logs.getFinishedLogRecords();
     assert.deepEqual(records.map((r) => r.eventName), [
-      'agentspec.on_session_start',
-      'agentspec.before_turn',
-      'agentspec.before_tool_call',
-      'agentspec.after_tool_call',
-      'agentspec.before_tool_call',
-      'agentspec.before_response',
-      'agentspec.after_turn',
-      'agentspec.on_session_end',
+      'crewcompose.on_session_start',
+      'crewcompose.before_turn',
+      'crewcompose.before_tool_call',
+      'crewcompose.after_tool_call',
+      'crewcompose.before_tool_call',
+      'crewcompose.before_response',
+      'crewcompose.after_turn',
+      'crewcompose.on_session_end',
     ]);
     const denied = records[4]!;
     assert.equal(denied.severityText, 'WARN');
-    assert.equal(denied.attributes['agentspec.reason'], undefined, 'no reason in the log unless captureContent');
+    assert.equal(denied.attributes['crewcompose.reason'], undefined, 'no reason in the log unless captureContent');
     assert.equal(denied.body, 'before_tool_call denied', 'no reason in the body unless captureContent');
     assert.ok(denied.spanContext?.traceId, 'logs carry the trace');
   });
@@ -179,11 +179,11 @@ describe('the otel instrumentation', () => {
     assert.equal(output[0].parts[0].content, 'Found it.');
     const drop = byName(spans, 'execute_tool drop_table');
     const guard = byName(spans, 'guard no-drop');
-    assert.equal(drop.attributes['agentspec.before_tool_call.reason'], 'dropping tables is not allowed');
-    assert.equal(guard.attributes['agentspec.guard.reason'], 'dropping tables is not allowed');
+    assert.equal(drop.attributes['crewcompose.before_tool_call.reason'], 'dropping tables is not allowed');
+    assert.equal(guard.attributes['crewcompose.guard.reason'], 'dropping tables is not allowed');
     const records = t.logs.getFinishedLogRecords();
-    const denied = records.find((r) => r.eventName === 'agentspec.before_tool_call' && r.attributes['agentspec.verdict'] === 'deny')!;
-    assert.equal(denied.attributes['agentspec.reason'], 'dropping tables is not allowed');
+    const denied = records.find((r) => r.eventName === 'crewcompose.before_tool_call' && r.attributes['crewcompose.verdict'] === 'deny')!;
+    assert.equal(denied.attributes['crewcompose.reason'], 'dropping tables is not allowed');
     assert.equal(denied.body, 'before_tool_call denied: dropping tables is not allowed');
   });
 
@@ -201,9 +201,9 @@ describe('the otel instrumentation', () => {
       });
       await agent.run('go');
       const records = t.logs.getFinishedLogRecords();
-      const turn = records.find((r) => r.eventName === 'agentspec.before_turn')!;
-      assert.equal(turn.attributes['agentspec.hooks.failed.count'], 1);
-      const failed = turn.attributes['agentspec.hooks.failed'] as string[];
+      const turn = records.find((r) => r.eventName === 'crewcompose.before_turn')!;
+      assert.equal(turn.attributes['crewcompose.hooks.failed.count'], 1);
+      const failed = turn.attributes['crewcompose.hooks.failed'] as string[];
       assert.ok(failed[0]!.startsWith('boom'), 'the handler name is always present');
       assert.equal(failed[0]!.includes('secret request payload leaked here'), captureContent, 'the error text only appears when captureContent is on');
     }
@@ -280,7 +280,7 @@ describe('the default instrumentation', () => {
     assert.equal(otelWanted([{ otel: { service_name: 'x' } }], {}), false);
   });
 
-  it('loads @agentspec/otel when an endpoint is configured', async () => {
+  it('loads @crewcompose/otel when an endpoint is configured', async () => {
     const found = await defaultInstrumentation([{}], { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318' });
     assert.equal(found.length, 1);
     assert.ok(found[0] instanceof OtelInstrumentation);

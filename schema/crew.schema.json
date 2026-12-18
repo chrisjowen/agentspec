@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:agentspec:schema:crew:v1",
-  "title": "agentspec crew/v1",
+  "$id": "urn:crewcompose:schema:crew:v1",
+  "title": "crewcompose crew/v1",
   "description": "A team of agents (crew.yaml): the members, local agent files or remote agents, and the interaction pattern that coordinates them. See CREW_SPEC.md. Plain JSON Schema cannot express every rule (pattern-owned blocks, member names, file containment, literal secrets); the reference validator enforces the rest.",
   "type": "object",
   "required": ["spec", "name", "pattern", "members"],

@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ScriptedModel } from '@agentspec/adapter/conformance';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
-import { ScriptedChatModel } from '@agentspec/adapter-deepagents/testing';
-import { DirectoryRegistry } from 'agentspec';
+import { ScriptedModel } from '@crewcompose/adapter/conformance';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
+import { ScriptedChatModel } from '@crewcompose/adapter-deepagents/testing';
+import { DirectoryRegistry } from 'crewcompose';
 import { catalogue, checkLocale, findStarter } from '../src/catalogue.ts';
 import type { AdapterFactory } from '../src/harness.ts';
 import { Ledger } from '../src/ledger.ts';
@@ -54,7 +54,7 @@ function playground(): Playground {
   return new Playground({
     proxy,
     ledger: new Ledger({ capUsd: 10 }),
-    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' }),
+    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' }),
     handlersPath: join(ROOT, 'examples/handlers.yaml'),
     adapters: scripted,
     workRoot: mkdtempSync(join(tmpdir(), 'playground-test-')),

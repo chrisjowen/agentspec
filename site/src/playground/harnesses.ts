@@ -17,7 +17,7 @@ export const HARNESSES: Record<HarnessId, Harness> = {
   'claude-agent-sdk': {
     name: 'Claude Agent SDK',
     short: 'Claude',
-    pkg: '@agentspec/adapter-claude-agent-sdk',
+    pkg: '@crewcompose/adapter-claude-agent-sdk',
     cls: 'ClaudeAgentSdkAdapter',
     via: {
       session: ['emulated', 'core, around the SDK session'],
@@ -33,7 +33,7 @@ export const HARNESSES: Record<HarnessId, Harness> = {
   pi: {
     name: 'Pi',
     short: 'Pi',
-    pkg: '@agentspec/adapter-pi',
+    pkg: '@crewcompose/adapter-pi',
     cls: 'PiAdapter',
     via: {
       session: ['emulated', 'core, around the Pi session'],
@@ -49,7 +49,7 @@ export const HARNESSES: Record<HarnessId, Harness> = {
   deepagents: {
     name: 'Deep Agents',
     short: 'Deep Agents',
-    pkg: '@agentspec/adapter-deepagents',
+    pkg: '@crewcompose/adapter-deepagents',
     cls: 'DeepAgentsAdapter',
     via: {
       session: ['emulated', 'core, around the deep agent session'],

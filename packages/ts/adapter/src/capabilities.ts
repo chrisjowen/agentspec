@@ -1,4 +1,4 @@
-import { CREW_CAPABILITIES, type CrewCapability } from 'agentspec';
+import { CREW_CAPABILITIES, type CrewCapability } from 'crewcompose';
 import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { MODALITIES } from './media.ts';

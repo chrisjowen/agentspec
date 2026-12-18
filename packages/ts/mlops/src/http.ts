@@ -1,4 +1,4 @@
-import { BindingError } from '@agentspec/adapter';
+import { BindingError } from '@crewcompose/adapter';
 import type { ExporterContext } from './types.ts';
 
 /** A tracking backend refused a request. */

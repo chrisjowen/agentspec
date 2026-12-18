@@ -6,25 +6,25 @@
  *   HOST                     default 0.0.0.0
  *   DAILY_CAP_USD            the site-wide daily spend cap, default 10
  *   LEDGER_PATH              where today's spend is kept across restarts (default: none, in memory)
- *   PLAYGROUND_WORK_DIR      session files and harness scratch space (default: <tmp>/agentspec-playground)
- *   AGENTSPEC_ROOT           the repository root holding registry/ and examples/handlers.yaml
+ *   PLAYGROUND_WORK_DIR      session files and harness scratch space (default: <tmp>/crewcompose-playground)
+ *   CREWCOMPOSE_ROOT           the repository root holding registry/ and examples/handlers.yaml
  *   MAX_ACTIVE_TURNS         turns that may run at once across all sessions (default 3)
  *   MAX_SESSIONS             open sessions at once (default 24)
- *   KEST_SIDECAR             the agentspec-kest command (optional: Kest is installed separately); without
+ *   KEST_SIDECAR             the crewcompose-kest command (optional: Kest is installed separately); without
  *                            it, files that use Kest are refused
  *   MAX_KEST_SESSIONS        sessions with a Kest sidecar at once (default 4)
  */
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { liveAdapter } from './harness.ts';
 import { Ledger } from './ledger.ts';
 import { MeteringProxy } from './proxy.ts';
 import { playgroundServer } from './server.ts';
 import { Playground } from './session.ts';
 
-const root = resolve(process.env.AGENTSPEC_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), '../..'));
+const root = resolve(process.env.CREWCOMPOSE_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), '../..'));
 // Read the key once and take it out of the environment, so no harness process inherits it.
 const apiKey = process.env.OPENROUTER_API_KEY ?? '';
 delete process.env.OPENROUTER_API_KEY;
@@ -35,10 +35,10 @@ await proxy.listen();
 const playground = new Playground({
   proxy,
   ledger,
-  registry: new DirectoryRegistry(join(root, 'registry'), { defaultRegistry: 'agentspec' }),
+  registry: new DirectoryRegistry(join(root, 'registry'), { defaultRegistry: 'crewcompose' }),
   handlersPath: join(root, 'examples/handlers.yaml'),
   adapters: liveAdapter,
-  workRoot: process.env.PLAYGROUND_WORK_DIR ?? join(tmpdir(), 'agentspec-playground'),
+  workRoot: process.env.PLAYGROUND_WORK_DIR ?? join(tmpdir(), 'crewcompose-playground'),
   maxActiveTurns: Number(process.env.MAX_ACTIVE_TURNS ?? 3),
   maxSessions: Number(process.env.MAX_SESSIONS ?? 24),
   kestCommand: process.env.KEST_SIDECAR || undefined,

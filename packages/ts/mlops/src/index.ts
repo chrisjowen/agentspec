@@ -1,4 +1,4 @@
-import { BindingError, type Instrumentation, type InstrumentedTarget, type PolicyObserver } from '@agentspec/adapter';
+import { BindingError, type Instrumentation, type InstrumentedTarget, type PolicyObserver } from '@crewcompose/adapter';
 import { langfuseExporter } from './exporters/langfuse.ts';
 import { mlflowExporter } from './exporters/mlflow.ts';
 import { wandbExporter } from './exporters/wandb.ts';

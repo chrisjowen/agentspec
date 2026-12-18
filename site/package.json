@@ -1,8 +1,8 @@
 {
-  "name": "agentspec-site",
+  "name": "crewcompose-site",
   "version": "0.0.0",
   "private": true,
-  "description": "The agentspec docs and marketing site (Astro Starlight)",
+  "description": "The crewcompose docs and marketing site (Astro Starlight)",
   "license": "UNLICENSED",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "dev": "node scripts/sync.ts && astro dev",
     "build": "node scripts/sync.ts && astro build",
     "preview": "astro preview",
-    "check:examples": "node --conditions=agentspec-source scripts/check-examples.ts"
+    "check:examples": "node --conditions=crewcompose-source scripts/check-examples.ts"
   },
   "dependencies": {
     "@astrojs/mdx": "~8.1.6",
@@ -18,7 +18,7 @@
     "@fontsource-variable/bricolage-grotesque": "^5.3.2",
     "@fontsource-variable/public-sans": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
-    "agentspec": "file:../packages/ts/agentspec",
+    "crewcompose": "file:../packages/ts/crewcompose",
     "astro": "~7.3.8",
     "cookie": "^2.0.2",
     "sharp": "^0.35.6",

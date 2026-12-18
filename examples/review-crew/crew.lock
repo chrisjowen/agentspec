@@ -14,7 +14,7 @@
     "review@1": {
       "integrity": "sha256-2ce0f2ef2c22e0e1734dfd941c5bae146eb5edaa3e22028167f29ed5aa9b76e8",
       "kind": "pattern",
-      "url": "pattern://agentspec/review@1.0.0",
+      "url": "pattern://crewcompose/review@1.0.0",
       "version": "1.0.0"
     }
   },

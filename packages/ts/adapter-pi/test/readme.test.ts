@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { it } from 'node:test';
-import { capabilityTable, crewCapabilityTable } from '@agentspec/adapter';
+import { capabilityTable, crewCapabilityTable } from '@crewcompose/adapter';
 import { capabilities, crewCapabilities } from '../src/index.ts';
 
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');

@@ -1,5 +1,5 @@
 {
-  "name": "@agentspec/playground",
+  "name": "@crewcompose/playground",
   "version": "0.1.0",
   "private": true,
   "description": "The runner behind the site's /playground page: runs visitors' agent/v1 and crew/v1 files on the Claude Agent SDK, Pi and Deep Agents through a metering proxy to OpenRouter",
@@ -14,26 +14,26 @@
     "./proxy": "./src/proxy.ts"
   },
   "scripts": {
-    "start": "node --conditions=agentspec-source src/main.ts",
+    "start": "node --conditions=crewcompose-source src/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@agentspec/adapter": "0.1.0",
-    "@agentspec/adapter-claude-agent-sdk": "0.1.0",
-    "@agentspec/adapter-deepagents": "0.1.0",
-    "@agentspec/adapter-pi": "0.1.0",
-    "@agentspec/kest": "0.1.0",
-    "@agentspec/pattern-committee": "0.1.0",
-    "@agentspec/pattern-hierarchy": "0.1.0",
-    "@agentspec/pattern-human": "0.1.0",
-    "@agentspec/pattern-loop": "0.1.0",
-    "@agentspec/pattern-orchestrator": "0.1.0",
-    "@agentspec/pattern-parallel": "0.1.0",
-    "@agentspec/pattern-review": "0.1.0",
+    "@crewcompose/adapter": "0.1.0",
+    "@crewcompose/adapter-claude-agent-sdk": "0.1.0",
+    "@crewcompose/adapter-deepagents": "0.1.0",
+    "@crewcompose/adapter-pi": "0.1.0",
+    "@crewcompose/kest": "0.1.0",
+    "@crewcompose/pattern-committee": "0.1.0",
+    "@crewcompose/pattern-hierarchy": "0.1.0",
+    "@crewcompose/pattern-human": "0.1.0",
+    "@crewcompose/pattern-loop": "0.1.0",
+    "@crewcompose/pattern-orchestrator": "0.1.0",
+    "@crewcompose/pattern-parallel": "0.1.0",
+    "@crewcompose/pattern-review": "0.1.0",
     "@earendil-works/pi-ai": "^1.10.0",
     "@earendil-works/pi-coding-agent": "^1.10.0",
     "@langchain/openai": "^1.8.8",
-    "agentspec": "0.1.0"
+    "crewcompose": "0.1.0"
   }
 }

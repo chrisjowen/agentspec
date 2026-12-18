@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { referenceAdapter, runCrewConformance } from '@agentspec/adapter/conformance';
+import { referenceAdapter, runCrewConformance } from '@crewcompose/adapter/conformance';
 import { parseVote, tally } from '../src/index.ts';
 
 describe('crew votes', () => {

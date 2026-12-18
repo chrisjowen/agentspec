@@ -3,7 +3,7 @@
 # packages/ts (npm workspaces), Python packages under packages/py (uv workspace).
 projects:
   sources:
-    agentspec: packages/ts/agentspec
+    crewcompose: packages/ts/crewcompose
     adapter: packages/ts/adapter
     adapter-deepagents: packages/ts/adapter-deepagents
     adapter-claude-agent-sdk: packages/ts/adapter-claude-agent-sdk
@@ -19,20 +19,20 @@ projects:
     pattern-loop: packages/ts/pattern-loop
     pattern-human: packages/ts/pattern-human
     pattern-supervisor: packages/ts/pattern-supervisor
-    py-agentspec: packages/py/agentspec
-    py-adapter: packages/py/agentspec-adapter
-    py-adapter-deepagents: packages/py/agentspec-deepagents
-    py-adapter-claude-agent-sdk: packages/py/agentspec-claude-agent-sdk
-    py-kest: packages/py/agentspec-kest
-    py-otel: packages/py/agentspec-otel
-    py-mlops: packages/py/agentspec-mlops
-    py-pattern-orchestrator: packages/py/agentspec-pattern-orchestrator
-    py-pattern-committee: packages/py/agentspec-pattern-committee
-    py-pattern-parallel: packages/py/agentspec-pattern-parallel
-    py-pattern-hierarchy: packages/py/agentspec-pattern-hierarchy
-    py-pattern-review: packages/py/agentspec-pattern-review
-    py-pattern-loop: packages/py/agentspec-pattern-loop
-    py-pattern-human: packages/py/agentspec-pattern-human
+    py-crewcompose: packages/py/crewcompose
+    py-adapter: packages/py/crewcompose-adapter
+    py-adapter-deepagents: packages/py/crewcompose-deepagents
+    py-adapter-claude-agent-sdk: packages/py/crewcompose-claude-agent-sdk
+    py-kest: packages/py/crewcompose-kest
+    py-otel: packages/py/crewcompose-otel
+    py-mlops: packages/py/crewcompose-mlops
+    py-pattern-orchestrator: packages/py/crewcompose-pattern-orchestrator
+    py-pattern-committee: packages/py/crewcompose-pattern-committee
+    py-pattern-parallel: packages/py/crewcompose-pattern-parallel
+    py-pattern-hierarchy: packages/py/crewcompose-pattern-hierarchy
+    py-pattern-review: packages/py/crewcompose-pattern-review
+    py-pattern-loop: packages/py/crewcompose-pattern-loop
+    py-pattern-human: packages/py/crewcompose-pattern-human
     playground: playground
     example-firstmate: examples/firstmate
     site: site

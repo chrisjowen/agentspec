@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:agentspec:schema:ui-library:v1",
-  "title": "agentspec ui-library/v1",
-  "description": "A component library for the ui@1 extension: the JSON Schema a UI tree must match, how to walk the tree, and an optional catalogue of components with text fallbacks. agentspec never interprets components; it validates trees against the library's schema and walks them by these rules.",
+  "$id": "urn:crewcompose:schema:ui-library:v1",
+  "title": "crewcompose ui-library/v1",
+  "description": "A component library for the ui@1 extension: the JSON Schema a UI tree must match, how to walk the tree, and an optional catalogue of components with text fallbacks. crewcompose never interprets components; it validates trees against the library's schema and walks them by these rules.",
   "type": "object",
   "required": ["spec", "id", "version", "schema"],
   "properties": {

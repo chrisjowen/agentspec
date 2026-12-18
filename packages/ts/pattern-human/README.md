@@ -1,4 +1,4 @@
-# @agentspec/pattern-human
+# @crewcompose/pattern-human
 
 The `human@1` interaction pattern for [`crew/v1`](../../../CREW_SPEC.md) crews. ADK calls this pattern **Human-in-the-Loop**.
 
@@ -16,17 +16,17 @@ human:
 
 ## Install
 
-Installing the package adds the pattern: `createCrew` imports `@agentspec/pattern-human` when a crew uses `human@1`, and fails with the package name when it is not installed.
+Installing the package adds the pattern: `createCrew` imports `@crewcompose/pattern-human` when a crew uses `human@1`, and fails with the package name when it is not installed.
 
 ```sh
-npm install @agentspec/pattern-human
+npm install @crewcompose/pattern-human
 ```
 
 Where importing by name is not possible (a bundle), register it once instead:
 
 ```ts
-import '@agentspec/pattern-human/register';
+import '@crewcompose/pattern-human/register';
 // or: createCrew(path, { adapter, patterns: standardPatterns().register(pattern) })
 ```
 
-The pattern's manifest (the schema of its block) is [`registry/pattern/agentspec/human/1.0.0/pattern.yaml`](../../../registry/pattern/agentspec/human/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).
+The pattern's manifest (the schema of its block) is [`registry/pattern/crewcompose/human/1.0.0/pattern.yaml`](../../../registry/pattern/crewcompose/human/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).

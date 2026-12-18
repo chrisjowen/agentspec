@@ -1,4 +1,4 @@
-import type { Lock, RegistryResolver } from 'agentspec';
+import type { Lock, RegistryResolver } from 'crewcompose';
 import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import type { HandlerRegistry } from '../handlers.ts';
@@ -77,7 +77,7 @@ export interface WorkflowCrewOptions {
   instrumentation?: Instrumentation[] | false | undefined;
   /** Sees every entry written to an instance's event log, and the crew's own activity. */
   onEvent?: ((event: CrewActivity) => void) | undefined;
-  /** Crew pattern runners, by `<id>@<major>`. Default: the installed pattern packages (`@agentspec/pattern-<id>`, its `workflowPattern` export). */
+  /** Crew pattern runners, by `<id>@<major>`. Default: the installed pattern packages (`@crewcompose/pattern-<id>`, its `workflowPattern` export). */
   patterns?: Record<string, CrewPatternRunner> | undefined;
   registry?: RegistryResolver | undefined;
   lock?: Lock | false | undefined;

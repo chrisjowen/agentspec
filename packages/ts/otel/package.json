@@ -1,8 +1,8 @@
 {
-  "name": "@agentspec/otel",
+  "name": "@crewcompose/otel",
   "version": "0.1.0",
   "private": true,
-  "description": "OpenTelemetry traces, metrics and logs for agentspec agents and crews (the otel@1 extension), using the GenAI semantic conventions",
+  "description": "OpenTelemetry traces, metrics and logs for crewcompose agents and crews (the otel@1 extension), using the GenAI semantic conventions",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
@@ -10,7 +10,7 @@
   },
   "exports": {
     ".": {
-      "agentspec-source": "./src/index.ts",
+      "crewcompose-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
@@ -21,10 +21,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@agentspec/adapter": "0.1.0",
+    "@crewcompose/adapter": "0.1.0",
     "@grpc/grpc-js": "^1.14.5",
     "@opentelemetry/api": "^1.10.0",
     "@opentelemetry/exporter-logs-otlp-grpc": "^0.303.0",
@@ -42,6 +42,6 @@
     "@opentelemetry/sdk-trace": "^3.2.0"
   },
   "devDependencies": {
-    "agentspec": "0.1.0"
+    "crewcompose": "0.1.0"
   }
 }

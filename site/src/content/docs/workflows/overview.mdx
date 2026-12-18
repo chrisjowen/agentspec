@@ -71,7 +71,7 @@ Templates read values with `{{path}}` and conditions compare them (`equals`, `in
 The TypeScript adapter core runs it on the same harness adapters as agents and `crew/v1` crews:
 
 ```ts
-import { createWorkflowCrew, FileStateStore } from '@agentspec/adapter';
+import { createWorkflowCrew, FileStateStore } from '@crewcompose/adapter';
 
 const crew = await createWorkflowCrew('crew.yaml', {
   adapter: (context) => harnessFor(context), // context.cwd is a template instance's worktree

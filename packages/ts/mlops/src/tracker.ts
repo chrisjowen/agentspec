@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { InstrumentedTarget, PolicyObserver, TokenUsage } from '@agentspec/adapter';
-import { serializeLock } from 'agentspec';
+import type { InstrumentedTarget, PolicyObserver, TokenUsage } from '@crewcompose/adapter';
+import { serializeLock } from 'crewcompose';
 import type { Evaluator, RunRecord, RunVersions, Score } from './types.ts';
 
 /** An `mlops` block, with its defaults. */

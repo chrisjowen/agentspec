@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:crewcompose:schema:pattern:v1",
+  "title": "crewcompose pattern/v1 manifest",
+  "description": "Describes an interaction pattern for crew/v1 or crew/v2: the crew block it owns with its JSON Schema, which block fields name members, the capabilities every member needs, the outcomes it supports and any crew events it adds. A runtime registers a runner for the pattern's id and major version.",
+  "type": "object",
+  "required": ["spec", "id", "version", "block", "schema"],
+  "properties": {
+    "spec": { "const": "pattern/v1" },
+    "id": {
+      "description": "Pattern id. Must equal the name part of the reference that resolves to it.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "version": {
+      "description": "Exact semantic version.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "description": { "type": "string" },
+    "metadata": { "$ref": "#/$defs/metadata" },
+    "block": {
+      "description": "The top-level crew key this pattern owns, conventionally its id.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "required": {
+      "description": "Whether a crew using this pattern must have the block. Default false.",
+      "type": "boolean"
+    },
+    "schema": {
+      "description": "JSON Schema (draft 2020-12) of the block's value.",
+      "$ref": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "member_fields": {
+      "description": "Places in the block whose values (a string or a list of strings) must name members of the crew: a field name, or a JSON Pointer into the block in which a * segment stands for every item of a list or every value of a mapping.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(?:[a-z][a-z0-9_]*|(?:/(?:[a-z][a-z0-9_]*|\\*))+)$" }
+    },
+    "pattern_fields": {
+      "description": "Composition: JSON Pointers into the block (a * segment stands for every item or value) where a nested pattern may be written, as a mapping with a pattern reference and that pattern's block. A string at such a place is not a nested pattern.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(?:/(?:[a-z][a-z0-9_]*|\\*))+$" }
+    },
+    "step_fields": {
+      "description": "crew/v2: JSON Pointers into the block whose string values are step targets (command:<name>, workflow:<name>, ...) that must name something the crew declares.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(/[a-z][a-z0-9_]*)+$" }
+    },
+    "requires": {
+      "description": "Capabilities every member must have, whatever the block says. A runner may require more for particular settings.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["native_subagents", "parallel_sessions", "structured_output", "streaming", "cost_reporting"] }
+    },
+    "outcomes": {
+      "description": "The outcome.by values the pattern supports; the first is the default.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "enum": ["lead", "answer", "vote", "last", "judge"] }
+    },
+    "events": {
+      "description": "Crew hook/guard events this pattern adds.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "description": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "metadata": {
+      "description": "Catalogue metadata (SPEC.md §3.1): how registries, galleries and UIs present this file. Never changes behaviour.",
+      "type": "object",
+      "properties": {
+        "title": { "description": "Display name.", "$ref": "#/$defs/localizedTitle" },
+        "owner": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "url": { "$ref": "#/$defs/httpUrl" },
+            "email": { "type": "string", "pattern": "^[^\\s@]+@[^\\s@]+$", "maxLength": 254 }
+          },
+          "additionalProperties": false
+        },
+        "license": { "description": "SPDX license expression.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }
+        },
+        "icon": {
+          "description": "An https:// URL, presentation only: never fetched.",
+          "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 2048
+        },
+        "links": {
+          "type": "object",
+          "properties": {
+            "homepage": { "$ref": "#/$defs/httpUrl" },
+            "repository": { "$ref": "#/$defs/httpUrl" },
+            "docs": { "$ref": "#/$defs/httpUrl" },
+            "support": { "anyOf": [{ "$ref": "#/$defs/httpUrl" }, { "type": "string", "pattern": "^mailto:[^\\s]+$", "maxLength": 2048 }] }
+          },
+          "additionalProperties": false
+        },
+        "maturity": { "enum": ["experimental", "beta", "stable", "deprecated"] },
+        "starter_prompts": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/starterPrompt" }
+        },
+        "default_locale": { "description": "BCP 47 tag of plain strings; every localised string must have it. Default en.", "$ref": "#/$defs/locale" }
+      },
+      "additionalProperties": false
+    },
+    "starterPrompt": {
+      "type": "object",
+      "required": ["label", "prompt"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
+        "label": { "$ref": "#/$defs/localizedLabel" },
+        "prompt": { "$ref": "#/$defs/localizedPrompt" },
+        "params": { "description": "Values for the file's params, validated against their schemas.", "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "locale": { "type": "string", "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$" },
+    "localizedTitle": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 80 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 80 } }
+      ]
+    },
+    "localizedLabel": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 60 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 60 } }
+      ]
+    },
+    "localizedPrompt": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 2000 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 2000 } }
+      ]
+    },
+    "httpUrl": { "type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 2048 }
+  }
+}

@@ -5,7 +5,7 @@ agent:
   name: conformance
   prompt: Book trips.
   extensions: [ui@1]
-  ui: { library: ui-lib://agentspec/openui@1 }
+  ui: { library: ui-lib://crewcompose/openui@1 }
   output: { kind: ui }
   hooks:
     after_ui: [{ handler: record }]

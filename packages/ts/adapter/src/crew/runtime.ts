@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { CrewCapability, Lock, RegistryResolver } from 'agentspec';
+import type { CrewCapability, Lock, RegistryResolver } from 'crewcompose';
 import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
 import { overrideWorkspaceIssues, overrideWorkspaceNotices } from '../capabilities.ts';
 import { BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from '../errors.ts';

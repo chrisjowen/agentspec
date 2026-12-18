@@ -1,6 +1,6 @@
-# agentspec playground runner
+# Crew Compose playground runner
 
-The server behind the site's [playground](https://agentspec.chrisjowen.net/playground/)
+The server behind the site's [playground](https://crewcompose.chrisjowen.net/playground/)
 (`site/src/pages/playground.astro`). A visitor edits an `agent/v1` or `crew/v1` file set, picks a
 harness and a model, and talks to it; this runner checks the files, runs them on the real
 adapters and streams back every event the runtime evaluates.
@@ -56,10 +56,10 @@ just the name. It is presentation only: nothing in it changes what runs.
 
 ## Kest
 
-Files that use [Kest](../packages/py/agentspec-kest) (a `kest` guard or hook, or an agent that
+Files that use [Kest](../packages/py/crewcompose-kest) (a `kest` guard or hook, or an agent that
 declares `kest@1`) run only where the runner has the sidecar: `KEST_SIDECAR` names the
-`agentspec-kest` command. Kest is licensed under PolyForm Shield 1.0.0 and is never an agentspec
-dependency; the production image installs it as `agentspec-kest`'s optional extra, in
+`crewcompose-kest` command. Kest is licensed under PolyForm Shield 1.0.0 and is never a Crew Compose
+dependency; the production image installs it as `crewcompose-kest`'s optional extra, in
 `/opt/kest`, for the playground's Kest example. Elsewhere such files are refused with "Kest is
 not installed on this playground runner".
 
@@ -73,7 +73,7 @@ wrote to as `kest-lineage`, with the result of verifying every Merkle link and s
 
 ```sh
 uv sync --all-packages                    # the sidecar, with Kest, in .venv
-KEST_SIDECAR=$PWD/.venv/bin/agentspec-kest wh-vault run --only OPENROUTER_API_KEY -- npx moon run playground:dev
+KEST_SIDECAR=$PWD/.venv/bin/crewcompose-kest wh-vault run --only OPENROUTER_API_KEY -- npx moon run playground:dev
 ```
 
 ## The key and the money
@@ -135,7 +135,7 @@ reports for each model call, so they count against the session and the daily cap
 
 The runner deploys with the site: `site/deploy/scripts/deploy.sh` (or the Deploy workflow on
 every push to main) builds `deploy/Dockerfile` and applies `deploy/k8s/playground.yaml` in the
-`agentspec-site` namespace. The Secret it needs comes from the vault, once, and again after
+`crewcompose-site` namespace. The Secret it needs comes from the vault, once, and again after
 rotating the key:
 
 ```sh

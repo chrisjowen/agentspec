@@ -1,4 +1,4 @@
-import { compileForeignSchema } from 'agentspec';
+import { compileForeignSchema } from 'crewcompose';
 import type { ValidateFunction } from 'ajv/dist/2020.js';
 import type { BoundTool, HarnessSession, HarnessTurn } from './adapter.ts';
 import type { Support } from './capabilities.ts';

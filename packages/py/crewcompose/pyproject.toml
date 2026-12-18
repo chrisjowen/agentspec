@@ -1,0 +1,31 @@
+[project]
+name = "crewcompose"
+version = "0.1.0"
+description = "agent/v1: a generic, extensible config.yaml spec for defining agents, with a reference validator and lock-file resolver"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "UNLICENSED" }
+dependencies = [
+  "jsonschema>=4.23",
+  "ruamel.yaml>=0.18",
+]
+
+[project.scripts]
+crewcompose-py = "crewcompose.cli:main"
+# The pre-rename name, kept for one release.
+agentspec-py = "crewcompose.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/crewcompose"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+asyncio_default_fixture_loop_scope = "function"

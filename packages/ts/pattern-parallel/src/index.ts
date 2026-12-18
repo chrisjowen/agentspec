@@ -1,4 +1,4 @@
-import { blockOf, unitMembers, unitOf, type CapabilityRequirement, type PatternOutcome, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@agentspec/adapter';
+import { blockOf, unitMembers, unitOf, type CapabilityRequirement, type PatternOutcome, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@crewcompose/adapter';
 
 interface Branch {
   key: string;

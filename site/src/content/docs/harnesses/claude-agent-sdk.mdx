@@ -16,10 +16,10 @@ The packages are not published yet. In a checkout of the repository:
   <TabItem label="TypeScript">
 
 ```sh
-npm install        # installs @agentspec/adapter-claude-agent-sdk and @anthropic-ai/claude-agent-sdk
+npm install        # installs @crewcompose/adapter-claude-agent-sdk and @anthropic-ai/claude-agent-sdk
 ```
 
-Once published: `npm install @agentspec/adapter @agentspec/adapter-claude-agent-sdk`.
+Once published: `npm install @crewcompose/adapter @crewcompose/adapter-claude-agent-sdk`.
 
   </TabItem>
   <TabItem label="Python">
@@ -28,7 +28,7 @@ Once published: `npm install @agentspec/adapter @agentspec/adapter-claude-agent-
 uv sync --all-packages
 ```
 
-Once published: `pip install agentspec-claude-agent-sdk`.
+Once published: `pip install crewcompose-claude-agent-sdk`.
 
   </TabItem>
 </Tabs>
@@ -39,8 +39,8 @@ Once published: `pip install agentspec-claude-agent-sdk`.
   <TabItem label="TypeScript">
 
 ```ts
-import { createAgent } from '@agentspec/adapter';
-import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
+import { createAgent } from '@crewcompose/adapter';
+import { ClaudeAgentSdkAdapter } from '@crewcompose/adapter-claude-agent-sdk';
 
 const agent = await createAgent('config.yaml', {
   adapter: new ClaudeAgentSdkAdapter(),
@@ -53,8 +53,8 @@ const result = await agent.run('Where is order A-1001?');
   <TabItem label="Python">
 
 ```python
-from agentspec_adapter import create_agent
-from agentspec_claude_agent_sdk import ClaudeAgentSdkAdapter
+from crewcompose_adapter import create_agent
+from crewcompose_claude_agent_sdk import ClaudeAgentSdkAdapter
 
 agent = await create_agent("config.yaml", ClaudeAgentSdkAdapter(), tools={"lookup_order": lookup_order})
 result = await agent.run("Where is order A-1001?")

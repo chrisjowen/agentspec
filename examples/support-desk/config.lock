@@ -14,7 +14,7 @@
     "persona@1": {
       "integrity": "sha256-687c8784112ac31dd66c9e93ea9063fd7cf90a818e4e179f21c662b3e910724b",
       "kind": "ext",
-      "url": "ext://agentspec/persona@1.0.0",
+      "url": "ext://crewcompose/persona@1.0.0",
       "version": "1.0.0"
     }
   },

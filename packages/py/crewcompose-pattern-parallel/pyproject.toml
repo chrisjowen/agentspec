@@ -1,0 +1,31 @@
+[project]
+name = "crewcompose-pattern-parallel"
+version = "0.1.0"
+description = "The parallel@1 for crew/v1: fan out to members or nested patterns at once, keep each result under its own key, then gather (ADK: Parallel Fan-Out and Gather)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "UNLICENSED" }
+dependencies = ["crewcompose-adapter"]
+
+# Installing the package adds the pattern: create_crew finds it under this entry point group.
+[project.entry-points."crewcompose.patterns"]
+parallel = "crewcompose_pattern_parallel:pattern"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/crewcompose_pattern_parallel"]
+
+[tool.uv.sources]
+crewcompose-adapter = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

@@ -1,5 +1,5 @@
 {
-  "name": "@agentspec/adapter",
+  "name": "@crewcompose/adapter",
   "version": "0.1.0",
   "private": true,
   "description": "Harness adapter core for agent/v1: load, validate and resolve an agent, bind tools and handlers, and run it on any harness through a HarnessAdapter strategy",
@@ -10,17 +10,17 @@
   },
   "exports": {
     ".": {
-      "agentspec-source": "./src/index.ts",
+      "crewcompose-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./conformance": {
-      "agentspec-source": "./src/conformance/index.ts",
+      "crewcompose-source": "./src/conformance/index.ts",
       "types": "./dist/conformance/index.d.ts",
       "default": "./dist/conformance/index.js"
     },
     "./evals": {
-      "agentspec-source": "./src/evals/index.ts",
+      "crewcompose-source": "./src/evals/index.ts",
       "types": "./dist/evals/index.d.ts",
       "default": "./dist/evals/index.js"
     }
@@ -31,23 +31,23 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@toon-format/toon": "^4.4.0",
-    "agentspec": "0.1.0",
+    "crewcompose": "0.1.0",
     "ajv": "^8.20.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@agentspec/pattern-committee": "0.1.0",
-    "@agentspec/pattern-hierarchy": "0.1.0",
-    "@agentspec/pattern-human": "0.1.0",
-    "@agentspec/pattern-loop": "0.1.0",
-    "@agentspec/pattern-orchestrator": "0.1.0",
-    "@agentspec/pattern-parallel": "0.1.0",
-    "@agentspec/pattern-review": "0.1.0",
-    "@agentspec/pattern-supervisor": "0.1.0"
+    "@crewcompose/pattern-committee": "0.1.0",
+    "@crewcompose/pattern-hierarchy": "0.1.0",
+    "@crewcompose/pattern-human": "0.1.0",
+    "@crewcompose/pattern-loop": "0.1.0",
+    "@crewcompose/pattern-orchestrator": "0.1.0",
+    "@crewcompose/pattern-parallel": "0.1.0",
+    "@crewcompose/pattern-review": "0.1.0",
+    "@crewcompose/pattern-supervisor": "0.1.0"
   }
 }

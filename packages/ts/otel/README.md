@@ -1,13 +1,13 @@
-# @agentspec/otel
+# @crewcompose/otel
 
-OpenTelemetry traces, metrics and logs for agentspec agents and crews: the handlers of the bundled `otel@1` extension. Spans for every session, turn, model call, tool call, guard check and crew step (messages, workflows, stages, commands, gates), named and attributed by the OpenTelemetry [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/); the `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` metrics with agentspec's own (guard checks and denials, tool and turn durations, cost); and a log record per event.
+OpenTelemetry traces, metrics and logs for Crew Compose agents and crews: the handlers of the bundled `otel@1` extension. Spans for every session, turn, model call, tool call, guard check and crew step (messages, workflows, stages, commands, gates), named and attributed by the OpenTelemetry [GenAI semantic conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/); the `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` metrics with crewcompose's own (guard checks and denials, tool and turn durations, cost); and a log record per event.
 
 ## On by default
 
 Install it next to your adapter and set an OTLP endpoint:
 
 ```sh
-npm install @agentspec/otel
+npm install @crewcompose/otel
 export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 ```
 
@@ -18,8 +18,8 @@ An agent file declares `otel@1` only to tune its telemetry: `service_name`, `end
 ## From code
 
 ```ts
-import { createAgent } from '@agentspec/adapter';
-import { otel, shutdown } from '@agentspec/otel';
+import { createAgent } from '@crewcompose/adapter';
+import { otel, shutdown } from '@crewcompose/otel';
 
 // Your own providers (in-memory ones in tests), or 'global' for a NodeSDK you registered.
 const agent = await createAgent('config.yaml', { adapter, instrumentation: [otel({ providers: { tracerProvider, meterProvider, loggerProvider } })] });

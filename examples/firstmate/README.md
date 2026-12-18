@@ -40,11 +40,11 @@ mkdir -p $HOME_DIR/data && printf '# Backlog\n\n## In flight\n## Queued\n## Done
 tasks-axi add fix-slugify "Fix slugify" --kind ship --body "..." --file $HOME_DIR/data/backlog.md
 
 wh-vault run --only OPENROUTER_API_KEY -- \
-  node --conditions=agentspec-source examples/firstmate/src/main.ts run --home $HOME_DIR --repo $REPO --cap 15
+  node --conditions=crewcompose-source examples/firstmate/src/main.ts run --home $HOME_DIR --repo $REPO --cap 15
 # dashboard: http://127.0.0.1:4791/
 
-node --conditions=agentspec-source examples/firstmate/src/main.ts send --home $HOME_DIR --title "Add truncate" --text "add a truncate helper"
-node --conditions=agentspec-source examples/firstmate/src/main.ts answer --home $HOME_DIR --id ship--fix-slugify--merge--1 --verdict approve
+node --conditions=crewcompose-source examples/firstmate/src/main.ts send --home $HOME_DIR --title "Add truncate" --text "add a truncate helper"
+node --conditions=crewcompose-source examples/firstmate/src/main.ts answer --home $HOME_DIR --id ship--fix-slugify--merge--1 --verdict approve
 ```
 
 - **Money.** Only the metering proxy holds the key. Every model call is priced and added to a

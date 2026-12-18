@@ -1,4 +1,4 @@
-import type { CrewCapability } from 'agentspec';
+import type { CrewCapability } from 'crewcompose';
 import type { HarnessAdapter } from '../adapter.ts';
 import type { UnsupportedIssue } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
@@ -48,7 +48,7 @@ export interface PatternCheckContext {
 /**
  * The strategy for one interaction pattern. A pattern ships a pattern/v1 manifest (the
  * schema of its block, the capabilities it requires) in a registry, and its strategy in a
- * pattern package (`@agentspec/pattern-<id>`); the host registers or installs a strategy
+ * pattern package (`@crewcompose/pattern-<id>`); the host registers or installs a strategy
  * for its id and major version. Strategies use only the crew context: member sessions,
  * envelopes, crew events and nested patterns, never a harness directly.
  */

@@ -1,4 +1,4 @@
-# @agentspec/pattern-parallel
+# @crewcompose/pattern-parallel
 
 The `parallel@1` interaction pattern for [`crew/v1`](../../../CREW_SPEC.md) crews. ADK calls this pattern **Parallel Fan-Out and Gather**.
 
@@ -16,17 +16,17 @@ parallel:
 
 ## Install
 
-Installing the package adds the pattern: `createCrew` imports `@agentspec/pattern-parallel` when a crew uses `parallel@1`, and fails with the package name when it is not installed.
+Installing the package adds the pattern: `createCrew` imports `@crewcompose/pattern-parallel` when a crew uses `parallel@1`, and fails with the package name when it is not installed.
 
 ```sh
-npm install @agentspec/pattern-parallel
+npm install @crewcompose/pattern-parallel
 ```
 
 Where importing by name is not possible (a bundle), register it once instead:
 
 ```ts
-import '@agentspec/pattern-parallel/register';
+import '@crewcompose/pattern-parallel/register';
 // or: createCrew(path, { adapter, patterns: standardPatterns().register(pattern) })
 ```
 
-The pattern's manifest (the schema of its block) is [`registry/pattern/agentspec/parallel/1.0.0/pattern.yaml`](../../../registry/pattern/agentspec/parallel/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).
+The pattern's manifest (the schema of its block) is [`registry/pattern/crewcompose/parallel/1.0.0/pattern.yaml`](../../../registry/pattern/crewcompose/parallel/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).

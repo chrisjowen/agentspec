@@ -18,8 +18,8 @@ import {
   type ModelPreferences,
   type ResolvedAgent,
   type ResolvedCrew,
-} from '@agentspec/adapter';
-import { parseYaml } from 'agentspec';
+} from '@crewcompose/adapter';
+import { parseYaml } from 'crewcompose';
 import { catalogue as catalogueOf, type Catalogue } from './catalogue.ts';
 import { playgroundHandlers, playgroundTools, webSearch } from './host.ts';
 import { kestExtensions, kestIssues, KestStartError, registerKestForCheck, startKestSidecar, usesKest } from './kest.ts';

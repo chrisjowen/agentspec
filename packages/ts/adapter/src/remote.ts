@@ -309,7 +309,7 @@ export function taskArgument(schema: Record<string, unknown> | undefined): strin
 async function sdkMcpClient(url: string, headers: Record<string, string>): Promise<McpToolClient> {
   const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
   const { StreamableHTTPClientTransport } = await import('@modelcontextprotocol/sdk/client/streamableHttp.js');
-  const client = new Client({ name: 'agentspec', version: '0.1.0' });
+  const client = new Client({ name: 'crewcompose', version: '0.1.0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
   return {
     async listTools() {

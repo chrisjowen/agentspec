@@ -86,14 +86,14 @@ A `use` entry pulls in a shared set of tools whole.
 ```yaml
 tools:
   git:
-    use: toolsets://agentspec/git-readonly@1
+    use: toolsets://crewcompose/git-readonly@1
 ```
 
 A `use` entry has no other keys. Its name (`git` above) only identifies the entry; the tools it adds keep the names the set gives them. A tool name that appears both in the agent and in a set, or in two sets, is an error when the runtime expands the sets.
 
 A tool set part is a YAML document, `toolset.yaml` in a directory part, with the same `tools` shape as an agent:
 
-```yaml title="registry/toolsets/agentspec/git-readonly/1.2.0/toolset.yaml"
+```yaml title="registry/toolsets/crewcompose/git-readonly/1.2.0/toolset.yaml"
 spec: toolset/v1
 tools:
   git_log:

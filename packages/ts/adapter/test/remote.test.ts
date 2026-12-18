@@ -119,7 +119,7 @@ describe('remote agents', () => {
   });
 
   it('binds a remote agent tool in an agent/v1 file, refusing a missing secret at load time', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentspec-remote-tool-'));
+    const dir = mkdtempSync(join(tmpdir(), 'crewcompose-remote-tool-'));
     writeFileSync(
       join(dir, 'config.yaml'),
       stringify({

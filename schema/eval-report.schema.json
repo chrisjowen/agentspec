@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:agentspec:schema:eval-report:v1",
-  "title": "agentspec eval-report/v1",
+  "$id": "urn:crewcompose:schema:eval-report:v1",
+  "title": "crewcompose eval-report/v1",
   "description": "The machine-readable result of an eval run (EVALS_SPEC.md §7): per case, per attempt and per expectation, with cost, tokens and the model used, tied to the subject's content hash and lock.",
   "type": "object",
   "required": [

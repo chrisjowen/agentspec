@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
-import { CREW_V2_EVENTS, limitCaps, parseLock, parseYaml, ResolveError, validateCrewV2, type Diagnostic, type Lock } from 'agentspec';
+import { CREW_V2_EVENTS, limitCaps, parseLock, parseYaml, ResolveError, validateCrewV2, type Diagnostic, type Lock } from 'crewcompose';
 import { handlerSection, loadMemberAgent, type LoadCrewOptions } from '../crew/load.ts';
 import type { MemberSpec } from '../crew/types.ts';
 import { AgentLoadError } from '../errors.ts';

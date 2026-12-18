@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ScriptedModel } from '@agentspec/adapter/conformance';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
-import { ScriptedChatModel } from '@agentspec/adapter-deepagents/testing';
-import { DirectoryRegistry } from 'agentspec';
+import { ScriptedModel } from '@crewcompose/adapter/conformance';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
+import { ScriptedChatModel } from '@crewcompose/adapter-deepagents/testing';
+import { DirectoryRegistry } from 'crewcompose';
 import { liveAdapter, type AdapterFactory } from '../src/harness.ts';
 import { Ledger } from '../src/ledger.ts';
 import { MeteringProxy } from '../src/proxy.ts';
@@ -17,7 +17,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const example = (dir: string, files: string[]) => Object.fromEntries(files.map((f) => [f, readFileSync(join(ROOT, 'examples', dir, f), 'utf8')]));
 const KEST_CREW = example('kest-crew', ['crew.yaml', 'agents/lead.yaml', 'agents/operator.yaml', 'policies/commands.rego', 'policies/messages.cedar']);
 // The sidecar from the uv workspace (`uv sync --all-packages`), when it is there.
-const SIDECAR = join(ROOT, '.venv/bin/agentspec-kest');
+const SIDECAR = join(ROOT, '.venv/bin/crewcompose-kest');
 
 /** The example's operator on its own, with its own kest block, so a scripted model can drive its shell. */
 const OPERATOR = {
@@ -53,7 +53,7 @@ function playground(options: { kestCommand?: string; adapters?: AdapterFactory; 
   return new Playground({
     proxy,
     ledger: new Ledger({ capUsd: 10 }),
-    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' }),
+    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' }),
     handlersPath: join(ROOT, 'examples/handlers.yaml'),
     adapters: options.adapters ?? liveAdapter,
     workRoot: mkdtempSync(join(tmpdir(), 'playground-kest-')),
@@ -62,10 +62,10 @@ function playground(options: { kestCommand?: string; adapters?: AdapterFactory; 
   });
 }
 
-/** A fake `agentspec-kest` that reports ready, then idles, regardless of its arguments. */
+/** A fake `crewcompose-kest` that reports ready, then idles, regardless of its arguments. */
 function fakeKestCommand(): string {
   const dir = mkdtempSync(join(tmpdir(), 'fake-kest-'));
-  const command = join(dir, 'agentspec-kest');
+  const command = join(dir, 'crewcompose-kest');
   writeFileSync(command, '#!/bin/sh\nsleep 0.3\necho "listening on http://127.0.0.1:1"\nsleep 5\n', { mode: 0o755 });
   return command;
 }
@@ -80,7 +80,7 @@ after(() => proxy.close());
 
 describe('Kest in the playground', () => {
   it('accepts the Kest crew on every harness when Kest is installed', async () => {
-    const pg = playground({ kestCommand: '/nowhere/agentspec-kest' });
+    const pg = playground({ kestCommand: '/nowhere/crewcompose-kest' });
     for (const harness of ['claude-agent-sdk', 'pi', 'deepagents'] as const) {
       const result = await pg.check(request(KEST_CREW, 'crew.yaml', harness));
       assert.ok(result.ok, `${harness}: ${JSON.stringify(result.problems)}`);
@@ -109,7 +109,7 @@ describe('Kest in the playground', () => {
 
   it('keeps policies inside the file set', async () => {
     const files = { ...OPERATOR, 'operator.yaml': OPERATOR['operator.yaml'].replace('file:./policies/commands.rego', 'file:../../../etc/hosts') };
-    const result = await playground({ kestCommand: '/nowhere/agentspec-kest' }).check(request(files, 'operator.yaml', 'pi'));
+    const result = await playground({ kestCommand: '/nowhere/crewcompose-kest' }).check(request(files, 'operator.yaml', 'pi'));
     assert.equal(result.stage, 'sandbox');
     assert.deepEqual(
       result.problems.map((p) => [p.file, p.message]),

@@ -12,13 +12,13 @@ This guide builds `support-desk`, an agent that answers order questions for an o
 You need Node.js 22.18 or later. The packages are not published yet, so work from a checkout of the repository:
 
 ```sh
-git clone https://github.com/chrisjowen/agentspec.git
-cd agentspec
+git clone https://github.com/chrisjowen/crewcompose.git
+cd crewcompose
 npm install
-npx moon run agentspec:build    # builds the agentspec CLI
+npx moon run crewcompose:build    # builds the crewcompose CLI
 ```
 
-Python users can run every command below as `uv run agentspec-py …` after `uv sync --all-packages`; the output and exit codes are the same.
+Python users can run every command below as `uv run crewcompose-py …` after `uv sync --all-packages`; the output and exit codes are the same.
 
 ## Build the agent
 
@@ -40,7 +40,7 @@ Python users can run every command below as `uv run agentspec-py …` after `uv 
     Validate it:
 
     ```sh
-    npx agentspec validate agents/support-desk/config.yaml
+    npx crewcompose validate agents/support-desk/config.yaml
     ```
 
     The validator prints `ok agents/support-desk/config.yaml`, and a note that handler names were not checked because you have not given it a handler catalogue yet.
@@ -120,7 +120,7 @@ Python users can run every command below as `uv run agentspec-py …` after `uv 
     ```
 
     ```sh
-    npx agentspec validate agents/support-desk/config.yaml --handlers handlers.yaml
+    npx crewcompose validate agents/support-desk/config.yaml --handlers handlers.yaml
     ```
 
 6. **Load a skill.** Skills are referenced, not written inline. A `file:` reference points at a directory next to the agent file; a registry reference such as `skills://skillhub/code-review@1.4` points at a shared one.
@@ -144,15 +144,15 @@ Python users can run every command below as `uv run agentspec-py …` after `uv 
     Validate against the registry so the extension resolves and its block is checked against the extension's schema:
 
     ```sh
-    npx agentspec validate agents/support-desk/config.yaml \
-      --registry registry --default-registry agentspec --handlers handlers.yaml
+    npx crewcompose validate agents/support-desk/config.yaml \
+      --registry registry --default-registry crewcompose --handlers handlers.yaml
     ```
 
 8. **Lock it.** Resolving the agent's references writes `config.lock` next to `config.yaml`, recording the exact version and SHA-256 hash of every part. Commit it, and check it in CI so a changed part cannot slip in.
 
     ```sh
-    npx agentspec lock agents/support-desk/config.yaml --registry registry --default-registry agentspec
-    npx agentspec lock agents/support-desk/config.yaml --registry registry --default-registry agentspec --check
+    npx crewcompose lock agents/support-desk/config.yaml --registry registry --default-registry crewcompose
+    npx crewcompose lock agents/support-desk/config.yaml --registry registry --default-registry crewcompose --check
     ```
 
 </Steps>
@@ -227,9 +227,9 @@ The adapter core loads the file, validates it, holds every reference to the lock
   <TabItem label="TypeScript">
 
 ```ts
-import { createAgent, HandlerRegistry } from '@agentspec/adapter';
-import { PiAdapter } from '@agentspec/adapter-pi'; // or DeepAgentsAdapter, ClaudeAgentSdkAdapter
-import { DirectoryRegistry } from 'agentspec';
+import { createAgent, HandlerRegistry } from '@crewcompose/adapter';
+import { PiAdapter } from '@crewcompose/adapter-pi'; // or DeepAgentsAdapter, ClaudeAgentSdkAdapter
+import { DirectoryRegistry } from 'crewcompose';
 
 const handlers = new HandlerRegistry()
   .hook('audit-log', (event, config) => console.log(config.level, event.name, event.tool, event.verdict))
@@ -238,7 +238,7 @@ const handlers = new HandlerRegistry()
 const agent = await createAgent('agents/support-desk/config.yaml', {
   adapter: new PiAdapter(),
   handlers,
-  registry: new DirectoryRegistry('registry', { defaultRegistry: 'agentspec' }),
+  registry: new DirectoryRegistry('registry', { defaultRegistry: 'crewcompose' }),
   tools: {
     lookup_order: ({ order_id }) => orders.get(order_id),
     refund_order: ({ order_id }, context) => refunds.issue(order_id, context.params.store),
@@ -256,9 +256,9 @@ await session.close();
   <TabItem label="Python">
 
 ```python
-from agentspec import DirectoryRegistry
-from agentspec_adapter import GuardDecision, HandlerRegistry, create_agent
-from agentspec_deepagents import DeepAgentsAdapter  # or agentspec_claude_agent_sdk.ClaudeAgentSdkAdapter
+from crewcompose import DirectoryRegistry
+from crewcompose_adapter import GuardDecision, HandlerRegistry, create_agent
+from crewcompose_deepagents import DeepAgentsAdapter  # or crewcompose_claude_agent_sdk.ClaudeAgentSdkAdapter
 
 handlers = (
     HandlerRegistry()
@@ -270,7 +270,7 @@ agent = await create_agent(
     "agents/support-desk/config.yaml",
     DeepAgentsAdapter(),
     handlers=handlers,
-    registry=DirectoryRegistry("registry", default_registry="agentspec"),
+    registry=DirectoryRegistry("registry", default_registry="crewcompose"),
     tools={
         "lookup_order": lambda args, ctx: orders.get(args["order_id"]),
         "refund_order": lambda args, ctx: refunds.issue(args["order_id"], ctx.params["store"]),

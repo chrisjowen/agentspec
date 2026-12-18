@@ -10,8 +10,8 @@ tasks:
     command: tsc --noEmit
     inputs: ['src/**/*', 'test/**/*', 'tsconfig.json', '/tsconfig.base.json']
   test:
-    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
-    inputs: ['src/**/*', 'test/**/*', '/packages/py/agentspec-kest/src/**/*', '/examples/kest-crew/**/*', '/examples/handlers.yaml', '/registry/**/*', '/uv.lock']
+    script: node --conditions=crewcompose-source --test "test/**/*.test.ts"
+    inputs: ['src/**/*', 'test/**/*', '/packages/py/crewcompose-kest/src/**/*', '/examples/kest-crew/**/*', '/examples/handlers.yaml', '/registry/**/*', '/uv.lock']
   build:
     command: tsc -p tsconfig.build.json
     deps: ['^:build']

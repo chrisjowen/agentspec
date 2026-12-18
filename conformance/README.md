@@ -1,7 +1,7 @@
 # Adapter conformance scenarios
 
 Every harness adapter runs these scenarios, in TypeScript
-(`@agentspec/adapter/conformance`) and in Python (`agentspec_adapter.conformance`).
+(`@crewcompose/adapter/conformance`) and in Python (`crewcompose_adapter.conformance`).
 Each adapter test supplies a fake model backend that answers from the scenario's
 script, so the suite runs offline. Everything else is real: the harness's agent
 loop, its tool calling, its hooks, and the MCP servers it connects to.
@@ -175,9 +175,9 @@ must fail at load time with `UnsupportedFeatureError`.
 
 ## Eval scenarios
 
-[`evals/`](evals) is the conformance suite for `agentspec eval` ([`EVALS_SPEC.md`](../EVALS_SPEC.md)),
-run by the eval runner in both languages (`@agentspec/adapter/conformance` `runEvalConformance`,
-and `agentspec_adapter.conformance`). Each scenario is a directory holding an agent or crew file
+[`evals/`](evals) is the conformance suite for `crewcompose eval` ([`EVALS_SPEC.md`](../EVALS_SPEC.md)),
+run by the eval runner in both languages (`@crewcompose/adapter/conformance` `runEvalConformance`,
+and `crewcompose_adapter.conformance`). Each scenario is a directory holding an agent or crew file
 whose `evals` names a suite beside it, and an `expected.yaml`:
 
 ```yaml
@@ -205,8 +205,8 @@ crew/v2), and an invalid suite.
 
 [`registry/`](registry) is the conformance suite for the HTTP registry profile
 (SPEC.md §9.6.1), run by `HttpRegistry` in both languages
-(`packages/ts/agentspec/test/http-registry.test.ts` and
-`packages/py/agentspec/tests/test_http_registry.py`).
+(`packages/ts/crewcompose/test/http-registry.test.ts` and
+`packages/py/crewcompose/tests/test_http_registry.py`).
 [`fixtures/registry-server.mjs`](fixtures/registry-server.mjs) is the reference server: it
 serves any directory in the `DirectoryRegistry` layout (`<kind>/<registry>/<name>/<version>/`)
 over the profile, serves a part's static `index.json` instead when there is one, requires a

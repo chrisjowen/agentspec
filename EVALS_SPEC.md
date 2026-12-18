@@ -2,7 +2,7 @@
 
 Status: draft · internal
 
-An agent file says what an agent *is*. An `evals/v1` document says what it should *do*: example inputs, the doubles that stand in for its tools, and the behaviour expected of them (the tools it calls, the verdicts its guards give, the fields of its output, properties of its text, and qualities a judge assesses). Eval documents sit beside the agent file, the agent file names them in `evals`, and `agentspec eval` runs them on any harness adapter and writes a machine-readable report.
+An agent file says what an agent *is*. An `evals/v1` document says what it should *do*: example inputs, the doubles that stand in for its tools, and the behaviour expected of them (the tools it calls, the verdicts its guards give, the fields of its output, properties of its text, and qualities a judge assesses). Eval documents sit beside the agent file, the agent file names them in `evals`, and `crewcompose eval` runs them on any harness adapter and writes a machine-readable report.
 
 Evals test an **agent** (or a crew). The conformance suite ([`conformance/`](conformance)) tests **runtimes**; evals do not replace it.
 
@@ -20,7 +20,7 @@ evals: [file:./evals/refunds.yaml, evals://acme/support-smoke@1]
 
 - **Runtimes MUST ignore `evals`.** It never changes what an agent or crew does, and a runtime does not resolve it.
 - **Validators check it like any part:** reference syntax, kind, containment and existence, and each document it resolves against this specification (`evals-invalid`).
-- **It is not part of the agent's lock.** `config.lock` never lists eval suites, so adding or editing cases never changes it. Suites are pinned in a separate lock next to the file, `<base>.evals.lock` (`config.yaml` → `config.evals.lock`), with the lock format of `SPEC.md` §12.3 and `"spec": "evals/v1"`: registry suites at their exact version and hash, `file:` suites by hash. `agentspec lock --evals` writes it; `agentspec validate` and `agentspec eval` hold suites to it when it exists. A `#sha256-` pin is always checked.
+- **It is not part of the agent's lock.** `config.lock` never lists eval suites, so adding or editing cases never changes it. Suites are pinned in a separate lock next to the file, `<base>.evals.lock` (`config.yaml` → `config.evals.lock`), with the lock format of `SPEC.md` §12.3 and `"spec": "evals/v1"`: registry suites at their exact version and hash, `file:` suites by hash. `crewcompose lock --evals` writes it; `crewcompose validate` and `crewcompose eval` hold suites to it when it exists. A `#sha256-` pin is always checked.
 
 ## 2. Document
 
@@ -164,7 +164,7 @@ A judge is a handler the runtime registers with kind `judge` (`SPEC.md` §12.2),
 
 ## 7. The report
 
-`agentspec eval` writes a JSON report conforming to [`schema/eval-report.schema.json`](schema/eval-report.schema.json):
+`crewcompose eval` writes a JSON report conforming to [`schema/eval-report.schema.json`](schema/eval-report.schema.json):
 
 ```json
 {
@@ -195,7 +195,7 @@ Eval runs emit the same policy traces as production runs; a runtime that exports
 ## 8. The CLI
 
 ```text
-agentspec eval <config.yaml | crew.yaml> [--adapter reference | <module>] [--case <id>]... [--repeat <n>]
+crewcompose eval <config.yaml | crew.yaml> [--adapter reference | <module>] [--case <id>]... [--repeat <n>]
                [--model <family>[,<family>]...] [--report out.json] [--junit out.xml] [--registry … | --registries …]
 ```
 

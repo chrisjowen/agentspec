@@ -1,4 +1,4 @@
-import { blockOf, typedChoice, type PatternOutcome, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@agentspec/adapter';
+import { blockOf, typedChoice, type PatternOutcome, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@crewcompose/adapter';
 
 interface LoopBlock {
   body: unknown;

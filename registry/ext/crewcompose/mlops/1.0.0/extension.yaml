@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=../../../../../schema/extension.schema.json
+spec: extension/v1
+id: mlops
+version: 1.0.0
+description: >-
+  Track each run of this agent (a session, or a crew run) as an experiment run: its params,
+  token use, cost and outcome, its evaluation scores, and which prompt and model version
+  produced it (content hashes from the lock file), sent to MLflow, Langfuse or Weights & Biases
+  through a named exporter. The file names the exporter; the runtime holds the tracking
+  server's address and credentials (MLFLOW_TRACKING_URI, LANGFUSE_PUBLIC_KEY, WANDB_API_KEY
+  and so on). Handled by @crewcompose/mlops and crewcompose-mlops.
+blocks:
+  mlops:
+    description: Where this agent's runs are tracked and what each run records.
+    schema:
+      type: object
+      required: [exporter]
+      properties:
+        exporter:
+          type: string
+          pattern: "^[a-z][a-z0-9_-]*$"
+          description: >-
+            The exporter, by name: mlflow, langfuse or wandb, or one the host registers.
+            Its endpoint and credentials come from the runtime, never from this file.
+        experiment:
+          type: string
+          minLength: 1
+          description: The MLflow experiment, W&B project or Langfuse tag runs are filed under. Default the agent's name.
+        run_name:
+          type: string
+          minLength: 1
+          description: A name for each run. Default `<agent>-<session id prefix>`.
+        tags:
+          type: object
+          description: Tags added to every run. Not for secrets.
+          propertyNames:
+            pattern: "^[A-Za-z_][A-Za-z0-9_.-]*$"
+          additionalProperties:
+            type: [string, number, boolean]
+        params:
+          type: boolean
+          default: true
+          description: Record the session's params as run params.
+        capture_content:
+          type: boolean
+          default: false
+          description: Record each run's input and final output. Off by default.
+        evaluators:
+          type: array
+          description: >-
+            Evaluators to score each run with when it ends, by name. The host registers the
+            code for each name; an unknown name fails when the agent is bound.
+          items:
+            type: string
+            pattern: "^[a-z0-9][a-z0-9._-]*$"
+          uniqueItems: true
+      additionalProperties: false

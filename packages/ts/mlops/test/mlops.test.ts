@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { createAgent, defaultInstrumentation, type HarnessAdapter } from '@agentspec/adapter';
-import { createLock, parseYaml, serializeLock } from 'agentspec';
+import { createAgent, defaultInstrumentation, type HarnessAdapter } from '@crewcompose/adapter';
+import { createLock, parseYaml, serializeLock } from 'crewcompose';
 import { mlops, MlopsInstrumentation, wandbExporter, type RunRecord } from '../src/index.ts';
 import { fakeFetch, harness, registry, tempDir, type Request } from './helpers.ts';
 
@@ -25,7 +25,7 @@ ${block}
 `;
 }
 
-/** Write the agent and its lock, as `agentspec lock` would. */
+/** Write the agent and its lock, as `crewcompose lock` would. */
 async function locked(block: string): Promise<string> {
   const dir = tempDir({ 'config.yaml': agentFile(block), 'prompt.md': PROMPT });
   const doc = parseYaml(readFileSync(join(dir, 'config.yaml'), 'utf8')).value;
@@ -69,9 +69,9 @@ describe('the mlops instrumentation', () => {
     assert.equal(created.experiment_id, '7');
     const tags = Object.fromEntries(created.tags.map((t: { key: string; value: string }) => [t.key, t.value]));
     assert.equal(tags.team, 'platform');
-    assert.equal(tags['agentspec.session.id'], id);
-    assert.equal(tags['agentspec.input'], 'Review PR 7');
-    assert.equal(tags['agentspec.output'], 'Looks good to me.');
+    assert.equal(tags['crewcompose.session.id'], id);
+    assert.equal(tags['crewcompose.input'], 'Review PR 7');
+    assert.equal(tags['crewcompose.output'], 'Looks good to me.');
 
     const batches = backend.requests.filter((r) => r.url.endsWith('runs/log-batch')).map((r) => r.body);
     const params = Object.fromEntries(batches.flatMap((b) => b.params ?? []).map((p: { key: string; value: string }) => [p.key, p.value]));

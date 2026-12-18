@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:agentspec:schema:evals:v1",
-  "title": "agentspec evals/v1",
+  "$id": "urn:crewcompose:schema:evals:v1",
+  "title": "crewcompose evals/v1",
   "description": "An eval suite: example inputs, tool doubles and the behaviour expected of an agent or crew. See EVALS_SPEC.md. The reference validator enforces the rules JSON Schema cannot express (unique case ids, judge handlers, and checks against the subject).",
   "type": "object",
   "required": [

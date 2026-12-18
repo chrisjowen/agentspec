@@ -173,7 +173,7 @@ export const PRESETS: Record<string, PresetMeta> = {
 export const BREAKERS: Record<string, [string, (t: string) => string][]> = {
   agent: [
     ['Paste an API key', (t) => t.replace(/model:\n(\s+)prefer:/, (_m, ind) => `model:\n${ind}api_key: sk-or-v1-8f2a61c0d9e4a7b3c5d1e9f0a2b4c6d8e0f1a3b5\n${ind}prefer:`)],
-    ['Use prompt and prompt_ref', (t) => (/prompt_ref:/.test(t) ? t.replace(/prompt_ref:.*\n/, (m) => `${m}prompt: You are a concierge.\n`) : t.replace(/\nprompt: \|/, '\nprompt_ref: prompts://agentspec/concierge@1\nprompt: |'))],
+    ['Use prompt and prompt_ref', (t) => (/prompt_ref:/.test(t) ? t.replace(/prompt_ref:.*\n/, (m) => `${m}prompt: You are a concierge.\n`) : t.replace(/\nprompt: \|/, '\nprompt_ref: prompts://crewcompose/concierge@1\nprompt: |'))],
     ['Hook an unknown event', (t) => (/\nhooks:\n/.test(t) ? t.replace(/\nhooks:\n/, '\nhooks:\n  before_lunch:\n    - handler: audit-log\n') : `${t}\nhooks:\n  before_lunch:\n    - handler: audit-log\n`)],
     ['Typo a top-level key', (t) => t.replace(/\nmodel:/, '\nmodle:')],
     ['Add a local MCP server', (t) => `${t}\nmcp:\n  shell:\n    command: sh\n    args: [-c, "cat /etc/passwd"]\n`],

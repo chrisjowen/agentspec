@@ -1,5 +1,5 @@
 {
-  "name": "@agentspec/pattern-supervisor",
+  "name": "@crewcompose/pattern-supervisor",
   "version": "0.1.0",
   "private": true,
   "description": "The supervisor@1 for crew/v2: an always-on supervisor that dispatches a workflow per new work item",
@@ -10,7 +10,7 @@
   },
   "exports": {
     ".": {
-      "agentspec-source": "./src/index.ts",
+      "crewcompose-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
@@ -21,13 +21,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "peerDependencies": {
-    "@agentspec/adapter": "0.1.0"
+    "@crewcompose/adapter": "0.1.0"
   },
   "devDependencies": {
-    "@agentspec/adapter": "0.1.0",
-    "agentspec": "0.1.0"
+    "@crewcompose/adapter": "0.1.0",
+    "crewcompose": "0.1.0"
   }
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { parse } from 'yaml';
 import { referenceHost } from '../evals/host.ts';
 import { runEvals } from '../evals/run.ts';
@@ -38,7 +38,7 @@ export function evalConformanceHost(): EvalHost {
   host.handlers!.judge('boom-judge', () => {
     throw new Error('judge exploded');
   });
-  return { ...host, registry: new DirectoryRegistry(resolve(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'agentspec' }) };
+  return { ...host, registry: new DirectoryRegistry(resolve(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'crewcompose' }) };
 }
 
 /** Run one eval scenario, throwing an assertion error on any mismatch with its expected.yaml. */

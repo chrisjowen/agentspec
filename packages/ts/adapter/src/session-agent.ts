@@ -1,4 +1,4 @@
-import { AGENT_TEMPLATE_ROOTS, handlerWithValidator, hasParamTemplate, holes, lookup, render, renderText, rootOf, stringify, TemplateError, test, type Condition, type HandlerCatalog } from 'agentspec';
+import { AGENT_TEMPLATE_ROOTS, handlerWithValidator, hasParamTemplate, holes, lookup, render, renderText, rootOf, stringify, TemplateError, test, type Condition, type HandlerCatalog } from 'crewcompose';
 import { ParamsError } from './errors.ts';
 import type { HandlerEntry, McpServerSpec, ResolvedAgent } from './types.ts';
 

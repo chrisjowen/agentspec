@@ -1,7 +1,7 @@
-# The operator's shell. Kest evaluates data.agentspec.commands.allow with the event's context:
+# The operator's shell. Kest evaluates data.crewcompose.commands.allow with the event's context:
 # input.object.attributes.args is the tool call's arguments, input.taints and input.trust_score
 # are the run's lineage so far. `reasons` is shown to the model when a call is denied.
-package agentspec.commands
+package crewcompose.commands
 
 import rego.v1
 

@@ -2,17 +2,17 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { DirectoryRegistry, parseYaml, registryChainFrom, type RegistryResolver } from 'agentspec';
+import { DirectoryRegistry, parseYaml, registryChainFrom, type RegistryResolver } from 'crewcompose';
 import { referenceHost } from './host.ts';
 import { failures, junitXml } from './report.ts';
 import { runEvals } from './run.ts';
 import { EvalInputError } from './suite.ts';
 import type { EvalHost } from './types.ts';
 
-const USAGE = `agentspec eval - run the eval suites an agent or crew file names in \`evals\` (EVALS_SPEC.md)
+const USAGE = `crewcompose eval - run the eval suites an agent or crew file names in \`evals\` (EVALS_SPEC.md)
 
 Usage:
-  agentspec eval <config.yaml | crew.yaml> [options]
+  crewcompose eval <config.yaml | crew.yaml> [options]
 
 Options:
   --adapter <reference | module>  the harness: the reference adapter on a scripted model (default), or a
@@ -25,7 +25,7 @@ Options:
   --json                          print the JSON report instead of the summary
   --registry <dir>                stub registry directory
   --default-registry <name>       registry for bare references
-  --registries <file>             registries file (see agentspec --help)
+  --registries <file>             registries file (see crewcompose --help)
   -h, --help                      show this help
 
 Exit status: 0 every case passed, 1 a case failed, 2 usage, input or validation error.
@@ -61,7 +61,7 @@ export async function hostFrom(adapter: string | undefined): Promise<EvalHost> {
   return host as EvalHost;
 }
 
-/** `agentspec eval`: run the suites, print a summary, write the reports and return the exit status. */
+/** `crewcompose eval`: run the suites, print a summary, write the reports and return the exit status. */
 export async function evalMain(argv: string[]): Promise<number> {
   let parsed;
   try {
@@ -119,7 +119,7 @@ export async function evalMain(argv: string[]): Promise<number> {
     return report.summary.failed === 0 ? 0 : 1;
   } catch (error) {
     if (!(error instanceof UsageError) && !(error instanceof EvalInputError)) throw error;
-    process.stderr.write(`agentspec eval: ${error.message}\n`);
+    process.stderr.write(`crewcompose eval: ${error.message}\n`);
     return 2;
   }
 }

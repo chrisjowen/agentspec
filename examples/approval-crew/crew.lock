@@ -14,7 +14,7 @@
     "human@1": {
       "integrity": "sha256-987e83d4c6c1d17612bc3f7e0f307d8e806f61ddc352823bedfa96ba38ef7bb5",
       "kind": "pattern",
-      "url": "pattern://agentspec/human@1.0.0",
+      "url": "pattern://crewcompose/human@1.0.0",
       "version": "1.0.0"
     }
   },

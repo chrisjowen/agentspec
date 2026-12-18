@@ -1,4 +1,4 @@
-import type { Lock } from 'agentspec';
+import type { Lock } from 'crewcompose';
 import { BindingError } from './errors.ts';
 import type { PolicyObserver, PolicyTrace } from './policy.ts';
 import type { ResolvedAgent } from './types.ts';
@@ -32,7 +32,7 @@ export interface Instrumentation {
 }
 
 /** The bundled default extensions whose packages are loaded on demand, by block key. */
-export const INSTRUMENTATION_PACKAGES = { otel: '@agentspec/otel', mlops: '@agentspec/mlops' } as const;
+export const INSTRUMENTATION_PACKAGES = { otel: '@crewcompose/otel', mlops: '@crewcompose/mlops' } as const;
 
 /** Environment variables that configure an OTLP endpoint (the OpenTelemetry SDK's own). */
 const OTLP_ENDPOINT_VARS = [
@@ -82,8 +82,8 @@ async function load(name: string): Promise<Instrumentation | undefined> {
 
 /**
  * The instrumentation a host gets without asking, for agents and crews whose extension blocks
- * are `blocks`: OpenTelemetry (`@agentspec/otel`) whenever an endpoint is configured, and run
- * tracking (`@agentspec/mlops`) whenever a file declares an `mlops` block. A file that asks for
+ * are `blocks`: OpenTelemetry (`@crewcompose/otel`) whenever an endpoint is configured, and run
+ * tracking (`@crewcompose/mlops`) whenever a file declares an `mlops` block. A file that asks for
  * either when its package is not installed fails to bind; an endpoint in the environment alone
  * only warns.
  */

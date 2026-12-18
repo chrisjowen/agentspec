@@ -13,7 +13,7 @@ import {
   type Reference,
   type RegistryResolver,
   type Resolved,
-} from 'agentspec';
+} from 'crewcompose';
 
 type Json = Record<string, unknown>;
 

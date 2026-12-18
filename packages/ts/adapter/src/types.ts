@@ -1,4 +1,4 @@
-import type { Condition, Lock, UiLibraryManifest } from 'agentspec';
+import type { Condition, Lock, UiLibraryManifest } from 'crewcompose';
 import type { ContextPolicy } from './context.ts';
 import type { FallbackRule } from './fallback.ts';
 import type { AgentLimits } from './limits.ts';
@@ -278,7 +278,7 @@ export interface SessionPolicy {
 export interface UiLibrarySpec {
   /** The reference as written in `ui.library`. */
   ref: string;
-  /** Where it resolved: the exact version for a registry reference (`ui-lib://agentspec/openui@1.0.0`). */
+  /** Where it resolved: the exact version for a registry reference (`ui-lib://crewcompose/openui@1.0.0`). */
   url: string;
   integrity: string;
   manifest: UiLibraryManifest;

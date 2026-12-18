@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { GateDecision, HumanChannel, HumanRequest } from '@agentspec/adapter';
+import type { GateDecision, HumanChannel, HumanRequest } from '@crewcompose/adapter';
 
 /** A person's answer, as written to `<dir>/answers/<id>.json`. */
 export interface Answer {

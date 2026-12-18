@@ -3,7 +3,7 @@ title: A Firstmate in one file
 description: examples/firstmate is an always-on supervisor as a crew/v2 crew. It ships backlog tasks through treehouse worktrees, a worker agent, no-mistakes validation and pull requests, and stops for a person before every merge.
 ---
 
-[`examples/firstmate`](https://github.com/chrisjowen/agentspec/tree/main/examples/firstmate) emulates a Firstmate: a supervisor that takes tasks from its own `tasks-axi` backlog, leases a `treehouse` worktree for each, has a worker agent implement it there, commits, validates the work with `no-mistakes`, watches the pull request's checks with `gh`, and merges after a person approves. Every tool is the real CLI.
+[`examples/firstmate`](https://github.com/chrisjowen/crewcompose/tree/main/examples/firstmate) emulates a Firstmate: a supervisor that takes tasks from its own `tasks-axi` backlog, leases a `treehouse` worktree for each, has a worker agent implement it there, commits, validates the work with `no-mistakes`, watches the pull request's checks with `gh`, and merges after a person approves. Every tool is the real CLI.
 
 ## The ship workflow
 
@@ -53,7 +53,7 @@ A message from the captain starts the `intake` workflow: the `mate` agent turns 
 
 ## The host
 
-The crew file names its handlers; [`src/`](https://github.com/chrisjowen/agentspec/tree/main/examples/firstmate/src) binds them and supplies the rest:
+The crew file names its handlers; [`src/`](https://github.com/chrisjowen/crewcompose/tree/main/examples/firstmate/src) binds them and supplies the rest:
 
 - the harness: the Claude Agent SDK, one session per worker in its worktree, through the playground's metering proxy to OpenRouter, whose ledger refuses every model call once the day's spend reaches the cap;
 - the human channel: each question becomes a `needs-decision` line in a supervisor's status file, and the answer is a file (written by a supervisor relaying a person's answer, or by the dashboard's buttons);

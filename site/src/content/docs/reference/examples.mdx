@@ -33,7 +33,7 @@ import approvalCrew from '../../../../../examples/approval-crew/crew.yaml?raw';
 import kestCrew from '../../../../../examples/kest-crew/crew.yaml?raw';
 import kestOperator from '../../../../../examples/kest-crew/agents/operator.yaml?raw';
 
-These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run agentspec:validate-examples` and `agentspec:lock-check`), runs their eval suites on the reference adapter (`adapter:eval-examples`), and runs every adapter's crew conformance scenarios against the same patterns offline.
+These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run crewcompose:validate-examples` and `crewcompose:lock-check`), runs their eval suites on the reference adapter (`adapter:eval-examples`), and runs every adapter's crew conformance scenarios against the same patterns offline.
 
 ## minimal
 
@@ -47,7 +47,7 @@ The agent every harness adapter runs as its example: params, two function tools,
 
 <Code code={supportDesk} lang="yaml" title="examples/support-desk/config.yaml" />
 
-Its eval suite, which `agentspec eval examples/support-desk/config.yaml` runs offline:
+Its eval suite, which `crewcompose eval examples/support-desk/config.yaml` runs offline:
 
 <Code code={supportDeskEvals} lang="yaml" title="examples/support-desk/evals/refunds.yaml" />
 

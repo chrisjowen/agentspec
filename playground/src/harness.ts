@@ -1,8 +1,8 @@
 import { join } from 'node:path';
-import type { HarnessAdapter } from '@agentspec/adapter';
-import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
-import { PiAdapter } from '@agentspec/adapter-pi';
+import type { HarnessAdapter } from '@crewcompose/adapter';
+import { ClaudeAgentSdkAdapter } from '@crewcompose/adapter-claude-agent-sdk';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
+import { PiAdapter } from '@crewcompose/adapter-pi';
 import type { Model } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { ChatOpenAI } from '@langchain/openai';

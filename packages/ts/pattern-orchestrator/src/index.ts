@@ -1,4 +1,4 @@
-import { blockOf, type BoundTool, type HarnessAdapter, type PatternStrategy, type ResolvedCrew, type SubAgentPlan, type UnsupportedIssue } from '@agentspec/adapter';
+import { blockOf, type BoundTool, type HarnessAdapter, type PatternStrategy, type ResolvedCrew, type SubAgentPlan, type UnsupportedIssue } from '@crewcompose/adapter';
 
 interface OrchestratorBlock {
   lead: string;

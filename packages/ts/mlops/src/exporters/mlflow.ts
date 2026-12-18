@@ -60,12 +60,12 @@ export const mlflowExporter: ExporterFactory = (context: ExporterContext): Mlops
       const tags: Record<string, string> = {
         ...run.tags,
         'mlflow.runName': run.name,
-        'agentspec.agent': run.agent,
-        'agentspec.session.id': run.id,
-        'agentspec.status': run.status,
-        ...(run.parent !== undefined ? { 'agentspec.parent': run.parent } : {}),
-        ...(run.input !== undefined ? { 'agentspec.input': run.input.slice(0, 5000) } : {}),
-        ...(run.output !== undefined ? { 'agentspec.output': run.output.slice(0, 5000) } : {}),
+        'crewcompose.agent': run.agent,
+        'crewcompose.session.id': run.id,
+        'crewcompose.status': run.status,
+        ...(run.parent !== undefined ? { 'crewcompose.parent': run.parent } : {}),
+        ...(run.input !== undefined ? { 'crewcompose.input': run.input.slice(0, 5000) } : {}),
+        ...(run.output !== undefined ? { 'crewcompose.output': run.output.slice(0, 5000) } : {}),
       };
       const created = await post('runs/create', {
         experiment_id: experimentId,

@@ -6,9 +6,9 @@ description: A hotel concierge with a warm, cheeky persona.
 
 extensions:
   - persona@1                     # bare name: the runtime's default registry
-  - ext://agentspec/emoji@1
+  - ext://crewcompose/emoji@1
 
-prompt_ref: prompts://agentspec/concierge@1
+prompt_ref: prompts://crewcompose/concierge@1
 
 model:
   prefer: [claude-sonnet]

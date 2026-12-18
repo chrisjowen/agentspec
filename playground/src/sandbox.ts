@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
-import type { HarnessAdapter, ResolvedAgent, ResolvedCrew, SessionPlan, ToolCallGate, ToolCallInfo } from '@agentspec/adapter';
+import type { HarnessAdapter, ResolvedAgent, ResolvedCrew, SessionPlan, ToolCallGate, ToolCallInfo } from '@crewcompose/adapter';
 
 /** Limits on what a visitor may send. */
 export const LIMITS = {
@@ -134,7 +134,7 @@ const BUILTINS: Record<string, readonly string[]> = {
 };
 
 /** Where Pi's skills are written: the only place its `read` tool may look. */
-export const SKILLS_PREFIX = join(tmpdir(), 'agentspec-skills-');
+export const SKILLS_PREFIX = join(tmpdir(), 'crewcompose-skills-');
 
 /** Why a tool call leaves the sandbox, or undefined when it may run. */
 export function sandboxRefusal(harness: string, plan: SessionPlan, info: ToolCallInfo): string | undefined {

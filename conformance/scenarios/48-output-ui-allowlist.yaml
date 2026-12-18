@@ -5,7 +5,7 @@ agent:
   name: conformance
   prompt: Show data.
   extensions: [ui@1]
-  ui: { library: ui-lib://agentspec/openui@1, components: [card, text] }
+  ui: { library: ui-lib://crewcompose/openui@1, components: [card, text] }
   output: { kind: ui, on_invalid: { retries: 0 } }
 turns:
   - input: show the numbers

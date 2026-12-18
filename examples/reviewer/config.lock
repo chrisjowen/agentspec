@@ -16,10 +16,10 @@
       "kind": "file",
       "url": "file:skills/house-style"
     },
-    "guardsets://agentspec/safe-shell@1": {
+    "guardsets://crewcompose/safe-shell@1": {
       "integrity": "sha256-07ffc11f461bd9d6071e5af343e3bfc22eec11aa4d35357326f3c50c52a92a0e",
       "kind": "guardsets",
-      "url": "guardsets://agentspec/safe-shell@1.0.0",
+      "url": "guardsets://crewcompose/safe-shell@1.0.0",
       "version": "1.0.0"
     },
     "skills://skillhub/brainstorming": {
@@ -34,10 +34,10 @@
       "url": "skills://skillhub/code-review@1.4.2",
       "version": "1.4.2"
     },
-    "toolsets://agentspec/git-readonly@1": {
+    "toolsets://crewcompose/git-readonly@1": {
       "integrity": "sha256-a03e3710129a3a367ee737008a4337202d7604ad30e761d3e212de939cd41d19",
       "kind": "toolsets",
-      "url": "toolsets://agentspec/git-readonly@1.2.0",
+      "url": "toolsets://crewcompose/git-readonly@1.2.0",
       "version": "1.2.0"
     }
   },

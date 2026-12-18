@@ -1,4 +1,4 @@
-import { stepParts, type ScriptedModel } from '@agentspec/adapter/conformance';
+import { stepParts, type ScriptedModel } from '@crewcompose/adapter/conformance';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { AIMessage, type BaseMessage } from '@langchain/core/messages';
 import type { ChatResult } from '@langchain/core/outputs';
@@ -32,7 +32,7 @@ export class ScriptedChatModel extends BaseChatModel {
   }
 
   _llmType(): string {
-    return 'agentspec-scripted';
+    return 'crewcompose-scripted';
   }
 
   override bindTools(tools: readonly unknown[]): this {

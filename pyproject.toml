@@ -1,6 +1,6 @@
 # uv workspace for the Python packages. moon runs their tasks (see packages/py/*/moon.yml).
 [project]
-name = "agentspec-workspace"
+name = "crewcompose-workspace"
 version = "0.0.0"
 requires-python = ">=3.11"
 
@@ -22,7 +22,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["E501", "SIM102", "RUF012"]  # long lines are message strings; the formatter wraps code
 
 [tool.ruff.lint.isort]
-known-first-party = ["agentspec", "agentspec_adapter", "agentspec_deepagents", "agentspec_claude_agent_sdk", "agentspec_kest", "agentspec_mlops", "agentspec_otel", "agentspec_pattern_committee", "agentspec_pattern_hierarchy", "agentspec_pattern_human", "agentspec_pattern_loop", "agentspec_pattern_orchestrator", "agentspec_pattern_parallel", "agentspec_pattern_review", "helpers", "kest_helpers", "mlops_helpers", "otel_helpers", "reference_adapter"]
+known-first-party = ["crewcompose", "crewcompose_adapter", "crewcompose_deepagents", "crewcompose_claude_agent_sdk", "crewcompose_kest", "crewcompose_mlops", "crewcompose_otel", "crewcompose_pattern_committee", "crewcompose_pattern_hierarchy", "crewcompose_pattern_human", "crewcompose_pattern_loop", "crewcompose_pattern_orchestrator", "crewcompose_pattern_parallel", "crewcompose_pattern_review", "helpers", "kest_helpers", "mlops_helpers", "otel_helpers", "reference_adapter"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"

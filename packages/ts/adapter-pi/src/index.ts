@@ -24,7 +24,7 @@ import {
   type SessionPlan,
   type ToolArguments,
   type ToolCallInfo,
-} from '@agentspec/adapter';
+} from '@crewcompose/adapter';
 import type { ImageContent, Model, TextContent } from '@earendil-works/pi-ai';
 import {
   createAgentSession,
@@ -181,7 +181,7 @@ function toolContent(tool: string, parts: readonly Part[]): (TextContent | Image
 }
 
 async function connectMcp(server: McpServerSpec): Promise<McpClient> {
-  const client = new McpClient({ name: 'agentspec', version: '0.1.0' });
+  const client = new McpClient({ name: 'crewcompose', version: '0.1.0' });
   const transport =
     server.transport === 'stdio'
       ? new StdioTransport({ command: server.command, args: server.args, env: stdioEnvironment(server.env), inheritEnv: false, ...(server.cwd ? { cwd: server.cwd } : {}) })
@@ -282,11 +282,11 @@ export class PiAdapter implements HarnessAdapter {
         }
       }
 
-      const agentDir = await mkdtemp(join(tmpdir(), 'agentspec-pi-agent-'));
+      const agentDir = await mkdtemp(join(tmpdir(), 'crewcompose-pi-agent-'));
       temp.push(agentDir);
       let skillsDir: string | undefined;
       if (plan.skills.length > 0) {
-        skillsDir = await mkdtemp(join(tmpdir(), 'agentspec-skills-'));
+        skillsDir = await mkdtemp(join(tmpdir(), 'crewcompose-skills-'));
         temp.push(skillsDir);
         await materializeSkills(plan.skills, skillsDir);
       }
@@ -319,11 +319,11 @@ export class PiAdapter implements HarnessAdapter {
         agentDir,
         systemPrompt: plan.prompt,
         appendSystemPrompt: [],
-        extensionFactories: [{ name: 'agentspec-guards', factory: guards }],
+        extensionFactories: [{ name: 'crewcompose-guards', factory: guards }],
         noContextFiles: true,
         noPromptTemplates: true,
         noThemes: true,
-        skillsOverride: () => (dir ? loadSkillsFromDir({ dir, source: 'agentspec' }) : { skills: [], diagnostics: [] }),
+        skillsOverride: () => (dir ? loadSkillsFromDir({ dir, source: 'crewcompose' }) : { skills: [], diagnostics: [] }),
       });
       await resourceLoader.reload();
 

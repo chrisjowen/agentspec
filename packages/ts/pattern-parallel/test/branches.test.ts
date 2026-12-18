@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { createCrew, type HarnessAdapter } from '@agentspec/adapter';
-import { referenceCapabilities, referenceCrew } from '@agentspec/adapter/conformance';
-import { DirectoryRegistry } from 'agentspec';
+import { createCrew, type HarnessAdapter } from '@crewcompose/adapter';
+import { referenceCapabilities, referenceCrew } from '@crewcompose/adapter/conformance';
+import { DirectoryRegistry } from 'crewcompose';
 import { reduce } from '../src/index.ts';
 
-const registry = new DirectoryRegistry(fileURLToPath(new URL('../../../../registry', import.meta.url)), { defaultRegistry: 'agentspec' });
+const registry = new DirectoryRegistry(fileURLToPath(new URL('../../../../registry', import.meta.url)), { defaultRegistry: 'crewcompose' });
 
 /** A harness whose agents answer with their own prompt, so each branch's result says who gave it, whatever the order. */
 const echo: HarnessAdapter = {
@@ -23,7 +23,7 @@ const echo: HarnessAdapter = {
 };
 
 function crewFile(parallel: Record<string, unknown>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-parallel-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-parallel-'));
   for (const name of ['a', 'b', 'c']) writeFileSync(join(dir, `${name}.yaml`), `spec: agent/v1\nname: ${name}\nprompt: I am ${name}.\n`);
   const crew = { spec: 'crew/v1', name: 'fan-out', pattern: 'parallel@1', members: { a: { agent: 'file:./a.yaml' }, b: { agent: 'file:./b.yaml' }, c: { agent: 'file:./c.yaml' } }, parallel };
   writeFileSync(join(dir, 'crew.yaml'), JSON.stringify(crew));

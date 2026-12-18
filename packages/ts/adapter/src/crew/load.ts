@@ -15,7 +15,7 @@ import {
   type Lock,
   type OutcomeKind,
   type RegistryResolver,
-} from 'agentspec';
+} from 'crewcompose';
 import { AgentLoadError } from '../errors.ts';
 import { handlerEntry, loadAgent, lockPathFor, parseDuration, remoteSpec, workspaceSpec } from '../load.ts';
 import { sessionPolicy } from '../load-sources.ts';
@@ -148,7 +148,7 @@ export async function loadMemberAgent(ref: string, baseDir: string, lock: Lock |
   }
   // A registry agent is a directory part with config.yaml (and its own config.lock, if it has one).
   const resolved = await resolvePinned(parsed.ref, { registry: options.registry }, lock);
-  const dir = await mkdtemp(join(tmpdir(), 'agentspec-agent-'));
+  const dir = await mkdtemp(join(tmpdir(), 'crewcompose-agent-'));
   const files = resolved.content.type === 'tree' ? resolved.content.files : new Map([['config.yaml', resolved.content.data]]);
   if (!files.has('config.yaml')) throw new ResolveError('not-found', `${ref} has no config.yaml`);
   for (const [path, data] of files) {

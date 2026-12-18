@@ -1,4 +1,4 @@
-import { partsToJson, type FilePart, type Part, type TurnInput, type WirePart } from '@agentspec/adapter';
+import { partsToJson, type FilePart, type Part, type TurnInput, type WirePart } from '@crewcompose/adapter';
 import { LIMITS, RequestError } from './sandbox.ts';
 
 const MEDIA_TYPE = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/;

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { HandlerRegistry, type HandlerOptions, type PolicyEvent, type ResolvedAgent, type ToolImplementation } from '@agentspec/adapter';
-import { parseHandlerCatalog, parseYaml } from 'agentspec';
+import { HandlerRegistry, type HandlerOptions, type PolicyEvent, type ResolvedAgent, type ToolImplementation } from '@crewcompose/adapter';
+import { parseHandlerCatalog, parseYaml } from 'crewcompose';
 
 const PII = /[\w.+-]+@[\w-]+\.[\w.-]+|\+?\d[\d\s().-]{7,}\d/;
 

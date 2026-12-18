@@ -9,7 +9,7 @@
     "orchestrator@1": {
       "integrity": "sha256-d89bb9574c2f9bc53e8f3a297adefb19bf380d9dfeeb11e3af0f7edc2e9ff450",
       "kind": "pattern",
-      "url": "pattern://agentspec/orchestrator@1.0.0",
+      "url": "pattern://crewcompose/orchestrator@1.0.0",
       "version": "1.0.0"
     }
   },

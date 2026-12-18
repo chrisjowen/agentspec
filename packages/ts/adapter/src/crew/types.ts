@@ -1,4 +1,4 @@
-import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
+import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'crewcompose';
 import type { ModelSwitch } from '../fallback.ts';
 import type { LimitCap } from '../limits.ts';
 import type { EnvironmentNeed, HandlerEntry, RemoteSpec, ResolvedAgent, SecretNeed, SessionPolicy, WorkspaceSpec } from '../types.ts';
@@ -8,7 +8,7 @@ import type { UiEvent } from '../ui.ts';
  * What a member's harness (or remote agent) can do for a crew. Patterns read these to
  * choose a native path or to refuse a crew at load time; nothing degrades silently.
  *
- * `delegate_usage_reporting` (optional; not one of `agentspec`'s `CrewCapability` rows) is
+ * `delegate_usage_reporting` (optional; not one of `crewcompose`'s `CrewCapability` rows) is
  * whether the harness can attribute a native sub-agent's own usage separately from the
  * lead's total turn. Absent or `false`: a native delegate's own usage is unknown, and a
  * member with its own `limits` cannot be delegated natively (CREW_SPEC.md §12).

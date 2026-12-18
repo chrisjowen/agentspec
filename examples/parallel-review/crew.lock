@@ -24,7 +24,7 @@
     "parallel@1": {
       "integrity": "sha256-9feb83421b37e54bd8b46abc7a86dbbe0d0a6e69de067242eeaabd97fdb3184f",
       "kind": "pattern",
-      "url": "pattern://agentspec/parallel@1.0.0",
+      "url": "pattern://crewcompose/parallel@1.0.0",
       "version": "1.0.0"
     }
   },

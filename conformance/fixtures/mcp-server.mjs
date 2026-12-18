@@ -58,7 +58,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       return reply({
         protocolVersion: msg.params?.protocolVersion ?? '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'agentspec-fixture', version: '1.0.0' },
+        serverInfo: { name: 'crewcompose-fixture', version: '1.0.0' },
       });
     case 'ping':
       return reply({});

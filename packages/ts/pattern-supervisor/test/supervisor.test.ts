@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { createWorkflowCrew, type HarnessAdapter } from '@agentspec/adapter';
-import { referenceCapabilities, referenceCrew } from '@agentspec/adapter/conformance';
-import { DirectoryRegistry } from 'agentspec';
+import { createWorkflowCrew, type HarnessAdapter } from '@crewcompose/adapter';
+import { referenceCapabilities, referenceCrew } from '@crewcompose/adapter/conformance';
+import { DirectoryRegistry } from 'crewcompose';
 import { workflowPattern } from '../src/index.ts';
 
-const registry = new DirectoryRegistry(fileURLToPath(new URL('../../../../registry', import.meta.url)), { defaultRegistry: 'agentspec' });
+const registry = new DirectoryRegistry(fileURLToPath(new URL('../../../../registry', import.meta.url)), { defaultRegistry: 'crewcompose' });
 
 const harness: HarnessAdapter = {
   id: 'fake',
@@ -23,7 +23,7 @@ const harness: HarnessAdapter = {
 
 /** A crew whose intake prints two tasks and whose work workflow echoes the task id. */
 function crewFile(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-supervisor-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-supervisor-'));
   const intake = `console.log(JSON.stringify({ tasks: [{ id: 't-1' }, { id: 't-2' }] }))`;
   writeFileSync(
     join(dir, 'crew.yaml'),

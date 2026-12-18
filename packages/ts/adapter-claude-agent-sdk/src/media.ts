@@ -1,4 +1,4 @@
-import { MediaError, type FilePart, type Part } from '@agentspec/adapter';
+import { MediaError, type FilePart, type Part } from '@crewcompose/adapter';
 
 type Json = Record<string, any>;
 

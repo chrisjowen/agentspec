@@ -1,13 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { dirname, resolve, sep } from 'node:path';
-import type { HandlerEntry, HandlerRegistry, PolicyEvent, ResolvedAgent, ResolvedCrew, Verdict } from '@agentspec/adapter';
-import { KEST_HANDLER, kestApplier, KestClient, registerKest } from '@agentspec/kest';
+import type { HandlerEntry, HandlerRegistry, PolicyEvent, ResolvedAgent, ResolvedCrew, Verdict } from '@crewcompose/adapter';
+import { KEST_HANDLER, kestApplier, KestClient, registerKest } from '@crewcompose/kest';
 import type { SandboxIssue } from './sandbox.ts';
 
 /**
- * Kest in the playground. Kest (PolyForm Shield 1.0.0, never bundled with agentspec) runs only
- * where the runner was given its sidecar (`KEST_SIDECAR`, the `agentspec-kest` command): the
+ * Kest in the playground. Kest (PolyForm Shield 1.0.0, never bundled with crewcompose) runs only
+ * where the runner was given its sidecar (`KEST_SIDECAR`, the `crewcompose-kest` command): the
  * production image installs it as an optional extra. A session whose files use Kest gets a
  * sidecar of its own, bound to the session's files and signing with a key made for the session,
  * and stopped with it.
@@ -163,7 +163,7 @@ export class KestSidecar {
 }
 
 /**
- * Start `agentspec-kest serve` for a session: on a free loopback port, bound to the session's entry
+ * Start `crewcompose-kest serve` for a session: on a free loopback port, bound to the session's entry
  * file, with the `kest:` block of the agent that declares kest@1, and only the environment it needs.
  * The signing key the block names is a fresh one, made for this session.
  */
@@ -203,8 +203,8 @@ export async function startKestSidecar(command: string, loaded: Loaded, dir: str
         clearTimeout(timer);
         // Its error is the line it prefixes with its name, and whatever an engine printed after it.
         const said = scrub(output);
-        const from = said.lastIndexOf('agentspec-kest: ');
-        const message = (from < 0 ? said : said.slice(from + 'agentspec-kest: '.length)).replace(/\s+/g, ' ').trim();
+        const from = said.lastIndexOf('crewcompose-kest: ');
+        const message = (from < 0 ? said : said.slice(from + 'crewcompose-kest: '.length)).replace(/\s+/g, ' ').trim();
         fail(new KestStartError(message.slice(0, 600) || 'the Kest sidecar stopped'));
       });
     });

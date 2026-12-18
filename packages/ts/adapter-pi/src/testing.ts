@@ -1,4 +1,4 @@
-import type { ScriptedModel } from '@agentspec/adapter/conformance';
+import type { ScriptedModel } from '@crewcompose/adapter/conformance';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, type FauxResponseFactory } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { mcpToolName, PiAdapter, type PiAdapterOptions } from './index.ts';
@@ -9,7 +9,7 @@ import { mcpToolName, PiAdapter, type PiAdapterOptions } from './index.ts';
  * It records the media types of the images in the user messages and tool results it is shown.
  */
 export function scriptedPiAdapter(script: ScriptedModel, options: PiAdapterOptions = {}): PiAdapter {
-  const faux = fauxProvider({ provider: 'agentspec-faux', models: [{ id: 'scripted', input: ['text', 'image'] }] });
+  const faux = fauxProvider({ provider: 'crewcompose-faux', models: [{ id: 'scripted', input: ['text', 'image'] }] });
   const seen = new Set<string>();
   const respond: FauxResponseFactory = (context) => {
     for (const message of context.messages) {

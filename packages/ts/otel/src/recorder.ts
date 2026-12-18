@@ -1,5 +1,5 @@
 import { ROOT_CONTEXT, SeverityNumber, SpanKind, SpanStatusCode, trace, type Context, type Logger, type Span, type Tracer } from '@opentelemetry/api';
-import type { InstrumentedTarget, PolicyObserver, PolicyTrace, SessionParent, TokenUsage } from '@agentspec/adapter';
+import type { InstrumentedTarget, PolicyObserver, PolicyTrace, SessionParent, TokenUsage } from '@crewcompose/adapter';
 import { attrs, type Instruments } from './instruments.ts';
 
 /** A span still open, with what finds it again. */
@@ -71,7 +71,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
   const { target, book, tracer, logger, instruments: m, captureContent } = options;
   const prefer = target.agent?.model?.prefer;
   const requestModel = prefer?.[0];
-  const agentAttrs = target.kind === 'agent' ? attrs({ 'gen_ai.agent.name': target.name, 'gen_ai.agent.version': target.version }) : attrs({ 'agentspec.crew.name': target.name });
+  const agentAttrs = target.kind === 'agent' ? attrs({ 'gen_ai.agent.name': target.name, 'gen_ai.agent.version': target.version }) : attrs({ 'crewcompose.crew.name': target.name });
 
   const start = (name: string, parent: Context, attributes: ReturnType<typeof attrs>, kind = SpanKind.INTERNAL, at = now()) =>
     tracer.startSpan(name, { kind, startTime: at, attributes }, parent);
@@ -81,20 +81,20 @@ export function recorder(options: RecorderOptions): PolicyObserver {
   function judge(t: PolicyTrace, span: Span): void {
     const at = now();
     for (const guard of t.guards) {
-      const child = start(`guard ${guard.handler}`, within(span), attrs({ 'agentspec.guard.handler': guard.handler, 'agentspec.event': t.event.name, 'agentspec.guard.verdict': guard.verdict, 'agentspec.guard.reason': captureContent ? guard.reason : undefined }), SpanKind.INTERNAL, at);
+      const child = start(`guard ${guard.handler}`, within(span), attrs({ 'crewcompose.guard.handler': guard.handler, 'crewcompose.event': t.event.name, 'crewcompose.guard.verdict': guard.verdict, 'crewcompose.guard.reason': captureContent ? guard.reason : undefined }), SpanKind.INTERNAL, at);
       if (guard.verdict === 'error') child.setStatus({ code: SpanStatusCode.ERROR, ...(captureContent && guard.reason !== undefined ? { message: guard.reason } : {}) });
       child.end(at);
-      m.guardChecks.add(1, { 'agentspec.guard.handler': guard.handler, 'agentspec.event': t.event.name, 'agentspec.guard.verdict': guard.verdict });
+      m.guardChecks.add(1, { 'crewcompose.guard.handler': guard.handler, 'crewcompose.event': t.event.name, 'crewcompose.guard.verdict': guard.verdict });
     }
     const denier = t.guards.find((g) => g.verdict === 'deny' || g.verdict === 'error');
-    if (denier) m.guardDenials.add(1, { 'agentspec.guard.handler': denier.handler, 'agentspec.event': t.event.name });
-    if (t.approval) span.setAttribute(`agentspec.${t.event.name}.approved`, t.approval.approved);
+    if (denier) m.guardDenials.add(1, { 'crewcompose.guard.handler': denier.handler, 'crewcompose.event': t.event.name });
+    if (t.approval) span.setAttribute(`crewcompose.${t.event.name}.approved`, t.approval.approved);
     if (t.decision.verdict === 'deny') {
-      span.setAttribute(`agentspec.${t.event.name}.verdict`, 'deny');
-      if (captureContent && t.decision.reason !== undefined) span.setAttribute(`agentspec.${t.event.name}.reason`, t.decision.reason);
+      span.setAttribute(`crewcompose.${t.event.name}.verdict`, 'deny');
+      if (captureContent && t.decision.reason !== undefined) span.setAttribute(`crewcompose.${t.event.name}.reason`, t.decision.reason);
     }
     const failed = t.hooks.filter((h) => !h.ok);
-    if (failed.length > 0) span.setAttribute('agentspec.hook.failures', failed.map((h) => `${t.event.name}:${h.handler}`));
+    if (failed.length > 0) span.setAttribute('crewcompose.hook.failures', failed.map((h) => `${t.event.name}:${h.handler}`));
   }
 
   /** One log record per event, in the context of the span it belongs to. */
@@ -103,7 +103,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
     const failed = t.guards.some((g) => g.verdict === 'error') || t.hooks.some((h) => !h.ok);
     const denied = t.decision.verdict === 'deny';
     logger.emit({
-      eventName: `agentspec.${e.name}`,
+      eventName: `crewcompose.${e.name}`,
       severityNumber: failed ? SeverityNumber.ERROR : denied ? SeverityNumber.WARN : SeverityNumber.INFO,
       severityText: failed ? 'ERROR' : denied ? 'WARN' : 'INFO',
       body: `${e.name}${denied ? ` denied${captureContent && t.decision.reason !== undefined ? `: ${t.decision.reason}` : ''}` : ''}`,
@@ -111,20 +111,20 @@ export function recorder(options: RecorderOptions): PolicyObserver {
       attributes: {
         ...agentAttrs,
         ...attrs({
-          'agentspec.event': e.name,
-          'agentspec.session.id': e.session.id,
-          'agentspec.verdict': t.decision.verdict,
-          'agentspec.reason': captureContent ? t.decision.reason : undefined,
+          'crewcompose.event': e.name,
+          'crewcompose.session.id': e.session.id,
+          'crewcompose.verdict': t.decision.verdict,
+          'crewcompose.reason': captureContent ? t.decision.reason : undefined,
           'gen_ai.tool.name': e.tool,
-          'agentspec.mcp.server': e.mcp,
-          'agentspec.message.from': e.from,
-          'agentspec.message.to': e.to,
-          'agentspec.workflow': e.workflow,
-          'agentspec.stage': e.stage,
-          'agentspec.guards': t.guards.map((g) => `${g.handler}=${g.verdict}`),
-          'agentspec.hooks.failed': t.hooks.filter((h) => !h.ok).map((h) => (captureContent ? `${h.handler}: ${h.error ?? ''}` : h.handler)),
-          'agentspec.hooks.failed.count': t.hooks.filter((h) => !h.ok).length || undefined,
-          'agentspec.data': captureContent ? str(e.data) : undefined,
+          'crewcompose.mcp.server': e.mcp,
+          'crewcompose.message.from': e.from,
+          'crewcompose.message.to': e.to,
+          'crewcompose.workflow': e.workflow,
+          'crewcompose.stage': e.stage,
+          'crewcompose.guards': t.guards.map((g) => `${g.handler}=${g.verdict}`),
+          'crewcompose.hooks.failed': t.hooks.filter((h) => !h.ok).map((h) => (captureContent ? `${h.handler}: ${h.error ?? ''}` : h.handler)),
+          'crewcompose.hooks.failed.count': t.hooks.filter((h) => !h.ok).length || undefined,
+          'crewcompose.data': captureContent ? str(e.data) : undefined,
         }),
       },
     });
@@ -148,7 +148,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
     if (used?.model !== undefined) span.setAttribute('gen_ai.response.model', used.model);
     if (used?.inputTokens !== undefined) span.setAttribute('gen_ai.usage.input_tokens', used.inputTokens);
     if (used?.outputTokens !== undefined) span.setAttribute('gen_ai.usage.output_tokens', used.outputTokens);
-    if (typeof costUsd === 'number') span.setAttribute('agentspec.cost.usd', costUsd);
+    if (typeof costUsd === 'number') span.setAttribute('crewcompose.cost.usd', costUsd);
   }
 
   /** The span a crew event nests under: its stage, else its workflow, else the run. */
@@ -172,7 +172,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
         const crew = e.name === 'on_crew_start';
         span = start(crew ? `crew ${target.name}` : `session ${target.name}`, book.parentContext(e.session.parent), {
           ...agentAttrs,
-          ...attrs({ 'gen_ai.conversation.id': crew ? undefined : id, 'agentspec.session.id': id, 'agentspec.model.prefer': prefer }),
+          ...attrs({ 'gen_ai.conversation.id': crew ? undefined : id, 'crewcompose.session.id': id, 'crewcompose.model.prefer': prefer }),
         });
         m.sessions.add(1, { ...agentAttrs });
         judge(t, span);
@@ -185,7 +185,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
         if (!open) break;
         span = open.span;
         judge(t, span);
-        for (const key of ['reason', 'status', 'decision'] as const) if (typeof data[key] === 'string') span.setAttribute(`agentspec.${key}`, data[key]);
+        for (const key of ['reason', 'status', 'decision'] as const) if (typeof data[key] === 'string') span.setAttribute(`crewcompose.${key}`, data[key]);
         if (data.status === 'failed') span.setStatus({ code: SpanStatusCode.ERROR });
         closeAll(open, at);
         span.end(at);
@@ -193,7 +193,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
         break;
       }
       case 'before_turn': {
-        if (!open) book.open.set(id, (open = { span: start(`session ${target.name}`, book.parentContext(e.session.parent), { ...agentAttrs, 'agentspec.session.id': id }), scopes: [] }));
+        if (!open) book.open.set(id, (open = { span: start(`session ${target.name}`, book.parentContext(e.session.parent), { ...agentAttrs, 'crewcompose.session.id': id }), scopes: [] }));
         endTurn(open, at);
         span = start(`invoke_agent ${target.name}`, within(open.span), {
           ...agentAttrs,
@@ -243,7 +243,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
           'gen_ai.operation.name': 'execute_tool',
           'gen_ai.tool.name': e.tool,
           'gen_ai.tool.type': e.mcp !== undefined ? 'extension' : 'function',
-          'agentspec.mcp.server': e.mcp,
+          'crewcompose.mcp.server': e.mcp,
           'gen_ai.tool.call.arguments': captureContent ? str(data.args) : undefined,
         }));
         judge(t, span);
@@ -271,13 +271,13 @@ export function recorder(options: RecorderOptions): PolicyObserver {
         const program = e.command?.split(' ')[0];
         const name = kind === 'message' ? `message ${e.from} -> ${e.to}` : kind === 'command' ? `command ${program}` : `${kind} ${kind === 'stage' ? e.stage : e.workflow}`;
         span = start(name, within(kind === 'workflow' ? open.span : crewParent(open, e.workflow, kind === 'stage' ? undefined : e.stage, key)), attrs({
-          'agentspec.message.from': e.from,
-          'agentspec.message.to': e.to,
-          'agentspec.workflow': e.workflow,
-          'agentspec.workflow.key': key,
-          'agentspec.stage': e.stage,
-          'agentspec.command': captureContent ? e.command : program,
-          'agentspec.message.content': captureContent ? str((data.message as { content?: unknown } | undefined)?.content ?? data.content) : undefined,
+          'crewcompose.message.from': e.from,
+          'crewcompose.message.to': e.to,
+          'crewcompose.workflow': e.workflow,
+          'crewcompose.workflow.key': key,
+          'crewcompose.stage': e.stage,
+          'crewcompose.command': captureContent ? e.command : program,
+          'crewcompose.message.content': captureContent ? str((data.message as { content?: unknown } | undefined)?.content ?? data.content) : undefined,
         }));
         judge(t, span);
         if (t.decision.verdict === 'deny') span.end(at);
@@ -298,7 +298,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
         span = take(open.scopes, found)?.span;
         if (!span) break;
         judge(t, span);
-        if (typeof data.status === 'string') span.setAttribute('agentspec.status', data.status);
+        if (typeof data.status === 'string') span.setAttribute('crewcompose.status', data.status);
         if (data.status === 'failed' || (typeof data.exit === 'number' && data.exit !== 0)) span.setStatus({ code: SpanStatusCode.ERROR, ...(typeof data.error === 'string' ? { message: data.error } : {}) });
         if (e.name === 'on_workflow_end') for (const scope of open.scopes.filter((s) => s.keys.workflow === e.workflow && s.keys.key === key)) take(open.scopes, scope)?.span.end(at);
         span.end(at);
@@ -307,7 +307,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
       default: {
         // A round, a vote, a gate, a trigger or an extension's event: a point in time under whatever is open.
         const parent = open ? (open.turn?.span ?? crewParent(open, e.workflow, e.stage)) : undefined;
-        span = start(`event ${e.name}`, parent ? within(parent) : ROOT_CONTEXT, attrs({ 'agentspec.event': e.name, 'agentspec.workflow': e.workflow, 'agentspec.stage': e.stage, 'agentspec.gate': e.gate, 'agentspec.trigger': e.trigger, 'agentspec.round': typeof data.round === 'number' ? data.round : undefined }));
+        span = start(`event ${e.name}`, parent ? within(parent) : ROOT_CONTEXT, attrs({ 'crewcompose.event': e.name, 'crewcompose.workflow': e.workflow, 'crewcompose.stage': e.stage, 'crewcompose.gate': e.gate, 'crewcompose.trigger': e.trigger, 'crewcompose.round': typeof data.round === 'number' ? data.round : undefined }));
         judge(t, span);
         span.end(at);
       }

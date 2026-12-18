@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:agentspec:schema:extension:v1",
-  "title": "agentspec extension/v1 manifest",
+  "$id": "urn:crewcompose:schema:extension:v1",
+  "title": "crewcompose extension/v1 manifest",
   "description": "Describes an extension: the top-level agent blocks it owns, each with a JSON Schema, and any hook/guard events it adds. Extensions describe; the consuming runtime decides behaviour.",
   "type": "object",
   "required": ["spec", "id", "version"],

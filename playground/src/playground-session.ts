@@ -13,8 +13,8 @@ import {
   type HumanChannel,
   type PolicyTrace,
   type UiEvent,
-} from '@agentspec/adapter';
-import { registerKest } from '@agentspec/kest';
+} from '@crewcompose/adapter';
+import { registerKest } from '@crewcompose/kest';
 import { findStarter, type Catalogue, type StarterView } from './catalogue.ts';
 import type { HarnessId } from './harness.ts';
 import type { KestSidecar } from './kest.ts';

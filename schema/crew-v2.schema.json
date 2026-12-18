@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:agentspec:schema:crew:v2",
-  "title": "agentspec crew/v2",
+  "$id": "urn:crewcompose:schema:crew:v2",
+  "title": "crewcompose crew/v2",
   "description": "A long-running crew (crew.yaml) with workflows: triggers that wake it, members and templates (dynamic members, one per key), declared CLI commands run as real processes, pipeline workflows of stages with gates, and durable state. See WORKFLOW_SPEC.md. Plain JSON Schema cannot express every rule (step targets, stage and gate names, bindings, shells, file containment, literal secrets); the reference validator enforces the rest.",
   "type": "object",
   "required": [

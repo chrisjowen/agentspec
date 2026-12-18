@@ -1,4 +1,4 @@
-import { modalityOf, type FilePart, type Part } from '@agentspec/adapter';
+import { modalityOf, type FilePart, type Part } from '@crewcompose/adapter';
 
 /** A LangChain content block, loosely: the standard v1 shapes this adapter reads and writes. */
 export type Block = { type: string; [key: string]: unknown };

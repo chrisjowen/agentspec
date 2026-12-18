@@ -12,13 +12,13 @@ A harness adapter runs an `agent/v1` agent on an existing agent harness. Five ad
 
 | Harness | TypeScript | Python |
 | --- | --- | --- |
-| [LangChain Deep Agents](/harnesses/deep-agents/) | `@agentspec/adapter-deepagents` | `agentspec-deepagents` |
-| [Claude Agent SDK](/harnesses/claude-agent-sdk/) | `@agentspec/adapter-claude-agent-sdk` | `agentspec-claude-agent-sdk` |
-| [Pi coding agent](/harnesses/pi/) | `@agentspec/adapter-pi` | |
+| [LangChain Deep Agents](/harnesses/deep-agents/) | `@crewcompose/adapter-deepagents` | `crewcompose-deepagents` |
+| [Claude Agent SDK](/harnesses/claude-agent-sdk/) | `@crewcompose/adapter-claude-agent-sdk` | `crewcompose-claude-agent-sdk` |
+| [Pi coding agent](/harnesses/pi/) | `@crewcompose/adapter-pi` | |
 
 ## How the work is split
 
-Each adapter is a small strategy behind one interface, `HarnessAdapter`. The harness-neutral core, `@agentspec/adapter` in TypeScript and `agentspec-adapter` in Python, does everything that does not depend on the harness, before any session starts:
+Each adapter is a small strategy behind one interface, `HarnessAdapter`. The harness-neutral core, `@crewcompose/adapter` in TypeScript and `crewcompose-adapter` in Python, does everything that does not depend on the harness, before any session starts:
 
 1. **Load, validate and resolve.** It runs the reference validator with a handler catalogue built from your `HandlerRegistry`, then resolves every reference against the lock file: prompts, skills, tool sets, guard sets, MCP definitions, sub-agents and extensions. Tool sets and guard sets are expanded in place.
 2. **Bind.** It finds a host implementation for every function tool, checks every required secret and environment value at once ([pre-flight](/spec/secrets/#pre-flight)), fills `${secret:NAME}` and `${env:NAME}` placeholders from your `secrets` and `environment` resolvers, and requires an applier for every extension block. Each `type: agent` tool becomes a tool that runs the sub-agent on the same adapter.

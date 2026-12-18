@@ -1,5 +1,5 @@
 {
-  "name": "@agentspec/pattern-loop",
+  "name": "@crewcompose/pattern-loop",
   "version": "0.1.0",
   "private": true,
   "description": "The loop@1 for crew/v1: run any pattern again until its result meets the bar or max_iterations (ADK: Iterative Refinement)",
@@ -10,12 +10,12 @@
   },
   "exports": {
     ".": {
-      "agentspec-source": "./src/index.ts",
+      "crewcompose-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./register": {
-      "agentspec-source": "./src/register.ts",
+      "crewcompose-source": "./src/register.ts",
       "types": "./dist/register.d.ts",
       "default": "./dist/register.js"
     }
@@ -26,14 +26,14 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "peerDependencies": {
-    "@agentspec/adapter": "0.1.0"
+    "@crewcompose/adapter": "0.1.0"
   },
   "devDependencies": {
-    "@agentspec/adapter": "0.1.0",
-    "agentspec": "0.1.0",
-    "@agentspec/pattern-review": "0.1.0"
+    "@crewcompose/adapter": "0.1.0",
+    "crewcompose": "0.1.0",
+    "@crewcompose/pattern-review": "0.1.0"
   }
 }

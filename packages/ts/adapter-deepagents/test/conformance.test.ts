@@ -1,4 +1,4 @@
-import { runConformance, runCrewConformance } from '@agentspec/adapter/conformance';
+import { runConformance, runCrewConformance } from '@crewcompose/adapter/conformance';
 import { DeepAgentsAdapter } from '../src/index.ts';
 import { ScriptedChatModel } from '../src/testing.ts';
 

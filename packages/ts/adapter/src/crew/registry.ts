@@ -1,8 +1,8 @@
 import type { PatternStrategy } from './strategy.ts';
 
-/** The npm package that, by convention, provides the strategy for pattern `id`: `@agentspec/pattern-<id>`. */
+/** The npm package that, by convention, provides the strategy for pattern `id`: `@crewcompose/pattern-<id>`. */
 export function patternPackage(id: string): string {
-  return `@agentspec/pattern-${id}`;
+  return `@crewcompose/pattern-${id}`;
 }
 
 /** Strategies registered for the whole process, by a pattern package's `register` import or {@link registerPattern}. */
@@ -10,7 +10,7 @@ const registered = new Map<string, PatternStrategy>();
 
 /**
  * Register a strategy for the whole process: every discovering registry ({@link standardPatterns},
- * the default of `createCrew`) finds it. `import '@agentspec/pattern-<id>/register'` calls this.
+ * the default of `createCrew`) finds it. `import '@crewcompose/pattern-<id>/register'` calls this.
  */
 export function registerPattern(strategy: PatternStrategy): void {
   registered.set(`${strategy.id}@${strategy.major}`, strategy);
@@ -37,7 +37,7 @@ const isStrategy = (value: unknown): value is PatternStrategy =>
 export interface PatternRegistryOptions {
   /**
    * Also find strategies registered for the whole process and in installed pattern packages
-   * (`@agentspec/pattern-<id>`, its `pattern` export). Default false: only what is registered here.
+   * (`@crewcompose/pattern-<id>`, its `pattern` export). Default false: only what is registered here.
    */
   discover?: boolean;
 }
@@ -75,7 +75,7 @@ export class PatternRegistry {
 
 /**
  * The registry `createCrew` uses by default: it discovers installed pattern packages, so
- * installing `@agentspec/pattern-<id>` adds pattern `<id>`. Register your own on top of it.
+ * installing `@crewcompose/pattern-<id>` adds pattern `<id>`. Register your own on top of it.
  */
 export function standardPatterns(): PatternRegistry {
   return new PatternRegistry({ discover: true });

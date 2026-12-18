@@ -1,4 +1,4 @@
-# @agentspec/pattern-loop
+# @crewcompose/pattern-loop
 
 The `loop@1` interaction pattern for [`crew/v1`](../../../CREW_SPEC.md) crews. ADK calls this pattern **Iterative Refinement**.
 
@@ -17,17 +17,17 @@ loop:
 
 ## Install
 
-Installing the package adds the pattern: `createCrew` imports `@agentspec/pattern-loop` when a crew uses `loop@1`, and fails with the package name when it is not installed.
+Installing the package adds the pattern: `createCrew` imports `@crewcompose/pattern-loop` when a crew uses `loop@1`, and fails with the package name when it is not installed.
 
 ```sh
-npm install @agentspec/pattern-loop
+npm install @crewcompose/pattern-loop
 ```
 
 Where importing by name is not possible (a bundle), register it once instead:
 
 ```ts
-import '@agentspec/pattern-loop/register';
+import '@crewcompose/pattern-loop/register';
 // or: createCrew(path, { adapter, patterns: standardPatterns().register(pattern) })
 ```
 
-The pattern's manifest (the schema of its block) is [`registry/pattern/agentspec/loop/1.0.0/pattern.yaml`](../../../registry/pattern/agentspec/loop/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).
+The pattern's manifest (the schema of its block) is [`registry/pattern/crewcompose/loop/1.0.0/pattern.yaml`](../../../registry/pattern/crewcompose/loop/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).

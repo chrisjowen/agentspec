@@ -26,7 +26,7 @@ mcp:
     env:
       FS_MCP_LOG: warn
   analytics:                                # registered definition
-    ref: mcp://agentspec/postgres@3
+    ref: mcp://crewcompose/postgres@3
     tools: [query]
   tickets:
     url: https://tickets.example.com/mcp

@@ -124,7 +124,7 @@ All three also take `auth.bearer` (sent as `Authorization: Bearer <value>`), `he
 
 `pattern` is a reference (`agent/v1` §9) of kind `pattern`, a bare reference resolved against the runtime's default registry (`committee@1`), or a `file:` reference. The pattern part is a manifest (§6.2). A pattern that does not resolve makes the crew file invalid.
 
-This repository's sample registry holds the standard patterns (§7): [`orchestrator@1`](registry/pattern/agentspec/orchestrator/1.0.0/pattern.yaml), [`committee@1`](registry/pattern/agentspec/committee/1.0.0/pattern.yaml), [`parallel@1`](registry/pattern/agentspec/parallel/1.0.0/pattern.yaml), [`hierarchy@1`](registry/pattern/agentspec/hierarchy/1.0.0/pattern.yaml), [`review@1`](registry/pattern/agentspec/review/1.0.0/pattern.yaml), [`loop@1`](registry/pattern/agentspec/loop/1.0.0/pattern.yaml) and [`human@1`](registry/pattern/agentspec/human/1.0.0/pattern.yaml).
+This repository's sample registry holds the standard patterns (§7): [`orchestrator@1`](registry/pattern/crewcompose/orchestrator/1.0.0/pattern.yaml), [`committee@1`](registry/pattern/crewcompose/committee/1.0.0/pattern.yaml), [`parallel@1`](registry/pattern/crewcompose/parallel/1.0.0/pattern.yaml), [`hierarchy@1`](registry/pattern/crewcompose/hierarchy/1.0.0/pattern.yaml), [`review@1`](registry/pattern/crewcompose/review/1.0.0/pattern.yaml), [`loop@1`](registry/pattern/crewcompose/loop/1.0.0/pattern.yaml) and [`human@1`](registry/pattern/crewcompose/human/1.0.0/pattern.yaml).
 
 ### 6.2 Pattern manifests
 
@@ -164,11 +164,11 @@ The runtimes in this repository keep only the strategy interface, the registry a
 
 | | TypeScript | Python |
 | --- | --- | --- |
-| Package | `@agentspec/pattern-<id>`, exporting `pattern` | `agentspec-pattern-<id>`, module `agentspec_pattern_<id>` |
-| Found by | `createCrew`, which imports the package by that name when a crew uses `<id>@<major>`; or `import '@agentspec/pattern-<id>/register'` | `create_crew`, through the `agentspec.patterns` entry point named `<id>` |
+| Package | `@crewcompose/pattern-<id>`, exporting `pattern` | `crewcompose-pattern-<id>`, module `crewcompose_pattern_<id>` |
+| Found by | `createCrew`, which imports the package by that name when a crew uses `<id>@<major>`; or `import '@crewcompose/pattern-<id>/register'` | `create_crew`, through the `crewcompose.patterns` entry point named `<id>` |
 | Registered by hand | `standardPatterns().register(strategy)` | `standard_patterns().register(strategy)` |
 
-When no strategy is registered or installed, the load-time error names the package to install. The crew/v2 crew pattern `supervisor@1` is the package `@agentspec/pattern-supervisor` (its `workflowPattern` export), found the same way by `createWorkflowCrew`.
+When no strategy is registered or installed, the load-time error names the package to install. The crew/v2 crew pattern `supervisor@1` is the package `@crewcompose/pattern-supervisor` (its `workflowPattern` export), found the same way by `createWorkflowCrew`.
 
 ### 6.4 Composition: nested patterns
 
@@ -292,7 +292,7 @@ Human in the loop: the body prepares a result and the run pauses until it is app
 
 The multi-agent patterns of Google's [Agent Development Kit](https://adk.dev/workflows/patterns/) map onto these:
 
-| ADK pattern | agentspec |
+| ADK pattern | Crew Compose |
 | --- | --- |
 | Coordinator/Dispatcher | `orchestrator@1` |
 | Sequential Pipeline | `pipeline@1`, the `crew/v2` workflow pattern ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §7) |
@@ -408,7 +408,7 @@ Resolving a crew file writes `crew.lock` next to `crew.yaml`, in the format of `
 
 Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the whole file, and to remote agents' `headers` as they do to MCP `headers`; `auth.bearer` MUST consist only of placeholders.
 
-A crew file MAY declare the secrets and environment values it uses itself (remote members' `auth` and `headers`, its own handlers) with `secrets` and `environment` blocks, under the rules of `agent/v1` §10.1 and §10.2; `used_by` names `members.<member>` and `handlers.<handler>`. A crew's *effective* set is its own plus every local member's, through their agent files and their sub-agents: what a host must provision to run it. `agentspec secrets crew.yaml` prints it, each user named through the member that brings it in (`members.lead > mcp.github`). Remote members' `auth` secrets are the crew's. The runtime resolves the whole effective set before `on_crew_start` and refuses with every missing name at once (`secret-missing`).
+A crew file MAY declare the secrets and environment values it uses itself (remote members' `auth` and `headers`, its own handlers) with `secrets` and `environment` blocks, under the rules of `agent/v1` §10.1 and §10.2; `used_by` names `members.<member>` and `handlers.<handler>`. A crew's *effective* set is its own plus every local member's, through their agent files and their sub-agents: what a host must provision to run it. `crewcompose secrets crew.yaml` prints it, each user named through the member that brings it in (`members.lead > mcp.github`). Remote members' `auth` secrets are the crew's. The runtime resolves the whole effective set before `on_crew_start` and refuses with every missing name at once (`secret-missing`).
 
 ## 14. Versioning
 

@@ -1,5 +1,5 @@
 import { posix } from 'node:path';
-import { localize, type Metadata } from '@agentspec/adapter';
+import { localize, type Metadata } from '@crewcompose/adapter';
 import { RequestError } from './sandbox.ts';
 
 /** A starter prompt as the page shows it: its label and prompt in one locale. */

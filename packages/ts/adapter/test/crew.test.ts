@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { stringify } from 'yaml';
 import type { HarnessAdapter, SessionPlan } from '../src/adapter.ts';
 import { CONFORMANCE_DIR, ScriptedModel, startFakeRemote } from '../src/conformance/index.ts';
@@ -20,10 +20,10 @@ import type { NativeSession, TurnStore } from '../src/session.ts';
 import { MemorySessionStore } from '../src/sessions/memory.ts';
 import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
 
-const registry = new DirectoryRegistry(join(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'agentspec' });
+const registry = new DirectoryRegistry(join(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'crewcompose' });
 
 function crewDir(crew: Record<string, unknown>, files: Record<string, string> = {}): string {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-crew-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-crew-test-'));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -50,7 +50,7 @@ describe('crews', () => {
 
   it('loads members from the registry by agent:// reference', async () => {
     const crew = await loadCrew(
-      crewDir({ spec: 'crew/v1', name: 'c', pattern: 'committee@1', members: { s: { agent: 'agent://agentspec/security-reviewer@1' } } }),
+      crewDir({ spec: 'crew/v1', name: 'c', pattern: 'committee@1', members: { s: { agent: 'agent://crewcompose/security-reviewer@1' } } }),
       { registry },
     );
     const member = crew.members[0]!;
@@ -65,7 +65,7 @@ describe('crews', () => {
       'a.yaml': agentFile('a'),
       'debate/pattern.yaml': 'spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n',
     });
-    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1 .*install @agentspec\/pattern-debate/);
+    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1 .*install @crewcompose\/pattern-debate/);
   });
 
   it('refuses a nested pattern no runner is registered for, naming its package', async () => {
@@ -73,7 +73,7 @@ describe('crews', () => {
       { spec: 'crew/v1', name: 'c', pattern: 'loop@1', members: { a: { agent: 'file:./a.yaml' } }, loop: { max_iterations: 2, body: { pattern: 'file:./debate', debate: {} } } },
       { 'a.yaml': agentFile('a'), 'debate/pattern.yaml': 'spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n' },
     );
-    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1 \(file:\.\/debate\); install @agentspec\/pattern-debate/);
+    await assert.rejects(createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry }), /no runner is registered for pattern debate@1 \(file:\.\/debate\); install @crewcompose\/pattern-debate/);
   });
 
   it('finds installed pattern packages and process-wide registrations only when discovering', async () => {

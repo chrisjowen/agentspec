@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../../schema/crew.schema.json
-# A crew guarded by Kest (optional: Kest is installed separately, see packages/py/agentspec-kest).
+# A crew guarded by Kest (optional: Kest is installed separately, see packages/py/crewcompose-kest).
 # The lead reads the web and hands work to the operator, who has a shell. Every tool call and
 # message is signed into one Kest lineage for the run; reading the web taints it, and the
 # operator's Rego policy refuses risky commands, and any command that writes once the lineage

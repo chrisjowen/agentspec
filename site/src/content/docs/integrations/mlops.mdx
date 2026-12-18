@@ -23,8 +23,8 @@ mlops:
 ```
 
 ```sh
-npm install @agentspec/mlops            # TypeScript
-pip install agentspec-mlops             # Python
+npm install @crewcompose/mlops            # TypeScript
+pip install crewcompose-mlops             # Python
 ```
 
 An agent whose file has an `mlops:` block gets run tracking without further code: `createAgent` and `createCrew` (and `create_agent`, `create_crew`) load the package and attach it. If the package is not installed, the exporter is unknown, an evaluator is not registered or a credential is missing, the agent fails to bind rather than run untracked.
@@ -60,7 +60,7 @@ Two runs with the same `prompt.sha256` and `lock.sha256` used the same prompt an
 Evaluators are host code, registered by the names files use. Each gets the finished run and returns a number or named scores:
 
 ```ts
-import { registerEvaluator, scoreRun } from '@agentspec/mlops';
+import { registerEvaluator, scoreRun } from '@crewcompose/mlops';
 
 registerEvaluator('labelled', (run) => (/^(bug|feature|question):/.test(run.output ?? '') ? 1 : 0));
 
@@ -69,7 +69,7 @@ await scoreRun(session.id, { name: 'human', value: 0.8, comment: 'right label, t
 ```
 
 ```python
-from agentspec_mlops import Score, register_evaluator, score_run
+from crewcompose_mlops import Score, register_evaluator, score_run
 
 register_evaluator("labelled", lambda run: 1.0 if run.output and run.output.startswith("bug:") else 0.0)
 await score_run(session.id, Score("human", 0.8))
@@ -78,10 +78,10 @@ await score_run(session.id, Score("human", 0.8))
 A failed export or evaluator never fails the run; it is reported (a warning by default, or your `onError`). For a backend we do not ship, register an exporter: an object with `export(run)` and `score(run, exported, scores)`, built from the runtime's secrets:
 
 ```ts
-import { mlops } from '@agentspec/mlops';
+import { mlops } from '@crewcompose/mlops';
 
 const tracking = mlops({ exporters: { warehouse: ({ secrets }) => new WarehouseExporter(secrets('WAREHOUSE_URL')) } });
 const agent = await createAgent('config.yaml', { adapter, instrumentation: [tracking] });
 ```
 
-Pair it with [`otel@1`](/integrations/otel/) for traces of the same runs; [`examples/telemetry`](https://github.com/chrisjowen/agentspec/tree/main/examples/telemetry) declares both.
+Pair it with [`otel@1`](/integrations/otel/) for traces of the same runs; [`examples/telemetry`](https://github.com/chrisjowen/crewcompose/tree/main/examples/telemetry) declares both.

@@ -3,7 +3,7 @@ title: Generative UI (ui@1)
 description: Let an agent answer with a component tree from a declared, locked component library (OpenUI style). Trees are validated against the library's schema, pass through every adapter unchanged, are checked by after_ui guards and always carry a text fallback.
 ---
 
-The `ui@1` extension lets an agent answer with UI: cards, tables, forms. The model emits a tree of components from a declared **component library**, the runtime validates it against the library's own schema, guards check it, and the host renders it. agentspec never interprets components and ties no agent to one UI framework: a library is data, and every UI answer has a text fallback.
+The `ui@1` extension lets an agent answer with UI: cards, tables, forms. The model emits a tree of components from a declared **component library**, the runtime validates it against the library's own schema, guards check it, and the host renders it. Crew Compose never interprets components and ties no agent to one UI framework: a library is data, and every UI answer has a text fallback.
 
 ```yaml
 spec: agent/v1
@@ -11,7 +11,7 @@ name: trip-planner
 prompt: Plan trips. Show options as cards and ask for dates with a form.
 extensions: [ui@1]
 ui:
-  library: ui-lib://agentspec/openui@1          # resolved, hashed and locked like any part
+  library: ui-lib://crewcompose/openui@1          # resolved, hashed and locked like any part
   components: [stack, card, text, form, "acme.*"]  # optional allow-list (globs), checked on every node
   fallback: text                                # text (default), markdown or omit
   max_bytes: 65536                              # the largest tree, as compact JSON
@@ -34,7 +34,7 @@ output: { kind: ui }
 
 `ui.library` is a `ui-lib://` reference or a `file:` reference to a `ui-library/v1` part: `library.yaml` in a directory part.
 
-```yaml title="registry/ui-lib/agentspec/openui/1.0.0/library.yaml"
+```yaml title="registry/ui-lib/crewcompose/openui/1.0.0/library.yaml"
 spec: ui-library/v1
 id: openui
 version: 1.0.0
@@ -69,7 +69,7 @@ A valid tree reaches the host unchanged, as a `ui` event next to the answer's te
 {
   "type": "ui",
   "id": "s1:ui:1",
-  "library": "ui-lib://agentspec/openui@1.0.0",
+  "library": "ui-lib://crewcompose/openui@1.0.0",
   "payload": { "component": "card", "props": { "title": "Lisbon: €420" } },
   "fallback": "Lisbon: €420",
   "fallbackType": "text/plain"

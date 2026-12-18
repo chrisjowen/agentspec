@@ -5,7 +5,7 @@ description: What a conforming validator checks, every diagnostic code the refer
 
 import SpecTable from '../../../components/SpecTable.astro';
 
-`agent/v1` has no warnings. Every rule that makes a file invalid is an error, a conforming runtime rejects anything a conforming validator rejects, and nothing in an invalid file is loaded. The [`agentspec` CLI](/start/cli/) is the reference validator.
+`agent/v1` has no warnings. Every rule that makes a file invalid is an error, a conforming runtime rejects anything a conforming validator rejects, and nothing in an invalid file is loaded. The [`crewcompose` CLI](/start/cli/) is the reference validator.
 
 ## What is checked
 
@@ -83,7 +83,7 @@ guards:
 ```
 
 ```yaml expect=extension-unresolved
-extensions: [ext://agentspec/missing@1]
+extensions: [ext://crewcompose/missing@1]
 ```
 
 ```yaml expect=io

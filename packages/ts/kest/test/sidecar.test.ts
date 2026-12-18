@@ -1,5 +1,5 @@
 /**
- * End to end: the real Python sidecar (`agentspec-kest serve`, from the uv workspace) running Kest's
+ * End to end: the real Python sidecar (`crewcompose-kest serve`, from the uv workspace) running Kest's
  * Rego and Cedar engines behind the TypeScript adapter's crews and workflows.
  */
 import assert from 'node:assert/strict';
@@ -9,18 +9,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createWorkflowCrew, HandlerRegistry, loadCrew, Policy, type HarnessAdapter, type LocalMemberSpec } from '@agentspec/adapter';
-import { DirectoryRegistry } from 'agentspec';
+import { createWorkflowCrew, HandlerRegistry, loadCrew, Policy, type HarnessAdapter, type LocalMemberSpec } from '@crewcompose/adapter';
+import { DirectoryRegistry } from 'crewcompose';
 import { KestClient, registerKest } from '../src/index.ts';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '../../../..');
 const EXAMPLE = join(ROOT, 'examples/kest-crew');
-const registry = new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' });
+const registry = new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' });
 const uv = spawnSync('uv', ['--version']).status === 0;
 
-/** Start `agentspec-kest serve` on a free port and wait until it listens. */
+/** Start `crewcompose-kest serve` on a free port and wait until it listens. */
 async function startSidecar(args: string[]): Promise<{ client: KestClient; process: ChildProcess }> {
-  const child = spawn('uv', ['run', '--frozen', '--all-packages', 'agentspec-kest', 'serve', '--port', '0', ...args], {
+  const child = spawn('uv', ['run', '--frozen', '--all-packages', 'crewcompose-kest', 'serve', '--port', '0', ...args], {
     cwd: ROOT,
     env: { ...process.env, KEST_SIGNING_KEY: '11'.repeat(32) },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -96,7 +96,7 @@ describe('the kest handlers against the real sidecar', { skip: uv ? false : 'uv 
   });
 
   it('refuses a risky crew/v2 command, decides a gate and signs each command into the instance lineage', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentspec-kest-'));
+    const dir = mkdtempSync(join(tmpdir(), 'crewcompose-kest-'));
     writeFileSync(
       join(dir, 'commands.rego'),
       'package crew.commands\nimport rego.v1\ndefault allow := false\nallow if not contains(input.object.id, "rm -rf")\nreason := "rm -rf is not allowed" if contains(input.object.id, "rm -rf")\n',
