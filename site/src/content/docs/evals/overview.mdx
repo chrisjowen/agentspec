@@ -196,7 +196,7 @@ cases:
 
 ## Expectations
 
-Each entry of `expect` is a mapping with exactly one key, evaluated after the run against the attempt's [result](#the-result-and-the-transcript) and transcript. An attempt passes when every expectation holds.
+Each entry of `expect` is a mapping with exactly one key, evaluated after the run against the attempt's [result](#the-result-and-the-transcript) and transcript. An attempt passes when every expectation holds, no case cap is exceeded and no limit stopped the run (see [limits](#repeats-models-and-limits) below).
 
 <SpecTable table="evalExpectations" />
 
@@ -298,7 +298,7 @@ Models are not deterministic, so a case can make several attempts and say how ma
 | `repeat` | How many attempts the case makes, 1 to 100 (default 1). Each runs in a fresh session, or a fresh crew run, with fresh fixtures. |
 | `pass_rate` | The fraction of attempts that must pass, 0 to 1 (default 1). |
 | `model` | `{ prefer, reasoning }`, the shape of the agent's [`model`](/spec/model/): replaces the subject's preferences for the run, for example to run on a cheaper model. For a crew it applies to every local member. |
-| `limits` | Caps for each attempt: `max_turns`, `max_tool_calls`, `max_cost_usd`, `max_tokens`. An attempt that goes over one fails. The subject's own limits still apply, so these can only be tighter. |
+| `limits` | Caps for each attempt: `max_turns`, `max_tool_calls`, `max_cost_usd`, `max_tokens`. An attempt that goes over one fails, as does one the subject's own limit stopped before it finished. These caps can only be tighter than the subject's own limits, which still apply during the run. |
 
 ```yaml
 spec: evals/v1

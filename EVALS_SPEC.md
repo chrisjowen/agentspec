@@ -106,9 +106,9 @@ Guards and hooks are **not** doubled. They are the behaviour under test: they ru
 ## 5. Runs
 
 - **`repeat`** (integer 1–100, default 1): how many attempts the case makes, each in a fresh session (a fresh crew run) with fresh fixtures.
-- **`pass_rate`** (number 0–1, default 1): the fraction of attempts that must pass for the case to pass. An attempt passes when every expectation holds. The report lists **every** attempt; a flaky case is never reported as one pass.
+- **`pass_rate`** (number 0–1, default 1): the fraction of attempts that must pass for the case to pass. An attempt passes when every expectation holds, no case cap is exceeded and no limit (the case's or the subject's own) stopped the run. The report lists **every** attempt; a flaky case is never reported as one pass.
 - **`model`** (`{ prefer, reasoning }`, the shape of `SPEC.md` §5): replaces the subject's model preferences for the run, for example to run cases on a cheaper model. For a crew it applies to every local member. The report records the preferences requested and, when the harness reports it, the model actually used, so a substitution is visible (`SPEC.md` §5).
-- **`limits`**: caps for each attempt, checked against what the attempt used: `max_turns`, `max_tool_calls`, `max_cost_usd`, `max_tokens`. An attempt that goes over a cap fails (its `limits` result says which). The subject's own limits still apply during the run; these can only be tighter.
+- **`limits`**: caps for each attempt, checked against what the attempt used: `max_turns`, `max_tool_calls`, `max_cost_usd`, `max_tokens`. An attempt that goes over a cap fails (its `limits` result says which), as does one the subject's own limit stopped before it finished. The subject's own limits still apply during the run; these can only be tighter.
 
 ## 6. Expectations
 
