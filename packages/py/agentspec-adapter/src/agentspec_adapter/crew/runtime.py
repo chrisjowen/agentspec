@@ -99,9 +99,7 @@ async def create_crew(
     )
     # Pre-flight: the crew's own secrets and every local member's, all missing ones at once, before anything connects.
     local = [(m.name, m.agent) for m in crew.members if m.kind == "local"]
-    assert_crew_preflight(
-        crew.name, crew.secrets, crew.environment, local, Needs(secrets, environment), crew.secrets_declared
-    )
+    assert_crew_preflight(crew.name, crew.secrets, crew.environment, local, Needs(secrets, environment), crew.secrets_declared)
     registry_ = patterns or standard_patterns()
     # The strategy for the crew's pattern and for every pattern nested in its block.
     strategies: dict[str, PatternStrategy] = {}
@@ -152,22 +150,15 @@ async def create_crew(
                     ),
                 )
                 agents[spec.name] = member_agent
-                notices.extend(
-                    UnsupportedIssue(n.part, f"/members/{spec.name}{n.pointer}", n.message)
-                    for n in member_agent.notices
-                )
+                notices.extend(UnsupportedIssue(n.part, f"/members/{spec.name}{n.pointer}", n.message) for n in member_agent.notices)
                 if spec.overrides.workspace is not None:
                     issues.extend(
                         UnsupportedIssue(i.part, f"/members/{spec.name}/overrides/workspace", i.message)
-                        for i in override_workspace_issues(
-                            spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities
-                        )
+                        for i in override_workspace_issues(spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities)
                     )
                     notices.extend(
                         UnsupportedIssue(n.part, f"/members/{spec.name}/overrides/workspace", n.message)
-                        for n in override_workspace_notices(
-                            spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities
-                        )
+                        for n in override_workspace_notices(spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities)
                     )
                 bound_adapters[spec.name] = member_adapter
                 members.append(
@@ -182,9 +173,7 @@ async def create_crew(
                     )
                 )
             else:
-                filled = fill_remote_secrets(
-                    spec.remote, secrets, f'remote member "{spec.name}"', environment, crew.environment
-                )
+                filled = fill_remote_secrets(spec.remote, secrets, f'remote member "{spec.name}"', environment, crew.environment)
                 connection = await connect_remote(filled, remote)
                 connections[spec.name] = connection
                 description = (

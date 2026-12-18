@@ -68,32 +68,16 @@ DEFAULT_MODELS: dict[str, ModelOption[str]] = {
 
 CAPABILITIES: CapabilityMatrix = {
     "prompt": Capability("native", "Passed as `system_prompt` (replaces Claude Code's default prompt)."),
-    "model.prefer": Capability(
-        "native",
-        "First Claude family becomes the `model` alias (`opus`, `sonnet`, `haiku`); other families are refused.",
-    ),
+    "model.prefer": Capability("native", "First Claude family becomes the `model` alias (`opus`, `sonnet`, `haiku`); other families are refused."),
     "model.reasoning": Capability("native", "Passed as `effort`."),
     "model.min_context": Capability("native", "Families whose table entry has a smaller context window are skipped."),
-    "model.fallback": Capability(
-        "unsupported",
-        "Not mapped yet: the SDK's own model fallback is not driven by `model.fallback`, so a declared one is refused.",
-    ),
-    "model.context": Capability(
-        "unsupported",
-        "Not mapped yet: the SDK compacts on its own, so a declared context policy is refused rather than overridden silently.",
-    ),
+    "model.fallback": Capability("unsupported", "Not mapped yet: the SDK's own model fallback is not driven by `model.fallback`, so a declared one is refused."),
+    "model.context": Capability("unsupported", "Not mapped yet: the SDK compacts on its own, so a declared context policy is refused rather than overridden silently."),
     "params": Capability("emulated", "Validated by the core; reach tools and handlers through their context."),
-    "tools.function": Capability(
-        "native", f"Served by an in-process SDK MCP server (`{TOOLS_SERVER}`) with the JSON Schema as `input_schema`."
-    ),
+    "tools.function": Capability("native", f"Served by an in-process SDK MCP server (`{TOOLS_SERVER}`) with the JSON Schema as `input_schema`."),
     "tools.toolset": Capability("native", "Expanded by the core into function tools."),
-    "tools.agent": Capability(
-        "emulated",
-        "A tool that runs the sub-agent in its own SDK session (not an `agents` definition, so guards match the tool name).",
-    ),
-    "tools.remote": Capability(
-        "emulated", f"A tool on the `{TOOLS_SERVER}` server that the core binds to the remote agent (A2A, MCP or HTTP)."
-    ),
+    "tools.agent": Capability("emulated", "A tool that runs the sub-agent in its own SDK session (not an `agents` definition, so guards match the tool name)."),
+    "tools.remote": Capability("emulated", f"A tool on the `{TOOLS_SERVER}` server that the core binds to the remote agent (A2A, MCP or HTTP)."),
     "mcp.local": Capability("native", "Passed in `mcp_servers` (stdio)."),
     "mcp.remote": Capability("native", "Passed in `mcp_servers` (http)."),
     "mcp.registered": Capability("native", "Resolved by the core to a local or remote server."),
@@ -101,49 +85,27 @@ CAPABILITIES: CapabilityMatrix = {
         "emulated",
         "Unlisted tools are denied in PreToolUse (Claude Code has no per-server tool filter); listed tools are checked with `get_mcp_status()` at session start.",
     ),
-    "skills": Capability(
-        "native", "Packaged as a local plugin (`plugins`) with `setting_sources=[]`, so only the agent's skills load."
-    ),
+    "skills": Capability("native", "Packaged as a local plugin (`plugins`) with `setting_sources=[]`, so only the agent's skills load."),
     "events.session": Capability("emulated", "Run by the core around the SDK client session."),
     "events.turn": Capability("emulated", "Run by the core around each `client.query`."),
-    "events.tool": Capability(
-        "native", "PreToolUse (permissionDecision allow/deny) and PostToolUse (updated tool output) hook callbacks."
-    ),
+    "events.tool": Capability("native", "PreToolUse (permissionDecision allow/deny) and PostToolUse (updated tool output) hook callbacks."),
     "events.response": Capability("emulated", "Run by the core on the `ResultMessage` text before it is returned."),
     "events.extension": Capability("emulated", "Fired by the host with `session.dispatch`."),
     "guards.ask": Capability("emulated", "Resolved by the host approver inside the PreToolUse callback."),
-    "limits.steps": Capability(
-        "unsupported",
-        "Not mapped yet: the SDK's `max_turns` is not driven by `max_steps`, so a declared one is refused.",
-    ),
-    "limits.tokens": Capability(
-        "unsupported", "Not mapped yet: token usage is not reported per call, so declared token limits are refused."
-    ),
+    "limits.steps": Capability("unsupported", "Not mapped yet: the SDK's `max_turns` is not driven by `max_steps`, so a declared one is refused."),
+    "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported per call, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
     "workspace.fs": Capability(
         "emulated",
         "The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies.",
     ),
-    "workspace.network": Capability(
-        "emulated",
-        "The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included.",
-    ),
-    "output.json": Capability(
-        "emulated",
-        "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.",
-    ),
-    "output.ui": Capability(
-        "emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."
-    ),
-    "io.input.image": Capability(
-        "native",
-        "JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content.",
-    ),
+    "workspace.network": Capability("emulated", "The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included."),
+    "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
+    "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
+    "io.input.image": Capability("native", "JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content."),
     "io.input.audio": Capability("unsupported", "Claude Code passes no audio to the model."),
     "io.input.video": Capability("unsupported", "Claude Code passes no video to the model."),
-    "io.input.file": Capability(
-        "native", "PDF and text files as `document` blocks in the user message; tool results carry images only."
-    ),
+    "io.input.file": Capability("native", "PDF and text files as `document` blocks in the user message; tool results carry images only."),
     "io.output.image": Capability("unsupported", "Claude Code answers with text only."),
     "io.output.audio": Capability("unsupported", "Claude Code answers with text only."),
     "io.output.video": Capability("unsupported", "Claude Code answers with text only."),
@@ -278,16 +240,12 @@ class ClaudeAgentSdkAdapter:
         self._on_notice = on_notice
 
     def _choose(self, prefs: ModelPreferences | None):
-        return select_model(
-            prefs, self._models, harness=HARNESS, default_family="claude-sonnet", override=self._override
-        )
+        return select_model(prefs, self._models, harness=HARNESS, default_family="claude-sonnet", override=self._override)
 
     def prepare(self, agent: ResolvedAgent) -> None:
         assert_supported(HARNESS, agent, CAPABILITIES)
         if agent.tools and any(s.name == TOOLS_SERVER for s in agent.mcp):
-            raise BindingError(
-                f'{HARNESS}: the MCP server name "{TOOLS_SERVER}" is reserved for the agent\'s own tools'
-            )
+            raise BindingError(f'{HARNESS}: the MCP server name "{TOOLS_SERVER}" is reserved for the agent\'s own tools')
         self._choose(agent.model)
 
     async def create_session(self, plan: SessionPlan) -> ClaudeSession:
@@ -306,12 +264,9 @@ class ClaudeAgentSdkAdapter:
             """What a tool result may carry: the calling session's io.input (a delegate's own, for its tools)."""
             io = (subagents[owner].plan if owner is not None else plan).agent.io.input
             return IoDirection(True, io.image, io.audio, io.video, io.file)
-
         subagents = {s.name: s for s in plan.subagents}
 
-        def describe(
-            name: str, args: dict[str, Any]
-        ) -> tuple[ToolCallInfo, ToolCallGate, str | None, SubAgentPlan | None]:
+        def describe(name: str, args: dict[str, Any]) -> tuple[ToolCallInfo, ToolCallGate, str | None, SubAgentPlan | None]:
             """Which session a tool call belongs to and how guards name it: (info, gate, owning delegate, delegated sub-agent).
 
             A crew delegate's tools are `<delegate>__<tool>` on the in-process server and are gated by
@@ -332,13 +287,7 @@ class ClaudeAgentSdkAdapter:
             return ToolCallInfo(name, name, args), plan.gate, None, None
 
         def deny(reason: str) -> dict[str, Any]:
-            return {
-                "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }
-            }
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
         async def pre(data: dict[str, Any], _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
             info, gate, owner, sub = describe(data["tool_name"], data.get("tool_input") or {})
@@ -395,10 +344,7 @@ class ClaudeAgentSdkAdapter:
             decision = await gate.after(info, data.get("error") or "", True)
             if decision.allowed:
                 return {}
-            output = {
-                "hookEventName": "PostToolUseFailure",
-                "additionalContext": denied_message("after_tool_call", decision.reason),
-            }
+            output = {"hookEventName": "PostToolUseFailure", "additionalContext": denied_message("after_tool_call", decision.reason)}
             return {"hookSpecificOutput": output}
 
         async def deny_unasked(tool_name: str, _input: dict[str, Any], _context: Any) -> PermissionResultDeny:
@@ -406,14 +352,7 @@ class ClaudeAgentSdkAdapter:
             return PermissionResultDeny(message=f"{tool_name} was not allowed by the agent's guards")
 
         # The delegates' tools share the in-process server, named for their delegate.
-        served = [
-            *plan.tools,
-            *(
-                dataclasses.replace(t, name=delegate_tool_name(s.name, t.name))
-                for s in plan.subagents
-                for t in s.plan.tools
-            ),
-        ]
+        served = [*plan.tools, *(dataclasses.replace(t, name=delegate_tool_name(s.name, t.name)) for s in plan.subagents for t in s.plan.tools)]
         agents: dict[str, AgentDefinition] = {}
         for sub in plan.subagents:
             sub_choice = self._choose(sub.plan.model)
@@ -429,12 +368,7 @@ class ClaudeAgentSdkAdapter:
             mcp_servers[TOOLS_SERVER] = create_sdk_mcp_server(TOOLS_SERVER, tools=[_sdk_tool(t) for t in served])
         for server in plan.mcp:
             if server.transport == "stdio":
-                mcp_servers[server.name] = {
-                    "type": "stdio",
-                    "command": server.command,
-                    "args": server.args,
-                    "env": server.env,
-                }
+                mcp_servers[server.name] = {"type": "stdio", "command": server.command, "args": server.args, "env": server.env}
             else:
                 mcp_servers[server.name] = {"type": "http", "url": server.url, "headers": server.headers}
 
@@ -443,15 +377,7 @@ class ClaudeAgentSdkAdapter:
             plugin_dir = tempfile.mkdtemp(prefix="agentspec-claude-plugin-")
             manifest = Path(plugin_dir, ".claude-plugin", "plugin.json")
             manifest.parent.mkdir(parents=True)
-            manifest.write_text(
-                json.dumps(
-                    {
-                        "name": "agentspec-skills",
-                        "version": "0.1.0",
-                        "description": f"Skills of agent {plan.agent.name}",
-                    }
-                )
-            )
+            manifest.write_text(json.dumps({"name": "agentspec-skills", "version": "0.1.0", "description": f"Skills of agent {plan.agent.name}"}))
             materialize_skills(plan.skills, Path(plugin_dir, "skills"))
 
         fields: dict[str, Any] = {
@@ -505,9 +431,7 @@ class ClaudeAgentSdkAdapter:
                 st = status.get(server.name)
                 if st is None or st.get("status") != "connected":
                     state = st.get("status") if st else "unknown"
-                    raise BindingError(
-                        f'mcp server "{server.name}" did not connect ({state}{": " + st["error"] if st and st.get("error") else ""})'
-                    )
+                    raise BindingError(f'mcp server "{server.name}" did not connect ({state}{": " + st["error"] if st and st.get("error") else ""})')
                 published = [t["name"] for t in st.get("tools") or []]
                 missing = [t for t in server.tools or [] if t not in published]
                 if missing:

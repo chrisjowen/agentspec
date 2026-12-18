@@ -241,10 +241,7 @@ class Agent:
         }
         notices = [
             *workspace_notices(definition, options.adapter.capabilities),
-            *(
-                UnsupportedIssue(part, "/" + part.replace(".", "/", 1), f"disabled: {reason}")
-                for part, reason in checked.disabled.items()
-            ),
+            *(UnsupportedIssue(part, "/" + part.replace(".", "/", 1), f"disabled: {reason}") for part, reason in checked.disabled.items()),
         ]
         return cls(definition, options, sub_agents, appliers, compose_observers(options.observe, instrumented), notices)
 
@@ -306,11 +303,7 @@ class Agent:
         spec = self.definition.output
         if spec is None:
             return None
-        resolved = (
-            support
-            if support is not None
-            else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
-        )
+        resolved = support if support is not None else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
         return session_output(spec, resolved)
 
     def plan(
@@ -357,9 +350,7 @@ class Agent:
         session_id = session_id or str(uuid.uuid4())
         own = [self.definition.workspace] if self.definition.workspace is not None else []
         effective_cwd = cwd if cwd is not None else (None if self.definition.workspace is not None else inherited_cwd)
-        workspace = WorkspaceGuard(
-            workspace_root or self._options.workspace_root or os.getcwd(), [*own, *(boundaries or [])], effective_cwd
-        )
+        workspace = WorkspaceGuard(workspace_root or self._options.workspace_root or os.getcwd(), [*own, *(boundaries or [])], effective_cwd)
         bounded = bool(workspace.boundaries)
         policy = Policy(
             definition,
@@ -369,25 +360,17 @@ class Agent:
             self._options.on_hook_error,
             observe=self._observe,
         )
-        prompt = "\n\n".join(
-            p for p in (self._prompt(definition, described), prompt_append, out.prompt if out else None) if p
-        )
+        prompt = "\n\n".join(p for p in (self._prompt(definition, described), prompt_append, out.prompt if out else None) if p)
         tightened = tighten_limits(definition.limits, limits)
         budget = budget_issues(tightened, getattr(self.adapter, "crew", None))
         if budget:
             raise UnsupportedFeatureError(self.adapter.id, budget)
         meter = SessionMeter(tightened, policy)
         model = definition.model
-        bound = [
-            *self._tools(definition, session_id, params, meter, workspace, disabled),
-            *(tools or []),
-            *([out.tool] if out and out.tool else []),
-        ]
+        bound = [*self._tools(definition, session_id, params, meter, workspace, disabled), *(tools or []), *([out.tool] if out and out.tool else [])]
         servers = []
         for server in definition.mcp:
-            if f"mcp.{server.name}" in disabled or (
-                server.transport == "http" and bounded and not workspace.allows_url(server.url or "")
-            ):
+            if f"mcp.{server.name}" in disabled or (server.transport == "http" and bounded and not workspace.allows_url(server.url or "")):
                 continue
             filled = fill_server(server, _needs(self._options), self.definition.environment)
             servers.append(replace(filled, cwd=workspace.cwd) if filled.transport == "stdio" and bounded else filled)
@@ -405,9 +388,7 @@ class Agent:
             limits=meter,
             fallback=ModelFallback(model, policy, bool(bound) or bool(definition.mcp)),
             subagents=list(subagents or []),
-            context=ContextManager(model.context, policy, self._options.summarizers)
-            if model and model.context
-            else None,
+            context=ContextManager(model.context, policy, self._options.summarizers) if model and model.context else None,
             output=out.plan if out else None,
             workspace=PlanWorkspace(workspace.root, workspace.cwd) if bounded else None,
         )
@@ -455,27 +436,17 @@ class Agent:
         disabled: dict[str, str],
     ) -> list[BoundTool]:
         needs = _needs(self._options)
-        enabled = [
-            t for t in definition.tools if (t.part if t.kind == "function" else f"tools.{t.name}") not in disabled
-        ]
+        enabled = [t for t in definition.tools if (t.part if t.kind == "function" else f"tools.{t.name}") not in disabled]
         remotes = {}
         blocked = {}
         for tool in enabled:
             if tool.kind != "remote" or tool.name in self._options.doubles:
                 continue
-            spec = fill_remote_secrets(
-                tool.remote,
-                needs.secrets,
-                f'remote agent tool "{tool.name}"',
-                needs.environment,
-                self.definition.environment,
-            )
+            spec = fill_remote_secrets(tool.remote, needs.secrets, f'remote agent tool "{tool.name}"', needs.environment, self.definition.environment)
             remotes[tool.name] = spec
             endpoint = spec.card or spec.url
             if workspace.boundaries and endpoint is not None and not workspace.allows_url(endpoint):
-                blocked[tool.name] = (
-                    f"[remote agent {tool.name}: workspace: {endpoint} is not on the network allow-list]"
-                )
+                blocked[tool.name] = f"[remote agent {tool.name}: workspace: {endpoint} is not on the network allow-list]"
 
         async def run_sub_agent(name: str, prompt: str, sub_params: dict[str, Any]) -> list[Part]:
             # A sub-agent works under its parent's root, never with a wider boundary than the parent's.
@@ -520,9 +491,4 @@ class Agent:
 
 
 def _needs(options: AgentOptions) -> Needs:
-    return Needs(
-        options.secrets,
-        options.environment,
-        options.tool_secrets,
-        frozenset(f"tools.{name}" for name in options.doubles),
-    )
+    return Needs(options.secrets, options.environment, options.tool_secrets, frozenset(f"tools.{name}" for name in options.doubles))

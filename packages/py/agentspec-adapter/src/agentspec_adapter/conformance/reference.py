@@ -19,9 +19,7 @@ _none = Capability("unsupported", "The reference harness has no MCP client.")
 _input = Capability("native", "Shown to the scripted model as a file part.")
 _output = Capability("native", "Returned from the script as a file part.")
 _NOTES = {
-    "model.fallback": Capability(
-        "native", "Switches between the scenario's model families when a scripted call fails."
-    ),
+    "model.fallback": Capability("native", "Switches between the scenario's model families when a scripted call fails."),
     "model.context": Capability("native", "Applied to the history before every scripted call."),
     "limits.steps": Capability("native", "Counted before every scripted call."),
     "limits.tokens": Capability("native", "Each scripted call reports its usage."),
@@ -43,12 +41,8 @@ def _capability(part: str) -> Capability:
 
 
 CAPABILITIES = {part: _capability(part) for part in CAPABILITY_PARTS}
-CAPABILITIES["workspace.fs"] = Capability(
-    "emulated", "The core's workspace guard checks every tool call's path arguments."
-)
-CAPABILITIES["workspace.network"] = Capability(
-    "emulated", "The core's workspace guard checks every tool call's URL arguments."
-)
+CAPABILITIES["workspace.fs"] = Capability("emulated", "The core's workspace guard checks every tool call's path arguments.")
+CAPABILITIES["workspace.network"] = Capability("emulated", "The core's workspace guard checks every tool call's URL arguments.")
 
 #: The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too.
 CREW: CrewCapabilities = {
@@ -173,9 +167,7 @@ async def _loop(
                     model.saw_system_prompt(sub.plan.prompt)
                     sub_convo = _Conversation()
                     try:
-                        answer = (
-                            await _loop(model, sub.plan, sub.plan.tools, sub.plan.gate, sub_convo, serves_from(model))
-                        ).text
+                        answer = (await _loop(model, sub.plan, sub.plan.tools, sub.plan.gate, sub_convo, serves_from(model))).text
                     except LimitExceededError as error:
                         # A limit ends the delegate's turn, not the lead's: the lead is told why.
                         result, is_error = f"[{sub.name}: {error}]", True

@@ -223,28 +223,19 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
 _UNDECLARED = Capability("unsupported", "the harness does not declare this part")
 
 
-def _workspace_gaps(
-    mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], matrix: CapabilityMatrix
-) -> list[UnsupportedIssue]:
+
+def _workspace_gaps(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
     """Where a workspace cannot be enforced at the strength it asks for.
 
     An unsupported workspace part, and a local MCP server when the harness only emulates the
     boundary (the emulated guard sees tool calls, not what a server process does on its own).
     """
-    gaps = [
-        UnsupportedIssue(part, "/workspace", matrix[part].note)
-        for part in _WORKSPACE_PARTS
-        if matrix[part].support == "unsupported"
-    ]
+    gaps = [UnsupportedIssue(part, "/workspace", matrix[part].note) for part in _WORKSPACE_PARTS if matrix[part].support == "unsupported"]
     emulated = [part for part in _WORKSPACE_PARTS if matrix[part].support == "emulated"]
     for server in mcp:
         if server.transport == "stdio" and emulated:
             gaps.append(
-                UnsupportedIssue(
-                    emulated[0],
-                    f"/mcp/{server.name}",
-                    "a local MCP server's own file and network access is outside the emulated workspace guard",
-                )
+                UnsupportedIssue(emulated[0], f"/mcp/{server.name}", "a local MCP server's own file and network access is outside the emulated workspace guard")
             )
     return gaps
 
@@ -256,12 +247,7 @@ def unsupported_issues(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[U
     `limit-unsupported` (§7.5).
     """
     issues = [
-        UnsupportedIssue(
-            part,
-            pointer,
-            matrix.get(part, _UNDECLARED).note,
-            "limit-unsupported" if part.startswith("limits.") else None,
-        )
+        UnsupportedIssue(part, pointer, matrix.get(part, _UNDECLARED).note, "limit-unsupported" if part.startswith("limits.") else None)
         for part, pointer in parts_used(agent)
         if part not in _WORKSPACE_PARTS and matrix.get(part, _UNDECLARED).support == "unsupported"
     ]
@@ -274,14 +260,10 @@ def workspace_notices(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[Un
     """What a `best_effort` workspace leaves unenforced on this harness, for the operator (agent/v1 §6.6)."""
     if agent.workspace is None or agent.workspace.enforce != "best_effort":
         return []
-    return [
-        UnsupportedIssue(g.part, g.pointer, f"not enforced: {g.message}") for g in _workspace_gaps(agent.mcp, matrix)
-    ]
+    return [UnsupportedIssue(g.part, g.pointer, f"not enforced: {g.message}") for g in _workspace_gaps(agent.mcp, matrix)]
 
 
-def override_workspace_issues(
-    mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], override: WorkspaceSpec, matrix: CapabilityMatrix
-) -> list[UnsupportedIssue]:
+def override_workspace_issues(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], override: WorkspaceSpec, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
     """Where a crew or parent's `overrides.workspace` cannot be enforced on a member's harness.
 
     Its `enforce` (default `required`) can ask for a strength the member's own workspace (if
@@ -292,9 +274,7 @@ def override_workspace_issues(
     return _workspace_gaps(mcp, matrix) if override.enforce == "required" else []
 
 
-def override_workspace_notices(
-    mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], override: WorkspaceSpec, matrix: CapabilityMatrix
-) -> list[UnsupportedIssue]:
+def override_workspace_notices(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], override: WorkspaceSpec, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
     """What a crew or parent's `overrides.workspace` with `enforce: best_effort` leaves unenforced on a member's harness, for the operator (agent/v1 §6.6)."""
     if override.enforce != "best_effort":
         return []
@@ -309,9 +289,7 @@ def budget_issues(limits: AgentLimits | None, crew: CrewCapabilities | None) -> 
     return [UnsupportedIssue("limits.budget_usd", "/limits/budget_usd", message, "limit-unsupported")]
 
 
-def assert_supported(
-    harness: str, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: list[UnsupportedIssue] | None = None
-) -> None:
+def assert_supported(harness: str, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: list[UnsupportedIssue] | None = None) -> None:
     """Raise UnsupportedFeatureError if the agent uses anything the harness cannot carry."""
     issues = [*unsupported_issues(agent, matrix), *(extra or [])]
     if issues:

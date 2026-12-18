@@ -30,11 +30,7 @@ def test_loads_the_reviewer_example() -> None:
     agent = load_agent(ROOT / "examples/reviewer/config.yaml", registry=REGISTRY, handlers=HANDLERS)
     assert agent.name == "reviewer"
     assert "careful code reviewer" in agent.prompt
-    assert agent.model is not None and (agent.model.prefer, agent.model.reasoning, agent.model.min_context) == (
-        ["claude-opus", "gpt-5"],
-        "high",
-        200_000,
-    )
+    assert agent.model is not None and (agent.model.prefer, agent.model.reasoning, agent.model.min_context) == (["claude-opus", "gpt-5"], "high", 200_000)
     assert [(t.kind, t.name, t.source) for t in agent.tools] == [
         ("function", "search_docs", "/tools/search_docs"),
         ("agent", "run_tests", "/tools/run_tests"),
@@ -73,12 +69,8 @@ def test_refuses_parts_that_no_longer_match_the_lock(tmp_path: Path) -> None:
 
 
 def test_rejects_sub_agent_cycles(tmp_path: Path) -> None:
-    (tmp_path / "config.yaml").write_text(
-        'spec: agent/v1\nname: a\nprompt: a\ntools:\n  b: { type: agent, description: b, ref: "file:./b.yaml" }\n'
-    )
-    (tmp_path / "b.yaml").write_text(
-        'spec: agent/v1\nname: b\nprompt: b\ntools:\n  a: { type: agent, description: a, ref: "file:./config.yaml" }\n'
-    )
+    (tmp_path / "config.yaml").write_text('spec: agent/v1\nname: a\nprompt: a\ntools:\n  b: { type: agent, description: b, ref: "file:./b.yaml" }\n')
+    (tmp_path / "b.yaml").write_text('spec: agent/v1\nname: b\nprompt: b\ntools:\n  a: { type: agent, description: a, ref: "file:./config.yaml" }\n')
     with pytest.raises(AgentLoadError, match="cycle"):
         load_agent(tmp_path / "config.yaml")
 
@@ -94,20 +86,10 @@ def test_globs() -> None:
 def test_select_model() -> None:
     catalog = {"small": ModelOption("s", 8_000), "big": ModelOption("b", 200_000), "unknown": ModelOption("u")}
     assert select_model(ModelPreferences(["nope", "big"]), catalog, harness="h", default_family="small").family == "big"
-    assert (
-        select_model(
-            ModelPreferences(["small", "unknown", "big"], min_context=100_000),
-            catalog,
-            harness="h",
-            default_family="small",
-        ).family
-        == "big"
-    )
+    assert select_model(ModelPreferences(["small", "unknown", "big"], min_context=100_000), catalog, harness="h", default_family="small").family == "big"
     with pytest.raises(BindingError):
         select_model(ModelPreferences(["nope"]), catalog, harness="h", default_family="small")
-    assert select_model(
-        ModelPreferences(["nope"]), catalog, harness="h", default_family="small", override="x"
-    ).substituted
+    assert select_model(ModelPreferences(["nope"]), catalog, harness="h", default_family="small", override="x").substituted
 
 
 def test_validate_params() -> None:
@@ -121,9 +103,7 @@ def test_validate_params() -> None:
 
 
 async def test_missing_secrets_fail_the_load(tmp_path: Path) -> None:
-    (tmp_path / "config.yaml").write_text(
-        'spec: agent/v1\nname: a\nprompt: a\nmcp:\n  s:\n    url: https://mcp.example.com\n    headers: { Authorization: "Bearer ${secret:NOPE}" }\n'
-    )
+    (tmp_path / "config.yaml").write_text('spec: agent/v1\nname: a\nprompt: a\nmcp:\n  s:\n    url: https://mcp.example.com\n    headers: { Authorization: "Bearer ${secret:NOPE}" }\n')
 
     class NoMcpCheck(ReferenceAdapter):
         def prepare(self, agent) -> None:

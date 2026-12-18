@@ -128,20 +128,14 @@ def _visit(
         )
         return
     doc = parsed.value
-    result = validate_document(
-        doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock if prefix == "" else None
-    )
+    result = validate_document(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock if prefix == "" else None)
     out.diagnostics.extend(
         Diagnostic(d.code, d.pointer, f"{prefix}{d.message}", d.line, d.column) for d in result.diagnostics
     )
     _add(out, result.declarations, prefix)
     for part, at, raw in _agent_sites(doc):
         try:
-            ref = (
-                parse_reference(raw, file_only=True)
-                if part.startswith("tools.")
-                else parse_reference(raw, kind="agent")
-            )
+            ref = parse_reference(raw, file_only=True) if part.startswith("tools.") else parse_reference(raw, kind="agent")
         except ReferenceParseError:
             continue
         child = f"{prefix}{part} > "

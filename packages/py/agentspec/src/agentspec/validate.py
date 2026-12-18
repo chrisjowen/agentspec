@@ -291,9 +291,7 @@ def validate_agent(
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
     declarations, declared = check_declarations(doc, handlers)
-    diagnostics.extend(
-        [*declared, *workspace_diagnostics(doc.get("workspace"), ["workspace"]), *egress_diagnostics(doc)]
-    )
+    diagnostics.extend([*declared, *workspace_diagnostics(doc.get("workspace"), ["workspace"]), *egress_diagnostics(doc)])
 
     diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
     out = result(extensions)

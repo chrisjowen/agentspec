@@ -215,9 +215,7 @@ def _run_validate(files: list[str], options: Options, out: TextIO) -> int:
                 out.write(format_diagnostic(file, d) + "\n")
             derived = sorted(result.declarations.secrets) if result.declarations else []
             if result.declarations and not result.declarations.declared and derived:
-                out.write(
-                    f"note: {file} does not declare its secrets; derived from its placeholders: {', '.join(derived)}\n"
-                )
+                out.write(f"note: {file} does not declare its secrets; derived from its placeholders: {', '.join(derived)}\n")
         if handlers is None:
             out.write("note: handler names were not checked; pass --handlers to check them\n")
     return 0 if all(result.valid for _, result in results) else 1
@@ -311,20 +309,13 @@ def _run_secrets(files: list[str], options: Options, out: TextIO) -> int:
         raise UsageError("secrets takes exactly one config file")
     file = files[0]
     _read_text(file)
-    found = effective_set(
-        file, registry=_registry_from(options), handlers=_handlers_from(options), lock=_read_lock(file)
-    )
+    found = effective_set(file, registry=_registry_from(options), handlers=_handlers_from(options), lock=_read_lock(file))
     if options.json:
         out.write(json.dumps({"file": file, **found.to_json()}, indent=2, ensure_ascii=False) + "\n")
     else:
-        lines = [
-            *_format_entries("secrets", found.secrets, True),
-            *_format_entries("environment", found.environment, False),
-        ]
+        lines = [*_format_entries("secrets", found.secrets, True), *_format_entries("environment", found.environment, False)]
         if not found.declared:
-            lines.append(
-                "note: secrets are undeclared in at least one file; the set above is derived from its placeholders"
-            )
+            lines.append("note: secrets are undeclared in at least one file; the set above is derived from its placeholders")
         lines.extend(format_diagnostic(file, d) for d in found.diagnostics)
         out.write("\n".join(lines) + "\n")
     return 0 if not found.diagnostics else 1

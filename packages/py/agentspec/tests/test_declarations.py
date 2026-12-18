@@ -48,9 +48,7 @@ def test_accepts_a_complete_declaration() -> None:
 
 
 def test_rejects_a_placeholder_the_declaration_leaves_out() -> None:
-    result = validate_agent(
-        agent(mcp={"github": GITHUB}, secrets={"OTHER": {"description": "x", "used_by": ["mcp.github"]}})
-    )
+    result = validate_agent(agent(mcp={"github": GITHUB}, secrets={"OTHER": {"description": "x", "used_by": ["mcp.github"]}}))
     assert at(result, "undeclared-secret") == ["/mcp/github/headers/Authorization"]
 
 
@@ -60,9 +58,7 @@ def test_rejects_a_declared_secret_nothing_uses() -> None:
 
 
 def test_rejects_bad_used_by() -> None:
-    result = validate_agent(
-        agent(mcp={"github": GITHUB}, secrets={"GITHUB_TOKEN": {"description": "x", "used_by": ["tools.nope"]}})
-    )
+    result = validate_agent(agent(mcp={"github": GITHUB}, secrets={"GITHUB_TOKEN": {"description": "x", "used_by": ["tools.nope"]}}))
     assert sorted(at(result, "used-by")) == ["/secrets/GITHUB_TOKEN/used_by", "/secrets/GITHUB_TOKEN/used_by/0"]
 
 
@@ -71,9 +67,7 @@ def test_requires_the_secrets_a_catalogued_handler_needs() -> None:
     doc = agent(hooks={"after_tool_call": [{"handler": "audit-log"}]}, secrets={})
     missing = validate_agent(doc, handlers=handlers)  # type: ignore[arg-type]
     assert at(missing, "undeclared-secret") == ["/hooks/after_tool_call/0/handler"]
-    declared = validate_agent(
-        {**doc, "secrets": {"SENTRY_DSN": {"description": "x", "optional": True}}}, handlers=handlers
-    )  # type: ignore[arg-type]
+    declared = validate_agent({**doc, "secrets": {"SENTRY_DSN": {"description": "x", "optional": True}}}, handlers=handlers)  # type: ignore[arg-type]
     assert declared.diagnostics == []
     assert _secrets(declared)["SENTRY_DSN"] == {"optional": True, "users": ["handlers.audit-log"]}
 
@@ -85,9 +79,7 @@ def test_environment_once_declared() -> None:
     )
     result = validate_agent(doc)
     assert result.diagnostics == []
-    assert result.declarations.to_json()["environment"] == {
-        "AWS_REGION": {"default": "eu-west-1", "users": ["mcp.docs"]}
-    }
+    assert result.declarations.to_json()["environment"] == {"AWS_REGION": {"default": "eu-west-1", "users": ["mcp.docs"]}}
 
 
 def test_rejects_an_undeclared_env() -> None:
@@ -97,10 +89,7 @@ def test_rejects_an_undeclared_env() -> None:
 
 def test_never_lets_a_credential_come_from_env() -> None:
     result = validate_agent(
-        agent(
-            mcp={"docs": {"command": "npx", "env": {"API_TOKEN": "${env:TOKEN}"}}},
-            environment={"TOKEN": {"description": "x"}},
-        )
+        agent(mcp={"docs": {"command": "npx", "env": {"API_TOKEN": "${env:TOKEN}"}}}, environment={"TOKEN": {"description": "x"}})
     )
     assert at(result, "invalid-secret-placeholder") == ["/mcp/docs/env/API_TOKEN"]
 
@@ -133,17 +122,7 @@ def test_secrets_cli_prints_a_crews_effective_set(temp_dir) -> None:
         }
     )
     run = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "agentspec",
-            "secrets",
-            str(d / "crew.yaml"),
-            "--registry",
-            "registry",
-            "--default-registry",
-            "agentspec",
-        ],
+        [sys.executable, "-m", "agentspec", "secrets", str(d / "crew.yaml"), "--registry", "registry", "--default-registry", "agentspec"],
         cwd=ROOT,
         capture_output=True,
         encoding="utf-8",
@@ -161,12 +140,7 @@ def test_validate_says_when_a_file_does_not_declare_its_secrets(temp_dir) -> Non
         }
     )
     run = subprocess.run(
-        [sys.executable, "-m", "agentspec", "validate", str(d / "config.yaml")],
-        cwd=ROOT,
-        capture_output=True,
-        encoding="utf-8",
+        [sys.executable, "-m", "agentspec", "validate", str(d / "config.yaml")], cwd=ROOT, capture_output=True, encoding="utf-8"
     )
     assert run.returncode == 0, run.stdout
-    assert re.search(
-        r"note: .*config\.yaml does not declare its secrets; derived from its placeholders: GH_TOKEN", run.stdout
-    )
+    assert re.search(r"note: .*config\.yaml does not declare its secrets; derived from its placeholders: GH_TOKEN", run.stdout)

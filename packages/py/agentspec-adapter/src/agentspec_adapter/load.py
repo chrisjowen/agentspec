@@ -173,9 +173,7 @@ def _resolve_document(
     skills = _resolve_skills(state, doc.get("skills"))
     guards = _resolve_handlers(state, doc.get("guards"), "guards")
     hooks = _resolve_handlers(state, doc.get("hooks"), "hooks")
-    output = resolve_output(
-        doc, extensions, lambda raw, ptr, kind: _fetch(state, raw, ptr, kind=kind), state.diagnostics
-    )
+    output = resolve_output(doc, extensions, lambda raw, ptr, kind: _fetch(state, raw, ptr, kind=kind), state.diagnostics)
     if state.diagnostics:
         raise AgentLoadError(file, state.diagnostics)
 
@@ -269,9 +267,7 @@ def _resolve_prompt(state: _State, raw: str, params: list[str]) -> str | None:
     return text
 
 
-def _function_tool(
-    name: str, entry: dict[str, Any], source: str, declared: dict[str, Any], key: str
-) -> FunctionToolSpec:
+def _function_tool(name: str, entry: dict[str, Any], source: str, declared: dict[str, Any], key: str) -> FunctionToolSpec:
     """A function tool; its `when:` comes from the entry that declared it (a tool set's `use` entry for its tools)."""
     parameters = entry.get("parameters")
     return FunctionToolSpec(
