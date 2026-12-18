@@ -129,6 +129,9 @@ def _visit(
         return
     doc = parsed.value
     result = validate_document(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock if prefix == "" else None)
+    out.diagnostics.extend(
+        Diagnostic(d.code, d.pointer, f"{prefix}{d.message}", d.line, d.column) for d in result.diagnostics
+    )
     _add(out, result.declarations, prefix)
     for part, at, raw in _agent_sites(doc):
         try:

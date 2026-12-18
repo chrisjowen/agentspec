@@ -56,6 +56,40 @@ def test_prints_json_with_json() -> None:
     assert list(result) == ["file", "valid", "diagnostics", "extensions", "handlersChecked", "declarations"]
 
 
+def test_secrets_fails_the_same_way_validate_does_on_the_same_file(temp_dir) -> None:
+    d = temp_dir(
+        {
+            "config.yaml": "\n".join(
+                [
+                    "spec: agent/v1",
+                    "name: a",
+                    "prompt: hi",
+                    "mcp:",
+                    "  github:",
+                    "    url: https://mcp.example.com/github",
+                    "    headers:",
+                    "      Authorization: Bearer ${secret:GITHUB_TOKEN}",
+                    "secrets:",
+                    "  OTHER:",
+                    "    description: unused",
+                    "",
+                ]
+            )
+        }
+    )
+    config = str(d / "config.yaml")
+
+    validated = cli("validate", config)
+    assert validated.status == 1
+    assert re.search(r"\[undeclared-secret\].*GITHUB_TOKEN", validated.stdout)
+    assert re.search(r"\[unused-secret\].*OTHER", validated.stdout)
+
+    secrets = cli("secrets", config)
+    assert secrets.status == 1, secrets.stdout
+    assert re.search(r"\[undeclared-secret\].*GITHUB_TOKEN", secrets.stdout)
+    assert re.search(r"\[unused-secret\].*OTHER", secrets.stdout)
+
+
 def test_exits_2_on_usage_errors() -> None:
     assert cli().status == 2
     assert cli("frobnicate").status == 2

@@ -87,6 +87,7 @@ async function visit(set: EffectiveSet, text: string, baseDir: string | undefine
   }
   const doc = parsed.value;
   const result = await validateDocument(doc, { ...options, baseDir, lock: prefix === '' ? options.lock : undefined });
+  set.diagnostics.push(...result.diagnostics.map((d) => ({ ...d, message: `${prefix}${d.message}` })));
   add(set, result.declarations, prefix);
   for (const site of agentSites(doc)) {
     const ref = parseReference(site.raw, site.part.startsWith('tools.') ? { fileOnly: true } : { kind: 'agent' });

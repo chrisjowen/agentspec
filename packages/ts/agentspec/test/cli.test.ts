@@ -35,6 +35,35 @@ describe('cli', () => {
     assert.equal(result?.valid, true);
   });
 
+  it('secrets fails the same way validate does, on the same file', () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: a',
+        'prompt: hi',
+        'mcp:',
+        '  github:',
+        '    url: https://mcp.example.com/github',
+        '    headers:',
+        '      Authorization: Bearer ${secret:GITHUB_TOKEN}',
+        'secrets:',
+        '  OTHER:',
+        '    description: unused',
+        '',
+      ].join('\n'),
+    });
+    const config = join(dir, 'config.yaml');
+    const validated = cli('validate', config);
+    assert.equal(validated.status, 1);
+    assert.match(validated.stdout, /\[undeclared-secret\].*GITHUB_TOKEN/);
+    assert.match(validated.stdout, /\[unused-secret\].*OTHER/);
+
+    const secrets = cli('secrets', config);
+    assert.equal(secrets.status, 1, secrets.stdout);
+    assert.match(secrets.stdout, /\[undeclared-secret\].*GITHUB_TOKEN/);
+    assert.match(secrets.stdout, /\[unused-secret\].*OTHER/);
+  });
+
   it('exits 2 on usage errors', () => {
     assert.equal(cli().status, 2);
     assert.equal(cli('frobnicate').status, 2);
