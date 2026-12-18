@@ -68,7 +68,7 @@ def _owned(agent: ResolvedAgent, options: AgentOptions, owner: MemoryOwner) -> l
         id = None if memory.scope == "agent" else owner.get(memory.scope)
         if id is None or id == "":
             continue
-        config = fill_deep(memory.with_, options.secrets, f'memory "{memory.name}"')
+        config = fill_deep(memory.with_, options.secrets, f'memory "{memory.name}"', options.environment, agent.environment)
         request = MemoryRequest(memory.name, agent.name, ScopeKey(memory.scope, id), config, memory.retention_ms)
         provider = options.handlers.get_memory(memory.provider)
         assert provider is not None  # checked when the agent was bound

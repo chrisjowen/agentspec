@@ -421,7 +421,7 @@ class Agent:
         # Every secret the session fills goes through this resolver, so its stored turns can be kept free of them.
         resolver, filled = track_secrets(options.secrets)
         needs = replace(needs_of(options), secrets=resolver)
-        sources = SessionSources(definition, options.handlers, self._indexes, identity or {}, session_id, policy, resolver, options.now)
+        sources = SessionSources(definition, options.handlers, self._indexes, identity or {}, session_id, policy, resolver, options.now, needs.environment)
         prompt = "\n\n".join(p for p in (agent_prompt(definition, described, options, self._appliers), extras.prompt_append, out.prompt if out else None) if p)
         # A harness that cannot be seeded with prior messages gets them as a prompt section.
         seed = history

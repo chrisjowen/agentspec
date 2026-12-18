@@ -14,6 +14,7 @@ from ..clock import epoch_ms, utc_now
 from ..errors import BindingError, MemoryScopeError
 from ..handlers import HandlerRegistry
 from ..policy import Policy
+from ..preflight import EnvironmentResolver
 from ..types import KnowledgeSpec, MemorySpec, ResolvedAgent
 from .lexical import lexical_indexer
 from .types import (
@@ -140,12 +141,14 @@ class SessionSources:
         policy: Policy,
         secrets: SecretResolver,
         now: Callable[[], datetime] | None = None,
+        environment: EnvironmentResolver | None = None,
     ) -> None:
         self._agent = agent
         self._handlers = handlers
         self._indexes = indexes
         self._policy = policy
         self._secrets = secrets
+        self._environment = environment
         self._now = now or utc_now
         self._scopes = {memory.name: scope_key(memory, identity, agent.name, session_id) for memory in agent.memory}
         #: Ids of memories written since the last drain_writes.
@@ -264,7 +267,7 @@ class SessionSources:
         else:
             provider = self._handlers.get_knowledge(source.provider)
             assert provider is not None  # checked by check_providers
-            config = fill_deep(source.with_, self._secrets, f'knowledge "{source.name}"')
+            config = fill_deep(source.with_, self._secrets, f'knowledge "{source.name}"', self._environment, self._agent.environment)
             hits = await provider.search(KnowledgeRequest(source.name, self._agent.name, query, limit, config))
         kept = list(hits)[:limit]
         decision = await self._policy.evaluate(
@@ -283,5 +286,5 @@ class SessionSources:
         return provider
 
     def _request(self, memory: MemorySpec) -> MemoryRequest:
-        config = fill_deep(memory.with_, self._secrets, f'memory "{memory.name}"')
+        config = fill_deep(memory.with_, self._secrets, f'memory "{memory.name}"', self._environment, self._agent.environment)
         return MemoryRequest(memory.name, self._agent.name, self._scopes[memory.name], config, memory.retention_ms)

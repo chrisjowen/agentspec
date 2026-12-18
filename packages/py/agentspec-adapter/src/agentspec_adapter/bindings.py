@@ -1,18 +1,18 @@
-"""Host bindings a session fills in: the `${secret:NAME}` placeholders of memory and knowledge sources, and the
-resolver that tracks every secret a session filled (MCP servers and remote agents are filled by `preflight`)."""
+"""Host bindings a session fills in: the `${secret:NAME}` and `${env:NAME}` placeholders of memory and
+knowledge sources, and the resolver that tracks every secret a session filled (MCP servers and remote
+agents are filled by `preflight`)."""
 
 from __future__ import annotations
 
 import os
-import re
 from typing import TypeVar
 
-from .errors import BindingError
-from .preflight import SecretResolver
+from agentspec import EnvironmentNeed
+
+from .preflight import EnvironmentResolver, SecretResolver
+from .preflight import fill as fill
 
 T = TypeVar("T")
-
-_PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
 
 
 def env_secrets(name: str) -> str | None:
@@ -20,26 +20,22 @@ def env_secrets(name: str) -> str | None:
     return os.environ.get(name)
 
 
-def fill(value: str, secrets: SecretResolver, where: str) -> str:
-    """Fill every `${secret:NAME}` placeholder in a string. Raises BindingError for a secret that is not available."""
-
-    def sub(match: re.Match[str]) -> str:
-        secret = secrets(match.group(1))
-        if secret is None:
-            raise BindingError(f"secret {match.group(1)} (used by {where}) is not available")
-        return secret
-
-    return _PLACEHOLDER.sub(sub, value)
-
-
-def fill_deep(value: T, secrets: SecretResolver, where: str) -> T:
-    """Fill every `${secret:NAME}` placeholder in the strings of a JSON value (a memory or knowledge source's `with:`)."""
+def fill_deep(
+    value: T,
+    secrets: SecretResolver,
+    where: str,
+    environment: EnvironmentResolver | None = None,
+    defaults: dict[str, EnvironmentNeed] | None = None,
+) -> T:
+    """Fill every `${secret:NAME}` and `${env:NAME}` placeholder in the strings of a JSON value (a memory or
+    knowledge source's `with:`), the same two placeholder kinds `preflight.fill` fills for MCP servers and
+    remote agent tools."""
     if isinstance(value, str):
-        return fill(value, secrets, where)  # type: ignore[return-value]
+        return fill(value, secrets, where, environment, defaults)  # type: ignore[return-value]
     if isinstance(value, list):
-        return [fill_deep(item, secrets, where) for item in value]  # type: ignore[return-value]
+        return [fill_deep(item, secrets, where, environment, defaults) for item in value]  # type: ignore[return-value]
     if isinstance(value, dict):
-        return {key: fill_deep(item, secrets, where) for key, item in value.items()}  # type: ignore[return-value]
+        return {key: fill_deep(item, secrets, where, environment, defaults) for key, item in value.items()}  # type: ignore[return-value]
     return value
 
 

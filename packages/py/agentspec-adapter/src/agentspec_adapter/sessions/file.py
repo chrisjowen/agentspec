@@ -76,10 +76,14 @@ class FileSessionStore:
                 out.write(session["agent"])
         except FileExistsError:
             raise SessionStoreError("conflict", f"session {id} already exists") from None
+        # Same per-id lock append_turn and delete hold, so a write racing a reused id's delete and
+        # re-create always sees a session file either fully gone or fully this one, never a stale append.
+        file = self._file(session["agent"], id)
         try:
             (self.dir / file_name(session["agent"])).mkdir(parents=True, exist_ok=True)
-            with self._file(session["agent"], id).open("x", encoding="utf-8", newline="") as out:
-                out.write(dumps(_header(record)) + "\n")
+            async with hold_lock(file):
+                with file.open("x", encoding="utf-8", newline="") as out:
+                    out.write(dumps(_header(record)) + "\n")
         except FileExistsError:
             raise SessionStoreError("conflict", f"session {id} already exists") from None
         except BaseException:

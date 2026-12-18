@@ -138,6 +138,25 @@ describe('FileSessionStore', () => {
     assert.equal(existsSync(file), false);
   });
 
+  it('create waits for the lock another writer holds on the session file before writing it', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    const file = join(dir, 'desk', 's1.jsonl');
+    await mkdir(join(dir, 'desk'), { recursive: true });
+    const held = await holdLock(file);
+    let done = false;
+    const creating = store.create({ id: 's1', agent: 'desk', params: {} }).then(() => {
+      done = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(done, false);
+    assert.equal(existsSync(file), false);
+    await releaseLock(held);
+    await creating;
+    assert.equal(done, true);
+    assert.equal(existsSync(file), true);
+  });
+
   it('appendTurn does not recreate a session file deleted while it waited for the lock', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);

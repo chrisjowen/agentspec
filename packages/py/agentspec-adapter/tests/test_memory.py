@@ -20,6 +20,7 @@ from agentspec_adapter import (
     HandlerRegistry,
     InMemoryMemoryProvider,
     KnowledgeDocument,
+    KnowledgeLiveSpec,
     KnowledgePartSpec,
     MemoryItem,
     MemoryRequest,
@@ -39,6 +40,7 @@ from agentspec_adapter import (
 )
 from agentspec_adapter.conformance import ScriptedModel
 from agentspec_adapter.memory.providers import file_name
+from agentspec_adapter.memory.types import KnowledgeHit, KnowledgeRequest
 from reference_adapter import ReferenceAdapter
 
 
@@ -144,6 +146,43 @@ async def test_clamps_a_negative_limit_to_zero_rather_than_slicing_from_the_end(
     result = await sources.recall(memory_spec, "units", -1)
     assert result.ok is True
     assert result.value == []
+
+
+async def test_fills_env_name_in_a_memory_and_knowledge_sources_with_the_same_as_secret_name() -> None:
+    seen: dict[str, dict[str, Any]] = {}
+
+    class _Memory:
+        async def recall(self, request: MemoryRequest, query: str, limit: int) -> list[MemoryItem]:
+            seen["memory"] = request.config
+            return []
+
+        async def remember(self, request: MemoryRequest, text: str) -> MemoryItem:
+            return MemoryItem("x", text, datetime.now(UTC).isoformat(), request.scope)
+
+        async def list(self, request: MemoryRequest) -> list[MemoryItem]:
+            return []
+
+        async def forget(self, request: MemoryRequest, ids: list[str] | None = None) -> int:
+            return 0
+
+    class _Knowledge:
+        async def search(self, request: KnowledgeRequest) -> list[KnowledgeHit]:
+            seen["knowledge"] = request.config
+            return []
+
+    handlers = HandlerRegistry().memory("mem", _Memory()).knowledge("kb", _Knowledge())
+    memory_spec = MemorySpec(name="customer", provider="mem", scope="user", read="tool", write="none", top_k=5, with_={"space": "${env:MEM_SPACE}"})
+    knowledge_spec = KnowledgeLiveSpec(name="kb", provider="kb", search="tool", top_k=5, with_={"space": "${env:KB_SPACE}"})
+    agent_def = ResolvedAgent(
+        name="desk", prompt="Help.", params={}, tools=[], mcp=[], skills=[], hooks={}, guards={}, extensions=[], events=[], memory=[memory_spec], knowledge=[knowledge_spec]
+    )
+    policy = Policy(agent_def, SessionInfo("s1", "desk", {}), handlers)
+    environment = {"MEM_SPACE": "prod-mem", "KB_SPACE": "prod-kb"}.get
+    sources = SessionSources(agent_def, handlers, {}, {"user": "u1"}, "s1", policy, lambda _name: None, environment=environment)
+    await sources.recall(memory_spec, "units", 5)
+    await sources.search(knowledge_spec, "units", 5)
+    assert seen["memory"] == {"space": "prod-mem"}
+    assert seen["knowledge"] == {"space": "prod-kb"}
 
 
 async def test_shows_a_user_what_the_agent_remembers_about_them_and_forgets_it_on_request(tmp_path: Path) -> None:

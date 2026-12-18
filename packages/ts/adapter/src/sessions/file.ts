@@ -49,9 +49,12 @@ export class FileSessionStore implements SessionStore {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new SessionStoreError('conflict', `session ${id} already exists`);
       throw error;
     }
+    // Same per-id lock appendTurn and delete hold, so a write racing a reused id's delete and
+    // re-create always sees a session file either fully gone or fully this one, never a stale append.
+    const file = this.#file(session.agent, id);
     try {
       await mkdir(join(this.dir, fileName(session.agent)), { recursive: true });
-      await writeFile(this.#file(session.agent, id), `${JSON.stringify(header(record))}\n`, { flag: 'wx' });
+      await withLock(file, () => writeFile(file, `${JSON.stringify(header(record))}\n`, { flag: 'wx' }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new SessionStoreError('conflict', `session ${id} already exists`);
       // Give the id back: no session was stored under it.

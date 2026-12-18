@@ -2,6 +2,7 @@ import type { BoundTool } from '../adapter.ts';
 import { fillDeep, type SecretResolver } from '../bindings.ts';
 import { BindingError, MemoryScopeError } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
+import type { EnvironmentResolver, Needs } from '../preflight.ts';
 import type { Policy } from '../policy.ts';
 import { textTool } from '../tools.ts';
 import type { KnowledgeSpec, MemorySpec, ResolvedAgent } from '../types.ts';
@@ -71,6 +72,8 @@ export interface SourcesContext {
   sessionId: string;
   policy: Policy;
   secrets: SecretResolver;
+  /** Fills `${env:NAME}` placeholders in a memory or knowledge source's `with:`. Default: never resolved, only a declared default applies. */
+  environment?: EnvironmentResolver;
   /** The clock retention is checked against. Default: the wall clock. */
   now?: () => Date;
 }
@@ -223,7 +226,7 @@ export class SessionSources {
             agent: this.#ctx.agent.name,
             query,
             limit,
-            config: fillDeep(source.with, this.#ctx.secrets, `knowledge "${source.name}"`),
+            config: fillDeep(source.with, this.#needs(), `knowledge "${source.name}"`, this.#ctx.agent.environment),
           });
     const kept = hits.slice(0, limit);
     const decision = await this.#ctx.policy.evaluate('after_recall', { query, items: kept.map((hit) => hit.text), live: source.kind === 'live' }, { knowledge: source.name });
@@ -241,12 +244,16 @@ export class SessionSources {
     return this.#ctx.handlers.getMemory(memory.provider)!;
   }
 
+  #needs(): Pick<Needs, 'secrets'> & Partial<Needs> {
+    return { secrets: this.#ctx.secrets, ...(this.#ctx.environment ? { environment: this.#ctx.environment } : {}) };
+  }
+
   #request(memory: MemorySpec): MemoryRequest {
     const request: MemoryRequest = {
       memory: memory.name,
       agent: this.#ctx.agent.name,
       scope: this.#scopes.get(memory.name)!,
-      config: fillDeep(memory.with, this.#ctx.secrets, `memory "${memory.name}"`),
+      config: fillDeep(memory.with, this.#needs(), `memory "${memory.name}"`, this.#ctx.agent.environment),
     };
     if (memory.retentionMs !== undefined) request.retentionMs = memory.retentionMs;
     return request;

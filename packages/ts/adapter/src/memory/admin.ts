@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { fillDeep } from '../bindings.ts';
 import type { HandlerRegistry } from '../handlers.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from '../policy.ts';
-import type { SecretResolver } from '../preflight.ts';
+import type { EnvironmentResolver, SecretResolver } from '../preflight.ts';
 import type { ResolvedAgent } from '../types.ts';
 import { recallable } from './sources.ts';
 import type { Identity, MemoryItem, MemoryRequest } from './types.ts';
@@ -15,6 +15,7 @@ export interface MemoryAdmin {
   agent: ResolvedAgent;
   handlers: HandlerRegistry;
   secrets: SecretResolver;
+  environment: EnvironmentResolver;
   approve?: Approver | undefined;
   onHookError?: ((failure: HookFailure) => void) | undefined;
   observe?: PolicyObserver | undefined;
@@ -70,7 +71,12 @@ function owned(admin: MemoryAdmin, owner: MemoryOwner): [string, { provider: str
   return agent.memory.flatMap((memory) => {
     const id = memory.scope === 'agent' ? undefined : owner[memory.scope];
     if (id === undefined || id === '') return [];
-    const request: MemoryRequest = { memory: memory.name, agent: agent.name, scope: { scope: memory.scope, id }, config: fillDeep(memory.with, admin.secrets, `memory "${memory.name}"`) };
+    const request: MemoryRequest = {
+      memory: memory.name,
+      agent: agent.name,
+      scope: { scope: memory.scope, id },
+      config: fillDeep(memory.with, { secrets: admin.secrets, environment: admin.environment }, `memory "${memory.name}"`, agent.environment),
+    };
     if (memory.retentionMs !== undefined) request.retentionMs = memory.retentionMs;
     return [[memory.name, { provider: memory.provider, request }]];
   });

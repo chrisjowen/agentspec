@@ -142,6 +142,20 @@ async def test_reports_a_complete_line_that_is_not_utf8_as_corrupt(tmp_path: Pat
     assert caught.value.code == "corrupt"
 
 
+async def test_create_waits_for_the_lock_another_writer_holds_on_the_session_file(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    file = tmp_path / "desk" / "s1.jsonl"
+    (tmp_path / "desk").mkdir(parents=True)
+    token = _hold_lock_as(file)
+    creating = asyncio.create_task(store.create({"id": "s1", "agent": "desk", "params": {}}))
+    await asyncio.sleep(0.05)
+    assert not creating.done()
+    assert not file.exists()
+    _release(token)
+    await creating
+    assert file.exists()
+
+
 async def test_delete_waits_for_the_lock_append_turn_holds(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})

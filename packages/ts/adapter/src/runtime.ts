@@ -229,7 +229,7 @@ export class Agent {
 
   #memoryAdmin(): MemoryAdmin {
     const { handlers, approve, onHookError, observe } = this.#options;
-    return { agent: this.definition, handlers, secrets: this.#needs.secrets, approve, onHookError, observe, now: this.#options.now?.() ?? new Date() };
+    return { agent: this.definition, handlers, secrets: this.#needs.secrets, environment: this.#needs.environment, approve, onHookError, observe, now: this.#options.now?.() ?? new Date() };
   }
 
   #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>): AgentSession {
@@ -315,6 +315,7 @@ export class Agent {
       sessionId,
       policy,
       secrets: resolver,
+      environment: needs.environment,
       ...(this.#options.now ? { now: this.#options.now } : {}),
     });
     let prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');

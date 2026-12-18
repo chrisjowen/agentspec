@@ -9,10 +9,10 @@ import { documentGlob } from '../src/load-sources.ts';
 import { lexicalIndexer, passages, rank, words } from '../src/memory/lexical.ts';
 import { FileMemoryProvider, fileName, InMemoryMemoryProvider } from '../src/memory/providers.ts';
 import { SessionSources } from '../src/memory/sources.ts';
-import type { MemoryItem, MemoryProvider, MemoryRequest } from '../src/memory/types.ts';
+import type { KnowledgeProvider, MemoryItem, MemoryProvider, MemoryRequest } from '../src/memory/types.ts';
 import { Policy } from '../src/policy.ts';
 import { createAgent } from '../src/runtime.ts';
-import type { MemorySpec, ResolvedAgent } from '../src/types.ts';
+import type { KnowledgeSpec, MemorySpec, ResolvedAgent } from '../src/types.ts';
 import { tempDir } from './helpers.ts';
 
 const request = (id = 'u1'): MemoryRequest => ({ memory: 'customer', agent: 'desk', scope: { scope: 'user', id }, config: {} });
@@ -102,6 +102,53 @@ describe('SessionSources retention', () => {
     const result = await sources.recall(memorySpec, 'units', -1);
     assert.equal(result.ok, true);
     assert.deepEqual(result.value, []);
+  });
+
+  it("fills \${env:NAME} in a memory and knowledge source's with:, the same as \${secret:NAME}", async () => {
+    const seen: { memory?: Record<string, unknown>; knowledge?: Record<string, unknown> } = {};
+    const memoryProvider: MemoryProvider = {
+      recall: async (request) => {
+        seen.memory = request.config;
+        return [];
+      },
+      remember: async (request) => ({ id: 'x', text: request.text, createdAt: new Date().toISOString(), scope: request.scope }),
+      list: async () => [],
+      forget: async () => 0,
+    };
+    const knowledgeProvider: KnowledgeProvider = {
+      search: async (request) => {
+        seen.knowledge = request.config;
+        return [];
+      },
+    };
+    const handlers = new HandlerRegistry().memory('mem', memoryProvider).knowledge('kb', knowledgeProvider);
+    const memorySpec: MemorySpec = { name: 'customer', provider: 'mem', scope: 'user', read: 'tool', write: 'none', topK: 5, with: { space: '${env:MEM_SPACE}' } };
+    const knowledgeSpec: KnowledgeSpec = { name: 'kb', kind: 'live', provider: 'kb', search: 'tool', topK: 5, with: { space: '${env:KB_SPACE}' } };
+    const agentDef: ResolvedAgent = {
+      name: 'desk',
+      prompt: 'Help.',
+      params: {},
+      tools: [],
+      mcp: [],
+      skills: [],
+      hooks: {},
+      guards: {},
+      extensions: [],
+      memory: [memorySpec],
+      knowledge: [knowledgeSpec],
+      events: [],
+      io: { input: { text: true }, output: { text: true } },
+      secretsDeclared: false,
+      secrets: {},
+      environment: {},
+    };
+    const policy = new Policy({ hooks: {}, guards: {} }, { id: 's1', agent: 'desk', params: {} }, { handlers });
+    const environment = (name: string) => ({ MEM_SPACE: 'prod-mem', KB_SPACE: 'prod-kb' })[name];
+    const sources = new SessionSources({ agent: agentDef, handlers, indexes: new Map(), identity: { user: 'u1' }, sessionId: 's1', policy, secrets: () => undefined, environment });
+    await sources.recall(memorySpec, 'units', 5);
+    await sources.search(knowledgeSpec, 'units', 5);
+    assert.deepEqual(seen.memory, { space: 'prod-mem' });
+    assert.deepEqual(seen.knowledge, { space: 'prod-kb' });
   });
 });
 

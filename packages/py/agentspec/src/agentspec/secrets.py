@@ -58,6 +58,10 @@ _TOKEN_PATTERNS = [
 ]
 
 
+def _is_crew(doc: Any) -> bool:
+    return is_object(doc) and doc.get("spec") in ("crew/v1", "crew/v2")
+
+
 def _spec_of(doc: Any) -> str:
     """The document's spec with its article, for messages: "an agent/v1" or "a crew/v1"."""
     return "a crew/v1" if is_object(doc) and doc.get("spec") == "crew/v1" else "an agent/v1"
@@ -108,7 +112,7 @@ def _check_provider_settings(doc: Any, findings: list[SecretFinding]) -> None:
     `${secret:NAME}` placeholders only (never `${env:NAME}`); any `${...}` that is neither
     `${secret:NAME}` nor `${env:NAME}` is an error.
     """
-    if not is_object(doc) or doc.get("spec") == "crew/v1":
+    if not is_object(doc) or _is_crew(doc):
         return
     for block in ("memory", "knowledge"):
         sources = doc.get(block)
