@@ -175,15 +175,14 @@ export class SessionMeter implements LimitGate {
    * Run a turn under the wall-clock limits: when one trips (and `on_limit` does not extend
    * it) the turn's signal aborts and the turn ends with that limit. A turn that does not
    * wind down within a grace period ends the session. `external`, when given, also aborts
-   * the turn's signal, so a calling session's own wall clock cancels a sub-agent's turn too.
+   * the turn's signal; when it aborts because a calling session's own limit tripped (its
+   * reason is a `LimitExceededError`), this turn ends with that same limit. Any other
+   * external abort (a host's own cancellation) propagates as itself, without marking this
+   * session's limits tripped.
    */
   async run<T>(work: (signal: AbortSignal) => Promise<T>, external?: AbortSignal): Promise<T> {
-    let externallyCancelled = false;
     if (external) {
-      const onAbort = () => {
-        externallyCancelled = true;
-        this.#controller.abort(external.reason);
-      };
+      const onAbort = () => this.#controller.abort(external.reason);
       if (external.aborted) onAbort();
       else external.addEventListener('abort', onAbort, { once: true });
     }
@@ -210,12 +209,14 @@ export class SessionMeter implements LimitGate {
     try {
       return await Promise.race([pending, clock]);
     } catch (error) {
-      if (externallyCancelled && !(error instanceof LimitExceededError)) {
-        const settled = await Promise.race([pending.then(() => true, () => true), sleep(GRACE_MS).then(() => false)]);
-        if (!settled) this.sessionEnded = true;
-        const limitError = new LimitExceededError('turn_timeout', this.counters);
-        this.tripped = limitError;
-        throw limitError;
+      if (external?.aborted && !(error instanceof LimitExceededError)) {
+        if (external.reason instanceof LimitExceededError) {
+          const settled = await Promise.race([pending.then(() => true, () => true), sleep(GRACE_MS).then(() => false)]);
+          if (!settled) this.sessionEnded = true;
+          this.tripped = external.reason;
+          throw external.reason;
+        }
+        throw external.reason;
       }
       if (error instanceof LimitExceededError && this.#controller.signal.aborted) {
         const settled = await Promise.race([pending.then(() => true, () => true), sleep(GRACE_MS).then(() => false)]);

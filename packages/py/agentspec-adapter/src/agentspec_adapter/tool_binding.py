@@ -135,7 +135,7 @@ def bind_tools(
                 str(args.get("prompt", "")),
                 args.get("params") or {},
                 parent=SessionParent(session_id, name),
-                cancelled=meter.cancelled,
+                cancelled=meter.cascade,
             )
             # What a sub-agent spends counts against the calling session too (§7.5).
             if result.counters is not None:

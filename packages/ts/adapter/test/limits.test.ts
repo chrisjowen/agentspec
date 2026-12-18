@@ -158,6 +158,18 @@ describe('limits in the runtime', () => {
     assert.equal(cancelled, true);
     await session.close();
   });
+
+  it('a host cancellation on an agent with no limits propagates as itself, not a fabricated turn_timeout', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: a\nprompt: Hi.\n' });
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()) });
+    const session = await agent.startSession();
+    const controller = new AbortController();
+    const reason = new Error('host stopped');
+    controller.abort(reason);
+    await assert.rejects(session.turn('go', { signal: controller.signal }), (error: unknown) => error === reason);
+    assert.equal(session.ended, false);
+    await session.close();
+  });
 });
 
 describe('context policy in the runtime', () => {

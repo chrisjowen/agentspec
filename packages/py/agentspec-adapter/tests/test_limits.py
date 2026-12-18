@@ -212,6 +212,41 @@ class TestLimitsInTheRuntime:
         assert cancelled is True
         await session.close()
 
+    async def test_a_host_cancellation_on_an_agent_with_no_limits_propagates_as_itself(self, tmp_path: Path) -> None:
+        config = write(
+            tmp_path,
+            {"config.yaml": "spec: agent/v1\nname: a\nprompt: Wait.\ntools:\n  wait: { type: function, description: Waits. }\n"},
+        )
+        cancelled_tool_call = False
+
+        async def wait(_args: dict[str, Any], _ctx: ToolContext) -> str:
+            nonlocal cancelled_tool_call
+            try:
+                await asyncio.sleep(5)
+            except asyncio.CancelledError:
+                cancelled_tool_call = True
+                raise
+            return "done"
+
+        model = ScriptedModel()
+        agent = await create_agent(config, ReferenceAdapter(model), tools={"wait": wait})
+        session = await agent.start_session()
+        model.push([{"tool_calls": [{"name": "wait", "args": {}}]}, {"text": "never reached"}])
+
+        cancelled = asyncio.Event()
+
+        async def cancel_soon() -> None:
+            await asyncio.sleep(0.01)
+            cancelled.set()
+
+        canceller = asyncio.ensure_future(cancel_soon())
+        with pytest.raises(asyncio.CancelledError):
+            await session.turn("go", cancelled=cancelled)
+        await canceller
+        assert cancelled_tool_call is True
+        assert session.ended is False
+        await session.close()
+
 
 class TestContextPolicyInTheRuntime:
     async def test_needs_every_named_summariser_registered(self, tmp_path: Path) -> None:

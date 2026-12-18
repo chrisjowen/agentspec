@@ -37,7 +37,7 @@ from .instrumentation import (
     compose_observers,
     resolve_instrumentation,
 )
-from .limits import SessionMeter, tighten_limits
+from .limits import ExternalCancellation, SessionMeter, tighten_limits
 from .load import AUTO, load_agent
 from .output import SessionOutput, session_output
 from .policy import Approver, HookFailure, Policy, PolicyObserver
@@ -366,7 +366,7 @@ class Agent:
         params: dict[str, Any] | None = None,
         *,
         parent: SessionParent | None = None,
-        cancelled: asyncio.Event | None = None,
+        cancelled: asyncio.Event | ExternalCancellation | None = None,
     ) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
         session = await self.start_session(params, parent=parent)

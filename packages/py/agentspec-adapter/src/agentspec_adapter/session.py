@@ -11,7 +11,7 @@ from agentspec import LimitCap
 from .adapter import UNSET, HarnessSession, TokenUsage
 from .errors import SessionDeniedError
 from .fallback import ModelError, ModelErrorClass, ModelFallback, ModelSwitch
-from .limits import LimitExceededError, ReportedUsage, SessionMeter, Usage
+from .limits import ExternalCancellation, LimitExceededError, ReportedUsage, SessionMeter, Usage
 from .output import Answer, Produced, SessionOutput, answer, harness_turn, produce
 from .policy import Decision, Policy
 from .ui import UiEvent
@@ -106,7 +106,7 @@ class AgentSession:
         """The model family in use, and every switch so far (§5.5)."""
         return SessionModel(self._fallback.current, list(self._fallback.switches))
 
-    async def turn(self, text: str, *, cancelled: asyncio.Event | None = None) -> TurnResult:
+    async def turn(self, text: str, *, cancelled: asyncio.Event | ExternalCancellation | None = None) -> TurnResult:
         if self._ended is not None or self._closed:
             raise SessionDeniedError("after_turn", "the session has ended")
         try:

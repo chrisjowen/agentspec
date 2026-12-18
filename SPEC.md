@@ -368,7 +368,7 @@ model:
 The system prompt and the skills are always kept. The strategies:
 
 - `fail`: the model call fails with the error class `context_exceeded`, so a fallback rule (§5.5) may switch to a model with a larger window.
-- `truncate`: every turn that is not kept is dropped from what the model sees, oldest first, and replaced with one marker item that says how many turns were dropped.
+- `truncate`: every turn that is not kept is dropped from what the model sees, oldest first, and replaced with one marker item that says how many items were dropped.
 - `compact`: the turns that are not kept are summarised, and the summary replaces them as one item of kind `summary` in the transcript, never as a made-up user message. Before it, `before_compaction` (§7.1) sees the items to be summarised; a `deny` makes the policy act as `fail`. After it, `after_compaction` sees the summary before it replaces anything; a `deny` discards the summary and the policy acts as `fail`.
 
 Content kept by `keep` is never summarised or dropped, and compaction never bypasses guards. The summary or marker takes the place of the first item it replaces; content `keep` protects inside that range keeps its original order, so it appears after the summary or marker, not spliced out of it. A summariser's model calls count against the agent's limits (§7.5).

@@ -96,6 +96,22 @@ class LimitGate(Protocol):
     def cancelled(self) -> asyncio.Event: ...
 
 
+@dataclass(slots=True)
+class ExternalCancellation:
+    """A calling session's own wall-clock cancellation, cascaded into a nested turn (§7.5).
+
+    `event` fires when the calling session cancels; `reason` is the limit that tripped it,
+    read live off the calling session's meter so it is set by the time `event` fires.
+    """
+
+    event: asyncio.Event
+    _meter: "SessionMeter"
+
+    @property
+    def reason(self) -> LimitExceededError | None:
+        return self._meter.tripped
+
+
 #: How long a turn may take to wind down after a wall-clock limit cancelled it before the session is ended.
 GRACE_S = 2.0
 
@@ -134,6 +150,11 @@ class SessionMeter:
     def cancelled(self) -> asyncio.Event:
         """Set when a wall-clock limit ends the turn: what is still running should stop."""
         return self._cancelled
+
+    @property
+    def cascade(self) -> ExternalCancellation:
+        """This session's cancellation, to pass a sub-agent's turn as `run`'s `external` (§7.5)."""
+        return ExternalCancellation(self._cancelled, self)
 
     @property
     def counters(self) -> Usage:
@@ -205,20 +226,23 @@ class SessionMeter:
         self._tool_calls += 1
         return None
 
-    async def run(self, work: Callable[[], Awaitable[T]], external: asyncio.Event | None = None) -> T:
+    async def run(self, work: Callable[[], Awaitable[T]], external: asyncio.Event | ExternalCancellation | None = None) -> T:
         """Run a turn under the wall-clock limits.
 
         When one trips (and `on_limit` does not extend it) the task running the turn is
         cancelled and the turn ends with that limit. A turn that does not wind down within a
         grace period ends the session. `external`, when given and already set or set while
-        the turn runs, also cancels the task, so a calling session's own wall clock cancels
-        a sub-agent's turn too.
+        the turn runs, also cancels the task. When it is an `ExternalCancellation` whose
+        `reason` is set (a calling session's own wall clock tripped), this turn ends with
+        that same limit; a bare `asyncio.Event` (a host's own cancellation) just cancels the
+        task, re-raising `CancelledError` without marking this session's limits tripped.
         """
-        if self._next_deadline() is None and external is None:
+        event = external.event if isinstance(external, ExternalCancellation) else external
+        if self._next_deadline() is None and event is None:
             # No wall clock to watch: the turn runs in the caller's task, as it would without limits.
             return await work()
         task: asyncio.Future[T] = asyncio.ensure_future(work())
-        stop = asyncio.ensure_future(external.wait()) if external is not None else None
+        stop = asyncio.ensure_future(event.wait()) if event is not None else None
         try:
             while True:
                 deadline = self._next_deadline()
@@ -231,12 +255,14 @@ class SessionMeter:
                 if stop is not None and stop in done:
                     self._cancelled.set()
                     task.cancel()
+                    reason = external.reason if isinstance(external, ExternalCancellation) else None
                     done, _ = await asyncio.wait({task}, timeout=GRACE_S)
+                    if reason is None:
+                        raise asyncio.CancelledError()
                     if not done:
                         self.session_ended = True
-                    error = LimitExceededError("turn_timeout", self.counters)
-                    self.tripped = error
-                    raise error
+                    self.tripped = reason
+                    raise reason
                 assert deadline is not None
                 limit = deadline[0]
                 since = self._started if limit == "timeout" else self._turn_started
