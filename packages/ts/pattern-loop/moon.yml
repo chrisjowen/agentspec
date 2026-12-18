@@ -2,7 +2,9 @@
 language: typescript
 layer: library
 tags: [pattern]
-dependsOn: ['adapter', 'pattern-review']
+dependsOn:
+  - { id: 'adapter', scope: 'peer' }
+  - { id: 'pattern-review', scope: 'development' }
 
 tasks:
   typecheck:
