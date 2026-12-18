@@ -1,4 +1,4 @@
-import { blockOf, parseChoice, unitOf, type PatternOutcome, type PatternStrategy, type ResolvedCrew } from '@agentspec/adapter';
+import { blockOf, parseChoice, typedChoice, unitOf, type PatternOutcome, type PatternStrategy, type ResolvedCrew } from '@agentspec/adapter';
 
 interface ReviewBlock {
   generator: unknown;
@@ -18,10 +18,14 @@ function reviewBlock(crew: ResolvedCrew): ReviewBlock {
   return out;
 }
 
-/** The verdict of a critic's outcome: its decision when it has one, else the first verdict its answer names. */
+/**
+ * The verdict of a critic's outcome: its decision when it has one, else the `verdict` field of
+ * its typed output (a critic that declares an output), else the first verdict its answer names.
+ */
 export function verdictOf(outcome: PatternOutcome, options: readonly string[]): string | undefined {
   if (outcome.decision !== undefined) return outcome.decision;
-  return outcome.status === 'ok' ? parseChoice(outcome.answer ?? '', options) : undefined;
+  if (outcome.status !== 'ok') return undefined;
+  return typedChoice(outcome.output, options)?.toLowerCase() ?? parseChoice(outcome.answer ?? '', options);
 }
 
 /**

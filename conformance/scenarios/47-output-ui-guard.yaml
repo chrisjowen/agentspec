@@ -1,0 +1,28 @@
+description: after_ui guards see the whole tree; match component matches any node, here a form nested in a card. A deny withholds the tree and the user gets its text fallback.
+registry: true
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Book trips.
+  extensions: [ui@1]
+  ui: { library: ui-lib://agentspec/openui@1 }
+  output: { kind: ui }
+  hooks:
+    after_ui: [{ handler: record }]
+  guards:
+    after_ui: [{ handler: deny-on, match: { component: form }, with: { reason: no forms here } }]
+turns:
+  - input: book Lisbon
+    model:
+      - tool_calls:
+          - name: respond
+            args:
+              component: card
+              props: { title: Book Lisbon }
+              children:
+                - component: form
+                  props: { title: Your dates, fields: [{ name: from, label: From, type: date }] }
+      - text: ''
+    expect: { status: ok, text: "Book Lisbon\nYour dates", ui: null, ui_withheld: true }
+expect:
+  records: ["after_ui:card,form=deny"]

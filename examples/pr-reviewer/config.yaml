@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: pr-reviewer
+description: Reviews a pull request and answers with a typed verdict a crew or workflow can route on.
+
+prompt: >-
+  Review the pull request you are given for correctness, tests and clarity. Fail it when
+  anything would break or is untested; list each finding with its file and line.
+
+# Every answer is a value matching the schema: the runtime validates it, asks again with the
+# errors (twice at most) and otherwise fails the turn closed. `summary` is the answer's text.
+output:
+  schema_ref: file:./schemas/review.json
+  text: /summary
+  on_invalid: { retries: 2 }
+
+guards:
+  before_response:
+    - handler: redact-pii

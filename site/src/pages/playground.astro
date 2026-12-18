@@ -41,6 +41,9 @@ import refineEditor from '../../../examples/refine-crew/agents/editor.yaml?raw';
 import approvalCrew from '../../../examples/approval-crew/crew.yaml?raw';
 import approvalPlanner from '../../../examples/approval-crew/agents/planner.yaml?raw';
 import approvalExecutor from '../../../examples/approval-crew/agents/executor.yaml?raw';
+import prReviewer from '../../../examples/pr-reviewer/config.yaml?raw';
+import prReviewSchema from '../../../examples/pr-reviewer/schemas/review.json?raw';
+import tripPlanner from '../../../examples/trip-planner/config.yaml?raw';
 import kestCrew from '../../../examples/kest-crew/crew.yaml?raw';
 import kestLead from '../../../examples/kest-crew/agents/lead.yaml?raw';
 import kestOperator from '../../../examples/kest-crew/agents/operator.yaml?raw';
@@ -63,6 +66,8 @@ const presets = {
   },
   refine: { files: files({ 'crew.yaml': refineCrew, 'agents/writer.yaml': refineWriter, 'agents/editor.yaml': refineEditor }) },
   approval: { files: files({ 'crew.yaml': approvalCrew, 'agents/planner.yaml': approvalPlanner, 'agents/executor.yaml': approvalExecutor }) },
+  typed: { files: files({ 'config.yaml': prReviewer, 'schemas/review.json': prReviewSchema }) },
+  ui: { files: files({ 'config.yaml': tripPlanner }) },
   kest: { files: files({ 'crew.yaml': kestCrew, 'agents/lead.yaml': kestLead, 'agents/operator.yaml': kestOperator, 'policies/commands.rego': kestCommands, 'policies/messages.cedar': kestMessages }) },
 };
 

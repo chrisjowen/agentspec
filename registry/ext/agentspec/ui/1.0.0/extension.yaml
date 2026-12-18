@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../../../schema/extension.schema.json
+spec: extension/v1
+id: ui
+version: 1.0.0
+description: >-
+  Generative UI. The agent may answer with a component tree from a declared component
+  library (a ui-lib:// part: the tree's JSON Schema, how to walk it and text fallbacks).
+  With `output: { kind: ui }` the runtime has the model produce the tree, validates it
+  against the library's schema, runs the after_ui guards on it and hands it to the host
+  unchanged next to a text fallback. agentspec never interprets components.
+blocks:
+  ui:
+    description: The component library this agent answers with, an optional allow-list, the fallback and a size limit.
+    references:
+      /library: ui-lib
+    schema:
+      type: object
+      required: [library]
+      properties:
+        library:
+          type: string
+          description: "The component library, as a ui-lib:// or file: reference. Resolved, hashed and locked like any part."
+        components:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: >-
+            An optional allow-list of component names (globs) checked on every node of a tree.
+            Custom components are named like any other; their props stay opaque.
+          items: { type: string, minLength: 1 }
+        fallback:
+          enum: [text, markdown, omit]
+          default: text
+          description: >-
+            What a host that cannot render UI gets: the library's text fallbacks (text, or markdown when the
+            library's fallbacks are Markdown), or nothing beyond the model's own text (omit).
+        max_bytes:
+          type: integer
+          minimum: 1
+          default: 65536
+          description: The largest tree, as compact JSON in UTF-8 bytes. A bigger tree does not validate.
+      additionalProperties: false
+events:
+  - name: after_ui
+    description: >-
+      The model produced a UI tree and it validated, before the host sees it. Fires once per tree;
+      match: { component } matches any node of the tree. A deny withholds the tree: the user gets
+      the text fallback instead. A guard that fails denies.

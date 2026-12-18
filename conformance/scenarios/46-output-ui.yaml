@@ -1,0 +1,49 @@
+description: A kind ui answer is a component tree from the ui@1 library. A custom component the library's schema accepts reaches the host unchanged, as the ui event's payload, next to the library's text fallback.
+registry: true
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Plan trips.
+  extensions: [ui@1]
+  ui: { library: ui-lib://agentspec/openui@1 }
+  output: { kind: ui }
+turns:
+  - input: trips under 500 euros
+    model:
+      - tool_calls:
+          - name: respond
+            args:
+              component: stack
+              children:
+                - component: card
+                  props: { title: "Lisbon: €420" }
+                - component: acme.trip-carousel
+                  props: { items: [{ city: Porto, price: 310, tags: [beach] }], autoplay: true }
+                  slots:
+                    footer: { component: text, props: { text: Prices include flights. } }
+      - text: ''
+    expect:
+      status: ok
+      text: "Lisbon: €420\nPrices include flights."
+      output:
+        component: stack
+        children:
+          - component: card
+            props: { title: "Lisbon: €420" }
+          - component: acme.trip-carousel
+            props: { items: [{ city: Porto, price: 310, tags: [beach] }], autoplay: true }
+            slots:
+              footer: { component: text, props: { text: Prices include flights. } }
+      ui:
+        library: ui-lib://agentspec/openui@1.0.0
+        fallback: "Lisbon: €420\nPrices include flights."
+        payload:
+          component: stack
+          children:
+            - component: card
+              props: { title: "Lisbon: €420" }
+            - component: acme.trip-carousel
+              props: { items: [{ city: Porto, price: 310, tags: [beach] }], autoplay: true }
+              slots:
+                footer: { component: text, props: { text: Prices include flights. } }
+      ui_withheld: false

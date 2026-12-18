@@ -21,6 +21,7 @@ import {
   type Resolved,
 } from 'agentspec';
 import { AgentLoadError } from './errors.ts';
+import { resolveOutput } from './output-load.ts';
 import { SUBJECT_KEYS } from './policy.ts';
 import type {
   ExtensionSpec,
@@ -162,6 +163,7 @@ async function resolveDocument(
   const skills = await resolveSkills(state, agent.skills);
   const guards = await resolveHandlers(state, agent.guards, 'guards');
   const hooks = await resolveHandlers(state, agent.hooks, 'hooks');
+  const output = await resolveOutput(agent, extensions, (raw, pointer, kind) => fetchPart(state, raw, pointer, { kind }), state.diagnostics);
   if (state.diagnostics.length > 0) throw new AgentLoadError(file, state.diagnostics);
 
   const resolved: ResolvedAgent = {
@@ -191,6 +193,7 @@ async function resolveDocument(
   if (typeof agent.description === 'string') resolved.description = agent.description;
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
   if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
+  if (output) resolved.output = output;
   if (options.lock !== undefined) resolved.lock = options.lock;
   return resolved;
 }

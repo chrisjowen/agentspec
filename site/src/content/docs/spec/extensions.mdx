@@ -85,7 +85,7 @@ blocks:
 | `spec` | Always `extension/v1`. |
 | `id` | Must equal the name in the reference that resolved to it (`persona` for `persona@1`). |
 | `version` | The exact semantic version; must equal the version the reference resolved to. |
-| `blocks` | The top-level keys the extension owns, each with an optional `description` and a required JSON Schema. |
+| `blocks` | The top-level keys the extension owns, each with an optional `description`, a required JSON Schema and optional `references`: the strings in the block that are part references, by JSON Pointer, each with the registry kind it accepts (for example `ui@1`'s `{ /library: ui-lib }`). The validator checks them like core references and the lock file pins them. |
 | `events` | Optional new hook and guard events, each a `name` and a `description`. |
 
 Rules the validator enforces:
@@ -94,6 +94,8 @@ Rules the validator enforces:
 - Two declared extensions cannot own the same key, and the same extension `id` cannot be declared twice (`extension-conflict`).
 - Each block's `schema` must be a valid JSON Schema (`extension-invalid` if it does not compile).
 - Event names match `^[a-z][a-z0-9_]*$`.
+
+The repository ships [`ui@1`](/spec/generative-ui/), which owns the `ui` block, adds the `after_ui` event and is carried by the runtime itself through `output: { kind: ui }`.
 
 ## Writing your own
 

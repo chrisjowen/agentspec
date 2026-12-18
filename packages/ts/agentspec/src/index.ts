@@ -61,5 +61,19 @@ export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2
 export { parseYaml, type ParsedYaml } from './yaml.ts';
 export { besideDiagnostics, evalsFieldDiagnostics, validateEvals, type EvalsFieldOptions, type EvalsOptions, type LoadedSuite } from './evals.ts';
 export { iconProblem, isSpdxExpression, MAX_ICON_BYTES, metadataDiagnostics, unsafeSvg, type MetadataOptions } from './metadata.ts';
-export { agentSchema, crewSchema, crewV2Schema, evalReportSchema, evalsSchema, extensionSchema, handlersSchema, patternSchema, validateEvalReportSchema } from './schemas.ts';
+export {
+  agentSchema,
+  compileForeignSchema,
+  crewSchema,
+  crewV2Schema,
+  evalReportSchema,
+  evalsSchema,
+  extensionSchema,
+  handlersSchema,
+  patternSchema,
+  uiLibrarySchema,
+  validateEvalReportSchema,
+} from './schemas.ts';
+export { blockReferenceSites, extensionReferenceSites, loadExtension, valueAt, type ExtensionManifest } from './extension-manifest.ts';
+export { isUiExtension, outputProblems, readOutputSchema, readUiLibrary, type UiLibraryManifest } from './output.ts';
 export type { Diagnostic, DiagnosticCode } from './diagnostics.ts';

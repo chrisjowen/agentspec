@@ -95,6 +95,8 @@ export const capabilities: CapabilityMatrix = {
   'events.extension': { support: 'emulated', note: 'Fired by the host with `session.dispatch`.' },
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the `tool_call` handler.' },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
 };
 
 /**
@@ -105,7 +107,7 @@ export const capabilities: CapabilityMatrix = {
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: false,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: true,
 };

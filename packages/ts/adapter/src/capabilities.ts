@@ -35,6 +35,8 @@ export const CAPABILITY_PARTS = [
   'events.extension',
   'guards.ask',
   'extensions',
+  'output.json',
+  'output.ui',
 ] as const;
 
 export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
@@ -63,6 +65,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'events.extension': 'extension-defined events',
   'guards.ask': 'guard verdict `ask`',
   extensions: 'extension blocks',
+  'output.json': '`output` (`kind: json`)',
+  'output.ui': '`output` (`kind: ui`, ui@1)',
 };
 
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
@@ -125,6 +129,7 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   for (const ext of agent.extensions) {
     for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
   }
+  if (agent.output) used.push({ part: agent.output.kind === 'ui' ? 'output.ui' : 'output.json', pointer: '/output' });
   return used;
 }
 

@@ -28,7 +28,13 @@
         "required": ["schema"],
         "properties": {
           "description": { "type": "string" },
-          "schema": { "$ref": "https://json-schema.org/draft/2020-12/schema" }
+          "schema": { "$ref": "https://json-schema.org/draft/2020-12/schema" },
+          "references": {
+            "description": "Strings inside the block that are part references, by JSON Pointer into the block's value, each with the registry kind it accepts (file: references are always accepted). The validator checks them like core references and the lock file pins them.",
+            "type": "object",
+            "propertyNames": { "pattern": "^(/([^~/]|~[01])*)+$" },
+            "additionalProperties": { "enum": ["skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "schemas", "ui-lib"] }
+          }
         },
         "additionalProperties": false
       }

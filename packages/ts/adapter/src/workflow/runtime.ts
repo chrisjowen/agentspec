@@ -384,7 +384,7 @@ export class WorkflowCrew {
   }
 
   /** Send an agent or template step's prompt through the crew's message guards to the right session. */
-  async #ask(step: StepSpec, prompt: string, scope: Scope, context: StepContext): Promise<{ text: string; cost_usd?: number }> {
+  async #ask(step: StepSpec, prompt: string, scope: Scope, context: StepContext): Promise<{ text: string; output?: unknown; cost_usd?: number }> {
     const { record } = context;
     const budget = this.definition.limits.budgetUsd;
     if (budget !== undefined && this.spentUsd >= budget) throw new Error(`the crew's daily model budget (${budget} USD) is spent`);
@@ -402,7 +402,8 @@ export class WorkflowCrew {
     const after = await this.#policy.evaluate('after_message', { content: turn.text }, { from: to, to: 'coordinator', workflow: record.workflow, ...(context.stage ? { stage: context.stage } : {}) });
     if (after.verdict === 'deny') throw new Error(`the answer from ${to} was withheld: ${after.reason ?? 'denied'}`);
     await this.#log(record, 'agent', { to, key, ...(context.stage ? { stage: context.stage } : {}), cost_usd: cost, text: summarise(turn.text) });
-    return { text: turn.text, ...(turn.costUsd !== undefined ? { cost_usd: turn.costUsd } : {}) };
+    // A member that declares an output (agent/v1 §5.2) answers with a validated value: `when:` and templates read its fields.
+    return { text: turn.text, ...(turn.output !== undefined ? { output: turn.output } : {}), ...(turn.costUsd !== undefined ? { cost_usd: turn.costUsd } : {}) };
   }
 
   async #session(kind: 'agent' | 'template', name: string, key: string, cwd: string | undefined, record: InstanceRecord): Promise<LiveSession> {

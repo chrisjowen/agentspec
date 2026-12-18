@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+spec: agent/v1
+name: trip-planner
+description: Plans trips and answers with UI (cards and forms) from a component library, with a text fallback.
+
+extensions: [ui@1]
+
+prompt: >-
+  Plan trips. Show options as cards inside a stack, and ask for travel dates with a form.
+  Keep a one-line text summary with every answer.
+
+# The component library: its tree schema, how to walk a tree, and text fallbacks. Custom
+# components the library's schema accepts (acme.trip-carousel) pass through unchanged.
+ui:
+  library: ui-lib://agentspec/openui@1
+  components: [stack, card, text, list, form, button, "acme.*"]
+  fallback: text
+  max_bytes: 32768
+
+# Answers are component trees; the model may still answer in plain text.
+output:
+  kind: ui
+  require: false
+
+guards:
+  # Runs once per tree; `component` matches any node in it, nested ones included.
+  after_ui:
+    - handler: ask-on
+      match: { component: form }
