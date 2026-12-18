@@ -105,7 +105,9 @@ class JudgeResult:
 
 
 #: An eval judge registered by name (`judge: { handler: <name> }`).
-JudgeHandler: TypeAlias = Callable[[JudgeRequest, dict[str, Any]], "JudgeResult | dict[str, Any] | Awaitable[JudgeResult | dict[str, Any]]"]
+JudgeHandler: TypeAlias = Callable[
+    [JudgeRequest, dict[str, Any]], "JudgeResult | dict[str, Any] | Awaitable[JudgeResult | dict[str, Any]]"
+]
 
 if TYPE_CHECKING:
     from .human import GateHandler
@@ -148,7 +150,9 @@ class HandlerRegistry:
         self._entry(name, description, schema).gate = handler
         return self
 
-    def judge(self, name: str, handler: JudgeHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+    def judge(
+        self, name: str, handler: JudgeHandler, *, description: str | None = None, schema: dict[str, Any] | None = None
+    ) -> HandlerRegistry:
         """Register an eval judge (EVALS_SPEC.md §6.4)."""
         self._entry(name, description, schema).judge = handler
         return self

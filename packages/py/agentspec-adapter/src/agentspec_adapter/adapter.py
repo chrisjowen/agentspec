@@ -92,7 +92,9 @@ class ToolCallGate(Protocol):
         """`before_tool_call`: on deny the call must not run and the model is told why."""
         ...
 
-    async def after(self, call: ToolCallInfo, result: str, is_error: bool, parts: list[Part] | None = None) -> GateDecision:
+    async def after(
+        self, call: ToolCallInfo, result: str, is_error: bool, parts: list[Part] | None = None
+    ) -> GateDecision:
         """`after_tool_call`: on deny the result is withheld from the model. `parts` are the result's message parts, when it has files."""
         ...
 

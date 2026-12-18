@@ -172,7 +172,9 @@ def egress_diagnostics(doc: dict[str, Any]) -> list[Diagnostic]:
     if not is_object(workspace):
         return []
     network = workspace.get("network") if is_object(workspace.get("network")) else {}
-    allow = [h for h in network.get("allow") or [] if isinstance(h, str)] if isinstance(network.get("allow"), list) else []
+    allow = (
+        [h for h in network.get("allow") or [] if isinstance(h, str)] if isinstance(network.get("allow"), list) else []
+    )
     out: list[Diagnostic] = []
 
     def check(url: Any, at: list[str | int], what: str) -> None:
@@ -206,7 +208,11 @@ def override_diagnostics(doc: dict[str, Any]) -> list[Diagnostic]:
             at: list[str | int] = [section, name, "overrides", "workspace"]
             if "remote" in entry:
                 out.append(
-                    Diagnostic("member-override", pointer(at), "overrides never change a remote agent; its workspace is its owner's")
+                    Diagnostic(
+                        "member-override",
+                        pointer(at),
+                        "overrides never change a remote agent; its workspace is its owner's",
+                    )
                 )
             else:
                 out.extend(workspace_diagnostics(entry["overrides"]["workspace"], at))

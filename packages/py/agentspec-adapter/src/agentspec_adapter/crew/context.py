@@ -157,7 +157,9 @@ class CrewContext:
                 from_="coordinator", to=unit.member, content=input, round=round, visibility=visibility
             )
             if reply.status == "ok":
-                return PatternOutcome("ok", answer=reply.text, output=reply.output if reply.output is not UNSET else None)
+                return PatternOutcome(
+                    "ok", answer=reply.text, output=reply.output if reply.output is not UNSET else None
+                )
             return PatternOutcome("no-decision", answer=message_refused(unit.member, reply))
         finally:
             await child.stop_all()
@@ -263,7 +265,9 @@ class CrewContext:
         limit = self._limit_reached()
         if limit:
             return MemberReply("denied", reason=limit)
-        envelope = self._envelope(from_, to, content, round=round, visibility=visibility, reply_to=reply_to, attachments=attachments)
+        envelope = self._envelope(
+            from_, to, content, round=round, visibility=visibility, reply_to=reply_to, attachments=attachments
+        )
         self._run.messages += 1
         before = await self._run.policy.evaluate(
             "before_message", {"message": envelope}, from_=envelope.from_, to=envelope.to
@@ -310,7 +314,9 @@ class CrewContext:
             answer.switches = reply.switches
         # A native delegate's own usage, when the harness can attribute it, is recorded the same way (§12).
         answer.reported_cost_usd = reply.reported_cost_usd
-        after = await self._run.policy.evaluate("after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to)
+        after = await self._run.policy.evaluate(
+            "after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to
+        )
         if after.verdict == "deny":
             return MemberReply("withheld", reason=after.reason or "withheld")
         self._record(answer)

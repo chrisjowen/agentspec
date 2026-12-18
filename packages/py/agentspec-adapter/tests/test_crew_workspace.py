@@ -23,9 +23,15 @@ async def test_refuses_at_load_time_a_crew_overrides_workspace_the_member_cannot
     )
 
     class NoFs(ReferenceAdapter):
-        capabilities = {**CAPABILITIES, "workspace.fs": Capability("unsupported", "This harness has no filesystem sandbox.")}
+        capabilities = {
+            **CAPABILITIES,
+            "workspace.fs": Capability("unsupported", "This harness has no filesystem sandbox."),
+        }
 
-    with pytest.raises(UnsupportedFeatureError, match=r"workspace\.fs at /members/a/overrides/workspace: This harness has no filesystem sandbox\."):
+    with pytest.raises(
+        UnsupportedFeatureError,
+        match=r"workspace\.fs at /members/a/overrides/workspace: This harness has no filesystem sandbox\.",
+    ):
         await create_crew(path, NoFs(ScriptedModel()), registry=REGISTRY)
 
 
@@ -55,7 +61,10 @@ async def test_a_crew_overrides_workspace_only_narrows_a_members_own_at_a_real_t
                 "pattern": "orchestrator@1",
                 "members": {
                     "lead": {"agent": "file:./lead.yaml"},
-                    "writer": {"agent": "file:./writer.yaml", "overrides": {"workspace": {"write": ["docs/**", "notes/**"]}}},
+                    "writer": {
+                        "agent": "file:./writer.yaml",
+                        "overrides": {"workspace": {"write": ["docs/**", "notes/**"]}},
+                    },
                 },
                 "orchestrator": {"lead": "lead", "mode": "coordinated"},
             }
@@ -73,7 +82,9 @@ async def test_a_crew_overrides_workspace_only_narrows_a_members_own_at_a_real_t
             {"text": "The writer wrote the guide."},
         ]
     )
-    crew = await create_crew(path, ReferenceAdapter(model), registry=REGISTRY, tools={"touch": lambda args, _ctx: f"touched: {args['path']}"})
+    crew = await create_crew(
+        path, ReferenceAdapter(model), registry=REGISTRY, tools={"touch": lambda args, _ctx: f"touched: {args['path']}"}
+    )
     result = await crew.run("Write the docs.")
     assert result.text == "The writer wrote the guide."
     assert model.seen == [

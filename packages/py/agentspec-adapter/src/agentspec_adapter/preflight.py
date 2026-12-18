@@ -38,9 +38,18 @@ class SecretsMissingError(BindingError):
 
     def __init__(self, agent: str, missing: list[Missing]) -> None:
         def listing(kind: str) -> str:
-            return ", ".join(f"{m.name} ({', '.join(m.users)})" if m.users else m.name for m in missing if m.kind == kind)
+            return ", ".join(
+                f"{m.name} ({', '.join(m.users)})" if m.users else m.name for m in missing if m.kind == kind
+            )
 
-        parts = [p for p in (listing("secret") and f"missing secrets {listing('secret')}", listing("environment") and f"missing environment {listing('environment')}") if p]
+        parts = [
+            p
+            for p in (
+                listing("secret") and f"missing secrets {listing('secret')}",
+                listing("environment") and f"missing environment {listing('environment')}",
+            )
+            if p
+        ]
         super().__init__(f"{agent}: cannot start: {'; '.join(parts)}")
         self.agent = agent
         self.missing = missing
@@ -95,11 +104,15 @@ def secret_needs(
             continue
         for name in (tool_secrets or {}).get(tool.name, []):
             if agent.secrets_declared and name not in agent.secrets:
-                raise BindingError(f'tool "{tool.name}" needs secret {name}, which {agent.name} does not declare under secrets')
+                raise BindingError(
+                    f'tool "{tool.name}" needs secret {name}, which {agent.name} does not declare under secrets'
+                )
             # A declared file's used_by, when it wrote one, is the least-exposure boundary: the registry cannot grant a tool a secret used_by does not name.
             used_by = agent.secrets[name].used_by if name in agent.secrets else None
             if used_by is not None and tool.part not in used_by:
-                raise BindingError(f'tool "{tool.name}" needs secret {name}, but {agent.name}\'s secrets.{name}.used_by does not name {tool.part}; add it to used_by')
+                raise BindingError(
+                    f'tool "{tool.name}" needs secret {name}, but {agent.name}\'s secrets.{name}.used_by does not name {tool.part}; add it to used_by'
+                )
             needs.setdefault(name, _Need(False, {})).users[tool.part] = None
     return needs
 
@@ -247,7 +260,12 @@ def fill_server(server: McpServerSpec, needs: Needs, defaults: dict[str, Environ
 
     if server.transport == "http":
         return replace(server, url=f(server.url or ""), headers={k: f(v) for k, v in server.headers.items()})
-    return replace(server, command=f(server.command or ""), args=[f(a) for a in server.args], env={k: f(v) for k, v in server.env.items()})
+    return replace(
+        server,
+        command=f(server.command or ""),
+        args=[f(a) for a in server.args],
+        env={k: f(v) for k, v in server.env.items()},
+    )
 
 
 #: Host variables a local (stdio) MCP server may start with, besides its own `env`: enough to find and run a program, never the host's secrets.

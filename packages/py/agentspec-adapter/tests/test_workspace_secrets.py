@@ -43,7 +43,9 @@ def test_denies_a_path_that_leaves_the_root_through_a_symbolic_link(tmp_path: Pa
 
 
 def test_intersects_boundaries(tmp_path: Path) -> None:
-    guard = WorkspaceGuard(tmp_path, [bounds(write=["**"], allow=["*.example.com"]), bounds(write=["docs/**"], allow=["api.example.com"])])
+    guard = WorkspaceGuard(
+        tmp_path, [bounds(write=["**"], allow=["*.example.com"]), bounds(write=["docs/**"], allow=["api.example.com"])]
+    )
     assert guard.check("touch", guard.targets({"path": "docs/a.md"}, WRITES), WRITES) is None
     decision = guard.check("touch", guard.targets({"path": "src/a.ts"}, WRITES), WRITES)
     assert decision is not None and "write of src/a.ts" in (decision.reason or "")
@@ -65,13 +67,17 @@ def test_denies_an_unbounded_tool_only_while_required(tmp_path: Path) -> None:
 
 
 def test_takes_an_explicit_override_cwd_even_when_deeper(tmp_path: Path) -> None:
-    guard = WorkspaceGuard(tmp_path, [bounds(cwd="app", write=["**"]), bounds(cwd="app/sandbox", write=["**"])], cwd="app/sandbox")
+    guard = WorkspaceGuard(
+        tmp_path, [bounds(cwd="app", write=["**"]), bounds(cwd="app/sandbox", write=["**"])], cwd="app/sandbox"
+    )
     targets = guard.targets({"path": "secrets.json"}, WRITES)
     assert [(t.path, t.access) for t in targets.paths] == [("app/sandbox/secrets.json", "write")]
 
 
 def test_takes_an_explicit_override_cwd_even_when_shallower(tmp_path: Path) -> None:
-    guard = WorkspaceGuard(tmp_path, [bounds(cwd="src/app", write=["**"]), bounds(cwd="shared", write=["**"])], cwd="shared")
+    guard = WorkspaceGuard(
+        tmp_path, [bounds(cwd="src/app", write=["**"]), bounds(cwd="shared", write=["**"])], cwd="shared"
+    )
     targets = guard.targets({"path": "secrets.json"}, WRITES)
     assert [(t.path, t.access) for t in targets.paths] == [("shared/secrets.json", "write")]
 
@@ -105,25 +111,34 @@ def test_reads_path_and_url_arguments_from_a_schema() -> None:
 
 
 class _NoEgress(ReferenceAdapter):
-    capabilities = {**CAPABILITIES, "workspace.network": Capability("unsupported", "This harness has no egress control.")}
+    capabilities = {
+        **CAPABILITIES,
+        "workspace.network": Capability("unsupported", "This harness has no egress control."),
+    }
 
     def prepare(self, agent) -> None:
         pass  # The core must refuse on its own, whatever the adapter checks.
 
 
 def _config(tmp_path: Path, enforce: str) -> Path:
-    (tmp_path / "config.yaml").write_text(f'spec: agent/v1\nname: a\nprompt: a\nworkspace: {{ write: ["out/**"], enforce: {enforce} }}\n')
+    (tmp_path / "config.yaml").write_text(
+        f'spec: agent/v1\nname: a\nprompt: a\nworkspace: {{ write: ["out/**"], enforce: {enforce} }}\n'
+    )
     return tmp_path / "config.yaml"
 
 
 async def test_refuses_a_required_workspace_a_harness_cannot_enforce(tmp_path: Path) -> None:
-    with pytest.raises(UnsupportedFeatureError, match=r"workspace\.network at /workspace: This harness has no egress control"):
+    with pytest.raises(
+        UnsupportedFeatureError, match=r"workspace\.network at /workspace: This harness has no egress control"
+    ):
         await create_agent(_config(tmp_path, "required"), _NoEgress(ScriptedModel()))
 
 
 async def test_runs_a_best_effort_workspace_and_reports_it(tmp_path: Path) -> None:
     agent = await create_agent(_config(tmp_path, "best_effort"), _NoEgress(ScriptedModel()))
-    assert [f"{n.part} {n.message}" for n in agent.notices] == ["workspace.network not enforced: This harness has no egress control."]
+    assert [f"{n.part} {n.message}" for n in agent.notices] == [
+        "workspace.network not enforced: This harness has no egress control."
+    ]
 
 
 async def test_hands_the_harness_the_workspace_cwd(tmp_path: Path) -> None:
@@ -151,7 +166,9 @@ async def test_a_sub_agent_keeps_its_own_declared_cwd(tmp_path: Path) -> None:
             seen[plan.agent.name] = plan
             return await super().create_session(plan)
 
-    (tmp_path / "helper.yaml").write_text("spec: agent/v1\nname: helper\nprompt: h\nworkspace: { cwd: subcwd, write: [\"**\"] }\n")
+    (tmp_path / "helper.yaml").write_text(
+        'spec: agent/v1\nname: helper\nprompt: h\nworkspace: { cwd: subcwd, write: ["**"] }\n'
+    )
     (tmp_path / "config.yaml").write_text(
         'spec: agent/v1\nname: parent\nprompt: p\nworkspace: { cwd: parentcwd, write: ["**"] }\n'
         'tools: { helper: { type: agent, description: Ask helper., ref: "file:./helper.yaml" } }\n'
@@ -207,10 +224,15 @@ async def test_a_sub_agent_with_no_workspace_inherits_the_parents_effective_crew
 
 
 async def test_refuses_a_tool_binding_whose_secret_a_declared_file_leaves_out(tmp_path: Path) -> None:
-    (tmp_path / "config.yaml").write_text("spec: agent/v1\nname: a\nprompt: a\ntools: { refund: { type: function, description: Refund. } }\nsecrets: {}\n")
+    (tmp_path / "config.yaml").write_text(
+        "spec: agent/v1\nname: a\nprompt: a\ntools: { refund: { type: function, description: Refund. } }\nsecrets: {}\n"
+    )
     with pytest.raises(BindingError, match='tool "refund" needs secret STRIPE_KEY, which a does not declare'):
         await create_agent(
-            tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), tools={"refund": lambda *_: "ok"}, tool_secrets={"refund": ["STRIPE_KEY"]}
+            tmp_path / "config.yaml",
+            ReferenceAdapter(ScriptedModel()),
+            tools={"refund": lambda *_: "ok"},
+            tool_secrets={"refund": ["STRIPE_KEY"]},
         )
 
 
@@ -220,7 +242,10 @@ async def test_refuses_a_registry_published_secret_need_for_a_tool_used_by_does_
         "tools: { refund_order: { type: function, description: Refund. }, charge: { type: function, description: Charge. } }\n"
         "secrets: { STRIPE_API_KEY: { description: x, used_by: [tools.refund_order] } }\n"
     )
-    with pytest.raises(BindingError, match=r"tool \"charge\" needs secret STRIPE_API_KEY, but a's secrets\.STRIPE_API_KEY\.used_by does not name tools\.charge; add it to used_by"):
+    with pytest.raises(
+        BindingError,
+        match=r"tool \"charge\" needs secret STRIPE_API_KEY, but a's secrets\.STRIPE_API_KEY\.used_by does not name tools\.charge; add it to used_by",
+    ):
         await create_agent(
             tmp_path / "config.yaml",
             ReferenceAdapter(ScriptedModel()),
@@ -251,9 +276,11 @@ async def test_exposes_a_registry_published_secret_to_the_tool_used_by_names(tmp
     assert seen["key"] == "sk_test"
 
 
-async def test_exposes_a_registry_published_secret_when_used_by_is_absent_though_declared_and_used_elsewhere(tmp_path: Path) -> None:
+async def test_exposes_a_registry_published_secret_when_used_by_is_absent_though_declared_and_used_elsewhere(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "config.yaml").write_text(
-        'spec: agent/v1\nname: a\nprompt: a\ntools: { charge: { type: function, description: Charge. } }\n'
+        "spec: agent/v1\nname: a\nprompt: a\ntools: { charge: { type: function, description: Charge. } }\n"
         'mcp: { s: { command: x, env: { K: "${secret:SLACK_TOKEN}" } } }\nsecrets: { SLACK_TOKEN: { description: Used by the MCP server. } }\n'
     )
     seen: dict[str, str | None] = {"key": None}
@@ -279,7 +306,9 @@ async def test_exposes_a_registry_published_secret_when_used_by_is_absent_though
 
 
 async def test_keeps_todays_behaviour_for_an_undeclared_file(tmp_path: Path) -> None:
-    (tmp_path / "config.yaml").write_text("spec: agent/v1\nname: a\nprompt: a\ntools: { refund_order: { type: function, description: Refund. } }\n")
+    (tmp_path / "config.yaml").write_text(
+        "spec: agent/v1\nname: a\nprompt: a\ntools: { refund_order: { type: function, description: Refund. } }\n"
+    )
     seen: dict[str, str | None] = {"key": None}
 
     def refund_order(_args: dict, ctx: object) -> str:
@@ -307,5 +336,9 @@ async def test_lists_missing_environment_values_with_missing_secrets(tmp_path: P
         def prepare(self, agent) -> None:
             pass
 
-    with pytest.raises(BindingError, match=r"a: cannot start: missing secrets KEY \(mcp\.s\); missing environment REGION \(mcp\.s\)"):
-        await create_agent(tmp_path / "config.yaml", NoMcpCheck(ScriptedModel()), secrets=lambda _: None, environment=lambda _: None)
+    with pytest.raises(
+        BindingError, match=r"a: cannot start: missing secrets KEY \(mcp\.s\); missing environment REGION \(mcp\.s\)"
+    ):
+        await create_agent(
+            tmp_path / "config.yaml", NoMcpCheck(ScriptedModel()), secrets=lambda _: None, environment=lambda _: None
+        )

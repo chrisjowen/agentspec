@@ -64,41 +64,87 @@ DEFAULT_MODELS: dict[str, ModelOption[DeepAgentsModel]] = {
 
 CAPABILITIES: CapabilityMatrix = {
     "prompt": Capability("native", "Passed as `system_prompt`; deepagents adds its own base prompt after it."),
-    "model.prefer": Capability("native", "First family in the model table becomes the `model` (a `provider:model` string or instance)."),
-    "model.reasoning": Capability("native", "Mapped to Anthropic `effort` or OpenAI `reasoning_effort` by `resolve_model`."),
+    "model.prefer": Capability(
+        "native", "First family in the model table becomes the `model` (a `provider:model` string or instance)."
+    ),
+    "model.reasoning": Capability(
+        "native", "Mapped to Anthropic `effort` or OpenAI `reasoning_effort` by `resolve_model`."
+    ),
     "model.min_context": Capability("native", "Families whose table entry has a smaller context window are skipped."),
-    "model.fallback": Capability("unsupported", "Not mapped yet: failed model calls are not reported to the runtime, so a declared fallback is refused."),
-    "model.context": Capability("unsupported", "Not mapped yet: Deep Agents' summarisation middleware is not driven by `model.context`, so a declared policy is refused."),
+    "model.fallback": Capability(
+        "unsupported",
+        "Not mapped yet: failed model calls are not reported to the runtime, so a declared fallback is refused.",
+    ),
+    "model.context": Capability(
+        "unsupported",
+        "Not mapped yet: Deep Agents' summarisation middleware is not driven by `model.context`, so a declared policy is refused.",
+    ),
     "params": Capability("emulated", "Validated by the core; reach tools and handlers through their context."),
-    "tools.function": Capability("native", "`StructuredTool`s with the JSON Schema as `args_schema` and the host implementation."),
+    "tools.function": Capability(
+        "native", "`StructuredTool`s with the JSON Schema as `args_schema` and the host implementation."
+    ),
     "tools.toolset": Capability("native", "Expanded by the core into function tools."),
-    "tools.agent": Capability("emulated", "A tool that runs the sub-agent as its own deep agent session (not the `task` tool, so guards match the tool name)."),
+    "tools.agent": Capability(
+        "emulated",
+        "A tool that runs the sub-agent as its own deep agent session (not the `task` tool, so guards match the tool name).",
+    ),
     "tools.remote": Capability("emulated", "A LangChain tool the core binds to the remote agent (A2A, MCP or HTTP)."),
     "mcp.local": Capability("native", "Connected through `langchain-mcp-adapters` (stdio)."),
     "mcp.remote": Capability("native", "Connected through `langchain-mcp-adapters` (Streamable HTTP)."),
     "mcp.registered": Capability("native", "Resolved by the core to a local or remote server."),
-    "mcp.tool_allowlist": Capability("native", "Only listed tools are given to the agent; a listed tool the server lacks fails the session."),
-    "skills": Capability("native", "Written to a directory mounted at `/skills/` and loaded by the deepagents skills middleware."),
+    "mcp.tool_allowlist": Capability(
+        "native", "Only listed tools are given to the agent; a listed tool the server lacks fails the session."
+    ),
+    "skills": Capability(
+        "native", "Written to a directory mounted at `/skills/` and loaded by the deepagents skills middleware."
+    ),
     "events.session": Capability("emulated", "Run by the core around the deep agent session."),
     "events.turn": Capability("emulated", "Run by the core around each `ainvoke`."),
-    "events.tool": Capability("native", "An `awrap_tool_call` middleware gates every tool call, including deepagents built-ins."),
+    "events.tool": Capability(
+        "native", "An `awrap_tool_call` middleware gates every tool call, including deepagents built-ins."
+    ),
     "events.response": Capability("emulated", "Run by the core on the final message before it is returned."),
     "events.extension": Capability("emulated", "Fired by the host with `session.dispatch`."),
-    "guards.ask": Capability("emulated", "Resolved by the host approver inside the middleware (no checkpoint interrupt)."),
-    "limits.steps": Capability("unsupported", "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused."),
-    "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused."),
+    "guards.ask": Capability(
+        "emulated", "Resolved by the host approver inside the middleware (no checkpoint interrupt)."
+    ),
+    "limits.steps": Capability(
+        "unsupported",
+        "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused.",
+    ),
+    "limits.tokens": Capability(
+        "unsupported",
+        "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused.",
+    ),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
     "workspace.fs": Capability(
         "emulated",
         "The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's.",
     ),
-    "workspace.network": Capability("emulated", "The core's workspace guard checks every tool call's URL arguments in the middleware."),
-    "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
-    "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
-    "io.input.image": Capability("native", "Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results."),
-    "io.input.audio": Capability("native", "Sent as a standard `audio` content block; the chosen model must accept audio. MCP `audio` content fails the call (`langchain-mcp-adapters` does not convert it)."),
-    "io.input.video": Capability("native", "Sent as a standard `video` content block; the chosen model must accept video."),
-    "io.input.file": Capability("native", "Sent as a standard `file` content block (for example a PDF); the chosen model must accept the type."),
+    "workspace.network": Capability(
+        "emulated", "The core's workspace guard checks every tool call's URL arguments in the middleware."
+    ),
+    "output.json": Capability(
+        "emulated",
+        "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.",
+    ),
+    "output.ui": Capability(
+        "emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."
+    ),
+    "io.input.image": Capability(
+        "native",
+        "Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results.",
+    ),
+    "io.input.audio": Capability(
+        "native",
+        "Sent as a standard `audio` content block; the chosen model must accept audio. MCP `audio` content fails the call (`langchain-mcp-adapters` does not convert it).",
+    ),
+    "io.input.video": Capability(
+        "native", "Sent as a standard `video` content block; the chosen model must accept video."
+    ),
+    "io.input.file": Capability(
+        "native", "Sent as a standard `file` content block (for example a PDF); the chosen model must accept the type."
+    ),
     "io.output.image": Capability("native", "Read from the final AI message's standard `image` content blocks."),
     "io.output.audio": Capability("native", "Read from the final AI message's standard `audio` content blocks."),
     "io.output.video": Capability("native", "Read from the final AI message's standard `video` content blocks."),
@@ -145,7 +191,9 @@ def _structured_tool(bound: BoundTool) -> StructuredTool:
         parts = await bound.invoke_parts(kwargs)
         return to_blocks(parts) if file_parts(parts) else text_of(parts)
 
-    return StructuredTool.from_function(coroutine=run, name=bound.name, description=bound.description, args_schema=bound.parameters)
+    return StructuredTool.from_function(
+        coroutine=run, name=bound.name, description=bound.description, args_schema=bound.parameters
+    )
 
 
 def _langchain_tools(bound: Sequence[BoundTool], names: dict[str, ToolCallInfo]) -> list[BaseTool]:
@@ -178,7 +226,9 @@ class _Guards(AgentMiddleware):
     """Reports every tool call to a session's guards and hooks. For the lead, a `task` call to a crew
     delegate is reported under the delegate's name and runs the crew's delegation gate around the sub-agent."""
 
-    def __init__(self, gate: ToolCallGate, names: dict[str, ToolCallInfo], io: IoSpec, subagents: Sequence[SubAgentPlan] = ()) -> None:
+    def __init__(
+        self, gate: ToolCallGate, names: dict[str, ToolCallInfo], io: IoSpec, subagents: Sequence[SubAgentPlan] = ()
+    ) -> None:
         super().__init__()
         self._gate = gate
         # The model reads tool results, so their files are held to io.input.
@@ -227,12 +277,18 @@ class _Guards(AgentMiddleware):
                 reply = message(delegated.text, "success" if delegated.allowed else "error")
                 result = _with_tool_message(result, reply)
         # Files in any tool's result (MCP, built-ins) reach the model only if io.input accepts them.
-        parts = from_blocks(reply.content_blocks) if isinstance(reply.content, list) and has_media(reply.content_blocks) else []
+        parts = (
+            from_blocks(reply.content_blocks)
+            if isinstance(reply.content, list) and has_media(reply.content_blocks)
+            else []
+        )
         refused = check_parts(self._accepts, parts, f'tool "{info.tool}" result (io.input)')
         if refused:
             reply = message(f"error: {MediaError(refused)}", "error")
             result = _with_tool_message(result, reply)
-        after = await self._gate.after(info, content_text(reply.content), reply.status == "error", [] if refused else parts)
+        after = await self._gate.after(
+            info, content_text(reply.content), reply.status == "error", [] if refused else parts
+        )
         if after.allowed:
             return result
         return _with_tool_message(result, message(denied_message("after_tool_call", after.reason), "error"))
@@ -294,7 +350,9 @@ class DeepAgentsAdapter:
         self._on_notice = on_notice
 
     def _choose(self, prefs: ModelPreferences | None):
-        return select_model(prefs, self._models, harness=HARNESS, default_family="claude-sonnet", override=self._override)
+        return select_model(
+            prefs, self._models, harness=HARNESS, default_family="claude-sonnet", override=self._override
+        )
 
     def prepare(self, agent: ResolvedAgent) -> None:
         assert_supported(HARNESS, agent, CAPABILITIES)
@@ -311,7 +369,11 @@ class DeepAgentsAdapter:
                 import warnings
 
                 warnings.warn(notice, stacklevel=3)
-        return await self._resolve_model(choice.model, plan.model.reasoning if plan.model else None) if isinstance(choice.model, str) else choice.model
+        return (
+            await self._resolve_model(choice.model, plan.model.reasoning if plan.model else None)
+            if isinstance(choice.model, str)
+            else choice.model
+        )
 
     async def _subagent(self, sub: SubAgentPlan) -> dict[str, Any]:
         """A crew delegate as a deepagents sub-agent: its own prompt, model and tools, gated by its own guards."""
@@ -337,11 +399,20 @@ class DeepAgentsAdapter:
             connections: dict[str, Any] = {}
             for server in plan.mcp:
                 if server.transport == "stdio":
-                    connections[server.name] = {"transport": "stdio", "command": server.command, "args": server.args, "env": stdio_environment(server.env)}
+                    connections[server.name] = {
+                        "transport": "stdio",
+                        "command": server.command,
+                        "args": server.args,
+                        "env": stdio_environment(server.env),
+                    }
                     if server.cwd is not None:
                         connections[server.name]["cwd"] = server.cwd
                 else:
-                    connections[server.name] = {"transport": "streamable_http", "url": server.url, "headers": server.headers}
+                    connections[server.name] = {
+                        "transport": "streamable_http",
+                        "url": server.url,
+                        "headers": server.headers,
+                    }
             # Stateless: it opens and closes its own session per tool call, so there is nothing to close here.
             client = MultiServerMCPClient(connections)
             for server in plan.mcp:
@@ -363,7 +434,12 @@ class DeepAgentsAdapter:
             if plan.skills:
                 skills_dir = tempfile.mkdtemp(prefix="agentspec-skills-")
                 materialize_skills(plan.skills, skills_dir)
-                extra = {"backend": CompositeBackend(StateBackend(), {"/skills/": FilesystemBackend(root_dir=skills_dir, virtual_mode=True)}), "skills": ["/skills/"]}
+                extra = {
+                    "backend": CompositeBackend(
+                        StateBackend(), {"/skills/": FilesystemBackend(root_dir=skills_dir, virtual_mode=True)}
+                    ),
+                    "skills": ["/skills/"],
+                }
 
             agent = create_deep_agent(
                 model=model,

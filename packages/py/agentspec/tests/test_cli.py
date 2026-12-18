@@ -65,7 +65,9 @@ def test_secrets_prints_the_effective_set_for_a_valid_file() -> None:
         run.stdout,
     )
 
-    json_run = cli("secrets", "examples/support-desk/config.yaml", *REGISTRY, "--handlers", "examples/handlers.yaml", "--json")
+    json_run = cli(
+        "secrets", "examples/support-desk/config.yaml", *REGISTRY, "--handlers", "examples/handlers.yaml", "--json"
+    )
     assert json_run.status == 0
     found = json.loads(json_run.stdout)
     assert found["declared"] is True
