@@ -1,3 +1,4 @@
+import { pathGlobMatch } from 'agentspec';
 import type { GuardResult, HandlerRegistry, PolicyEvent, SessionInfo, Verdict } from './handlers.ts';
 import type { HandlerEntry, Match } from './types.ts';
 
@@ -8,7 +9,10 @@ export interface PolicySource {
 }
 
 /** The event fields `match:` can narrow on. */
-export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'memory' | 'knowledge' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'component' | 'media'>;
+export type Subject = Pick<
+  PolicyEvent,
+  'tool' | 'mcp' | 'skill' | 'memory' | 'knowledge' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'component' | 'media' | 'paths' | 'hosts'
+>;
 
 /** Every field of {@link Subject}. */
 export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'memory', 'knowledge', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger', 'component', 'media'] as const;
@@ -27,6 +31,8 @@ export function globMatch(glob: string, name: string): boolean {
 /**
  * An entry runs only if every key its `match` gives matches the event; a key the event does not
  * involve never matches. `component` holds a whole UI tree's components, and `media` the event's file parts' media types; each matches if any of its values does.
+ * `path` (with `access`) matches when one of the call's path arguments does, and `host` when one
+ * of its URL arguments' hosts does.
  */
 export function matches(match: Match | undefined, event: Subject): boolean {
   if (!match) return true;
@@ -37,6 +43,13 @@ export function matches(match: Match | undefined, event: Subject): boolean {
     const values = value === undefined ? [] : Array.isArray(value) ? value : [value];
     if (!globs.some((g) => values.some((v) => globMatch(g, v)))) return false;
   }
+  if (match.path || match.access) {
+    const hit = (event.paths ?? []).some(
+      (p) => (!match.path || match.path.some((g) => pathGlobMatch(g, p.path))) && (!match.access || match.access === p.access),
+    );
+    if (!hit) return false;
+  }
+  if (match.host && !(event.hosts ?? []).some((h) => match.host!.some((g) => globMatch(g.toLowerCase(), h.toLowerCase())))) return false;
   return true;
 }
 
@@ -96,6 +109,17 @@ export interface PolicyTrace {
 /** Receives every evaluated event. It must not throw; if it does, the error is ignored. */
 export type PolicyObserver = (trace: PolicyTrace) => void;
 
+/**
+ * What a guard layer the runtime owns said about an event, decided before the agent's guards
+ * run (§7.4): the emulated workspace guard. A deny is final; undefined leaves the decision to
+ * the agent's guards.
+ */
+export interface RuntimeVerdict {
+  /** The name a trace shows for the layer, e.g. `workspace`. */
+  name: string;
+  decision: Decision | undefined;
+}
+
 export interface PolicyOptions {
   handlers: HandlerRegistry;
   approve?: Approver | undefined;
@@ -132,16 +156,25 @@ export class Policy {
     return (this.#agent.guards[event]?.length ?? 0) > 0 || (this.#agent.hooks[event]?.length ?? 0) > 0;
   }
 
-  /** Evaluate guards and run hooks for one event. */
-  async evaluate(name: string, data: Record<string, unknown> = {}, subject: Subject = {}): Promise<Decision> {
+  /** Whether any guard is attached to `event`. */
+  guarded(event: string): boolean {
+    return (this.#agent.guards[event]?.length ?? 0) > 0;
+  }
+
+  /** Evaluate guards and run hooks for one event, after a runtime layer's verdict when there is one. */
+  async evaluate(name: string, data: Record<string, unknown> = {}, subject: Subject = {}, runtime?: RuntimeVerdict): Promise<Decision> {
     const event: PolicyEvent = { name, data, session: this.session };
     for (const key of SUBJECT_KEYS) {
       const value = subject[key];
       if (value !== undefined) (event as unknown as Record<string, unknown>)[key] = value;
     }
+    if (subject.paths) event.paths = subject.paths;
+    if (subject.hosts) event.hosts = subject.hosts;
 
     const trace: PolicyTrace = { event, guards: [], decision: { verdict: 'allow', asked: false }, hooks: [] };
-    trace.decision = await this.#guards(event, this.#agent.guards[name] ?? [], trace);
+    const layer = runtime?.decision;
+    if (runtime && layer) trace.guards.push({ handler: runtime.name, verdict: layer.verdict, ...(layer.reason !== undefined ? { reason: layer.reason } : {}) });
+    trace.decision = layer?.verdict === 'deny' ? layer : await this.#guards(event, this.#agent.guards[name] ?? [], trace);
     await this.#hooks(event, this.#agent.hooks[name] ?? [], trace.decision.verdict, trace);
     if (this.#options.observe) {
       try {

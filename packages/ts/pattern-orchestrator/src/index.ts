@@ -31,6 +31,10 @@ export function nativeBlocker(crew: ResolvedCrew, lead: string, delegate: string
   if (spec.agent.skills.length > 0) return 'it uses skills, which native sub-agents do not carry';
   if (spec.agent.memory.some((m) => m.read === 'auto' || m.write === 'auto')) return 'it has a memory source with read: auto or write: auto, which a native sub-agent cannot recall or extract';
   if (spec.agent.knowledge.some((k) => k.search === 'auto')) return 'it has a knowledge source with search: auto, which a native sub-agent cannot recall';
+  const ownLimits = spec.agent.limits !== undefined || Object.keys(spec.overrides.limits ?? {}).length > 0;
+  if (ownLimits && !leadAdapter.crew.delegate_usage_reporting) {
+    return `it has its own limits, and the lead's harness (${leadAdapter.id}) cannot report a native sub-agent's own usage separately (delegate_usage_reporting); use orchestrator.mode: coordinated`;
+  }
   return undefined;
 }
 

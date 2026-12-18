@@ -1,0 +1,30 @@
+description: >-
+  A second failure in the same turn must not switch back to the family already switched
+  away from, nor reselect the family in use; with every candidate already tried this turn,
+  the turn fails instead of looping.
+models:
+  primary: {}
+  secondary: {}
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [primary]
+    fallback:
+      - on: [overloaded]
+        to: [secondary, primary]
+  hooks:
+    on_model_switch: [{ handler: record }]
+turns:
+  - input: hello
+    model:
+      - error: overloaded
+      - error: overloaded
+    expect:
+      status: failed
+      error_class: overloaded
+      switches: [{ from: primary, to: secondary, reason: overloaded }]
+expect:
+  model_calls: 2
+  records: [on_model_switch=allow]

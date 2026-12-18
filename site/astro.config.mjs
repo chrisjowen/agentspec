@@ -53,6 +53,8 @@ export default defineConfig({
             'spec/memory-and-knowledge',
             'spec/sessions',
             'spec/hooks-and-guards',
+            'spec/workspace',
+            'spec/limits',
             'spec/extensions',
             'spec/generative-ui',
             'spec/references',

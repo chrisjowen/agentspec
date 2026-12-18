@@ -179,11 +179,13 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
             tools={
                 "echo": tool("echo", lambda args: f"echo: {args.get('text')}"),
                 "search": tool("search", lambda args: f"results for {args.get('q')}: https://example.com/a"),
+                "touch": tool("touch", lambda args: f"touched: {args.get('path')}"),
                 "fail": tool("fail", fail),
             },
             approve=(lambda _request: bool(approve_answer)) if approve_answer is not None else None,
             human=_ScriptedHuman(scenario["human"], asked) if scenario.get("human") is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
+            workspace_root=crew_path.parent,
         )
         create_error = None
     except Exception as error:
@@ -191,6 +193,10 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
     if check_error("create", create_error):
         return
     assert crew is not None
+
+    if "notices" in expected:
+        notices = [f"{n.part} {n.pointer}" for n in crew.notices]
+        _check(notices == expected["notices"], f"notices {notices}, expected {expected['notices']}")
 
     result: CrewResult | None = None
     try:

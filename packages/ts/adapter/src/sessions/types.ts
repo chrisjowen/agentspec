@@ -1,3 +1,4 @@
+import type { Usage } from '../limits.ts';
 import type { Identity } from '../memory/types.ts';
 
 /** A stored session: who it is for and what it ran, never its turns' contents. Version 1. */
@@ -17,7 +18,7 @@ export interface SessionRecord {
   createdAt: string;
   /** The time of the last turn, or `createdAt`. */
   updatedAt: string;
-  /** `ended` once an `after_turn` guard denied: the session cannot be resumed. */
+  /** `ended` once an `after_turn` guard denied or a limit ended the session (§7.5): it cannot be resumed. */
   status: 'active' | 'ended';
   /** How many turns are stored. */
   turns: number;
@@ -58,18 +59,25 @@ export interface TurnRecord {
   at: string;
   /** The user's input as given: its text parts, joined (file parts, and recalled memory and knowledge, are not stored). */
   input: string;
-  /** `invalid`: the answer never matched the agent's declared output (§5.4); `reason` says why. */
-  status: 'ok' | 'denied' | 'withheld' | 'invalid';
+  /**
+   * `invalid`: the answer never matched the agent's declared output (§5.4); `limit-exceeded`: a
+   * limit ended the turn (§7.5); `failed`: the model failed and fallback could not recover (§5.6).
+   * Every status but `ok` says why in `reason`.
+   */
+  status: 'ok' | 'denied' | 'withheld' | 'invalid' | 'limit-exceeded' | 'failed';
   /** The response, when one was delivered. */
   output?: string;
   reason?: string;
-  /** True when an `after_turn` guard denied: the session ended with this turn. */
+  /** True when an `after_turn` guard denied, or a limit ended the session: the session ended with this turn. */
   ended: boolean;
   toolCalls: ToolCallRecord[];
   events: EventRecord[];
   /** Ids of memories written during the turn, for audit. */
   memoryWrites?: string[];
+  /** What the turn cost, when the harness reported it (a withheld or invalid answer was still paid for). */
   costUsd?: number;
+  /** The session's counters after the turn (§7.5): a resumed session continues from the last stored ones, so resuming does not reset a budget. */
+  counters?: Usage;
 }
 
 /** A session and its turns, in order. */

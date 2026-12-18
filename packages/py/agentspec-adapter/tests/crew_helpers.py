@@ -3,7 +3,9 @@ from pathlib import Path
 from typing import Any
 
 from agentspec import DirectoryRegistry
+from agentspec_adapter import HarnessTurn, SessionPlan
 from agentspec_adapter.conformance import REGISTRY_DIR
+from reference_adapter import CREW, ReferenceAdapter, ReferenceSession
 
 REGISTRY = DirectoryRegistry(REGISTRY_DIR, default_registry="agentspec")
 
@@ -14,3 +16,17 @@ def write_crew(tmp_path: Path, crew: dict[str, Any], agents: dict[str, str]) -> 
     path = tmp_path / "crew.yaml"
     path.write_text(json.dumps({"spec": "crew/v1", "name": "test-crew", **crew}), encoding="utf-8")
     return path
+
+
+class CostlyAdapter(ReferenceAdapter):
+    crew = {**CREW, "cost_reporting": True}
+
+    async def create_session(self, plan: SessionPlan) -> ReferenceSession:
+        session = await super().create_session(plan)
+        inner = session.send
+
+        async def send(text: str) -> HarnessTurn:
+            return HarnessTurn(await inner(text), cost_usd=0.75)
+
+        session.send = send  # type: ignore[method-assign]
+        return session

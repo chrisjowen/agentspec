@@ -1,0 +1,13 @@
+description: A required workspace the runtime cannot enforce is refused at load time, naming the part; an emulated guard cannot bound a local MCP server's own process.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use the fixture server.
+  workspace:
+    write: ["out/**"]
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+expect:
+  error: { at: create, type: UnsupportedFeatureError, message_contains: /mcp/fixture }

@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../../schema/agent.schema.json
-# Long-term memory, knowledge sources and durable sessions (SPEC.md §6.6–§6.8).
+# Long-term memory, knowledge sources and durable sessions (SPEC.md §6.7–§6.9).
 spec: agent/v1
 name: memory-desk
 version: 1.0.0

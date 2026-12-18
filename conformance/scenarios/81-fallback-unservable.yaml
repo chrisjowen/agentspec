@@ -1,0 +1,15 @@
+description: A fallback rule none of whose families the runtime can serve makes the agent fail to load.
+requires: [model.fallback]
+models:
+  primary: {}
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [primary]
+    fallback:
+      - on: [overloaded]
+        to: [nowhere]
+expect:
+  error: { at: create, type: BindingError, message_contains: model.fallback }

@@ -17,6 +17,7 @@ from agentspec import (
     ReferenceParseError,
     RegistryResolver,
     ResolveError,
+    limit_caps,
     parse_lock,
     parse_reference,
     parse_yaml,
@@ -29,6 +30,7 @@ from ..load import AUTO, load_agent, lock_path_for
 from ..load_sources import session_policy
 from ..specs import handler_entry, parse_duration, remote_spec
 from ..types import HandlerEntry, ResolvedAgent
+from ..workspace import workspace_spec
 from .types import LimitsSpec, LocalMemberSpec, MemberOverrides, MemberSpec, OutcomeSpec, RemoteMemberSpec, ResolvedCrew
 
 
@@ -93,6 +95,8 @@ def load_crew(
         member_overrides = MemberOverrides(
             visibility=overrides.get("visibility") or "transcript",
             prompt_append=overrides["prompt_append"] if isinstance(overrides.get("prompt_append"), str) else None,
+            workspace=workspace_spec(overrides["workspace"]) if isinstance(overrides.get("workspace"), dict) else None,
+            limits=limit_caps(overrides["limits"]) if isinstance(overrides.get("limits"), dict) else None,
         )
         role = entry["role"] if isinstance(entry.get("role"), str) else None
         description = entry["description"] if isinstance(entry.get("description"), str) else None
@@ -151,6 +155,9 @@ def load_crew(
         description=doc["description"] if isinstance(doc.get("description"), str) else None,
         lock=used,
         session=session_policy(doc["session"]) if isinstance(doc.get("session"), dict) else None,
+        secrets_declared=validation.declarations.declared if validation.declarations else False,
+        secrets=validation.declarations.secrets if validation.declarations else {},
+        environment=validation.declarations.environment if validation.declarations else {},
     )
 
 

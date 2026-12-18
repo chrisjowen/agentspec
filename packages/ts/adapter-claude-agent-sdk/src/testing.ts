@@ -207,6 +207,7 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
       };
       for (let i = 0; i < 25; i++) {
         const step = script.next();
+        cost += step.usage?.cost_usd ?? 0;
         if (!step.tool_calls) return step.text ?? '';
         const calls = step.tool_calls.map((c) => {
           const name = harnessName(c);
@@ -227,7 +228,9 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
       throw new Error('too many turns');
     };
 
+    let cost = 0;
     const turn = async (content: unknown) => {
+      cost = 0;
       if (Array.isArray(content)) {
         for (const block of content as Json[]) if ((block.type === 'image' || block.type === 'document') && block.source) script.sawMedia(String(block.source.media_type));
       }
@@ -240,7 +243,7 @@ export function fakeClaudeCode(script: ScriptedModel): (options: SpawnOptions) =
         return;
       }
       send({ type: 'assistant', session_id: sessionId, parent_tool_use_id: null, uuid: `${sessionId}-a`, message: { role: 'assistant', content: [{ type: 'text', text }] } });
-      send({ type: 'result', subtype: 'success', result: text, is_error: false, num_turns: 1, duration_ms: 0, duration_api_ms: 0, total_cost_usd: 0, usage: {}, modelUsage: {}, permission_denials: [], session_id: sessionId, uuid: `${sessionId}-r` });
+      send({ type: 'result', subtype: 'success', result: text, is_error: false, num_turns: 1, duration_ms: 0, duration_api_ms: 0, total_cost_usd: cost, usage: {}, modelUsage: {}, permission_denials: [], session_id: sessionId, uuid: `${sessionId}-r` });
     };
 
     const exit = (code: number) => {

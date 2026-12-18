@@ -1,0 +1,19 @@
+description: max_turns refuses the turn past it before before_turn runs; with on_exceeded end_turn the session stays open.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  limits: { max_turns: 1 }
+  hooks:
+    before_turn: [{ handler: record }]
+    on_limit: [{ handler: record }]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+  - input: again
+    expect: { status: limit-exceeded, limit: max_turns, reason_contains: 'limit-exceeded: max_turns', ended: false }
+expect:
+  model_calls: 1
+  records: [before_turn=allow, on_limit=allow]

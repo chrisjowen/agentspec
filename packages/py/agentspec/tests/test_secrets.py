@@ -170,3 +170,15 @@ def test_provider_settings_allow_nested_placeholders_where_a_credential_would_be
 def test_provider_settings_reject_an_environment_style_placeholder_at_any_depth() -> None:
     result = validate_agent(knowledge({"auth": {"token": "${MEM_TOKEN}"}}))
     assert at(result, "invalid-secret-placeholder") == ["/knowledge/k/with/auth/token"]
+
+
+def test_provider_settings_read_a_declared_environment_value_but_never_as_a_credential() -> None:
+    space = {**knowledge({"space": "${env:MEM_SPACE}"}), "environment": {"MEM_SPACE": {"description": "Docket space."}}}
+    assert validate_agent(space).diagnostics == []
+    token = {
+        **memory({"auth": {"token": "${env:MEM_TOKEN}"}}),
+        "environment": {"MEM_TOKEN": {"description": "Not a credential."}},
+    }
+    result = validate_agent(token)
+    assert at(result, "invalid-secret-placeholder") == ["/memory/a/with/auth/token"]
+    assert at(result, "literal-secret") == []

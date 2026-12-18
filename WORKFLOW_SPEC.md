@@ -57,6 +57,7 @@ guards: { before_command: [{ handler: allow-commands, with: { allow: [treehouse]
 | `hooks`, `guards` | mappings of event to handler entries | no | §12 |
 | `metadata` | mapping | no | `agent/v1` §3.1 |
 | `evals` | sequence of eval suite references | no | `agent/v1` §3.2 |
+| `secrets`, `environment` | mappings of name to declaration | no | §14 |
 
 A top-level key that is not in this table MUST be rejected unless it is the block the crew's pattern owns (§10). `metadata` and `evals` are those of `agent/v1` §3.1 and §3.2: starter prompts' `params` are validated against the crew's `params`, a UI delivers a starter prompt as a `message` trigger, and eval cases start a workflow instance with doubled commands and scripted gates ([`EVALS_SPEC.md`](EVALS_SPEC.md)). Names of params, commands, workflows, stages, gates, triggers and bindings match `^[a-z][a-z0-9_-]{0,63}$`.
 
@@ -76,7 +77,7 @@ A top-level key that is not in this table MUST be rejected unless it is the bloc
 | `description` | What the template is for. Default: the agent's description. |
 | `max` | Instances that may run at once. A step that would start one more waits for a free slot. |
 | `isolation` | A hint to the host: `none` (default), `process`, or `worktree` (each instance works in its own checkout, given by the step's `cwd`). |
-| `params`, `overrides.prompt_append` | As for a local member. |
+| `params`, `overrides.prompt_append`, `overrides.limits`, `overrides.workspace` | As for a local member (`crew/v1` §4): `overrides.limits` tightens the agent's limits for every instance. With `isolation: worktree`, an instance's workspace root is the step's `cwd`. |
 | `commands` | Declared commands the instance may call as tools. |
 
 An instance is started by the first `template:` step for its key (default: the workflow instance's key), receives every later `template:` step for that key in the same workflow instance (so a second message, such as review findings to fix, continues the same conversation), and is stopped when that workflow instance ends. A template and a member MUST NOT share a name, and neither may be `coordinator` or `user`.
@@ -124,14 +125,16 @@ commands:
 | `args` | Each entry is one argv entry, a template (§9). An entry `{ when, args }` adds its `args` only when its condition holds. |
 | `params` | The values a step's `with:` (or a tool call) passes, each a JSON Schema; the command reads them as `{{args.<name>}}`. When the command is a member's tool, they are the tool's parameters. |
 | `cwd` | The working directory, a template. A step's `cwd` overrides it. Default: the runtime's (the reference runtime: the crew file's directory). |
-| `env` | Variables added to the runtime's environment, as templates. Secrets appear only as `${secret:NAME}` placeholders (§14). |
+| `env` | Variables added to the runtime's environment, as templates. Secrets appear only as `${secret:NAME}` placeholders, and declared environment values as `${env:NAME}` (§14). |
 | `output` | How stdout becomes the step's value: `text` (trimmed; the default), `lines` (non-empty lines), `json`, `toon` ([Token-Oriented Object Notation](https://toonformat.dev), as the `axi` CLIs print) or `exit` (the exit code only). |
 | `ok_exit` | Exit codes that count as success. Default `[0]`. Any other code fails the command. Ignored for `output: exit`. |
 | `timeout` | The process is killed past it, and the command fails. |
 | `retry` | `{ max, every }`: run a failed command again, up to `max` more times. A guard's refusal is never retried. |
 | `idempotency` | A template for the command's idempotency key. Within one instance, a command that already succeeded with the same key is not run again: its recorded value is used. Use it for commands that must happen once, such as leasing a worktree, so a resumed instance does not repeat them. |
 
-Before every run, `before_command` guards see `{ command, program, args, cwd, key, gates }` and the command line (program and arguments joined by spaces) as the `command` match subject; a `deny` refuses it and the step fails. After a successful run, `after_command` sees the exit code and value; a guard's `deny` withholds the value and the step fails. A command used as a member's tool passes the same guards.
+Before every run, `before_command` guards see `{ command, program, args, cwd, key, gates }` and the command line (program and arguments joined by spaces) as the `command` match subject; a `deny` refuses it and the step fails. After a successful run, `after_command` sees the exit code and value; a guard's `deny` withholds the value and the step fails. A command used as a member's tool passes the same guards, and its `cwd` MUST resolve inside the workspace root of the template instance or member that calls it, when that agent declares a workspace (`agent/v1` §6.6).
+
+A command exposed as a member's or template's tool is checked at every call like any other tool: its path-like and URL-like `params` MUST carry `format: path` (with `x-access: write` when it writes) or `format: uri` for the workspace guard to see them. When the effective workspace (the member's or template's own, or a crew `overrides.workspace`) has `enforce: required`, a command with an unannotated or free-form param (a string without `format: path`/`format: uri`, or an object or array that is not an annotated string) MUST be refused at bind time, naming the command and the param; with `enforce: best_effort`, the runtime binds it and reports the gap as a notice instead.
 
 ## 7. Workflows
 
@@ -273,7 +276,7 @@ On every wake (and when an instance ends, which frees a slot) the runner runs `i
 
 A stage that was running when the runtime stopped runs again on resume: stages are **at least once**. A command with an `idempotency` key that already succeeded in the instance is not run again, which makes the steps that must happen once (leasing a worktree, opening a pull request) exactly once. A gate waiting on a person is asked again with the same request id (§8); a gate whose decision was already checkpointed is not decided again on resume, and its `then` is not run again once it is recorded done — but, like a stage, a `then` interrupted mid-run is at least once, not exactly once (§8). Harness sessions are not durable: a resumed `template:` or `agent:` step starts a fresh session.
 
-`session` takes the keys of an agent's `session` block (`agent/v1` §6.8): `durable: true` requires the runtime to keep its members' and templates' sessions in a durable session store, or refuse to start the crew. Workflow instance state stays instance state, not memory: a `crew`-scoped memory (`agent/v1` §6.6.1) is bound to one workflow instance (`<crew>/<workflow>/<key>`), so the agents working on one task share it, and the instance's event log records each session's id. An agent session started for a workflow instance records the crew's `session.retention` when the agent file sets none (the agent's own wins). Agent sessions belong to one workflow instance: two instances never share a session or its crew memory identity, even under the same member or template key.
+`session` takes the keys of an agent's `session` block (`agent/v1` §6.9): `durable: true` requires the runtime to keep its members' and templates' sessions in a durable session store, or refuse to start the crew. Workflow instance state stays instance state, not memory: a `crew`-scoped memory (`agent/v1` §6.7.1) is bound to one workflow instance (`<crew>/<workflow>/<key>`), so the agents working on one task share it, and the instance's event log records each session's id. An agent session started for a workflow instance records the crew's `session.retention` when the agent file sets none (the agent's own wins). Agent sessions belong to one workflow instance: two instances never share a session or its crew memory identity, even under the same member or template key.
 
 The reference runtime ships a file store (`FileStateStore`: a JSON checkpoint per instance, replaced atomically, and a JSON Lines event log beside it) behind a `StateStore` interface, so a database or a durable-execution engine can take its place.
 
@@ -309,13 +312,17 @@ A handler catalogue (`handlers/v1`) entry MAY list kind `gate`: it decides gates
 | `timeout` | Default timeout for one instance. |
 | `budget_usd` | Model spend allowed per UTC day across the crew. Once agent steps have reported that much, further agent steps fail. A host SHOULD also enforce the cap where the money is spent (the Firstmate example's metering proxy refuses every model call past it). |
 
+A member's or template instance's own limits (`agent/v1` §7.5, tightened by `overrides.limits`) bound each of its sessions; crew limits are unchanged, and every applicable limit is enforced on its own. An agent step whose turn trips a limit fails like any other failed step, so `retry` and routes apply.
+
 ## 14. References, lock and secrets
 
-References, versions, integrity pins and `file:` containment are those of `crew/v1` §13, and `templates.<name>.agent` takes the same references as a member's `agent`. The lock file (`crew.lock`, `"spec": "crew/v2"`) records the pattern and every member and template agent reference. Crew files MUST NOT contain secrets: `agent/v1` §10 applies to the whole file and to each command's `env`, whose credentials are `${secret:NAME}` placeholders filled from the runtime's secret store when the command runs. A well-formed `${secret:NAME}` placeholder is only resolved in a command's `env` and a remote member's `auth`/`headers`; a validator rejects one anywhere else (a command's `args` or `cwd`, a gate's `with` or `question`, a step's `with`), since the runtime would otherwise run or render it as literal, unresolved text (`invalid-secret-placeholder`).
+References, versions, integrity pins and `file:` containment are those of `crew/v1` §13, and `templates.<name>.agent` takes the same references as a member's `agent`. The lock file (`crew.lock`, `"spec": "crew/v2"`) records the pattern and every member and template agent reference. Crew files MUST NOT contain secrets: `agent/v1` §10 applies to the whole file and to each command's `env`, whose credentials are `${secret:NAME}` placeholders filled from the runtime's secret store when the command runs. A well-formed `${secret:NAME}` or `${env:NAME}` placeholder is only resolved in a command's `env` and a remote member's `auth`/`headers`; a validator rejects one anywhere else (a command's `args` or `cwd`, a gate's `with` or `question`, a step's `with`), since the runtime would otherwise run or render it as literal, unresolved text (`invalid-secret-placeholder`).
+
+`secrets` and `environment` declare what the crew file itself uses, as in `crew/v1` §13; `used_by` also names `templates.<template>` and `commands.<command>`. The effective set adds every member's and template's agent file. **Pre-flight runs per workflow instance:** before a workflow instance's first stage (and before `on_workflow_start`), the runtime resolves every secret and environment value the commands that workflow's steps can run use, and refuses the instance with every missing name at once (`secret-missing`), so a `ship` workflow that needs `GH_TOKEN` at its last stage fails before its first stage leases a worktree. Members' and templates' own sets are resolved when the crew starts.
 
 ## 15. Versioning
 
-`spec: crew/v2` is a new major version because a crew is no longer a single interaction: `workflows` is required, `members` is optional, and `pattern` decides what the crew does when it wakes rather than how one conversation runs. A `crew/v1` file is unchanged and keeps its meaning. Changes within `crew/v2` are additive only. Added since: catalogue `metadata` and `evals` (`agent/v1` §3.1, §3.2). Planned additive features: webhook, event and status triggers; `pattern:` steps running a `crew/v1` pattern; workflow patterns besides `pipeline@1`; remote members in workflows.
+`spec: crew/v2` is a new major version because a crew is no longer a single interaction: `workflows` is required, `members` is optional, and `pattern` decides what the crew does when it wakes rather than how one conversation runs. A `crew/v1` file is unchanged and keeps its meaning. Changes within `crew/v2` are additive only. Added since: catalogue `metadata` and `evals` (`agent/v1` §3.1, §3.2). `overrides.workspace` on members and templates, `secrets`, `environment`, `${env:NAME}` in commands' `env` and per-instance pre-flight (§4, §14) were added as minor changes. Planned additive features: webhook, event and status triggers; `pattern:` steps running a `crew/v1` pattern; workflow patterns besides `pipeline@1`; remote members in workflows.
 
 ## 16. Validation
 
@@ -324,7 +331,7 @@ A conforming validator MUST check, for one crew/v2 file:
 1. YAML well-formedness and duplicate keys.
 2. The crew/v2 JSON Schema (`crew-v2.schema.json`).
 3. Reference syntax, kind-per-field, and `file:` containment and existence (§14).
-4. Members and templates: one of `agent` and `remote` per member, reserved and shared names, no `params`, `prompt_append` or `commands` on a remote member.
+4. Members and templates: one of `agent` and `remote` per member, reserved and shared names, no `params`, `prompt_append`, `workspace` or `commands` on a remote member, and each `overrides.workspace` well-formed.
 5. The pattern resolves to a valid manifest; its block against its schema; its `member_fields` and `step_fields`; unknown top-level keys.
 6. Step targets: every `command:`, `agent:`, `template:`, `workflow:` and `gate:` names something declared, of a kind allowed where it is used.
 7. Stage ids and trigger ids unique; routes name stages and gates of their workflow; `max` only on `goto`.
@@ -332,8 +339,8 @@ A conforming validator MUST check, for one crew/v2 file:
 9. Templates and conditions read only known roots (§9.1), with paths, not expressions.
 10. Commands are programs, not shells.
 11. Event names; handler names, kinds and `with:` schemas when the runtime supplies a catalogue.
-12. Secrets (§14).
-13. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 10 and 11).
+12. Secrets, and declared secrets and environment (§14).
+13. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 11 and 12).
 
 It reports the codes of `agent/v1` §12.1 and `crew/v1` §15, and these:
 

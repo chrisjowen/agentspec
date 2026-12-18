@@ -36,7 +36,7 @@ export function newSessionRecord(
 export function checkResumable(session: SessionRecord, agent: ResolvedAgent, options: { identity?: Identity | undefined; allowChanged?: boolean | undefined }): void {
   const id = session.id;
   if (session.agent !== agent.name) throw new SessionResumeError(id, `it belongs to agent "${session.agent}"`);
-  if (session.status === 'ended') throw new SessionResumeError(id, 'it has ended (an after_turn guard denied)');
+  if (session.status === 'ended') throw new SessionResumeError(id, 'it has ended (an after_turn guard denied, or a limit ended it)');
   if (!options.allowChanged) {
     if (session.agentHash !== agent.hash) throw new SessionResumeError(id, 'the agent file changed since it started; pass allowChanged to resume it anyway');
     const lock = agent.lock !== undefined ? lockHash(agent.lock) : undefined;

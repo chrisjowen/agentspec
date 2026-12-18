@@ -310,3 +310,41 @@ async def test_records_tool_calls_guard_verdicts_and_the_host_redaction_in_each_
     assert turn["toolCalls"] == [{"tool": "echo", "args": {"text": "hi"}, "verdict": "allow", "result": "echo: hi", "resultVerdict": "allow"}]
     assert turn["output"] == "Done."
 
+
+async def test_stores_a_turn_a_limit_refuses_like_a_denied_one_and_a_session_a_limit_ended_cannot_be_resumed(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(f"{CONFIG}limits: {{ max_turns: 1, on_exceeded: end_session }}\n", encoding="utf-8")
+    sessions = MemorySessionStore()
+    model = ScriptedModel()
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model), sessions=sessions)
+    model.push([{"text": "One.", "usage": {"cost_usd": 0.25}}])
+    session = await agent.start_session()
+    assert (await session.turn("first")).status == "ok"
+    refused = await session.turn("second")
+    assert (refused.status, refused.ended) == ("limit-exceeded", True)
+    await session.close()
+    stored = await sessions.load(session.id)
+    assert stored is not None
+    assert [(t["status"], t.get("reason"), t["ended"], t.get("costUsd")) for t in stored.turns] == [
+        ("ok", None, False, 0.25),
+        ("limit-exceeded", "limit-exceeded: max_turns", True, None),
+    ]
+    assert (stored.turns[0].get("counters") or {}).get("costUsd") == 0.25
+    assert stored.session["status"] == "ended"
+    with pytest.raises(SessionResumeError, match="has ended"):
+        await agent.resume_session(session.id)
+
+
+async def test_resumes_a_session_with_its_stored_counters_so_a_budget_is_not_reset(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(f"{CONFIG}limits: {{ max_turns: 2 }}\n", encoding="utf-8")
+    sessions = MemorySessionStore()
+    model = ScriptedModel()
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model), sessions=sessions)
+    model.push([{"text": "One."}, {"text": "Two."}])
+    session = await agent.start_session()
+    await session.turn("first")
+    await session.close()
+    resumed = await agent.resume_session(session.id)
+    assert resumed.counters.turns == 1
+    assert (await resumed.turn("second")).status == "ok"
+    third = await resumed.turn("third")
+    assert (third.status, third.limit) == ("limit-exceeded", "max_turns")

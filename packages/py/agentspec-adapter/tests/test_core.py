@@ -113,7 +113,7 @@ async def test_missing_secrets_fail_the_load(tmp_path: Path) -> None:
         def prepare(self, agent) -> None:
             pass
 
-    with pytest.raises(BindingError, match="secret NOPE"):
+    with pytest.raises(BindingError, match=r"cannot start: missing secrets NOPE \(mcp\.s\)"):
         await create_agent(tmp_path / "config.yaml", NoMcpCheck(ScriptedModel()), secrets=lambda _name: None)
 
 
@@ -122,7 +122,7 @@ def test_helpers_and_table() -> None:
     assert parse_context("1M") == 1_000_000
     table = capability_table(CAPABILITIES)
     assert table.startswith("| Part | Support | How |\n| --- | --- | --- |\n| `prompt` / `prompt_ref` | native |")
-    assert len(table.splitlines()) == 36
+    assert len(table.splitlines()) == 42
     with pytest.raises(KeyError, match=r"io\.output\.file"):
         capability_table({part: cap for part, cap in CAPABILITIES.items() if part != "io.output.file"})
 

@@ -1,7 +1,8 @@
 import type { Lock, PatternInfo } from 'agentspec';
 import type { MemberSpec } from '../crew/types.ts';
 import type { GateDecision } from '../handlers.ts';
-import type { HandlerEntry, JsonSchema, ResolvedAgent, SessionPolicy } from '../types.ts';
+import type { LimitCap } from '../limits.ts';
+import type { EnvironmentNeed, HandlerEntry, JsonSchema, ResolvedAgent, SecretNeed, SessionPolicy, WorkspaceSpec } from '../types.ts';
 import type { Condition } from './template.ts';
 
 /** What a step does. */
@@ -122,6 +123,10 @@ export interface TemplateSpec {
   isolation: 'none' | 'process' | 'worktree';
   params: Record<string, unknown>;
   promptAppend?: string;
+  /** `overrides.limits`: tighter caps for each instance's session. */
+  limits?: Partial<Record<LimitCap, number>>;
+  /** Narrows the instance's workspace (crew/v2 §4); intersected with the agent's own. */
+  workspace?: WorkspaceSpec;
   commands: string[];
 }
 
@@ -156,6 +161,11 @@ export interface ResolvedCrewV2 {
   hooks: Record<string, HandlerEntry[]>;
   guards: Record<string, HandlerEntry[]>;
   events: string[];
+  /** True when the crew file declares its secrets (agent/v1 §10.1). */
+  secretsDeclared: boolean;
+  /** The secrets and environment values the crew file itself uses (crew/v2 §14). */
+  secrets: Record<string, SecretNeed>;
+  environment: Record<string, EnvironmentNeed>;
   lock?: Lock;
 }
 

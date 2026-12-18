@@ -14,7 +14,9 @@ import mcpHeavy from '../../../../../examples/mcp-heavy/config.yaml?raw';
 import handlers from '../../../../../examples/handlers.yaml?raw';
 import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import tieredSupport from '../../../../../examples/tiered-support/config.yaml?raw';
+import coder from '../../../../../examples/coder/config.yaml?raw';
 import telemetry from '../../../../../examples/telemetry/config.yaml?raw';
+import longResearcher from '../../../../../examples/long-researcher/config.yaml?raw';
 import prReviewer from '../../../../../examples/pr-reviewer/config.yaml?raw';
 import prReviewerSchema from '../../../../../examples/pr-reviewer/schemas/review.json?raw';
 import tripPlanner from '../../../../../examples/trip-planner/config.yaml?raw';
@@ -41,7 +43,7 @@ The smallest valid agent: a spec, a name and a prompt.
 
 ## support-desk
 
-The agent every harness adapter runs as its example: params, two function tools, a skill, an audit hook, an `ask` guard on refunds, a persona, [catalogue metadata](/spec/metadata/) with a `file:` icon and starter prompts, and an [eval suite](/evals/overview/).
+The agent every harness adapter runs as its example: params, two function tools, a skill, an audit hook, an `ask` guard on refunds, a persona, [catalogue metadata](/spec/metadata/) with a `file:` icon and starter prompts, an [eval suite](/evals/overview/), and its declared secrets and environment values.
 
 <Code code={supportDesk} lang="yaml" title="examples/support-desk/config.yaml" />
 
@@ -71,6 +73,12 @@ A data desk wired to four MCP servers (remote, local stdio and registered), with
 
 <Code code={mcpHeavy} lang="yaml" title="examples/mcp-heavy/config.yaml" />
 
+## coder
+
+A coding agent with a [workspace](/spec/workspace/): it works in a checkout the host provides, may write only under `src/`, `tests/` and `migrations/`, never touches `.git/` or key files, reaches only three hosts, and asks a person before writing a migration. Its tools mark their path and URL arguments, and its one secret is [declared](/spec/secrets/#declaring-secrets).
+
+<Code code={coder} lang="yaml" title="examples/coder/config.yaml" />
+
 ## remote-tool
 
 An agent that calls a remote research agent over A2A as a tool, with no crew.
@@ -88,6 +96,12 @@ One agent file for every plan. Its [params](/spec/params/) fill the prompt, a to
 An issue triager that declares the bundled [`otel@1`](/integrations/otel/) and [`mlops@1`](/integrations/mlops/) extensions: OpenTelemetry traces, metrics and logs whenever an OTLP endpoint is configured, and each session tracked as an MLflow run scored by a `labelled` evaluator. `run.ts` and `run.py` next to it run it on a scripted model.
 
 <Code code={telemetry} lang="yaml" title="examples/telemetry/config.yaml" />
+
+## long-researcher
+
+A long-running agent with every session bounded by [limits](/spec/limits/) (turns, steps, tool calls, tokens, time and spend), a person asked before any limit is extended, [model fallback](/spec/model/#fallback) on outages and context overflow, and a [context policy](/spec/model/#context-policy) that compacts old turns while keeping the task statement and fetched sources verbatim. Switches and compactions are logged and guarded.
+
+<Code code={longResearcher} lang="yaml" title="examples/long-researcher/config.yaml" />
 
 ## pr-reviewer
 

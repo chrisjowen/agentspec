@@ -84,18 +84,22 @@ class TurnRecord(TypedDict):
     at: str
     #: The user's input as given (recalled memory and knowledge are not stored).
     input: str
-    #: `invalid`: the answer did not match the agent's declared output (§5.4) after every retry; `reason` says why.
-    status: Literal["ok", "denied", "withheld", "invalid"]
+    #: `invalid`: the answer did not match the agent's declared output (§5.4) after every retry; `limit-exceeded`: a limit
+    #: refused or ended the turn (§7.5); `failed`: the model failed past fallback (§5.6). `reason` says why.
+    status: Literal["ok", "denied", "withheld", "invalid", "limit-exceeded", "failed"]
     #: The response, when one was delivered.
     output: NotRequired[str]
     reason: NotRequired[str]
-    #: True when an `after_turn` guard denied: the session ended with this turn.
+    #: True when an `after_turn` guard denied, or a limit ended the session: the session ended with this turn.
     ended: bool
     toolCalls: list[ToolCallRecord]
     events: list[EventRecord]
     #: Ids of memories written during the turn, for audit.
     memoryWrites: NotRequired[list[str]]
+    #: What the turn cost, when the harness reported it (a withheld or invalid answer was still paid for).
     costUsd: NotRequired[float]
+    #: The session's counters after the turn (§7.5): a resumed session continues from the last stored ones, so resuming does not reset a budget.
+    counters: NotRequired[dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)

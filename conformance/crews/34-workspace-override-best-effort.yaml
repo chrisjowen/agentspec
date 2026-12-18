@@ -1,0 +1,37 @@
+description: >-
+  A crew's best_effort overrides.workspace over a member with no workspace of its own and a local
+  stdio MCP server binds (never refused) and reports a notice for what it cannot enforce.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    prompt: You are the lead.
+  agents/writer.yaml: |
+    spec: agent/v1
+    name: writer
+    prompt: You write files.
+    mcp:
+      fixture:
+        command: node
+        args: ["@@FIXTURES@@/mcp-server.mjs"]
+        tools: [echo]
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    writer:
+      agent: file:./agents/writer.yaml
+      overrides:
+        workspace: { write: ["docs/**"], enforce: best_effort }
+  orchestrator: { lead: lead, mode: coordinated }
+input: Write the docs.
+model:
+  - tool_calls: [{ name: writer, args: { prompt: Write them. } }]
+  - text: Wrote the guide.
+  - text: The writer wrote the guide.
+expect:
+  status: ok
+  text: The writer wrote the guide.
+  notices: [workspace.fs /members/writer/overrides/workspace]

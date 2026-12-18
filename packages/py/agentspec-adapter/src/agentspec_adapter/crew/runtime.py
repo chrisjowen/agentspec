@@ -13,7 +13,7 @@ from typing import Any, Literal
 from agentspec import Lock, RegistryResolver
 
 from ..adapter import HarnessAdapter, ToolImplementation
-from ..bindings import fill_remote_secrets
+from ..capabilities import override_workspace_issues, override_workspace_notices
 from ..errors import BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from ..extensions import ExtensionApplier
 from ..handlers import HandlerRegistry, SessionInfo
@@ -28,6 +28,7 @@ from ..instrumentation import (
 )
 from ..load import AUTO
 from ..policy import Approver, HookFailure, Policy, PolicyObserver
+from ..preflight import EnvironmentResolver, Needs, assert_crew_preflight, fill_remote_secrets
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
 from ..runtime import Agent, AgentOptions, SecretResolver
 from ..sessions.types import SessionStore
@@ -66,6 +67,8 @@ async def create_crew(
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
     sessions: SessionStore | None = None,
+    environment: EnvironmentResolver | None = None,
+    workspace_root: str | os.PathLike[str] | None = None,
 ) -> Crew:
     """Load (if given a path), validate and bind a crew.
 
@@ -78,7 +81,8 @@ async def create_crew(
     * `tools`: function tool implementations shared by every local member; `member_tools`: for one
       member, by member name then tool name, merged over `tools`; `doubles`: stand-ins for local
       members' tools by name (eval doubles; see `AgentOptions.doubles`).
-    * `approve`, `secrets`, `extensions`, `ignore_extensions`, `on_hook_error`: as for `create_agent`.
+    * `approve`, `secrets`, `environment`, `extensions`, `ignore_extensions`, `on_hook_error`: as for `create_agent`.
+    * `workspace_root`: the root local members' workspaces are relative to (default the working directory).
     * `patterns`: the pattern strategies the host provides (default: `standard_patterns()`, which
       finds installed pattern packages).
     * `human`: reaches a person, for patterns that ask one (human@1).
@@ -91,9 +95,13 @@ async def create_crew(
     """
     handlers = handlers or HandlerRegistry()
     secrets = secrets or os.environ.get
+    environment = environment or os.environ.get
     crew = source if isinstance(source, ResolvedCrew) else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
     if crew.session is not None and crew.session.durable and not (sessions is not None and sessions.durable):
         raise BindingError(f'crew "{crew.name}" asks for durable member sessions (session.durable: true), and no durable session store is given')
+    # Pre-flight: the crew's own secrets and every local member's, all missing ones at once, before anything connects.
+    local = [(m.name, m.agent) for m in crew.members if m.kind == "local"]
+    assert_crew_preflight(crew.name, crew.secrets, crew.environment, local, Needs(secrets, environment), crew.secrets_declared)
     registry_ = patterns or standard_patterns()
     # The strategy for the crew's pattern and for every pattern nested in its block.
     strategies: dict[str, PatternStrategy] = {}
@@ -116,11 +124,15 @@ async def create_crew(
     bound_adapters: dict[str, HarnessAdapter] = {}
     connections: dict[str, RemoteConnection] = {}
     members: list[CrewMember] = []
+    # Capabilities: a member's own workspace (checked by Agent.bind), its crew override's (checked here, since
+    # Agent.bind does not see it), the pattern's, the budget's, then whatever the runner asks for given the block.
+    issues: list[UnsupportedIssue] = []
+    notices: list[UnsupportedIssue] = []
     try:
         for spec in crew.members:
             if spec.kind == "local":
                 member_adapter = (adapters or {}).get(spec.name, adapter)
-                agents[spec.name] = Agent.bind(
+                member_agent = Agent.bind(
                     spec.agent,
                     AgentOptions(
                         adapter=member_adapter,
@@ -129,6 +141,8 @@ async def create_crew(
                         doubles=doubles or {},
                         approve=approve,
                         secrets=secrets,
+                        environment=environment,
+                        workspace_root=os.fspath(workspace_root) if workspace_root is not None else None,
                         extensions=extensions or {},
                         ignore_extensions=ignore_extensions or [],
                         on_hook_error=on_hook_error,
@@ -140,6 +154,17 @@ async def create_crew(
                         session_retention=crew.session.retention if crew.session is not None else None,
                     ),
                 )
+                agents[spec.name] = member_agent
+                notices.extend(UnsupportedIssue(n.part, f"/members/{spec.name}{n.pointer}", n.message) for n in member_agent.notices)
+                if spec.overrides.workspace is not None:
+                    issues.extend(
+                        UnsupportedIssue(i.part, f"/members/{spec.name}/overrides/workspace", i.message)
+                        for i in override_workspace_issues(spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities)
+                    )
+                    notices.extend(
+                        UnsupportedIssue(n.part, f"/members/{spec.name}/overrides/workspace", n.message)
+                        for n in override_workspace_notices(spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities)
+                    )
                 bound_adapters[spec.name] = member_adapter
                 members.append(
                     CrewMember(
@@ -153,7 +178,7 @@ async def create_crew(
                     )
                 )
             else:
-                filled = fill_remote_secrets(spec.remote, secrets, f'remote member "{spec.name}"')
+                filled = fill_remote_secrets(spec.remote, secrets, f'remote member "{spec.name}"', environment, crew.environment)
                 connection = await connect_remote(filled, remote)
                 connections[spec.name] = connection
                 description = (
@@ -170,9 +195,6 @@ async def create_crew(
                         spec.role,
                     )
                 )
-
-        # Capabilities: the pattern's, the budget's, then whatever the runner asks for given the block.
-        issues: list[UnsupportedIssue] = []
 
         def need(capability: str, names: list[str], pointer: str, why: str) -> None:
             for member in members:
@@ -214,7 +236,7 @@ async def create_crew(
         ),
     )
     options = _CrewOptions(handlers, approve, on_hook_error, human, crew_observe)
-    return Crew(crew, strategies, members, agents, bound_adapters, connections, options)
+    return Crew(crew, strategies, members, agents, bound_adapters, connections, options, notices)
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,9 +260,12 @@ class Crew:
         adapters: dict[str, HarnessAdapter],
         connections: dict[str, RemoteConnection],
         options: _CrewOptions,
+        notices: list[UnsupportedIssue] | None = None,
     ) -> None:
         self.definition = definition
         self.members = members
+        #: What the operator should know: every local member's own `best_effort` workspace gaps, and its crew override's (agent/v1 §6.6).
+        self.notices = notices or []
         self._strategies = strategies
         self._agents = agents
         self._adapters = adapters

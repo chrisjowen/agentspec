@@ -1,0 +1,31 @@
+description: Each fallback rule tracks its own retry count; a failure matching a different rule does not inherit or spend another rule's retry budget.
+models:
+  primary: {}
+  secondary: {}
+  tertiary: {}
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [primary]
+    fallback:
+      - on: [unavailable]
+        to: [secondary]
+        after: 1
+      - on: [overloaded]
+        to: [tertiary]
+        after: 1
+turns:
+  - input: hello
+    model:
+      - error: unavailable
+      - error: overloaded
+      - text: Hi after two retries.
+    expect:
+      status: ok
+      text: Hi after two retries.
+      model: primary
+      switches: []
+expect:
+  model_calls: 3

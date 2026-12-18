@@ -27,6 +27,9 @@ function stubAgent(name: string): ResolvedAgent {
     memory: [],
     knowledge: [],
     events: [],
+    secretsDeclared: false,
+    secrets: {},
+    environment: {},
   };
 }
 

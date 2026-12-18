@@ -30,6 +30,10 @@ CORE_KEYS: tuple[str, ...] = (
     "session",
     "metadata",
     "evals",
+    "workspace",
+    "secrets",
+    "environment",
+    "limits",
     "output",
 )
 
@@ -45,6 +49,10 @@ CORE_EVENTS: tuple[str, ...] = (
     "before_memory_write",
     "after_recall",
     "on_memory_forget",
+    "on_limit",
+    "on_model_switch",
+    "before_compaction",
+    "after_compaction",
 )
 
 #: Events a guard cannot attach to: a deletion the person asked for fires these as hooks only.
@@ -65,6 +73,8 @@ CREW_KEYS: tuple[str, ...] = (
     "guards",
     "metadata",
     "evals",
+    "secrets",
+    "environment",
 )
 
 #: Hook and guard events defined by crew/v1. Patterns may add more.

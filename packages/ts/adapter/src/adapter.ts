@@ -1,10 +1,14 @@
 import type { CapabilityMatrix } from './capabilities.ts';
+import type { ContextManager } from './context.ts';
+import type { ModelFallback } from './fallback.ts';
+import type { ReportedUsage, SessionMeter } from './limits.ts';
 import type { Part } from './media.ts';
 import type { CrewCapabilities } from './crew/types.ts';
 import type { OutputPlan } from './output.ts';
 import type { Policy } from './policy.ts';
 import type { HistoryTurn } from './sessions/recorder.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
+import type { ToolArguments } from './workspace.ts';
 
 /** What a tool implementation receives besides its arguments. */
 export interface ToolContext {
@@ -12,6 +16,10 @@ export interface ToolContext {
   agent: string;
   params: Record<string, unknown>;
   signal?: AbortSignal | undefined;
+  /** The secrets this tool uses (by `used_by`, or its binding's published secrets), and nothing else (agent/v1 §10.3). */
+  secrets?: Readonly<Record<string, string>>;
+  /** The declared environment values this tool uses. */
+  environment?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -96,6 +104,8 @@ export interface SessionPlan {
   /** Report tool calls to the agent's guards and hooks. */
   gate: ToolCallGate;
   policy: Policy;
+  /** The session's workspace, absolute, when a boundary applies: the harness's working directory is `cwd`. */
+  workspace?: { root: string; cwd: string };
   /**
    * Crew delegates to run as native sub-agents. Empty unless the adapter declares
    * `crew.native_subagents` and a crew's pattern asked for them.
@@ -107,6 +117,20 @@ export interface SessionPlan {
    * puts them in the prompt instead.
    */
   history: HistoryTurn[];
+  /**
+   * The session's limits (§7.5). Adapters that emulate `limits.steps` call `step()` before
+   * every model call; those that emulate `limits.tokens` report each call's `usage()`.
+   * The core counts turns, tool calls (through `gate`), wall-clock time and turn costs itself.
+   */
+  limits: SessionMeter;
+  /**
+   * The session's model fallback (§5.6), for adapters that declare `model.fallback`: set
+   * `current` to the family chosen at start, report each failed model call to `failed()`
+   * (with the error mapped to a {@link ModelError} class) and act on its decision.
+   */
+  fallback: ModelFallback;
+  /** The context policy (§5.7), for adapters that declare `model.context`; undefined when the agent has none. */
+  context: ContextManager | undefined;
   /**
    * The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
    * already added the `respond` tool and its instructions; a native adapter has its harness
@@ -141,9 +165,10 @@ export interface HarnessTurn {
 
 /** One running harness session. */
 export interface HarnessSession {
-  send(input: string): Promise<HarnessTurn>;
-  /** A turn with file parts, in order. Required of a harness that declares any `io.input` flag. */
-  sendParts?(input: Part[]): Promise<HarnessTurn>;
+  /** Run one user turn. `signal` aborts when a wall-clock limit ends the turn: stop the loop and in-flight calls. */
+  send(input: string, options?: { signal?: AbortSignal }): Promise<HarnessTurn>;
+  /** A turn with file parts, in order. Required of a harness that declares any `io.input` flag. `signal` as for `send`. */
+  sendParts?(input: Part[], options?: { signal?: AbortSignal }): Promise<HarnessTurn>;
   close(): Promise<void>;
 }
 
@@ -160,6 +185,12 @@ export interface HarnessAdapter {
   readonly capabilities: CapabilityMatrix;
   /** What this harness can do for a crew (crew/v1): native sub-agents, parallel sessions and so on. */
   readonly crew: CrewCapabilities;
+  /**
+   * The path and URL arguments of the harness's built-in tools, by harness tool name, for the
+   * emulated workspace guard (agent/v1 §6.6). A built-in marked `unbounded` (a shell) is denied
+   * while a required workspace applies.
+   */
+  readonly toolArguments?: Record<string, ToolArguments>;
   /**
    * Check the agent before any session starts: throw UnsupportedFeatureError for parts the
    * harness cannot carry, or BindingError when it cannot pick a model.

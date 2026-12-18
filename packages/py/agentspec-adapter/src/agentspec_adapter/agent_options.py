@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -9,12 +10,14 @@ from typing import Any
 
 from .adapter import HarnessAdapter, ToolImplementation
 from .bindings import SecretResolver, env_secrets
+from .context import Summarizer
 from .extensions import ExtensionApplier
 from .handlers import HandlerRegistry
 from .instrumentation import Instrumentation
 from .media import MediaFetcher
 from .memory.types import KnowledgeIndexer
 from .policy import Approver, HookFailure, PolicyObserver
+from .preflight import EnvironmentResolver
 from .remote import RemoteOptions
 from .session import Redactor
 from .sessions.types import SessionStore
@@ -58,6 +61,14 @@ class AgentOptions:
     now: Callable[[], datetime] | None = None
     #: The retention a stored session records when the agent file sets none: a crew's `session.retention`, for its members.
     session_retention: str | None = None
+    #: Summarisers by name, for `model.context.summarizer.handler` (§5.7). Every one the agent names must be registered.
+    summarizers: dict[str, Summarizer] = field(default_factory=dict)
     #: Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without one, a
     #: URL part in a turn or a tool result is refused with MediaError.
     fetch_media: MediaFetcher | None = None
+    #: Supplies declared environment values (`${env:NAME}`, agent/v1 §10.2). Defaults to environment variables, then the declared default.
+    environment: EnvironmentResolver = os.environ.get
+    #: The secrets each function-tool binding needs, by tool name: the tool registry's half of agent/v1 §10.1.
+    tool_secrets: dict[str, list[str]] = field(default_factory=dict)
+    #: The root a declared workspace is relative to (a worktree, a temp dir). Default the working directory.
+    workspace_root: str | None = None

@@ -3,6 +3,7 @@
 from .agent_templates import AGENT_TEMPLATE_ROOTS, check_agent_templates, check_param_templates, has_param_template
 from .content import Content, FileContent, TreeContent, integrity_of
 from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, validate_crew
+from .declarations import ENV_REF, SECRET_REF, Declarations, EnvironmentNeed, SecretNeed, check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode
 from .evals import (
     EvalsFieldResult,
@@ -24,6 +25,7 @@ from .extension_manifest import (
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
 from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
 from .io import MODALITIES, IoIssue, io_issues
+from .limits import LIMIT_CAPS, LimitCap, duration_ms, limit_caps, token_count, widened_limits
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -95,6 +97,7 @@ from .schemas import (
     validate_evals_schema,
     validate_issues,
 )
+from .secret_set import EffectiveEntry, EffectiveSet, effective_set
 from .secrets import SecretFinding, find_secrets
 from .sources import GeneratedTool, check_sources, generated_tools
 from .template import (
@@ -110,6 +113,20 @@ from .template import (
     render_text,
 )
 from .validate import ValidationResult, validate_agent, validate_document, validate_file
+from .workspace import (
+    Access,
+    cwd_problem,
+    egress_diagnostics,
+    host_match,
+    normalize_path,
+    override_diagnostics,
+    path_allowed,
+    path_glob_match,
+    path_glob_problem,
+    url_allowed,
+    url_host,
+    workspace_diagnostics,
+)
 from .yaml_load import ParsedYaml, parse_yaml
 
 __version__ = "0.1.0"
@@ -121,17 +138,25 @@ __all__ = [
     "CREW_CAPABILITIES",
     "CREW_EVENTS",
     "CREW_KEYS",
+    "ENV_REF",
     "HOOK_ONLY_EVENTS",
+    "LIMIT_CAPS",
     "MAX_ICON_BYTES",
     "MODALITIES",
     "REGISTRY_KINDS",
+    "SECRET_REF",
+    "Access",
     "Condition",
     "ConditionError",
     "Content",
     "CrewCapability",
+    "Declarations",
     "Diagnostic",
     "DiagnosticCode",
     "DirectoryRegistry",
+    "EffectiveEntry",
+    "EffectiveSet",
+    "EnvironmentNeed",
     "EvalsFieldResult",
     "EvalsValidation",
     "ExtensionFailure",
@@ -147,6 +172,7 @@ __all__ = [
     "HttpRegistry",
     "IndexVersion",
     "IoIssue",
+    "LimitCap",
     "LiveEntry",
     "LoadedSuite",
     "Lock",
@@ -174,6 +200,7 @@ __all__ = [
     "SchemaCompileError",
     "SchemaIssue",
     "SecretFinding",
+    "SecretNeed",
     "SecretResolver",
     "TemplateError",
     "TreeContent",
@@ -184,6 +211,7 @@ __all__ = [
     "block_reference_sites",
     "canonical_reference",
     "check_agent_templates",
+    "check_declarations",
     "check_param_templates",
     "check_sources",
     "compare_versions",
@@ -192,7 +220,11 @@ __all__ = [
     "create_lock",
     "crew_reference_sites",
     "crew_schema",
+    "cwd_problem",
     "default_cache_dir",
+    "duration_ms",
+    "effective_set",
+    "egress_diagnostics",
     "env_secrets",
     "eval_report_schema",
     "evals_field_diagnostics",
@@ -205,6 +237,7 @@ __all__ = [
     "handlers_schema",
     "has_param_template",
     "holds",
+    "host_match",
     "icon_problem",
     "integrity_of",
     "io_issues",
@@ -213,15 +246,21 @@ __all__ = [
     "is_ui_extension",
     "knowledge_schema",
     "knowledge_validator",
+    "limit_caps",
     "load_extension",
     "metadata_diagnostics",
     "normalise_condition",
+    "normalize_path",
     "output_problems",
+    "override_diagnostics",
     "parse_condition",
     "parse_handler_catalog",
     "parse_lock",
     "parse_reference",
     "parse_yaml",
+    "path_allowed",
+    "path_glob_match",
+    "path_glob_problem",
     "pattern_schema",
     "read_output_schema",
     "read_ui_library",
@@ -236,8 +275,11 @@ __all__ = [
     "schema_issues",
     "select_version",
     "serialize_lock",
+    "token_count",
     "ui_library_schema",
     "unsafe_svg",
+    "url_allowed",
+    "url_host",
     "validate_agent",
     "validate_crew",
     "validate_document",
@@ -247,4 +289,6 @@ __all__ = [
     "validate_file",
     "validate_issues",
     "value_at",
+    "widened_limits",
+    "workspace_diagnostics",
 ]

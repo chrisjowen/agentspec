@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 import type { HarnessAdapter } from '../src/adapter.ts';
 import { CONFORMANCE_DIR, referenceAdapter, referenceCapabilities, runScenario, type ScriptedModel } from '../src/conformance/index.ts';
 
-const resumed = join(CONFORMANCE_DIR, 'scenarios', '85-session-resume-memory.yaml');
+const resumed = join(CONFORMANCE_DIR, 'scenarios', '116-session-resume-memory.yaml');
 
 /** The reference adapter, but its sessions drop the stored turns they are seeded with. */
 function ignoresHistory(model: ScriptedModel, capabilities = referenceCapabilities): HarnessAdapter {

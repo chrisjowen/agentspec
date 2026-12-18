@@ -50,7 +50,7 @@ def check_resumable(session: SessionRecord, agent: ResolvedAgent, *, identity: I
     if session["agent"] != agent.name:
         raise SessionResumeError(session_id, f'it belongs to agent "{session["agent"]}"')
     if session["status"] == "ended":
-        raise SessionResumeError(session_id, "it has ended (an after_turn guard denied)")
+        raise SessionResumeError(session_id, "it has ended (an after_turn guard denied, or a limit ended it)")
     if not allow_changed:
         if session.get("agentHash") != agent.hash:
             raise SessionResumeError(session_id, "the agent file changed since it started; pass allow_changed to resume it anyway")

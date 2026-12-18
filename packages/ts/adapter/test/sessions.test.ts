@@ -288,4 +288,45 @@ describe('resuming sessions', () => {
     assert.deepEqual(turn!.toolCalls, [{ tool: 'echo', args: { text: 'hi' }, verdict: 'allow', result: 'echo: hi', resultVerdict: 'allow' }]);
     assert.equal(turn!.output, 'Done.');
   });
+
+  it('stores a turn a limit refuses like a denied one, and a session a limit ended cannot be resumed', async () => {
+    const dir = tempDir({ 'config.yaml': `${config}limits: { max_turns: 1, on_exceeded: end_session }\n` });
+    const sessions = new MemorySessionStore();
+    const model = new ScriptedModel();
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(model), sessions });
+    model.push([{ text: 'One.', usage: { cost_usd: 0.25 } }]);
+    const session = await agent.startSession();
+    assert.equal((await session.turn('first')).status, 'ok');
+    const refused = await session.turn('second');
+    assert.equal(refused.status, 'limit-exceeded');
+    assert.equal(refused.ended, true);
+    await session.close();
+    const stored = (await sessions.load(session.id))!;
+    assert.deepEqual(
+      stored.turns.map((t) => [t.status, t.reason, t.ended, t.costUsd]),
+      [
+        ['ok', undefined, false, 0.25],
+        ['limit-exceeded', 'limit-exceeded: max_turns', true, undefined],
+      ],
+    );
+    assert.equal(stored.turns[0]!.counters?.costUsd, 0.25);
+    assert.equal(stored.session.status, 'ended');
+    await assert.rejects(agent.resumeSession(session.id), { name: 'SessionResumeError', message: /has ended/ });
+  });
+
+  it('resumes a session with its stored counters, so a budget is not reset', async () => {
+    const dir = tempDir({ 'config.yaml': `${config}limits: { max_turns: 2 }\n` });
+    const sessions = new MemorySessionStore();
+    const model = new ScriptedModel();
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(model), sessions });
+    model.push([{ text: 'One.' }, { text: 'Two.' }]);
+    const session = await agent.startSession();
+    await session.turn('first');
+    await session.close();
+    const resumed = await agent.resumeSession(session.id);
+    assert.equal(resumed.counters.turns, 1);
+    assert.equal((await resumed.turn('second')).status, 'ok');
+    const third = await resumed.turn('third');
+    assert.equal(third.status === 'limit-exceeded' ? third.limit : third.status, 'max_turns');
+  });
 });

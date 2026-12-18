@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   checkParamTemplates,
-  CORE_EVENTS,
   contentFile,
+  CORE_EVENTS,
   normaliseCondition,
   parseLock,
   parseYaml,
@@ -16,6 +16,8 @@ import {
 import { AgentLoadError } from './errors.ts';
 import { checkFragment, decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
 import { agentHash, resolveKnowledge, resolveMemory, sessionPolicy } from './load-sources.ts';
+import { parseLimits } from './limits.ts';
+import { modelPreferences, remoteSpec, serverSpec, workspaceSpec } from './specs.ts';
 import { resolveOutput } from './output-load.ts';
 import { resolveIo } from './media.ts';
 import { SUBJECT_KEYS } from './policy.ts';
@@ -26,13 +28,12 @@ import type {
   Match,
   McpServerSpec,
   Metadata,
-  ModelPreferences,
-  Reasoning,
-  RemoteSpec,
   ResolvedAgent,
   SkillSpec,
   ToolSpec,
 } from './types.ts';
+
+export { parseContext, parseDuration, remoteSpec, workspaceSpec } from './specs.ts';
 
 export interface LoadOptions {
   /** Resolves registry references (`skills://`, `ext://`, ...). */
@@ -169,6 +170,9 @@ async function resolveDocument(
     extensions,
     memory,
     knowledge,
+    secretsDeclared: validation.declarations?.declared ?? false,
+    secrets: validation.declarations?.secrets ?? {},
+    environment: validation.declarations?.environment ?? {},
     events: [...CORE_EVENTS, ...extensions.flatMap((e) => e.events)],
   };
   if (file !== undefined) resolved.path = file;
@@ -177,26 +181,13 @@ async function resolveDocument(
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
   if (isObject(agent.session)) resolved.session = sessionPolicy(agent.session);
   if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
+  if (isObject(agent.workspace)) resolved.workspace = workspaceSpec(agent.workspace);
+  const limits = parseLimits(agent.limits);
+  if (limits) resolved.limits = limits;
   if (output) resolved.output = output;
   if (options.lock !== undefined) resolved.lock = options.lock;
   resolved.hash = agentHash(source, doc);
   return resolved;
-}
-
-function modelPreferences(model: Json): ModelPreferences {
-  const prefs: ModelPreferences = { prefer: Array.isArray(model.prefer) ? model.prefer.map(String) : [] };
-  if (typeof model.reasoning === 'string') prefs.reasoning = model.reasoning as Reasoning;
-  if (model.min_context !== undefined) prefs.minContext = parseContext(model.min_context as number | string);
-  return prefs;
-}
-
-/** `200k` → 200000, `1m` → 1000000; integers pass through. */
-export function parseContext(value: number | string): number {
-  if (typeof value === 'number') return value;
-  const match = /^([1-9][0-9]*)([kKmM]?)$/.exec(value);
-  if (!match) return Number.NaN;
-  const unit = match[2]!.toLowerCase();
-  return Number(match[1]) * (unit === 'k' ? 1_000 : unit === 'm' ? 1_000_000 : 1);
 }
 
 async function resolvePrompt(state: ResolveState, raw: string, params: string[]): Promise<string | undefined> {
@@ -248,10 +239,10 @@ async function resolveTools(
           });
           continue;
         }
-        add({ ...functionTool(setName, setTool, entry.use), ...conditional(entry) }, `${pointer}/use`);
+        add({ ...functionTool(setName, setTool, entry.use, name), ...conditional(entry) }, `${pointer}/use`);
       }
     } else if (entry.type === 'function') {
-      add({ ...functionTool(name, entry, pointer), ...conditional(entry) }, pointer);
+      add({ ...functionTool(name, entry, pointer, name), ...conditional(entry) }, pointer);
     } else if (entry.type === 'agent' && isObject(entry.remote)) {
       add({ kind: 'remote', name, description: String(entry.description), remote: remoteSpec(entry.remote), source: pointer, ...conditional(entry) }, pointer);
     } else if (entry.type === 'agent' && typeof entry.ref === 'string') {
@@ -270,49 +261,14 @@ async function resolveTools(
   return out;
 }
 
-function functionTool(name: string, entry: Json, source: string): ToolSpec {
+function functionTool(name: string, entry: Json, source: string, key: string): ToolSpec {
   return {
     kind: 'function',
     name,
     description: String(entry.description),
     parameters: isObject(entry.parameters) ? entry.parameters : { type: 'object', properties: {} },
     source,
-  };
-}
-
-/** `30s` → 30000; `500ms`, `15m` and `2h` likewise. */
-export function parseDuration(value: string): number {
-  const match = /^([1-9][0-9]*)(ms|s|m|h)$/.exec(value);
-  if (!match) return Number.NaN;
-  const unit = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }[match[2] as 'ms' | 's' | 'm' | 'h'];
-  return Number(match[1]) * unit;
-}
-
-/** A validated `remote:` block as a {@link RemoteSpec}. */
-export function remoteSpec(remote: Json): RemoteSpec {
-  const spec: RemoteSpec = { protocol: remote.protocol as RemoteSpec['protocol'], headers: stringMap(remote.headers) };
-  if (typeof remote.card === 'string') spec.card = remote.card;
-  if (typeof remote.url === 'string') spec.url = remote.url;
-  if (typeof remote.tool === 'string') spec.tool = remote.tool;
-  if (isObject(remote.auth) && typeof remote.auth.bearer === 'string') spec.bearer = remote.auth.bearer;
-  if (typeof remote.timeout === 'string') spec.timeoutMs = parseDuration(remote.timeout);
-  return spec;
-}
-
-function stringMap(value: unknown): Record<string, string> {
-  return isObject(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, String(v)])) : {};
-}
-
-function serverSpec(name: string, server: Json): McpServerSpec {
-  if (typeof server.url === 'string') {
-    return { name, transport: 'http', url: server.url, headers: stringMap(server.headers) };
-  }
-  return {
-    name,
-    transport: 'stdio',
-    command: String(server.command),
-    args: Array.isArray(server.args) ? server.args.map(String) : [],
-    env: stringMap(server.env),
+    part: `tools.${key}`,
   };
 }
 
@@ -382,11 +338,12 @@ async function resolveSkills(state: ResolveState, skills: unknown): Promise<Skil
 function normaliseMatch(match: unknown): Match | undefined {
   if (!isObject(match)) return undefined;
   const out: Match = {};
-  for (const key of SUBJECT_KEYS) {
+  for (const key of [...SUBJECT_KEYS, 'path', 'host'] as const) {
     const value = match[key];
     if (typeof value === 'string') out[key] = [value];
     else if (Array.isArray(value)) out[key] = value.map(String);
   }
+  if (match.access === 'read' || match.access === 'write') out.access = match.access;
   return out;
 }
 

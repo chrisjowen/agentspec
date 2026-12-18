@@ -64,6 +64,12 @@ def native_blocker(crew: ResolvedCrew, lead: str, delegate: str, adapters: Mappi
         return "it has a memory source with read: auto or write: auto, which a native sub-agent cannot recall or extract"
     if any(k.search == "auto" for k in spec.agent.knowledge):
         return "it has a knowledge source with search: auto, which a native sub-agent cannot recall"
+    own_limits = spec.agent.limits is not None or bool(spec.overrides.limits)
+    if own_limits and not getattr(lead_adapter, "crew", {}).get("delegate_usage_reporting", False):
+        return (
+            f"it has its own limits, and the lead's harness ({lead_adapter.id}) cannot report a native "
+            "sub-agent's own usage separately (delegate_usage_reporting); use orchestrator.mode: coordinated"
+        )
     return None
 
 

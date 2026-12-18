@@ -19,11 +19,14 @@ prompt: You are a careful reviewer.   # or prompt_ref
 model: { prefer: [claude-opus], reasoning: high }
 params: { repo: { type: string } }
 tools: {}
-mcp: {}
+mcp: { github: { url: https://mcp.example.com/github, headers: { Authorization: "Bearer ${secret:GITHUB_TOKEN}" } } }
 skills: []
 hooks: {}
 guards: {}
 metadata: { title: Reviewer }  # how catalogues present it
+workspace: { write: ["src/**"], network: { allow: [mcp.example.com] } }   # what it may touch
+secrets: { GITHUB_TOKEN: { description: Reads issues. } }                 # secrets it needs
+environment: { AWS_REGION: { description: Docs bucket region, default: eu-west-1 } }
 persona: { name: Aunty Chan }  # owned by the persona extension
 ```
 
@@ -39,6 +42,8 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `skills` | Skills the agent loads, by reference. | [Skills](/spec/skills/) |
 | `hooks` | Handlers that observe events and cannot block. | [Hooks and guards](/spec/hooks-and-guards/) |
 | `guards` | Handlers that allow, deny or ask before an action. | [Hooks and guards](/spec/hooks-and-guards/) |
+| `workspace` | Where the agent works, which paths it may read and write, and which hosts it may reach. | [Workspace](/spec/workspace/) |
+| `secrets`, `environment` | The secrets and host values the agent needs, by name, checked before a session starts. | [Secrets and environment](/spec/secrets/) |
 | `extensions` + extension blocks | Concerns the core does not define, such as a persona. | [Extensions](/spec/extensions/) |
 | `metadata` | Title, owner, licence, tags, icon and starter prompts for registries, galleries and UIs. Never changes behaviour. | [Catalogue metadata](/spec/metadata/) |
 | `evals` | Eval suites of example inputs and expected behaviour, run by `agentspec eval`. Runtimes ignore it. | [Evals](/evals/overview/) |

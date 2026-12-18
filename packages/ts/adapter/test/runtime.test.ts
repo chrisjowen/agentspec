@@ -80,7 +80,7 @@ describe('createAgent', () => {
       'config.yaml': 'spec: agent/v1\nname: a\nprompt: a\nmcp:\n  s:\n    url: https://mcp.example.com\n    headers: { Authorization: "Bearer ${secret:NOPE}" }\n',
     });
     const adapter = { ...referenceAdapter(new ScriptedModel()), prepare() {} };
-    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter, secrets: () => undefined }), /secret NOPE/);
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter, secrets: () => undefined }), /cannot start: missing secrets NOPE \(mcp\.s\)/);
   });
 
   it('keeps placeholders in the definition and fills secrets per session', async () => {
@@ -120,7 +120,7 @@ describe('capabilities', () => {
   it('renders a Markdown table', () => {
     const table = capabilityTable(referenceCapabilities);
     assert.match(table, /^\| Part \| Support \| How \|\n\| --- \| --- \| --- \|\n\| `prompt` \/ `prompt_ref` \| native \|/);
-    assert.equal(table.split('\n').length, 36);
+    assert.equal(table.split('\n').length, 42);
   });
 });
 

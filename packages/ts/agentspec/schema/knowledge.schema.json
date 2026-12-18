@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:agentspec:schema:knowledge:v1",
   "title": "agentspec knowledge/v1 manifest",
-  "description": "The manifest of a knowledge part (knowledge.yaml in a directory part): the documents in the part that a knowledge source searches. See SPEC.md §6.7.",
+  "description": "The manifest of a knowledge part (knowledge.yaml in a directory part): the documents in the part that a knowledge source searches. See SPEC.md §6.8.",
   "type": "object",
   "required": ["spec", "documents"],
   "properties": {

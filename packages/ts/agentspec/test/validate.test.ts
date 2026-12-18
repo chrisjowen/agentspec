@@ -33,7 +33,7 @@ describe('core schema', () => {
     ['an mcp url that is not http', agent({ mcp: { s: { url: 'ftp://x.example' } } }), 'schema', '/mcp/s/url'],
     ['a hook entry with use', agent({ hooks: { before_turn: [{ use: 'guardsets://a/b' }] } }), 'schema', '/hooks/before_turn/0'],
     ['a guard entry without handler', agent({ guards: { before_turn: [{ with: {} }] } }), 'schema', '/guards/before_turn/0'],
-    ['an unknown match key', agent({ guards: { before_turn: [{ handler: 'h', match: { path: '*' } }] } }), 'schema', '/guards/before_turn/0/match/path'],
+    ['an unknown match key', agent({ guards: { before_turn: [{ handler: 'h', match: { file: '*' } }] } }), 'schema', '/guards/before_turn/0/match/file'],
     ['an unknown top-level key', agent({ promt: 'typo' }), 'unknown-key', '/promt'],
     ['an x- block', agent({ 'x-persona': { name: 'A' } }), 'unknown-key', '/x-persona'],
   ];

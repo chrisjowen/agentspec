@@ -1,4 +1,4 @@
-"""Memory and knowledge sources: the tools they generate and their providers (agent/v1 §6.6, §6.7)."""
+"""Memory and knowledge sources: the tools they generate and their providers (agent/v1 §6.7, §6.8)."""
 
 from __future__ import annotations
 

@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HarnessAdapter } from '../adapter.ts';
+import type { ModelErrorClass } from '../fallback.ts';
 import { partsFromJson, type Part, type WirePart } from '../media.ts';
 
 export interface ScriptedToolCall {
@@ -12,11 +13,19 @@ export interface ScriptedToolCall {
   args: Record<string, unknown>;
 }
 
-/** One model response: final text, final message parts (with files, base64 `data`), or tool calls. */
+/** One model response: final text, final message parts (with files, base64 `data`), tool calls, or a failure of the given class. `usage` is what the call reports. */
 export interface ScriptStep {
   text?: string;
   parts?: WirePart[];
   tool_calls?: ScriptedToolCall[];
+  error?: ModelErrorClass;
+  usage?: { input?: number; output?: number; cost_usd?: number };
+}
+
+/** A model family the fake serves (a scenario's `models:`): its context window, and whether it can call tools. */
+export interface ScriptedFamily {
+  context_window?: number;
+  tools?: boolean;
 }
 
 /** A final step's response as message parts: its `parts`, or its text. */
@@ -41,6 +50,10 @@ export class ScriptedModel {
   readonly history: string[] = [];
   /** Skills the harness made visible to the model. */
   readonly skills = new Set<string>();
+  /** The families the fake serves, when a scenario names them (`models:`); otherwise it serves any family. */
+  families: Record<string, ScriptedFamily> | undefined;
+  /** The history each model call was sent, as texts, for harnesses that report it. */
+  readonly contexts: string[][] = [];
   /** Media types of the files the model was shown: in a turn, or in a tool result. */
   readonly media: string[] = [];
 
@@ -78,6 +91,10 @@ export class ScriptedModel {
 
   sawSkill(name: string): void {
     this.skills.add(name);
+  }
+
+  sawContext(texts: string[]): void {
+    this.contexts.push(texts);
   }
 
   sawMedia(mediaType: string): void {

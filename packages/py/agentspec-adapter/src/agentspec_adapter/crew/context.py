@@ -186,6 +186,9 @@ class CrewContext:
             tools=tools,
             subagents=subagents,
             parent=SessionParent(self.run_id),
+            limits=spec.overrides.limits,
+            boundaries=[spec.overrides.workspace] if spec.overrides.workspace is not None else None,
+            cwd=spec.overrides.workspace.cwd if spec.overrides.workspace is not None else None,
         )
         return LocalMemberSession(name, session)
 
@@ -290,9 +293,10 @@ class CrewContext:
         return await self._replied(envelope, reply)
 
     async def _replied(self, envelope: Envelope, reply: MemberReply) -> MemberReply:
+        # What a reply cost (even a withheld one) counts against the crew's budget (§7.5).
+        self._run.cost_usd += reply.cost_usd or 0
         if reply.status != "ok":
             return reply
-        self._run.cost_usd += reply.cost_usd or 0
         answer = self._envelope(
             envelope.to,
             envelope.from_,
@@ -302,9 +306,12 @@ class CrewContext:
             round=envelope.round,
             attachments=reply.attachments,
         )
-        after = await self._run.policy.evaluate(
-            "after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to
-        )
+        # The coordinator records a member's model switches on its answer (crew/v1 §10).
+        if reply.switches:
+            answer.switches = reply.switches
+        # A native delegate's own usage, when the harness can attribute it, is recorded the same way (§12).
+        answer.reported_cost_usd = reply.reported_cost_usd
+        after = await self._run.policy.evaluate("after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to)
         if after.verdict == "deny":
             return MemberReply("withheld", reason=after.reason or "withheld")
         self._record(answer)
@@ -350,9 +357,13 @@ class CrewContext:
             identity={"crew": self.run_id},
             prompt_append=spec.overrides.prompt_append,
             parent=SessionParent(self.run_id),
+            limits=spec.overrides.limits,
+            boundaries=[spec.overrides.workspace] if spec.overrides.workspace is not None else None,
+            cwd=spec.overrides.workspace.cwd if spec.overrides.workspace is not None else None,
             output=output,
         )
-        delegate = NativeDelegate(to, native, output)
+        reports_usage = self._run.agents[from_].adapter.crew.get("delegate_usage_reporting", False)
+        delegate = NativeDelegate(to, native, reports_usage, output)
         self._native[to] = delegate
         return SubAgentPlan(to, member.description, native.plan, Delegation(self, from_, to, delegate, guard))
 

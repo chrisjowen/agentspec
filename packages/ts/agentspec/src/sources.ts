@@ -3,7 +3,7 @@ import { handlerWithValidator, type HandlerCatalog } from './handlers.ts';
 import { isObject, pointer, suggest } from './locations.ts';
 import { schemaIssues } from './schemas.ts';
 
-/** A tool the runtime generates for a memory or knowledge source (§6.6, §6.7). */
+/** A tool the runtime generates for a memory or knowledge source (§6.7, §6.8). */
 export interface GeneratedTool {
   name: string;
   block: 'memory' | 'knowledge';

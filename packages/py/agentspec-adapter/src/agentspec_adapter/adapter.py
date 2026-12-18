@@ -7,6 +7,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from .capabilities import CapabilityMatrix
+from .context import ContextManager
+from .fallback import ModelFallback
+from .limits import SessionMeter
 from .media import Part, TextPart
 from .policy import Policy
 from .sessions.recorder import HistoryTurn
@@ -28,6 +31,10 @@ class ToolContext:
     session_id: str
     agent: str
     params: dict[str, Any]
+    #: The secrets this tool uses (by `used_by`, or its binding's published secrets), and nothing else (agent/v1 §10.3).
+    secrets: dict[str, str] = field(default_factory=dict)
+    #: The declared environment values this tool uses.
+    environment: dict[str, str] = field(default_factory=dict)
 
 
 #: A host implementation of a function tool. Its return value is sent to the model: strings as-is,
@@ -117,6 +124,14 @@ class DelegationGate(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class PlanWorkspace:
+    """A session's workspace, absolute, when a boundary applies: the harness's working directory is `cwd`."""
+
+    root: str
+    cwd: str
+
+
 @dataclass(slots=True)
 class SessionPlan:
     """Everything an adapter needs to start one harness session, with all host bindings applied."""
@@ -135,12 +150,24 @@ class SessionPlan:
     skills: list[SkillSpec]
     gate: ToolCallGate
     policy: Policy
+    #: The session's limits (§7.5). Adapters that emulate `limits.steps` await `step()` before
+    #: every model call; those that emulate `limits.tokens` report each call's `usage()`. The
+    #: core counts turns, tool calls (through `gate`), wall-clock time and turn costs itself.
+    limits: SessionMeter
+    #: The session's model fallback (§5.6), for adapters that declare `model.fallback`: set
+    #: `current` to the family chosen at start, report each failed model call to `failed()`
+    #: (with the error mapped to a ModelError class) and act on its decision.
+    fallback: ModelFallback
     #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
     #: `crew["native_subagents"]` and a crew's pattern asked for them.
     subagents: list[SubAgentPlan] = field(default_factory=list)
     #: A resumed session's earlier exchanges, oldest first, to seed the harness conversation with.
     #: Empty unless the adapter declares `sessions.resume` native; otherwise the core puts them in the prompt instead.
     history: list[HistoryTurn] = field(default_factory=list)
+    #: The session's workspace, when a boundary applies (agent/v1 §6.6).
+    workspace: PlanWorkspace | None = None
+    #: The context policy (§5.7), for adapters that declare `model.context`; None when the agent has none.
+    context: ContextManager | None = None
     #: The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
     #: already added the `respond` tool and its instructions; a native adapter has its harness
     #: produce a value matching `schema` and returns it as `HarnessTurn.output`.
@@ -190,11 +217,17 @@ class HarnessSession(Protocol):
     """One running harness session.
 
     A harness that declares any `io.input` flag also implements `async send_parts(parts: list[Part])
-    -> str | HarnessTurn`: a turn with file parts, in order (every file part has its bytes).
+    -> str | HarnessTurn`: a turn with file parts, in order (every file part has its bytes). A
+    wall-clock limit cancels it the same way as `send`.
     """
 
     async def send(self, text: str) -> str | HarnessTurn:
-        """Process one user turn; return the response text, or a HarnessTurn with its cost."""
+        """Process one user turn; return the response text, or a HarnessTurn with its cost.
+
+        When a wall-clock limit ends the turn the task running `send` is cancelled: stop the
+        loop and in-flight calls. Work the harness runs in other tasks can watch
+        `plan.limits.cancelled`.
+        """
         ...
 
     async def close(self) -> None: ...
@@ -214,6 +247,9 @@ class HarnessAdapter(Protocol):
     capabilities: CapabilityMatrix
     #: What this harness can do for a crew (crew/v1). Optional: an adapter without it has no crew capabilities.
     crew: CrewCapabilities
+    # Optional: `tool_arguments: dict[str, ToolArguments]`, the path and URL arguments of the harness's
+    # built-in tools by harness tool name, for the emulated workspace guard (agent/v1 §6.6). A built-in
+    # marked `unbounded` (a shell) is denied while a required workspace applies.
 
     def prepare(self, agent: ResolvedAgent) -> None:
         """Check the agent before any session starts (UnsupportedFeatureError, BindingError)."""

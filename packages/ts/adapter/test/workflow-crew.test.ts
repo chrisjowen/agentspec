@@ -1,11 +1,103 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SessionPlan } from '../src/adapter.ts';
+import { ScriptedModel } from '../src/conformance/scripted.ts';
 import { MemorySessionStore } from '../src/sessions/memory.ts';
 import type { AgentContext } from '../src/workflow/runtime.ts';
+import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
 import { crewOf, fakeHarness, humans, ITEMS, SUPERVISOR, TOOL } from './workflow-helpers.ts';
 
 describe('crew/v2 supervisor@1 and triggers', () => {
+  it("refuses at load time a member override's workspace a harness cannot enforce, even when the member declares none itself", async () => {
+    const noFs = {
+      ...referenceAdapter(new ScriptedModel()),
+      capabilities: { ...referenceCapabilities, 'workspace.fs': { support: 'unsupported' as const, note: 'This harness has no filesystem sandbox.' } },
+    };
+    await assert.rejects(
+      crewOf(`${SUPERVISOR}members: { helper: { agent: file:./worker.yaml, overrides: { workspace: { write: ["out/**"] } } } }\ncommands:\n${ITEMS}workflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`, {
+        adapter: noFs,
+      }),
+      /workspace\.fs at \/members\/helper\/overrides\/workspace: This harness has no filesystem sandbox\./,
+    );
+  });
+
+  it("refuses at load time a template's workspace a harness cannot enforce, even when its agent declares none itself", async () => {
+    const noFs = {
+      ...referenceAdapter(new ScriptedModel()),
+      capabilities: { ...referenceCapabilities, 'workspace.fs': { support: 'unsupported' as const, note: 'This harness has no filesystem sandbox.' } },
+    };
+    await assert.rejects(
+      crewOf(`${SUPERVISOR}templates: { worker: { agent: file:./worker.yaml, max: 1, isolation: none, overrides: { workspace: { write: ["out/**"] } } } }\ncommands:\n${ITEMS}workflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`, {
+        adapter: noFs,
+      }),
+      /workspace\.fs at \/templates\/worker\/workspace: This harness has no filesystem sandbox\./,
+    );
+  });
+
+  it("binds (never refuses) and reports a notice for a member override's best_effort workspace a harness only emulates, over a local MCP server", async () => {
+    const crew = await crewOf(
+      `${SUPERVISOR}members: { helper: { agent: file:./worker.yaml, overrides: { workspace: { write: ["out/**"], enforce: best_effort } } } }\ncommands:\n${ITEMS}workflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`,
+      {},
+      { 'worker.yaml': 'spec: agent/v1\nname: worker\nprompt: You do the work.\nmcp: { fixture: { command: node, args: ["tool.mjs"] } }\n' },
+    );
+    assert.deepEqual(
+      crew.notices.map((n) => `${n.part} ${n.pointer}: ${n.message}`),
+      ["workspace.fs /members/helper/overrides/workspace: not enforced: a local MCP server's own file and network access is outside the emulated workspace guard"],
+    );
+  });
+
+  it('refuses at load time a command exposed to a required-workspace member whose params are not annotated for a path or a URL', async () => {
+    await assert.rejects(
+      crewOf(
+        `${SUPERVISOR}members: { helper: { agent: file:./worker.yaml, commands: [write] } }\ncommands:\n${ITEMS}  write: { run: node, args: ["${TOOL}", echo, "{{args.path}}"], params: { path: { type: string } } }\nworkflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`,
+        {},
+        { 'worker.yaml': 'spec: agent/v1\nname: worker\nprompt: You do the work.\nworkspace: { write: ["out/**"] }\n' },
+      ),
+      /workspace\.fs at \/members\/helper\/commands\/write\/params\/path: command "write" param "path" is not annotated with format: path or format: uri/,
+    );
+  });
+
+  it('reports a notice, and does not refuse, for the same unannotated command param when the workspace is only best_effort', async () => {
+    const crew = await crewOf(
+      `${SUPERVISOR}members: { helper: { agent: file:./worker.yaml, commands: [write] } }\ncommands:\n${ITEMS}  write: { run: node, args: ["${TOOL}", echo, "{{args.path}}"], params: { path: { type: string } } }\nworkflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`,
+      {},
+      { 'worker.yaml': 'spec: agent/v1\nname: worker\nprompt: You do the work.\nworkspace: { write: ["out/**"], enforce: best_effort }\n' },
+    );
+    assert.deepEqual(
+      crew.notices.map((n) => `${n.part} ${n.pointer}: ${n.message}`),
+      ['workspace.fs /members/helper/commands/write/params/path: not enforced: command "write" param "path" is not annotated with format: path or format: uri, so a required workspace cannot enforce it'],
+    );
+  });
+
+  it("checks an annotated command tool's path argument through the member's workspace guard at call time", async () => {
+    const calls: { allowed: boolean; reason?: string }[] = [];
+    const adapter = () => ({
+      ...referenceAdapter(new ScriptedModel()),
+      async createSession(plan: SessionPlan) {
+        const tool = plan.tools.find((t) => t.name === 'write')!;
+        return {
+          async send() {
+            for (const path of ['out/a.txt', '../../etc/passwd']) {
+              const before = await plan.gate.before({ harnessName: tool.name, tool: tool.name, args: { path } });
+              calls.push(before.allowed ? { allowed: true } : { allowed: false, ...(before.reason !== undefined ? { reason: before.reason } : {}) });
+            }
+            return { text: 'done' };
+          },
+          async close() {},
+        };
+      },
+    });
+    const crew = await crewOf(
+      `${SUPERVISOR}members: { helper: { agent: file:./worker.yaml, commands: [write] } }\ncommands:\n${ITEMS}  write: { run: node, args: ["${TOOL}", echo, "{{args.path}}"], params: { path: { type: string, format: path, "x-access": write } } }\nworkflows:\n  work: { stages: [{ id: step, do: agent:helper, prompt: go }] }\n`,
+      { adapter },
+      { 'worker.yaml': 'spec: agent/v1\nname: worker\nprompt: You do the work.\nworkspace: { write: ["out/**"] }\n' },
+    );
+    const record = await crew.run('work', {});
+    assert.equal(record.status, 'done', record.error);
+    assert.deepEqual(calls.map((c) => c.allowed), [true, false]);
+    assert.match(calls[1]?.reason ?? '', /outside the workspace/);
+  });
+
   it('dispatches each new item once, up to max_in_flight', async () => {
     const people = humans();
     const crew = await crewOf(

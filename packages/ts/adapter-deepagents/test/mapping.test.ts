@@ -26,7 +26,10 @@ describe('Deep Agents model mapping', () => {
       },
     });
     const agent = await createAgent(agentFile('spec: agent/v1\nname: a\nprompt: Hi.\nmodel: { prefer: [mistral-large, gpt-5], reasoning: high }\n'), { adapter });
-    assert.deepEqual(await agent.run('hi'), { status: 'ok', text: 'ok', parts: [{ type: 'text', text: 'ok' }], ended: false });
+    const result = await agent.run('hi');
+    assert.equal(result.status, 'ok');
+    if (result.status !== 'ok') return;
+    assert.deepEqual({ text: result.text, parts: result.parts, model: result.model, ended: result.ended }, { text: 'ok', parts: [{ type: 'text', text: 'ok' }], model: 'gpt-5', ended: false });
     assert.deepEqual(calls, [['openai:gpt-5', 'high']]);
   });
 

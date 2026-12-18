@@ -36,8 +36,38 @@ orchestrator: { lead: lead }
 | `params` | Values for the agent's `params`. |
 | `overrides.prompt_append` | Text added to the agent's prompt for this crew. |
 | `overrides.visibility` | How much of the crew transcript the member is shown: `transcript` (the default), `own` (only messages to or from it) or `none`. |
+| `overrides.limits` | Tighter [limits](/spec/limits/) for the member's sessions in this crew. Each applies as the smaller of it and the agent's own; a value above the agent's own is a `limit-widened` error. |
+| `overrides.workspace` | Narrows the agent's [workspace](/spec/workspace/) for this crew. See [below](#narrowing-a-members-workspace). |
 
 The agent file runs exactly as it would on its own. Its hooks and guards still fire: its session events when its session starts and ends, its turn events around each message it answers, and its tool events inside the harness.
+
+### Narrowing a member's workspace
+
+`overrides.workspace` is a [`workspace` block](/spec/workspace/) whose boundary is intersected with the member's own. It can only narrow: a path or host is allowed only if both the agent's workspace and the override allow it, and `enforce: required` in either wins. The host provides each local member's workspace root, as it does for a single agent. Its `cwd`, when given, [wins outright](/spec/workspace/#sub-agents-and-crews) over the member's own, rather than being intersected.
+
+```yaml base=examples/research-crew
+spec: crew/v1
+name: research-crew
+pattern: orchestrator@1
+members:
+  lead:
+    agent: file:./agents/lead.yaml
+  researcher:
+    agent: file:./agents/researcher.yaml
+    overrides:
+      workspace:
+        write: []                          # read-only in this crew
+        network: { allow: [en.wikipedia.org, "*.arxiv.org"] }
+  writer:
+    agent: file:./agents/writer.yaml
+    overrides:
+      workspace:
+        write: ["briefs/**"]
+        deny: ["**/.env"]
+orchestrator: { lead: lead }
+```
+
+A remote member cannot have `overrides.workspace`: its boundary belongs to its owner (`member-override`). A malformed override is reported like an agent's workspace (`workspace-escape`, `workspace-glob`).
 
 ## Remote members
 
@@ -72,9 +102,10 @@ orchestrator:
 <SpecTable table="remoteProtocols" />
 
 - Credentials are always `${secret:NAME}` placeholders; `auth.bearer` must be nothing else.
-- A remote member takes no `params` and no `prompt_append`: the validator rejects them with `member-override`. Only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
+- A remote member takes no `params`, no `prompt_append`, no `limits` and no `workspace` override: the validator rejects them with `member-override`. Only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
 - Capabilities come from the remote side. An A2A member streams only if its agent card says `capabilities.streaming`.
 - The crew's guards run at the boundary: on what is sent to the remote agent (`before_message`) and on what comes back (`after_message`).
+- A crew may declare the secrets its remote members use, with a [`secrets` block](/spec/secrets/#crews-and-workflows) whose `used_by` names `members.<member>`; `agentspec secrets crew.yaml` prints everything the crew needs.
 - A remote endpoint is a service, not a part, so it is not in `crew.lock`. The runtime fetches an A2A card, or connects to an MCP server, when the crew is loaded, so a bad endpoint fails before anything runs.
 
 ## A remote agent as a tool, without a crew

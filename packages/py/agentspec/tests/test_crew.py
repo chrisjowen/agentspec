@@ -358,7 +358,7 @@ class TestAgentRemoteAgentTools:
                 "research": {
                     "type": "agent",
                     "description": "x",
-                    "remote": {**REMOTE, "headers": {"X-Team": "${env:TEAM}"}},
+                    "remote": {**REMOTE, "headers": {"X-Team": "${host:TEAM}"}},
                 }
             },
             "invalid-secret-placeholder",

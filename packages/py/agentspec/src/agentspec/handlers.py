@@ -22,6 +22,8 @@ class HandlerInfo(TypedDict, total=False):
     kinds: list[HandlerKind]
     #: JSON Schema for the entry's `with:` value.
     schema: Any
+    #: Secret names the handler's implementation needs (agent/v1 §10.1).
+    secrets: list[str]
 
 
 #: The handler names a runtime registers, keyed by name.

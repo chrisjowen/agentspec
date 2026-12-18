@@ -1,9 +1,12 @@
-import type { BoundTool, ToolCallGate, ToolImplementation } from './adapter.ts';
+import { urlHost } from 'agentspec';
+import type { BoundTool, ToolCallGate, ToolCallInfo, ToolImplementation } from './adapter.ts';
 import { MediaError } from './errors.ts';
+import type { SessionMeter } from './limits.ts';
 import { checkParts, decodeBase64, fetchParts, fileParts, isParts, mediaOf, textOf, type MediaFetcher, type Part, type PartInfo } from './media.ts';
 import type { Policy } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
-import type { IoSpec, JsonSchema, RemoteSpec, ToolSpec } from './types.ts';
+import type { FunctionToolSpec, IoSpec, JsonSchema, RemoteSpec, ToolSpec } from './types.ts';
+import { argumentsOf, type CallTargets, type ToolArguments, type WorkspaceGuard } from './workspace.ts';
 
 /** Text a tool result is sent to the model as. */
 export function toText(value: unknown): string {
@@ -26,14 +29,20 @@ export interface ToolBinding {
   params: Record<string, unknown>;
   io: IoSpec;
   implementations: Record<string, ToolImplementation>;
-  /** Run a sub-agent tool in a fresh session. */
-  runSubAgent(name: string, prompt: string, params: Record<string, unknown>): Promise<Part[]>;
+  /** Run a sub-agent tool in a fresh session; `signal` aborts it (the harness's, or a wall-clock limit). */
+  runSubAgent(name: string, prompt: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<Part[]>;
+  /** The session's limits (§7.5): a wall-clock trip cancels every kind of call. */
+  limits?: SessionMeter | undefined;
   /** Remote agent specs with their secrets filled, by tool name. */
   remotes: Map<string, RemoteSpec>;
   remote?: RemoteOptions | undefined;
   fetchMedia?: MediaFetcher | undefined;
   /** Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation, sub-agent or remote agent (eval doubles). */
   doubles?: Record<string, ToolImplementation> | undefined;
+  /** The secrets and environment values a function tool may see (least exposure, agent/v1 §10.3). */
+  exposure?: ((tool: FunctionToolSpec) => { secrets: Record<string, string>; environment: Record<string, string> }) | undefined;
+  /** Remote agent tools the workspace's network allow-list leaves out, by name, with what the model is told instead. */
+  blocked?: ReadonlyMap<string, string> | undefined;
 }
 
 /**
@@ -74,11 +83,17 @@ const asParts = (value: unknown): Part[] => (isParts(value) ? value : [{ type: '
 
 /** Bind an agent's tools to their implementations: function tools, sub-agents and remote agents. */
 export function bindTools(tools: readonly ToolSpec[], binding: ToolBinding): BoundTool[] {
+  // A wall-clock limit cancels a call as well as the harness's own signal.
+  const cancel = (signal: AbortSignal | undefined): AbortSignal | undefined => {
+    const limit = binding.limits?.signal;
+    if (!limit) return signal;
+    return signal ? AbortSignal.any([signal, limit]) : limit;
+  };
   return tools.map((tool): BoundTool => {
     const double = binding.doubles?.[tool.name];
     if (tool.kind === 'function' || double) {
       const impl = double ?? binding.implementations[tool.name]!;
-      const context = { sessionId: binding.sessionId, agent: binding.agent, params: binding.params };
+      const context = { sessionId: binding.sessionId, agent: binding.agent, params: binding.params, ...(tool.kind === 'function' ? binding.exposure?.(tool) : {}) };
       const parameters =
         tool.kind === 'function' ? tool.parameters : { type: 'object' as const, properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] };
       return boundTool(
@@ -89,7 +104,7 @@ export function bindTools(tools: readonly ToolSpec[], binding: ToolBinding): Bou
           kind: tool.kind === 'function' ? 'function' : 'agent',
           ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
         },
-        async (args, signal) => asParts(await impl(args, { ...context, signal })),
+        async (args, signal) => asParts(await impl(args, { ...context, signal: cancel(signal) })),
         binding.io,
         binding.fetchMedia,
       );
@@ -104,10 +119,12 @@ export function bindTools(tools: readonly ToolSpec[], binding: ToolBinding): Bou
           parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'The task for the remote agent.' } }, required: ['prompt'] },
         },
         async (args, signal) => {
+          const refused = binding.blocked?.get(tool.name);
+          if (refused !== undefined) return [{ type: 'text', text: refused }];
           // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
           const connection = await connectRemote(spec, binding.remote);
           try {
-            const reply = await connection.send(String(args.prompt ?? ''), { signal });
+            const reply = await connection.send(String(args.prompt ?? ''), { signal: cancel(signal) });
             const parts = reply.parts ?? [{ type: 'text' as const, text: reply.text }];
             // A remote agent's structured output is its tool result, as JSON, with any files it returned.
             return reply.output !== undefined ? [{ type: 'text', text: JSON.stringify(reply.output) }, ...fileParts(parts)] : parts;
@@ -134,7 +151,7 @@ export function bindTools(tools: readonly ToolSpec[], binding: ToolBinding): Bou
           required: ['prompt'],
         },
       },
-      (args) => binding.runSubAgent(tool.name, String(args.prompt ?? ''), (args.params as Record<string, unknown> | undefined) ?? {}),
+      (args, signal) => binding.runSubAgent(tool.name, String(args.prompt ?? ''), (args.params as Record<string, unknown> | undefined) ?? {}, cancel(signal)),
       binding.io,
       binding.fetchMedia,
     );
@@ -154,20 +171,44 @@ export function fileArguments(parameters: JsonSchema | undefined, args: Record<s
   return files;
 }
 
-/** Report tool calls to the session's guards and hooks, with the file parts each call carries. */
-export function toolGate(policy: Policy, tools: readonly BoundTool[]): ToolCallGate {
-  const subject = (call: { tool: string; mcp?: string }) => (call.mcp !== undefined ? { tool: call.tool, mcp: call.mcp } : { tool: call.tool });
+/**
+ * Report tool calls to the session's guards and hooks, with the file parts each call carries.
+ * The workspace guard runs first, as a runtime layer: it reads the call's path and URL arguments
+ * (from a function tool's `format: path` and `format: uri` parameters, or the harness's
+ * description of a built-in) and its denial is final (agent/v1 §6.6).
+ */
+export function toolGate(
+  policy: Policy,
+  tools: readonly BoundTool[],
+  limits?: SessionMeter,
+  workspace?: WorkspaceGuard,
+  builtins: Record<string, ToolArguments> = {},
+): ToolCallGate {
+  const own = new Map(tools.map((t) => [t.name, argumentsOf(t.parameters)]));
+  const describe = (call: ToolCallInfo) => (call.mcp === undefined ? own.get(call.tool) : undefined) ?? builtins[call.harnessName] ?? builtins[call.tool];
+  const targetsOf = (call: ToolCallInfo): CallTargets => workspace?.targets(call.args, describe(call)) ?? { paths: [], urls: [] };
+  const subject = (call: ToolCallInfo, targets: CallTargets) => ({
+    tool: call.tool,
+    ...(call.mcp !== undefined ? { mcp: call.mcp } : {}),
+    paths: targets.paths.filter((p) => !p.outside).map(({ path, access }) => ({ path, access })),
+    hosts: targets.urls.flatMap((url) => urlHost(url)?.host ?? []),
+  });
   return {
     async before(call) {
+      // Limits come before the agent's guards (§7.5): a refused call never reaches them.
+      const refused = await limits?.toolCall();
+      if (refused !== undefined) return { allowed: false, reason: refused };
       const declared = call.mcp === undefined ? tools.find((t) => t.name === call.tool) : undefined;
       const files = fileArguments(declared?.parameters, call.args);
       const media = files.length > 0 ? { media: files.map((f) => f.media_type) } : {};
-      const d = await policy.evaluate('before_tool_call', { args: call.args, ...(files.length > 0 ? { parts: files } : {}) }, { ...subject(call), ...media });
+      const targets = targetsOf(call);
+      const runtime = { name: 'workspace', decision: workspace?.check(call.tool, targets, describe(call)) };
+      const d = await policy.evaluate('before_tool_call', { args: call.args, ...(files.length > 0 ? { parts: files } : {}) }, { ...subject(call, targets), ...media }, runtime);
       return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
     },
     async after(call, result, isError, parts) {
       const media = mediaOf(parts ?? []);
-      const d = await policy.evaluate('after_tool_call', { args: call.args, result, isError, ...media.data }, { ...subject(call), ...(media.media ? { media: media.media } : {}) });
+      const d = await policy.evaluate('after_tool_call', { args: call.args, result, isError, ...media.data }, { ...subject(call, targetsOf(call)), ...(media.media ? { media: media.media } : {}) });
       return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
     },
   };

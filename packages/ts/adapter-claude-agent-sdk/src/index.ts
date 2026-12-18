@@ -21,6 +21,7 @@ import {
   type ResolvedAgent,
   type SessionPlan,
   type SubAgentPlan,
+  type ToolArguments,
   type ToolCallGate,
   type ToolCallInfo,
 } from '@agentspec/adapter';
@@ -78,6 +79,8 @@ export const capabilities: CapabilityMatrix = {
   'model.prefer': { support: 'native', note: 'First Claude family becomes the `model` alias (`opus`, `sonnet`, `haiku`); other families are refused.' },
   'model.reasoning': { support: 'native', note: 'Passed as `effort`.' },
   'model.min_context': { support: 'native', note: 'Families whose table entry has a smaller context window are skipped.' },
+  'model.fallback': { support: 'unsupported', note: "Not mapped yet: the SDK's own model fallback is not driven by `model.fallback`, so a declared one is refused." },
+  'model.context': { support: 'unsupported', note: "Not mapped yet: the SDK compacts on its own, so a declared context policy is refused rather than overridden silently." },
   params: { support: 'emulated', note: 'Validated by the core; reach tools and handlers through their context.' },
   'tools.function': { support: 'native', note: `Served by an in-process SDK MCP server (\`${TOOLS_SERVER}\`) with the exact JSON Schema.` },
   'tools.toolset': { support: 'native', note: 'Expanded by the core into function tools.' },
@@ -94,10 +97,14 @@ export const capabilities: CapabilityMatrix = {
   'events.response': { support: 'emulated', note: 'Run by the core on the `result` text before it is returned.' },
   'events.extension': { support: 'emulated', note: 'Fired by the host with `session.dispatch`.' },
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the PreToolUse callback.' },
+  'limits.steps': { support: 'unsupported', note: "Not mapped yet: the SDK's `maxTurns` is not driven by `max_steps`, so a declared one is refused." },
+  'limits.tokens': { support: 'unsupported', note: "Not mapped yet: token usage is not reported per call, so declared token limits are refused." },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
   memory: { support: 'emulated', note: 'Recall and remember tools and automatic recall into the turn input, run by the core.' },
   knowledge: { support: 'emulated', note: 'Search tools and automatic recall into the turn input, run by the core.' },
   'sessions.resume': { support: 'emulated', note: 'The core puts the stored turns in the system prompt.' },
+  'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies." },
+  'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included." },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
   'io.input.image': { support: 'native', note: 'JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content.' },
@@ -110,6 +117,20 @@ export const capabilities: CapabilityMatrix = {
   'io.output.file': { support: 'unsupported', note: 'Claude Code answers with text only.' },
 };
 
+/** The path and URL arguments of Claude Code's built-in tools, for the workspace guard. Bash cannot be checked. */
+export const builtinToolArguments: Record<string, ToolArguments> = {
+  Read: { paths: { file_path: 'read' } },
+  Write: { paths: { file_path: 'write' } },
+  Edit: { paths: { file_path: 'write' } },
+  MultiEdit: { paths: { file_path: 'write' } },
+  NotebookEdit: { paths: { notebook_path: 'write' } },
+  Glob: { paths: { path: 'read' } },
+  Grep: { paths: { path: 'read' } },
+  LS: { paths: { path: 'read' } },
+  WebFetch: { urls: ['url'] },
+  Bash: { unbounded: true },
+};
+
 /**
  * What the Claude Agent SDK does for a crew: delegates run as `agents` sub-agents of the
  * lead (through Claude Code's Agent tool), and each turn reports its cost.
@@ -120,6 +141,8 @@ export const crewCapabilities: CrewCapabilities = {
   structured_output: true,
   streaming: false,
   cost_reporting: true,
+  // The SDK reports total_cost_usd for the lead's whole turn, not a native delegate's own share.
+  delegate_usage_reporting: false,
 };
 
 /** Claude Code's tool for running a sub-agent (`Task` in older releases). */
@@ -188,6 +211,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
   readonly id = HARNESS;
   readonly capabilities = capabilities;
   readonly crew = crewCapabilities;
+  readonly toolArguments = builtinToolArguments;
   readonly #options: ClaudeAgentSdkAdapterOptions;
 
   constructor(options: ClaudeAgentSdkAdapterOptions = {}) {
@@ -208,6 +232,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
 
   async createSession(plan: SessionPlan): Promise<HarnessSession> {
     const choice = this.#choose(plan.model);
+    plan.fallback.current = choice.family;
     if (choice.substituted) (this.#options.onNotice ?? console.warn)(`[${HARNESS}] agent ${plan.agent.name}: model preferences replaced by the host's model override`);
 
     const allowLists = new Map(plan.mcp.map((s) => [s.name, s.tools]));
@@ -331,6 +356,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     }
 
     const inbox = new Inbox();
+    const cwd = this.#options.cwd ?? plan.workspace?.cwd;
     const options: Options = {
       systemPrompt: plan.prompt,
       model: choice.model,
@@ -344,7 +370,7 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
       settingSources: [],
       plugins: pluginDir ? [{ type: 'local', path: pluginDir }] : [],
       persistSession: false,
-      ...(this.#options.cwd ? { cwd: this.#options.cwd } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(this.#options.maxTurns ? { maxTurns: this.#options.maxTurns } : {}),
       ...(this.#options.pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable: this.#options.pathToClaudeCodeExecutable } : {}),
       ...(this.#options.spawnClaudeCodeProcess ? { spawnClaudeCodeProcess: this.#options.spawnClaudeCodeProcess } : {}),

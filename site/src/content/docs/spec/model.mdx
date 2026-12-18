@@ -1,11 +1,11 @@
 ---
 title: Model
-description: State which model families an agent prefers, how much reasoning it needs and the smallest context window it accepts, without naming providers, endpoints or credentials.
+description: State which model families an agent prefers, how much reasoning it needs, the smallest context window it accepts, what to switch to when a model fails and what to do near the context window, without naming providers, endpoints or credentials.
 ---
 
 import SpecTable from '../../../components/SpecTable.astro';
 
-`model` states preferences only. It never names a provider, endpoint, deployment or credential; the schema rejects any key other than the three below. Choosing and reaching a model is the runtime's job.
+`model` states preferences and policies only. It never names a provider, endpoint, deployment or credential; the schema rejects any key other than the five below. Choosing and reaching a model is the runtime's job.
 
 ```yaml
 model:
@@ -37,3 +37,71 @@ model:
   prefer: [claude-sonnet]
   provider: anthropic
 ```
+
+## Fallback
+
+`prefer` picks a model when the agent loads. `fallback` says what happens when that model fails *during* a session: an ordered list of rules, and the first rule whose `on` holds the failure applies.
+
+```yaml
+model:
+  prefer: [claude-opus, gpt-5]
+  min_context: 200k
+  fallback:
+    - on: [unavailable, overloaded, rate_limited]
+      to: [claude-sonnet]        # families, as in prefer
+      after: 2                   # retries of the current model before switching
+    - on: [context_exceeded]
+      to: [gemini-pro]
+      min_context: 1m            # this rule's candidates need a 1m window
+    - on: [refused]
+      to: []                     # never switch on a refusal: the turn fails
+guards:
+  on_model_switch:
+    - { handler: model-allowlist, with: { allow: ["claude-*", "gemini-*"] } }
+```
+
+Adapters map their provider's errors onto a fixed set of classes: `unavailable`, `overloaded`, `rate_limited`, `context_exceeded`, `refused`, `timeout` and `invalid_output`. Anything else fails the turn. For a class with a rule, the runtime retries the current model `after` times, then tries the families of `to` in order, skipping any it cannot serve, the one in use, one it already left in this turn, and one that cannot carry the agent's tools, `reasoning` or `min_context`. If none is left the turn fails with the original error, with the status `failed` and the error class. A family is used at most once per turn, so fallback never loops.
+
+- **Visible, never silent.** Each switch fires `on_model_switch` with `{ from, to, reason }`; a guard's `deny` keeps the model and fails the turn. Every turn's result names the family that answered and lists the switches it made, and so does the session.
+- **Sticky.** A switch lasts for the rest of the session.
+- **Checked at load.** A rule whose families the runtime can serve none of makes the agent fail to load, as `prefer` does.
+
+## Context policy
+
+`context` says what happens when the conversation nears the active model's context window, instead of leaving it to each harness:
+
+```yaml
+model:
+  prefer: [claude-sonnet]
+  context:
+    strategy: compact            # compact | truncate | fail
+    at: 80%                      # of the active window, or a token count such as 150k
+    keep:
+      first_turns: 1             # the task statement
+      last_turns: 6
+      tools: [lookup_order]      # these tools' results are kept verbatim
+    summarizer: { prefer: [claude-haiku] }   # or { handler: summarise, with: {...} }
+    max_compactions: 5           # then act as fail
+guards:
+  before_compaction:
+    - { handler: redact-pii }
+```
+
+- `fail` fails the model call with `context_exceeded`, so a fallback rule can switch to a model with a larger window.
+- `truncate` drops the turns that are not kept and leaves one marker saying how many items went.
+- `compact` summarises them into one item of kind `summary` (never a made-up user message). `before_compaction` sees what is about to be summarised and `after_compaction` sees the summary before it replaces anything; a `deny` from either makes the policy act as `fail`.
+
+The system prompt, the skills and everything `keep` names are never summarised or dropped. The summary or marker takes the place of the first item it replaces; a kept result inside that range keeps its original order, so it appears after the summary or marker. A summariser's calls count against the agent's [limits](/spec/limits/).
+
+`summarizer` and `max_compactions` only make sense for `compact`:
+
+```yaml expect=schema
+model:
+  context:
+    strategy: truncate
+    summarizer: { prefer: [claude-haiku] }
+```
+
+## Which harnesses carry them
+
+An adapter declares `model.fallback` and `model.context` in its capability matrix. An agent that declares a policy its harness cannot honour is refused when it loads, never run with the policy quietly ignored. Today the reference adapter in the conformance suite carries both; the Deep Agents, Claude Agent SDK and Pi adapters mark them unsupported until they are mapped onto each harness's own retry and compaction features.

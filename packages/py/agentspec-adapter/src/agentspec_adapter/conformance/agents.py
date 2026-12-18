@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import tempfile
@@ -13,7 +14,8 @@ from typing import Any
 from agentspec import DirectoryRegistry
 
 from ..adapter import HarnessAdapter, HarnessSession, SessionPlan, ToolContext
-from ..capabilities import Capability, unsupported_issues
+from ..capabilities import Capability, budget_issues, unsupported_issues
+from ..context import TranscriptItem
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..load import load_agent
 from ..media import FilePart, Part, TextPart, file_parts, parts_from_json
@@ -110,6 +112,25 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         runs.append({"tool": "fail", "args": args})
         raise RuntimeError("boom")
 
+    def touch(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "touch", "args": args})
+        return f"touched: {args.get('path')}"
+
+    def fetch(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "fetch", "args": args})
+        return f"fetched: {args.get('url')}"
+
+    def show_secrets(args: dict[str, Any], ctx: ToolContext) -> str:
+        runs.append({"tool": "show_secrets", "args": args})
+        return f"secrets: {','.join(sorted(ctx.secrets)) or 'none'}"
+    async def sleep(args: dict[str, Any], _ctx: ToolContext) -> str:
+        # Cancelled (by a wall-clock limit) like any awaited call.
+        runs.append({"tool": "sleep", "args": args})
+        await asyncio.sleep(float(args["ms"]) / 1000)
+        return "slept"
+
+    def count_items(items: list[TranscriptItem], _config: dict[str, Any]) -> str:
+        return f"[summary of {len(items)} items]"
     def snapshot(args: dict[str, Any], _ctx: ToolContext) -> list[Part]:
         runs.append({"tool": "snapshot", "args": args})
         return [TextPart("snapshot taken"), FilePart("image/png", data=bytes([0x89, 0x50, 0x4E, 0x47]), name="snapshot.png")]
@@ -130,6 +151,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
 
     sources = register_fake_sources(handlers, scenario)
     model = ScriptedModel()
+    model.serve(scenario.get("models"))
     adapter = _RecordingAdapter(watch_harness(_without_parts(factory(model), scenario.get("harness_lacks") or []), sources))
     expected: dict[str, Any] = dict(scenario.get("expect") or {})
     want_error: dict[str, Any] | None = expected.get("error")
@@ -140,7 +162,13 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         loaded = load_agent(config, handlers=handlers.catalog(), registry=registry)
     except Exception:
         loaded = None
-    if loaded is not None and (want_error or {}).get("at") != "create" and _unsupported_anywhere(loaded, adapter):
+    refused = loaded is not None and (_unsupported_anywhere(loaded, adapter) or bool(budget_issues(loaded.limits, getattr(adapter, "crew", None))))
+    # Parts the scenario exercises: an adapter that marks one unsupported must refuse the agent at load time instead.
+    required = any(
+        part in adapter.capabilities and adapter.capabilities[part].support == "unsupported"
+        for part in scenario.get("requires") or []
+    )
+    if required or ((want_error or {}).get("at") != "create" and refused):
         want_error = {"at": "create", "type": "UnsupportedFeatureError"}
 
     def check_error(at: str, error: BaseException | None) -> bool:
@@ -168,11 +196,13 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             adapter,
             handlers=handlers,
             sessions=sources.store(),
-            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "snapshot": snapshot, "measure": measure},
+            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "touch": touch, "fetch": fetch, "show_secrets": show_secrets, "sleep": sleep, "snapshot": snapshot, "measure": measure},
+            summarizers={"count-items": count_items},
             approve=approve if approve_answer is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],
             on_hook_error=lambda failure: hook_failures.append(failure.handler),
+            workspace_root=directory,
             registry=registry,
             fetch_media=fetch_media if scenario.get("fetch_media") else None,
         )
@@ -185,6 +215,9 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     if check_error("create", create_error):
         return
     assert agent is not None
+    if "notices" in expected:
+        notices = [f"{n.part} {n.pointer}" for n in agent.notices]
+        _check(notices == expected["notices"], f"notices {notices}, expected {expected['notices']}")
 
     setup = scenario.get("session") or {}
     try:
@@ -251,6 +284,16 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             _check_output(want, result, where)
             if "ended" in want:
                 _check(result.ended == want["ended"], f"{where}: ended {result.ended}, expected {want['ended']}")
+            if "limit" in want:
+                _check(result.limit == want["limit"], f"{where}: limit {result.limit}, expected {want['limit']}")
+            if "error_class" in want:
+                _check(result.error == want["error_class"], f"{where}: error class {result.error}, expected {want['error_class']}")
+            if "model" in want:
+                got_model = result.model if result.status == "ok" else None
+                _check(got_model == want["model"], f"{where}: model {got_model}, expected {want['model']}")
+            if "switches" in want:
+                made = [{"from": s.from_, "to": s.to, "reason": s.reason} for s in result.switches or []]
+                _check(made == want["switches"], f"{where}: switches {made}, expected {want['switches']}")
             if "parts" in want:
                 got = [p.media_type for p in file_parts(result.parts or [])] if result.status == "ok" else None
                 _check(got == want["parts"], f"{where}: parts {got}, expected {want['parts']}")
@@ -285,6 +328,11 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         for name, text in (want.get("tool_descriptions") or {}).items():
             got = next((t.description for t in plan.tools if t.name == name), None)
             _check(got == text, f'tool "{name}" description {got!r}, expected {text!r}')
+    context = "\n".join(model.contexts[-1] if model.contexts else [])
+    for text in expected.get("model_context_contains") or []:
+        _check(text in context, f"the last model call should have been sent {text!r}; it was sent:\n{context}")
+    for text in expected.get("model_context_lacks") or []:
+        _check(text not in context, f"the last model call should not have been sent {text!r}; it was sent:\n{context}")
     seen = "\n".join(model.seen)
     for text in expected.get("model_saw") or []:
         _check(text in seen, f"the model should have seen {text!r}; it saw:\n{seen}")

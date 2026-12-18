@@ -2,9 +2,9 @@
 
 Status: draft · internal
 
-This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, the shape of its answers, the media it accepts and produces, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
+This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences and policies, typed parameters, the shape of its answers, the media it accepts and produces, tools, MCP servers, skills, memory and knowledge sources, session persistence, workspace, hooks, guards, limits, extensions and the secrets it needs, and how external parts are referenced and locked.
 
-`agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define conversations or transport. A *runtime* (the platform that reads these files) owns all of that. An agent file may state what it asks of memory, knowledge and session persistence (§6.6–§6.8); the runtime binds those requests to stores it chooses.
+`agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define conversations or transport. An agent file can *state* what it needs (the boundary it works within, the secrets it uses, and what it asks of memory, knowledge and session persistence, §6.7–§6.9) so a runtime can check and enforce it, and bind those requests to stores it chooses. A *runtime* (the platform that reads these files) owns all of that.
 
 The JSON Schema [`schema/agent.schema.json`](schema/agent.schema.json) is the source of truth for the document's shape. This document adds the rules that JSON Schema cannot express. The reference validator in this repository implements both.
 
@@ -20,7 +20,7 @@ The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are
 - **Part**: anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition, output schema, UI component library or sub-agent file.
 - **Registry**: a service that serves parts by name and version. This specification defines how parts are named, not how a registry is implemented (see §9.6).
 - **Handler**: a named piece of runtime code that a hook or guard invokes.
-- **Provider**: a named memory store or live knowledge store the runtime registers, like a handler (§6.6, §6.7).
+- **Provider**: a named memory store or live knowledge store the runtime registers, like a handler (§6.7, §6.8).
 - **Message part**: one piece of a message between the user, the agent and its tools: text, or a file (a **file part**) with a media type (§5.5). Unrelated to parts pulled in by reference.
 
 A conforming runtime MUST reject any agent file that a conforming validator rejects. Every rule in this specification that makes a file invalid is an error; `agent/v1` has no warnings. Nothing in an invalid file is loaded.
@@ -52,7 +52,7 @@ model: { prefer: [claude-opus], reasoning: high }
 io: { input: { image: true } }
 params: { repo: { type: string } }
 tools: {}
-mcp: {}
+mcp: { github: { url: https://mcp.example.com/github, headers: { Authorization: "Bearer ${secret:GITHUB_TOKEN}" } } }
 skills: []
 hooks: {}
 guards: {}
@@ -61,6 +61,10 @@ knowledge: {}
 session: { durable: true }
 metadata: { title: Reviewer }  # catalogue metadata (§3.1)
 evals: [file:./evals/review.yaml]   # eval suites (§3.2)
+limits: { max_steps: 40, budget_usd: 5 }
+workspace: { write: ["src/**"], network: { allow: [mcp.example.com] } }
+secrets: { GITHUB_TOKEN: { description: Reads issues. } }
+environment: { AWS_REGION: { description: Docs bucket region, default: eu-west-1 } }
 output: { schema_ref: file:./schemas/review.json }  # typed answer shape (§5.4)
 persona: { name: Aunty Chan }  # owned by the persona extension
 ```
@@ -82,12 +86,16 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `skills` | sequence of skill references | no | §6.5 |
 | `hooks` | mapping | no | §7 |
 | `guards` | mapping | no | §7 |
-| `memory` | mapping | no | §6.6 |
-| `knowledge` | mapping | no | §6.7 |
-| `session` | mapping | no | §6.8 |
+| `memory` | mapping | no | §6.7 |
+| `knowledge` | mapping | no | §6.8 |
+| `session` | mapping | no | §6.9 |
 | `metadata` | mapping | no | §3.1 |
 | `evals` | sequence of eval suite references | no | §3.2 |
+| `workspace` | mapping | no | §6.6 |
+| `secrets` | mapping of secret name to declaration | no | §10.1 |
+| `environment` | mapping of name to declaration | no | §10.2 |
 | `output` | mapping | no | §5.4 |
+| `limits` | mapping | no | §7.5 |
 
 `name` is the agent's stable identifier. `version` versions the agent definition itself and is independent of `spec`.
 
@@ -179,6 +187,8 @@ A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtim
 | `prefer` | non-empty sequence of unique strings | Model families in order of preference, e.g. `claude-opus`. The runtime maps each to a model it can serve and picks the first it can. |
 | `reasoning` | `low` \| `medium` \| `high` \| `xhigh` | Requested reasoning effort. A runtime whose model lacks the level uses the nearest one it has. |
 | `min_context` | integer ≥ 1, or string `^[1-9][0-9]*[kKmM]?$` | Smallest acceptable context window in tokens; `k` = ×1,000 and `m` = ×1,000,000. |
+| `fallback` | non-empty sequence of fallback rules | What to switch to when the model fails during a session (§5.6). |
+| `context` | mapping | What happens when the conversation nears the context window (§5.7). |
 
 A runtime that can satisfy none of the preferences SHOULD refuse to start the agent rather than silently substituting an unrelated model, and MUST make any substitution visible to the operator.
 
@@ -348,6 +358,88 @@ Hooks and guards see a file part as its media type, size, name and URL; they do 
 
 A function tool's `parameters` declare file arguments the same way as file params: a property with `contentMediaType` and `contentEncoding: base64`. A tool implementation MAY return message parts instead of text.
 
+### 5.6 Fallback
+
+`prefer` picks a model when the agent loads. `fallback` says what to do when that model fails *during* a session. It is an ordered list of rules:
+
+```yaml
+model:
+  prefer: [claude-opus, gpt-5]
+  min_context: 200k
+  fallback:                              # the first rule whose `on` holds the error class applies
+    - on: [unavailable, overloaded, rate_limited]
+      to: [claude-sonnet]                # families, as in `prefer`
+      after: 2                           # retries of the current model before switching
+    - on: [context_exceeded]
+      to: [gemini-pro]
+      min_context: 1m
+    - on: [refused]
+      to: []                             # explicit: never switch on a refusal; the turn fails
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `on` | REQUIRED, non-empty sequence of unique error classes | The failures the rule handles. |
+| `to` | REQUIRED, sequence of unique families (may be empty) | Families to switch to, in order. Empty means the turn fails without a switch. |
+| `after` | integer ≥ 0, default 0 | How many times the current model is retried before switching. |
+| `reasoning`, `min_context` | as in §5 | Replace the agent's own for the candidates of this rule. |
+
+**Error classes.** Adapters map their provider's errors onto this fixed vocabulary; the runtime, not the adapter, decides what happens next. An error outside it is not eligible for fallback and fails the turn.
+
+| Class | Meaning |
+| --- | --- |
+| `unavailable` | The model or its provider is down or unknown to the provider. |
+| `overloaded` | The provider is temporarily over capacity. |
+| `rate_limited` | The provider refused the call for rate or quota reasons. |
+| `context_exceeded` | The request is larger than the model's context window. |
+| `refused` | The model declined to answer (a safety refusal). |
+| `timeout` | The model call did not answer in time. |
+| `invalid_output` | The model's answer could not be used (malformed tool call, output that does not parse). |
+
+**Semantics.** When a model call fails with an error class, the runtime finds the first rule whose `on` contains it. With no rule, the turn fails. Otherwise it retries the current model up to `after` times; then it tries the families of `to` in order, skipping a family it cannot serve, the family already in use, one it already switched away from in this turn, and one that cannot carry what the agent declared: its tools, its `reasoning` (as §5 maps it) and its `min_context` (the rule's, else the agent's). The first family left is the new model. If none is left, the turn fails with the original error. A family appears at most once per turn, so switches are bounded and fallback never loops.
+
+- A switch lasts for the rest of the session; later turns do not go back to `prefer`.
+- Fallback candidates are resolved at load time like `prefer`. A rule with a non-empty `to` of which the runtime can serve no family makes the agent fail to load; a family it cannot serve inside a rule that has others is skipped, and the runtime SHOULD tell the operator.
+- **Every switch is visible.** Before switching, the runtime fires `on_model_switch` (§7.1) with `{ from, to, reason }`, where `reason` is the error class. A guard's `deny` means no switch and the turn fails with the original error. Each switch is recorded on the turn's result and the session (`from`, `to`, `reason`), and each turn's result names the family that answered it.
+- Retries, fallback calls and summariser calls (§5.7) count against the agent's limits (§7.5); counters are never reset by a switch, and a `context_exceeded` switch is not a limit trip.
+
+### 5.7 Context
+
+`context` is the agent's policy for a conversation that nears the active model's context window:
+
+```yaml
+model:
+  context:
+    strategy: compact                    # compact | truncate | fail
+    at: 80%                              # of the active model's window, or a token count (e.g. 150k)
+    keep:
+      first_turns: 1                     # the task statement
+      last_turns: 6
+      tools: [lookup_order]              # results of these tools are kept verbatim
+    summarizer: { prefer: [claude-haiku] }   # or { handler: summarise, with: {...} }
+    max_compactions: 5                   # then fail (bounds the loop)
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `strategy` | REQUIRED: `compact`, `truncate` or `fail` | What happens at the threshold. |
+| `at` | percentage `^(100\|[1-9][0-9]?)%$`, or a token count as `min_context` | When the policy applies: the tokens the next model call would send reach this share of the active model's window, or this many tokens. Default `80%`. |
+| `keep.first_turns` | integer ≥ 0, default 1 | The first user turns (with their answers) never compacted or dropped. |
+| `keep.last_turns` | integer ≥ 0, default 2 | The most recent turns never compacted or dropped. |
+| `keep.tools` | sequence of tool names | Results of these tools are kept verbatim wherever they appear. |
+| `summarizer` | `{ prefer: [families] }` or `{ handler: <name>, with: {...} }` | `compact` only. Who writes the summary: a model chosen like `prefer` (default: the active model), or a summariser the runtime registers by name, bound at load time like a function tool. |
+| `max_compactions` | integer ≥ 1 | `compact` only. Compactions allowed per session; past it the policy acts as `fail`. |
+
+The system prompt and the skills are always kept. The strategies:
+
+- `fail`: the model call fails with the error class `context_exceeded`, so a fallback rule (§5.6) may switch to a model with a larger window.
+- `truncate`: every turn that is not kept is dropped from what the model sees, oldest first, and replaced with one marker item that says how many items were dropped.
+- `compact`: the turns that are not kept are summarised, and the summary replaces them as one item of kind `summary` in the transcript, never as a made-up user message. Before it, `before_compaction` (§7.1) sees the items to be summarised; a `deny` makes the policy act as `fail`. After it, `after_compaction` sees the summary before it replaces anything; a `deny` discards the summary and the policy acts as `fail`.
+
+Content kept by `keep` is never summarised or dropped, and compaction never bypasses guards. The summary or marker takes the place of the first item it replaces; content `keep` protects inside that range keeps its original order, so it appears after the summary or marker, not spliced out of it. A summariser's model calls count against the agent's limits (§7.5).
+
+An adapter declares whether it can switch models mid-session (`model.fallback`) and whether it can apply a context policy (`model.context`): `native`, `emulated` or `unsupported`. A harness that manages its context on its own MUST map the declared policy, or be marked `unsupported`; an agent that declares a policy its harness cannot honour MUST be refused at load time.
+
 ## 6. Tools, MCP servers, skills, memory and knowledge
 
 ### 6.1 Tools
@@ -458,7 +550,7 @@ mcp:
 
 Every form MAY also have `when:` (§5.3), and a remote server's `headers` values are templates (§5.2). A server entry MUST match exactly one form; mixing keys of two forms is an error. `tools`, when present, is an allow-list: the runtime MUST expose only the listed tools of that server, and MUST fail to load the agent if a listed tool does not exist on the server.
 
-Credentials in `headers` and `env` MUST be written as secret placeholders (§10).
+Credentials in `headers` and `env` MUST be written as secret placeholders (§10); non-secret host values MAY be written as `${env:NAME}` placeholders (§10.2). A local server starts in the agent's workspace `cwd` when it declares a workspace (§6.6).
 
 An MCP server part is a YAML document (`server.yaml` in a directory part):
 
@@ -483,7 +575,40 @@ skills:
 
 A skill part is a directory. Its contents are defined by the skill registry (for example a `SKILL.md` with front matter); `agent/v1` only references skills and does not define their format.
 
-### 6.6 Memory
+### 6.6 Workspace
+
+```yaml
+workspace:
+  cwd: ./                                          # relative to the root the host provides
+  read: ["**"]                                     # default ["**"]
+  write: ["src/**", "tests/**", package.json]      # default []: read-only
+  deny: [".git/**", "**/.env", "**/*.pem"]         # wins over read and write
+  network:
+    allow: [api.github.com, "*.npmjs.org", "registry.npmjs.org:443"]   # default []: no egress
+  enforce: required                                # default; or best_effort
+```
+
+`workspace` states where the agent works and what it may touch. The agent *declares* the boundary; the runtime enforces it, with the host's sandbox where the harness has one and with a guard on every tool call where it does not. The mechanism stays the runtime's (Appendix A); the requirement becomes checkable and portable. A file without `workspace` is unbounded, as every file was before this block existed.
+
+**Root and `cwd`.** The host provides the root (a worktree, a temporary directory, a mounted volume); the file never names it. `cwd` (default `./`) is relative to the root and follows the `file:` rules of §9.5: `/`-separated, not absolute, not starting with `~` or a drive letter, and after normalisation inside the root (it may be the root itself). Symbolic links are resolved before any check, so a link cannot lead out of the root. A bad `cwd` is an error (`workspace-escape`).
+
+**Path globs.** `read`, `write` and `deny` are path globs relative to the root. They are `/`-separated; `*` matches any run of characters within one segment and `?` one character within a segment; `**`, which MUST be a whole segment, matches zero or more segments, so `src/**` matches `src` and everything below it. There are no character classes, and dot files are not special. A glob that is absolute, starts with `~` or a drive letter, contains `\`, has an empty, `.` or `..` segment, or uses `**` inside a segment is an error (`workspace-glob`). These are not the name globs of §7.3, whose `*` crosses `/`.
+
+**Access.** A path is resolved against `cwd` and its symbolic links, then: a path outside the root is denied; a path any `deny` glob matches is denied; a write needs a `write` glob; a read needs a `read` or a `write` glob.
+
+**Network.** `network.allow` lists the hosts the agent may reach. Each entry is a DNS name, optionally prefixed with `*.` (any subdomain, not the name itself), an IPv4 address or a bracketed IPv6 address, with an optional `:port` compared with the URL's port or its scheme's default. IP ranges are not supported. Anything that is not an `http`, `https`, `ws` or `wss` URL is not a host the list can allow. The list governs the agent's tool calls, its remote MCP servers and remote agent tools, and the traffic of its local MCP servers where the host can bound it; the runtime's own model traffic is not governed. A runtime that follows redirects MUST check every hop. A remote MCP server or remote agent whose endpoint the list leaves out is an error (`workspace-egress`).
+
+**Path and URL arguments.** The runtime knows which tool arguments are paths and URLs. For a function tool they are its top-level string properties (or arrays of strings) with `format: path` (read; with `x-access: write`, a write) or `format: uri`. For a harness's built-in tools the adapter describes them. A tool that reaches files or the network in ways its arguments do not show, such as a shell, cannot be checked by a guard. A `crew/v2` command exposed as a member's or template's tool follows the same rule on its `params` ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §6).
+
+**Enforcement.** Adapters declare two capability rows, `workspace.fs` and `workspace.network`: `native` (the host's sandbox), `emulated` (a runtime guard checks every tool call's path and URL arguments) or `unsupported`. With `enforce: required`, the default, a runtime MUST refuse to load an agent whose boundary it cannot enforce, naming each part: a row that is `unsupported`, and a local MCP server when the boundary is only emulated (a guard on tool calls cannot see what a server process does on its own). At call time an emulated guard denies a built-in tool it cannot check. With `enforce: best_effort` the runtime runs the agent and MUST report to the operator each part it does not enforce. A runtime MUST NOT treat `workspace` as advisory without saying so.
+
+**Denials are guard denials.** The workspace check is a runtime guard layer (§7.4): it runs on `before_tool_call` before the agent's own guards, its `deny` is final and the model is told why, and hooks see the denial. The event carries the call's paths and hosts, so the agent's own guards can narrow further with the `path`, `access` and `host` match keys (§7.3), for example asking before any write under `migrations/**`.
+
+**Sub-agents and crews.** A sub-agent (`type: agent` with `ref`) works under its parent's root, and its effective boundary is the intersection of its own `workspace` and its parent's: it never reaches further than its parent. A crew member's effective boundary is the intersection of its agent's `workspace` and the crew's `overrides.workspace` ([`CREW_SPEC.md`](CREW_SPEC.md) §4), so a crew can narrow a member but never widen it. `cwd` is not part of that intersection: it is the working directory, picked by who grants it, not a permission boundary. A crew or parent's override wins over the member's own declared `cwd` only when the override writes one; absent that, a sub-agent keeps its own declared `cwd`, or, if it declares none, its parent's effective `cwd`. The `enforce: best_effort` reporting duty above applies to a crew's `overrides.workspace` too: the crew reports every member's and template's own unenforced parts and its override's, never silently as advisory.
+
+`read` and `write` bound what the agent touches through tools, not the parts the runtime loads for it (prompts, skills), which §9 governs. Secret files are kept out of reach with `deny` globs; secrets themselves are §10's.
+
+### 6.7 Memory
 
 `memory` declares the agent's long-term memories: facts it keeps across sessions, such as a user's preferences. Each is a mapping from a memory name (`^[a-z][a-z0-9_]{0,47}$`) to an entry, and each is bound by name to a *memory provider* the runtime registers (mem0, Docket, a database, a file), exactly as handlers are bound. The file states the memory's scope, how it is read and written and how long it is kept; it never names an endpoint, a connection string or a credential.
 
@@ -504,7 +629,7 @@ memory:
 | --- | --- |
 | `provider` | REQUIRED. A provider name, `^[a-z0-9][a-z0-9._-]*$`. A provider the runtime has not registered for memory MUST make the agent fail to load. |
 | `scope` | REQUIRED. Whose memory it is (below). |
-| `read` | `auto`: before each turn the runtime recalls the memories most relevant to the input into the turn (§6.6.2). `tool`: the model calls `recall_<name>`. |
+| `read` | `auto`: before each turn the runtime recalls the memories most relevant to the input into the turn (§6.7.2). `tool`: the model calls `recall_<name>`. |
 | `write` | `tool`: the model calls `remember_<name>`. `auto`: after each turn the provider extracts the facts worth keeping. `none`: never written. |
 | `retention` | How long an item is kept, counted from when it was stored. |
 | `top_k` | At most this many items per recall. |
@@ -513,7 +638,7 @@ memory:
 
 A memory provider MAY be implemented over an MCP server the runtime runs; the agent file still names the provider, so scope, retention and guards apply the same way.
 
-#### 6.6.1 Scopes
+#### 6.7.1 Scopes
 
 The runtime binds each scope to an identity it supplies when a session starts; identities never come from the agent file or its params.
 
@@ -527,21 +652,21 @@ The runtime binds each scope to an identity it supplies when a session starts; i
 
 A memory MUST NOT be read or written outside its scope. A runtime MUST refuse to start a session whose memories need an identity it was not given (for example a `user` memory with no user), and MUST NOT deliver an item a provider returns from any other scope: such a recall fails, as a failed guard does.
 
-#### 6.6.2 Reading and writing
+#### 6.7.2 Reading and writing
 
-With `read: tool` the runtime gives the model `recall_<name>` with parameters `query` (string, REQUIRED) and `limit` (integer, 1 to `top_k`). With `write: tool` it gives `remember_<name>` with parameter `text` (string, REQUIRED). Knowledge sources add `search_<name>` (§6.7). These names MUST NOT collide with the agent's tools; a collision is an error. Generated tools are tools: `before_tool_call` and `after_tool_call` apply to them as to any tool.
+With `read: tool` the runtime gives the model `recall_<name>` with parameters `query` (string, REQUIRED) and `limit` (integer, 1 to `top_k`). With `write: tool` it gives `remember_<name>` with parameter `text` (string, REQUIRED). Knowledge sources add `search_<name>` (§6.8). These names MUST NOT collide with the agent's tools; a collision is an error. Generated tools are tools: `before_tool_call` and `after_tool_call` apply to them as to any tool.
 
 `read: auto` memories (and `search: auto` knowledge sources) are recalled before the model sees each turn, with the turn's input as the query, after `before_turn` has allowed it. What is recalled is delivered **with the turn's input, never in the system prompt**, one section per source naming it (`memory:<name>` or `knowledge:<name>`), memories first and then knowledge, each in written order, each capped at `top_k` items. Recalled text therefore never gains the authority of the prompt, and the prompt and skills stay unchanged from turn to turn.
 
 `write: auto` asks the provider, after a turn whose response was delivered, for the facts worth keeping from it. Each fact is written separately, through `before_memory_write`, so automatic extraction is never invisible to guards. When `before_memory_write` denies such a fact, it is not stored and the model is told with the next turn's input, once: ahead of the input and of any recalled sections, a section `<memory-write-denied source="memory:<name>">` lists each refused fact as `- <fact>: <reason>`. A provider that cannot extract cannot back `write: auto`, and the agent MUST fail to load.
 
-#### 6.6.3 Retention and deletion
+#### 6.7.3 Retention and deletion
 
 `retention` is enforced: a runtime MUST NOT recall an item older than the memory's retention, and SHOULD have the provider delete it. A memory without `retention` is kept until it is deleted. A runtime SHOULD let a person see what an agent's memories hold for them and delete it ("forget me"): a delete of every item of one identity's scope. How it offers that is runtime-defined.
 
 Showing a person what an agent's memories hold for them is itself a recall: it MUST run `after_recall` once per memory, as any other recall does, with the memory's stored items and no `query`; a guard's `deny` withholds that memory's items from what the person is shown, the same as a denied `recall_<name>` call. Deleting what they asked to forget is not a recall or a write: it fires `on_memory_forget` (data: `scope`, `ids` — `"all"` or the deleted items' ids — and `count`) so hooks (an audit log, say) see it, but no guard may block or alter a deletion the person asked for. `on_memory_forget` MUST NOT be given a `guards:` entry; a validator MUST reject one rather than silently ignore it.
 
-### 6.7 Knowledge
+### 6.8 Knowledge
 
 `knowledge` declares what the agent may search. Each entry, named like a memory, is exactly one of:
 
@@ -556,7 +681,7 @@ knowledge:
   handbook:
     provider: docket
     with: { space: support-handbook }
-    search: auto                  # the top results are recalled into each turn (§6.6.2)
+    search: auto                  # the top results are recalled into each turn (§6.7.2)
     top_k: 5
 ```
 
@@ -570,7 +695,7 @@ documents: ["policies/**/*.md"]    # globs of the part's files that are document
 
 In `documents`, `**` matches any run of directories, `*` and `?` match within one path segment. The documents are the matching files other than `knowledge.yaml`, in path order. How the runtime indexes them (lexical search, embeddings) is its own choice; a part carries documents, not embeddings, so it does not depend on one embedding model.
 
-### 6.8 Session
+### 6.9 Session
 
 `session` states what the agent asks of session persistence. The runtime keeps sessions in a *session store* it chooses; the file never names one.
 
@@ -580,9 +705,9 @@ session:
   retention: 30d       # advisory: how long the runtime keeps a session
 ```
 
-A runtime whose session store does not survive a restart MUST refuse to load an agent with `durable: true`, rather than silently keep its sessions in memory. `retention` is advisory: it is recorded with each session, and a runtime MAY delete a session once it has passed. Crew files carry the same block for their members (`CREW_SPEC.md`). How a runtime stores and resumes sessions is described in §6.8.1, which is informative.
+A runtime whose session store does not survive a restart MUST refuse to load an agent with `durable: true`, rather than silently keep its sessions in memory. `retention` is advisory: it is recorded with each session, and a runtime MAY delete a session once it has passed. Crew files carry the same block for their members (`CREW_SPEC.md`). How a runtime stores and resumes sessions is described in §6.9.1, which is informative.
 
-#### 6.8.1 Sessions in the reference runtimes (informative)
+#### 6.9.1 Sessions in the reference runtimes (informative)
 
 The reference adapters define one `SessionStore` interface in TypeScript and Python (`create`, `appendTurn`, `load`, `list`, `delete`, and a `durable` flag, like the `crew/v2` workflow `StateStore`), and ship a memory store (the default, not durable) and a file store (`<dir>/<agent>/<id>.jsonl`), which reserves each session id across agents in `<dir>/@ids/<id>`. Other backends are separate packages implementing the interface; the conformance suite exported with the adapters runs against any store.
 
@@ -614,8 +739,12 @@ Hooks and guards attach handlers to the same set of events but do different jobs
 | `before_memory_write` | A fact is about to be written to a memory (`remember_<name>`, or each fact of `write: auto`). | The fact is not stored; the model is told the write was denied. |
 | `after_recall` | Items were recalled from a memory, or found in a knowledge source (by a generated tool, automatically, or by an administrative `memories()`/"what do you know about me" call). | Nothing recalled is delivered; a tool's caller (or the administrative call) is told it was withheld. |
 | `on_memory_forget` | Memory items were deleted because a person asked to be forgotten. | None: `on_memory_forget` is hooks-only; a runtime MUST reject a `guards:` entry on it. |
+| `on_limit` | A limit (§7.5) is about to end a turn or the session, or refuse a tool call. | The limit applies. Without a guard on `on_limit` it always applies; when every guard allows, it is extended (§7.5). |
+| `on_model_switch` | The runtime is about to switch models (§5.6). | No switch; the turn fails with the original error. |
+| `before_compaction` | Turns are about to be summarised (§5.7). | No compaction; the context policy acts as `fail`. |
+| `after_compaction` | A summary is about to replace the turns it summarises (§5.7). | The summary is discarded; the context policy acts as `fail`. |
 
-`on_session_start` and `on_session_end` carry `resumed`, true when the session was resumed from a store (§6.8). `before_memory_write` carries the fact's `text` and the memory's `scope`; `after_recall` carries the `query` (absent for an administrative call) and the recalled `items`; `on_memory_forget` carries `scope`, `ids` (`"all"` or the deleted items' ids) and `count`.
+`on_session_start` and `on_session_end` carry `resumed`, true when the session was resumed from a store (§6.9). `before_memory_write` carries the fact's `text` and the memory's `scope`; `after_recall` carries the `query` (absent for an administrative call) and the recalled `items`; `on_memory_forget` carries `scope`, `ids` (`"all"` or the deleted items' ids) and `count`.
 
 `ask` means the runtime MUST obtain a decision from the user (or an operator acting for them) before the action proceeds. A declined `ask` is a `deny`. How the runtime asks is runtime-defined.
 
@@ -664,10 +793,13 @@ A guard entry MAY instead be `use: <guard set reference>` with no other keys tha
 | `skill` | The skill's name, for events caused by a skill. |
 | `memory` | The memory's name, for `before_memory_write`, `after_recall` on a memory, and `on_memory_forget`. |
 | `knowledge` | The knowledge source's name, for `after_recall` on a search. |
+| `path` | The tool call's path arguments, relative to the workspace root, with the path globs of §6.6. |
+| `access` | `read` or `write`: narrows `path` to arguments read or written. |
+| `host` | The hosts of the tool call's URL arguments, case-insensitively. |
 | `component` | For `ui@1`'s `after_ui`: every component in the tree; the entry runs if any matches (§8.4). |
 | `media` | The media types of the event's file parts (§5.5). It matches when any part's media type matches; an event with no file parts does not match. |
 
-Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
+Each value except `access` is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. `path` uses path globs instead (§6.6). `path` and `access` match when one path argument satisfies both, and `host` when one URL argument's host matches. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`, or `path` on a call with no path arguments) does not run.
 
 ### 7.4 Evaluation
 
@@ -676,9 +808,52 @@ For each event the runtime:
 1. Evaluates the agent's guards in the order written, with guard sets expanded in place. The first `deny` ends evaluation and the action is denied. If no guard denies and at least one returned `ask`, the runtime asks once. Otherwise the action is allowed.
 2. Runs the event's hooks in the order written. Hooks see the final verdict.
 
-A runtime MAY evaluate further guard layers it owns (for example organisation-wide and user-level guards) before the agent's guards. A `deny` in any layer is final; an agent file cannot weaken a layer outside it. This specification defines only the agent layer.
+A runtime MAY evaluate further guard layers it owns (for example organisation-wide and user-level guards, or the workspace guard of §6.6) before the agent's guards. A `deny` in any layer is final; an agent file cannot weaken a layer outside it. This specification defines only the agent layer.
 
 A guard that fails (throws, times out) MUST be treated as `deny`. Checks fail closed.
+
+### 7.5 Limits
+
+`limits` bounds one session of the agent. Every key is optional; a limit that is not declared is unbounded.
+
+```yaml
+limits:
+  max_turns: 50            # user turns per session
+  max_steps: 40            # model calls within one turn
+  max_tool_calls: 200      # per session, across all tools
+  tokens:
+    input: 2m              # per session; same k/m suffix as model.min_context
+    output: 200k
+  timeout: 30m             # wall clock per session
+  turn_timeout: 5m         # wall clock per turn
+  budget_usd: 5            # per session
+  on_exceeded: end_turn    # end_turn (default) | end_session
+```
+
+| Key | Type | Counts |
+| --- | --- | --- |
+| `max_turns` | integer ≥ 1 | User turns: each `before_turn` … `after_turn`, including one a guard denies. A turn past it is refused before `before_turn`. |
+| `max_steps` | integer ≥ 1 | Model calls in one turn: every call of the agentic loop, including retries and fallback calls (§5.6) and structured-output retries. The counter restarts each turn. |
+| `max_tool_calls` | integer ≥ 1 | Tool calls the model asks for in the session, of every kind (function, agent, remote, tool-set and MCP tools), counted when the call is asked for, including calls a guard denies. |
+| `tokens.input`, `tokens.output`, `tokens.total` | token count as `model.min_context` | Tokens the providers report for the session's model calls, including summariser calls (§5.7). Cached input tokens count as input: the counts are what the model read and wrote, not what was billed. |
+| `timeout` | duration `^[1-9][0-9]*(ms\|s\|m\|h)$` | Wall-clock time from the session's start. |
+| `turn_timeout` | duration | Wall-clock time from a turn's start. |
+| `budget_usd` | number > 0 | What the session's model calls cost, as the runtime reports it. |
+| `on_exceeded` | `end_turn` (default) or `end_session` | What a tripped limit ends. |
+
+Limits are enforced by the runtime, before the agent's guards (as a runtime layer, §7.4), so no guard can allow past a limit. Where a harness has a native knob for a limit the adapter maps it; otherwise the runtime emulates it by counting events. An adapter declares how it counts model steps (`limits.steps`) and tokens (`limits.tokens`), and `budget_usd` needs the adapter's `cost_reporting` (`crew/v1` §12). **A declared limit that cannot be counted is refused at load time** (code `limit-unsupported`), never ignored.
+
+**Tripping.** A limit trips when a counter would pass its cap: the turn past `max_turns`, the step past `max_steps`, the tool call past `max_tool_calls`, the deadline of `timeout` or `turn_timeout`, or reported tokens or spend that reach their cap. Before a trip takes effect the runtime fires `on_limit` with `{ limit, cap, used, counters }`. When at least one guard is attached to `on_limit` and none denies (an `ask` that is approved counts as allowing), the limit is extended once by its declared value (a `max_steps: 20` becomes 40 for that turn) and the session goes on; the next trip fires `on_limit` again. Otherwise the limit applies:
+
+- `max_tool_calls` refuses the call: it does not run, and the model is told why, as for a denied call (`Tool call denied: limit-exceeded: max_tool_calls`). The turn goes on.
+- Every other limit ends the turn: in-flight model and tool calls are cancelled, and the turn's result has the status `limit-exceeded`, the limit's name, the reason `limit-exceeded: <limit>` and the session's counters. `before_response` and `after_turn` do not run for it.
+- With `on_exceeded: end_session`, and always for `timeout`, the session ends too, and `on_session_end` sees the reason `limit-exceeded`. With `end_turn` the session stays open; a session-wide counter that is exhausted (`max_turns`, `tokens`, `budget_usd`) refuses the next turn the same way.
+
+**Reporting.** A session exposes its counters (`turns`, `steps` in the current turn, `tool_calls`, `tokens.input`, `tokens.output`, `tokens.total`, `cost_usd` and elapsed time), every turn result carries them, and `on_session_end` and `on_limit` see them, so hosts, evaluations and traces can show "used 3.20 of 5.00 USD". A runtime that stores sessions stores the counters with them, so resuming a session does not reset a budget.
+
+**Composition.** Each applicable limit is enforced on its own, and the strictest wins: an agent's limits bound each of its sessions, a crew's bound its run (`crew/v1` §10, `crew/v2` §13), and a crew member's or template's `overrides.limits` tighten the agent's (a value above the agent's own is the error `limit-widened`; a crew can never loosen an agent's limit). A `type: agent` sub-agent has its own limits, and what it spends (tokens and cost) also counts against the calling session's. Switching models (§5.6) never resets a counter.
+
+Limits that span sessions or users (concurrent sessions of one agent, per-user or per-day quotas, rate limits on a tool's real-world effects) are runtime policy, written as guard handlers with `with:` (for example a `rate-limit` guard on `before_tool_call`), not `limits`.
 
 ## 8. Extensions
 
@@ -952,16 +1127,69 @@ env:
 - A placeholder whose NAME does not match is an error anywhere in the file.
 - In MCP `headers` and `env` values and remote agents' `headers` values, any `${...}` other than `${secret:NAME}` is an error, and a value whose key names a credential (for example `Authorization`, `*_TOKEN`, `*_KEY`, `*PASSWORD*`, `Cookie`) MUST consist only of placeholders, optionally with an authentication scheme word (`Bearer`, `Basic`, `Token`, `Digest`).
 - A remote agent's `auth.bearer` MUST consist only of placeholders.
-- In a memory's or knowledge source's `with:`, at any depth: any `${...}` other than `${secret:NAME}` is an error; a value whose key names a credential MUST consist only of placeholders, optionally with an authentication scheme word; and a key naming an endpoint or connection (for example `endpoint`, `*url*`, `uri`, `host`, `hostname`, `dsn`, `conn`, `connection*`), or a string holding a URL with a scheme, is an error, even as a placeholder. Provider endpoints and connection strings belong to the runtime.
+- In a memory's or knowledge source's `with:`, at any depth: any `${...}` other than `${secret:NAME}` and `${env:NAME}` (§10.2) is an error; a value whose key names a credential MUST consist only of secret placeholders, optionally with an authentication scheme word; and a key naming an endpoint or connection (for example `endpoint`, `*url*`, `uri`, `host`, `hostname`, `dsn`, `conn`, `connection*`), or a string holding a URL with a scheme, is an error, even as a placeholder. Provider endpoints and connection strings belong to the runtime.
 - A string anywhere in the file that has the shape of a well-known credential (API keys, access tokens, private keys, JSON Web Tokens, `user:password@` in a URL) is an error.
 
 A runtime MUST NOT log placeholder values after substitution. An agent file names secrets; it never carries them.
+
+### 10.1 Declared secrets
+
+```yaml
+secrets:
+  GITHUB_TOKEN:
+    description: Reads issues for order context.        # used by mcp.github, through its placeholder
+  STRIPE_API_KEY:
+    description: Issues refunds.
+    used_by: [tools.refund_order]                       # used out of sight, by the tool's binding
+  SENTRY_DSN:
+    description: Error reporting from the audit-log hook.
+    optional: true
+    used_by: [handlers.audit-log]
+```
+
+`secrets` names every secret the agent needs, up front, by name and never by value. Each key is a secret NAME and each entry has `description` (REQUIRED), `optional` (default `false`) and `used_by`: the parts that use it, as `mcp.<server>`, `tools.<tool>` (for a tool set, the `use` entry's key), `handlers.<handler>` or `extensions.<block>`.
+
+The block is optional, and stays optional in `agent/v1`. When it is present it MUST be complete:
+
+- every `${secret:NAME}` in the file is declared (`undeclared-secret`);
+- every secret a handler the file names needs, by the runtime's handler catalogue (§12.2), is declared (`undeclared-secret`);
+- every declared secret is used, by a placeholder, a `used_by` entry or a catalogued handler (`unused-secret`);
+- `used_by` names parts the file has and, when written, lists every part whose placeholders use the name (`used-by`). The validator finds the parts a placeholder shows; `used_by` adds the ones it cannot see, such as a function tool's binding.
+
+When the block is absent, the set is derived from the file's placeholders and a validator says the file's secrets are undeclared. A runtime's tool registry MAY publish the secrets each function-tool binding needs; a runtime resolves a registry-published need for a tool against a declared file as follows: a secret the file does not declare under `secrets` MUST be refused; a declared secret whose entry wrote `used_by` and does not name the tool's part MUST also be refused, naming the secret, the tool and the fix (add the tool's part to `used_by`), rather than silently granting the tool the secret; a declared secret whose entry did not write `used_by` grants the tool the secret, as a registry's published needs apply when the file does not declare its secrets at all.
+
+Params are values the caller supplies; secrets are values the runtime supplies. A param MUST NOT carry a secret.
+
+### 10.2 Environment
+
+```yaml
+environment:
+  AWS_REGION: { description: Region for the docs bucket, default: eu-west-1 }
+mcp:
+  docs: { command: npx, args: [-y, "@acme/docs-mcp"], env: { AWS_REGION: "${env:AWS_REGION}" } }
+```
+
+`environment` names the non-secret host values the agent needs. Each entry has `description` (REQUIRED), an optional string `default` and `used_by` (as for secrets). They are read as `${env:NAME}` placeholders (NAME as for secrets) wherever a secret placeholder may appear, and every one MUST be declared (`undeclared-environment`). A credential is never an environment value: a value whose key names a credential (§10) MUST NOT use `${env:...}`. There is no pass-through: only declared names are read, and the host's environment never reaches a part wholesale.
+
+### 10.3 Pre-flight and exposure
+
+Before `on_session_start`, and so before any session event fires, the runtime resolves every environment value without a default and every secret the file needs: for a file that declares its secrets, every declared secret that is not optional; for one that does not, every secret the runtime fills itself (in MCP servers and remote agents), as before declarations existed. An extension or handler that reads a placeholder from its own block in an undeclared file decides what a missing value means. If any is missing the session does not start: the runtime refuses with one error that lists every missing name and the parts that use it (`secret-missing`).
+
+```text
+support-desk: cannot start: missing secrets STRIPE_API_KEY (tools.refund_order), GITHUB_TOKEN (mcp.github)
+```
+
+A missing optional secret disables the parts that use it, with a reason the operator can see: an MCP server whose placeholders name it is not connected, and a tool that uses it is not offered. A placeholder is never sent as literal text.
+
+A runtime exposes to each part only the secrets and environment values that part uses: an MCP server receives what its own `headers` and `env` name, a function tool's binding the names whose users include it, and a local MCP server does not inherit the host's environment beyond what it needs to start. Declaring a name never makes it available to a part that does not use it. Traces and session records carry secret names, never values.
+
+Per-user delegated credentials (a tool acting for the user with OAuth scopes) are not part of this minor version; for remote MCP servers, MCP's own authorisation applies.
 
 ## 11. Versioning
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); catalogue `metadata` (§3.1); `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)); `io`, file params and `match: { media: … }` (§5.5, §5.1, §7.3); `output` (§5.4), the `schemas` and `ui-lib` reference kinds, `match: { component }` (for `ui@1`'s `after_ui`) and extension block `references` (§8.2); and `memory`, `knowledge` and `session` (§6.6–§6.8), the `knowledge://` kind, the `before_memory_write`, `after_recall` and `on_memory_forget` events, the `memory` and `knowledge` match keys, and the `memory` and `knowledge` handler catalogue kinds. Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Knowledge manifests (`knowledge/v1`), extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`), UI component libraries (`ui-library/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); catalogue `metadata` (§3.1); `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)); `io`, file params and `match: { media: … }` (§5.5, §5.1, §7.3); `output` (§5.4), the `schemas` and `ui-lib` reference kinds, `match: { component }` (for `ui@1`'s `after_ui`), extension block `references` (§8.2); `limits` (§7.5), `model.fallback` (§5.6), `model.context` (§5.7) and the events `on_limit`, `on_model_switch`, `before_compaction` and `after_compaction` (§7.1); the `workspace` block and the `path`, `access` and `host` match keys (§6.6, §7.3); declared `secrets` and `environment`, `${env:NAME}` placeholders and pre-flight (§10.1–§10.3), with a `secrets` list on handler catalogue entries (§12.2); and `memory`, `knowledge` and `session` (§6.7–§6.9), the `knowledge://` kind, the `before_memory_write`, `after_recall` and `on_memory_forget` events, the `memory` and `knowledge` match keys, and the `memory` and `knowledge` handler catalogue kinds. Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. A file without limits, fallback or a context policy keeps its meaning: no limits, no fallback and the harness's own context handling. Knowledge manifests (`knowledge/v1`), extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`), UI component libraries (`ui-library/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -981,8 +1209,10 @@ A conforming validator MUST check, for one agent file:
 10. Media: `io` patterns belong to their modality; file params have a media type pattern and only `base64` as an encoding; and no template hole names a file param itself (§5.1, §5.5).
 11. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params` (§3.1).
 12. Eval suites named in `evals`, when they resolve (§3.2).
-13. Memory and knowledge: generated tool names against the agent's tools (§6.6.2) and, with a catalogue, provider names, kinds and `with:` schemas (§12.2).
+13. Memory and knowledge: generated tool names against the agent's tools (§6.7.2) and, with a catalogue, provider names, kinds and `with:` schemas (§12.2).
 14. `output`: one schema for `kind: json` that compiles (inline or by reference), `ui@1` declared for `kind: ui`, and a `ui.library` that is a valid `ui-library/v1` part whose schema compiles (§5.4, §8.4).
+15. Declared secrets and environment (§10.1, §10.2), including the secrets catalogued handlers need.
+16. The workspace: `cwd` containment, path globs, and remote endpoints against `network.allow` (§6.6).
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -1013,7 +1243,7 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `provider-kind` | Provider not registered for memory (or for knowledge). |
 | `provider-with` | A memory's or knowledge source's `with:` fails the provider's schema. |
 | `literal-secret` | A credential written literally. |
-| `invalid-secret-placeholder` | Malformed or non-secret placeholder. |
+| `invalid-secret-placeholder` | Malformed placeholder, a placeholder that is neither `${secret:NAME}` nor `${env:NAME}`, or a credential read from `${env:NAME}`. |
 | `interpolation` | A `{{params...}}` hole holds something other than a dotted path. |
 | `unknown-param` | A template or condition reads a param the agent does not declare, or a condition reads something other than `params`. |
 | `condition` | A `when:` string is not one comparison of the allowed forms. |
@@ -1026,10 +1256,19 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `evals-invalid` | An eval suite named in `evals` is not a valid `evals/v1` document. |
 | `output-schema` | `output` has neither or both of `schema` and `schema_ref`, a schema that does not compile, or a `ui.library` that is not a valid component library. |
 | `output-kind` | `kind: ui` without `ui@1` declared, or with `schema`, `schema_ref` or `text`. |
+| `undeclared-secret` | With a `secrets` block: a placeholder, or a catalogued handler, needs a secret the block does not declare. |
+| `unused-secret` | A declared secret nothing uses. |
+| `used-by` | A `used_by` entry names a part the file does not have, or leaves out a part whose placeholder uses the name. |
+| `undeclared-environment` | An `${env:NAME}` the `environment` block does not declare. |
+| `workspace-escape` | A workspace `cwd` that is absolute or leaves the root. |
+| `workspace-glob` | A malformed workspace path glob. |
+| `workspace-egress` | A remote MCP server or remote agent whose endpoint `network.allow` leaves out. |
 
 At run time, a turn whose answer never matched the declared output fails with the code `output-invalid` (§5.4).
 
-`crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15).
+`crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15), among them `limit-widened`.
+
+A runtime additionally refuses, when it loads an agent, a part its harness cannot carry: a declared limit it cannot count (`limit-unsupported`, §7.5), a `model.fallback` or `model.context` its harness cannot honour (§5.6, §5.7), and a workspace it cannot enforce at the strength asked for (§6.6, naming each part); and, before a session starts, missing secrets and environment values (`secret-missing`, §10.3).
 
 ### 12.2 Handler catalogue
 
@@ -1044,6 +1283,9 @@ handlers:
       type: object
       required: [max_usd]
       properties: { max_usd: { type: number, exclusiveMinimum: 0 } }
+  audit-log:
+    kinds: [hook]
+    secrets: [SENTRY_DSN]        # secrets the handler's code needs (§10.1)
 ```
 
 Memory and knowledge providers are published in the same catalogue, with kind `memory` or `knowledge`; their `schema` checks the `with:` of each memory or knowledge source that names them:
@@ -1109,9 +1351,10 @@ A `file:` icon (§3.1.1) is locked like any reference. Eval suites (§3.2) are n
 - **Fail closed.** Unknown keys, events, handlers and extensions are errors; guard failures deny; unresolved extensions invalidate the file.
 - **Containment.** `file:` references cannot read outside the agent file's directory, including through symbolic links.
 - **Supply chain.** Registry parts are pinned by version and hash in the lock file and can be pinned inline with `#sha256-`.
-- **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee.
+- **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee. Declared secrets are checked before a session starts, and each part sees only the secrets it uses.
 - **Params are data, not code.** Templates and conditions only read and compare values; a param can never run code, name a secret, or remove a guard that is not marked `optional: true`.
 - **Memory is personal data.** Its scope, retention and guards are in the file, not in a provider: every write and every recall passes a guard event, a memory is never read outside its scope, and recalled text arrives with the input rather than the system prompt. Provider credentials stay in the runtime.
+- **Workspace.** A declared boundary is enforced by the host or a runtime guard, never by the model, and a boundary that cannot be enforced is refused rather than weakened. Sub-agents and crew members never get a wider boundary than they are granted.
 - **Media.** A harness that cannot carry a modality refuses the agent instead of dropping media; URL parts are fetched only with the host's say, after guards have seen them; guards see media types and sizes, not bytes.
 
 ## Appendix A. What we borrowed from Omnigent, and what we did not
@@ -1140,7 +1383,7 @@ A `file:` icon (§3.1.1) is locked like any reference. Eval suites (§3.2) are n
 | `executor` (`harness`, `model`, `auth`) and harness-specific `config` | Choosing providers, harnesses and credentials is the runtime's job. `agent/v1` keeps model *preferences* only. |
 | Python import paths for function tools (`callable:`) and policies (`handler: my_package.policies.pii_guard`) | Ties the spec to one language and one runtime. Handlers and functions are opaque names the runtime registers. |
 | CEL policy expressions in the config | A policy language inside the config is a second language for every author and every runtime. A runtime can still register a `cel` guard handler that takes `with: { expr: … }`. |
-| `os_env`, sandboxes, terminals, TCP egress, credential proxy | Operating-system access and isolation are runtime concerns. |
+| `os_env`, sandboxes, terminals, TCP egress, credential proxy | Operating-system access and isolation are runtime concerns. An agent file may *state* its boundary (`workspace`, §6.6) and the secrets and environment values it needs (§10.1, §10.2); how they are enforced and supplied stays the runtime's. |
 | `tool_groups`, `async`, `cancellable`, `timers` | Toggles for Omnigent's own built-in tools; meaningless outside Omnigent. |
 | `inherit` and `spec: self` for sub-agents | No inheritance in `agent/v1`; share only by reference so every file reads on its own. |
 | Policies as one combined mechanism | Split into hooks (observe, cannot block) and guards (verdict), so a reader knows which entries can stop an action. |

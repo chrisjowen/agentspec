@@ -166,7 +166,7 @@ describe('agent/v1 remote agent tools', () => {
     ['a literal bearer token', { research: { type: 'agent', description: 'x', remote: { ...remote, auth: { bearer: 'Bearer abc' } } } }, 'literal-secret', '/tools/research/remote/auth/bearer'],
     [
       'a non-secret placeholder in a header',
-      { research: { type: 'agent', description: 'x', remote: { ...remote, headers: { 'X-Team': '${env:TEAM}' } } } },
+      { research: { type: 'agent', description: 'x', remote: { ...remote, headers: { 'X-Team': '${host:TEAM}' } } } },
       'invalid-secret-placeholder',
       '/tools/research/remote/headers/X-Team',
     ],

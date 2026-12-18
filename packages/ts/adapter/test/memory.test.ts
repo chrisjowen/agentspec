@@ -96,7 +96,7 @@ describe('SessionSources retention', () => {
     };
     const handlers = new HandlerRegistry().memory('mem', provider);
     const memorySpec: MemorySpec = { name: 'customer', provider: 'mem', scope: 'user', read: 'tool', write: 'none', topK: 5, with: {} };
-    const agentDef: ResolvedAgent = { name: 'desk', prompt: 'Help.', params: {}, tools: [], mcp: [], skills: [], hooks: {}, guards: {}, extensions: [], memory: [memorySpec], knowledge: [], events: [], io: { input: { text: true }, output: { text: true } } };
+    const agentDef: ResolvedAgent = { name: 'desk', prompt: 'Help.', params: {}, tools: [], mcp: [], skills: [], hooks: {}, guards: {}, extensions: [], memory: [memorySpec], knowledge: [], events: [], io: { input: { text: true }, output: { text: true } }, secretsDeclared: false, secrets: {}, environment: {} };
     const policy = new Policy({ hooks: {}, guards: {} }, { id: 's1', agent: 'desk', params: {} }, { handlers });
     const sources = new SessionSources({ agent: agentDef, handlers, indexes: new Map(), identity: { user: 'u1' }, sessionId: 's1', policy, secrets: () => undefined });
     const result = await sources.recall(memorySpec, 'units', -1);

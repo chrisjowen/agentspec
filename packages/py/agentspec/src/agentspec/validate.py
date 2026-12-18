@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from jsonschema.protocols import Validator
 
 from .agent_templates import check_agent_templates, has_param_template
+from .declarations import Declarations, check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .evals import bad_evals_pointers, beside_diagnostics, validate_evals
 from .extension_manifest import (
@@ -38,6 +39,7 @@ from .resolver import RegistryResolver, ResolveError
 from .schemas import SchemaCompileError, agent_validator, compile_foreign_schema, validate_issues
 from .secrets import find_secrets
 from .sources import check_sources
+from .workspace import egress_diagnostics, workspace_diagnostics
 from .yaml_load import parse_yaml
 
 if TYPE_CHECKING:
@@ -55,6 +57,8 @@ class ValidationResult:
     pattern: PatternInfo | None = None
     #: For a crew/v1 document: the patterns nested in its pattern's block (composition), by reference as written.
     nested: dict[str, PatternInfo] | None = None
+    #: The secrets and environment values the file needs, declared or derived from its placeholders (§10.1).
+    declarations: Declarations | None = None
 
     def to_json(self) -> dict[str, Any]:
         """The JSON shape the TypeScript validator prints."""
@@ -68,6 +72,8 @@ class ValidationResult:
             out["pattern"] = self.pattern.to_json()
         if self.nested:
             out["nested"] = {ref: info.to_json() for ref, info in self.nested.items()}
+        if self.declarations is not None:
+            out["declarations"] = self.declarations.to_json()
         return out
 
 
@@ -297,12 +303,16 @@ def validate_agent(
     for issue in io_issues(doc):
         add("io", issue.pointer, issue.message)
 
-    # Secrets.
+    # Secrets, declared secrets and environment, and the workspace.
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
+    declarations, declared = check_declarations(doc, handlers)
+    diagnostics.extend([*declared, *workspace_diagnostics(doc.get("workspace"), ["workspace"]), *egress_diagnostics(doc)])
 
     diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
-    return result(extensions)
+    out = result(extensions)
+    out.declarations = declarations
+    return out
 
 
 def read_text(path: str | os.PathLike[str]) -> str:

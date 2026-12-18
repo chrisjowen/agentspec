@@ -44,6 +44,15 @@ handlers:
       properties:
         space: { type: string }
       additionalProperties: false
+  model-allowlist:
+    description: On on_model_switch, allows a switch only to families matching one of the globs.
+    kinds: [guard]
+    schema:
+      type: object
+      required: [allow]
+      properties:
+        allow: { type: array, minItems: 1, items: { type: string, minLength: 1 } }
+      additionalProperties: false
   status-log:
     description: crew/v2. Appends each event to the crew's own status log.
     kinds: [hook]

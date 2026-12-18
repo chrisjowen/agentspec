@@ -11,10 +11,12 @@ from jsonschema.protocols import Validator
 
 from ._jsregex import js_regex
 from .content import content_file
+from .declarations import check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .evals import bad_evals_pointers, beside_diagnostics
 from .extension_manifest import _decode, _pretty_yaml_error
 from .handlers import HandlerCatalog, handler_with_validator
+from .limits import check_limit_overrides
 from .locations import (
     CREW_EVENTS,
     CREW_KEYS,
@@ -39,6 +41,7 @@ from .resolver import RegistryResolver, Resolved, ResolveError
 from .schemas import SchemaCompileError, compile_foreign_schema, crew_validator, pattern_validator, validate_issues
 from .secrets import find_secrets
 from .validate import ValidationResult
+from .workspace import override_diagnostics
 from .yaml_load import parse_yaml
 
 CrewCapability: TypeAlias = Literal[
@@ -198,6 +201,12 @@ def validate_crew(
                         pointer(["members", name, "overrides", "prompt_append"]),
                         "overrides never change a remote agent; only visibility applies to a remote member",
                     )
+                if is_object(member.get("overrides")) and "limits" in member["overrides"]:
+                    add(
+                        "member-override",
+                        pointer(["members", name, "overrides", "limits"]),
+                        "overrides never change a remote agent; only visibility applies to a remote member",
+                    )
 
     # Pattern.
     pattern: PatternInfo | None = None
@@ -338,12 +347,20 @@ def validate_crew(
     if handlers is not None:
         _check_handlers(doc, handlers, add)
 
-    # Secrets.
+    # A member's overrides.limits may only tighten its agent's limits.
+    check_limit_overrides({"members": doc.get("members")}, add, base_dir, registry, lock)
+
+    # Secrets, declared secrets and environment, and members' workspace overrides.
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
     diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
+    declarations, declared = check_declarations(doc, handlers)
+    for d in [*declared, *override_diagnostics(doc)]:
+        add(d.code, d.pointer, d.message)
 
-    return result(pattern)
+    out = result(pattern)
+    out.declarations = declarations
+    return out
 
 
 def _check_handlers(doc: Any, handlers: HandlerCatalog, add: Callable[[DiagnosticCode, str, str], None]) -> None:

@@ -1,18 +1,14 @@
-"""Host bindings a session fills in: the `${secret:NAME}` placeholders of MCP servers, remote agents and sources."""
+"""Host bindings a session fills in: the `${secret:NAME}` placeholders of memory and knowledge sources, and the
+resolver that tracks every secret a session filled (MCP servers and remote agents are filled by `preflight`)."""
 
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
-from dataclasses import replace
 from typing import TypeVar
 
 from .errors import BindingError
-from .types import McpServerSpec, RemoteSpec
-
-#: Looks up a secret by name; None when the secret is not available.
-SecretResolver = Callable[[str], "str | None"]
+from .preflight import SecretResolver
 
 T = TypeVar("T")
 
@@ -58,31 +54,3 @@ def track_secrets(secrets: SecretResolver) -> tuple[SecretResolver, dict[str, st
         return value
 
     return resolver, filled
-
-
-def fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
-    """A copy of an MCP server spec with its `${secret:NAME}` placeholders filled."""
-    where = f'mcp server "{server.name}"'
-    if server.transport == "http":
-        return replace(
-            server,
-            url=fill(server.url or "", secrets, where),
-            headers={k: fill(v, secrets, where) for k, v in server.headers.items()},
-        )
-    return replace(
-        server,
-        command=fill(server.command or "", secrets, where),
-        args=[fill(a, secrets, where) for a in server.args],
-        env={k: fill(v, secrets, where) for k, v in server.env.items()},
-    )
-
-
-def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
-    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
-    return replace(
-        remote,
-        card=fill(remote.card, secrets, where) if remote.card is not None else None,
-        url=fill(remote.url, secrets, where) if remote.url is not None else None,
-        bearer=fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
-        headers={k: fill(v, secrets, where) for k, v in remote.headers.items()},
-    )

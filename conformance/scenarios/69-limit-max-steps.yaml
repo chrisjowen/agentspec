@@ -1,0 +1,22 @@
+description: max_steps ends a turn whose agentic loop asks for one model call too many; the tool calls before it ran.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You use tools.
+  limits: { max_steps: 2 }
+  tools:
+    echo:
+      type: function
+      description: Echo text back.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+turns:
+  - input: loop
+    model:
+      - tool_calls: [{ name: echo, args: { text: one } }]
+      - tool_calls: [{ name: echo, args: { text: two } }]
+    expect: { status: limit-exceeded, limit: max_steps, reason_contains: 'limit-exceeded: max_steps', ended: false }
+expect:
+  model_calls: 2
+  tool_runs:
+    - { tool: echo, args: { text: one } }
+    - { tool: echo, args: { text: two } }

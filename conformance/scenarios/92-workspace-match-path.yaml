@@ -1,0 +1,32 @@
+description: An agent guard narrows the workspace with match path and access, and only runs for calls with a matching path argument.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Write files.
+  workspace:
+    write: ["**"]
+  tools:
+    touch:
+      type: function
+      description: Write a file.
+      parameters: { type: object, properties: { path: { type: string, format: path, x-access: write } }, required: [path] }
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  guards:
+    before_tool_call:
+      - handler: deny-on
+        with: { reason: migrations need review }
+        match: { path: "migrations/**", access: write }
+turns:
+  - input: write
+    model:
+      - tool_calls: [{ name: touch, args: { path: migrations/001.sql } }]
+      - tool_calls: [{ name: touch, args: { path: src/app.ts } }]
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  tool_runs: [{ tool: touch, args: { path: src/app.ts } }, { tool: echo, args: { text: hi } }]
+  model_saw: ['migrations need review']

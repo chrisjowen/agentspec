@@ -1,0 +1,34 @@
+description: On overloaded the current model is retried `after` times, then the session switches to the next family, visibly; the switch lasts for the session.
+models:
+  primary: { context_window: 200000 }
+  secondary: { context_window: 200000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [primary]
+    fallback:
+      - on: [unavailable, overloaded]
+        to: [secondary]
+        after: 1
+  hooks:
+    on_model_switch: [{ handler: record }]
+turns:
+  - input: hello
+    model:
+      - error: overloaded
+      - error: overloaded
+      - text: Hi from the fallback.
+    expect:
+      status: ok
+      text: Hi from the fallback.
+      model: secondary
+      switches: [{ from: primary, to: secondary, reason: overloaded }]
+  - input: again
+    model:
+      - text: Still here.
+    expect: { status: ok, model: secondary, switches: [] }
+expect:
+  model_calls: 4
+  records: [on_model_switch=allow]

@@ -126,4 +126,12 @@ describe('provider settings (memory and knowledge with:)', () => {
     const result = await validateAgent(knowledge({ auth: { token: '${MEM_TOKEN}' } }));
     assert.deepEqual(at(result, 'invalid-secret-placeholder'), ['/knowledge/k/with/auth/token']);
   });
+
+  it('reads a declared environment value, but never as a credential', async () => {
+    const space = { ...knowledge({ space: '${env:MEM_SPACE}' }), environment: { MEM_SPACE: { description: 'Docket space.' } } };
+    assert.deepEqual((await validateAgent(space)).diagnostics, []);
+    const result = await validateAgent({ ...memory({ auth: { token: '${env:MEM_TOKEN}' } }), environment: { MEM_TOKEN: { description: 'Not a credential.' } } });
+    assert.deepEqual(at(result, 'invalid-secret-placeholder'), ['/memory/a/with/auth/token']);
+    assert.deepEqual(at(result, 'literal-secret'), []);
+  });
 });

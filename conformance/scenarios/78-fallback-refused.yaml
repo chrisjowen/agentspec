@@ -1,0 +1,22 @@
+description: A rule with an empty `to` never switches; the turn fails with the error class.
+models:
+  primary: {}
+  secondary: {}
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [primary]
+    fallback:
+      - on: [overloaded]
+        to: [secondary]
+      - on: [refused]
+        to: []
+turns:
+  - input: hello
+    model:
+      - error: refused
+    expect: { status: failed, error_class: refused, switches: [] }
+expect:
+  model_calls: 1

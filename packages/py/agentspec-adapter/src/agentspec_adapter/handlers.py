@@ -67,6 +67,10 @@ class PolicyEvent:
     #: For crew message events: the sender (`from`) and the recipient.
     from_: str | None = None
     to: str | None = None
+    #: For tool events: the path arguments the call names, relative to the workspace root (agent/v1 §6.6), as (path, access).
+    paths: list[tuple[str, Literal["read", "write"]]] | None = None
+    #: For tool events: the hosts of the URL arguments the call names.
+    hosts: list[str] | None = None
     #: ui@1 events: every component in the UI tree, in walk order. `match: { component }` matches any of them.
     component: list[str] | None = None
     #: Media types of the event's file parts (agent/v1 §5.5): a turn's input, a response, a tool's file arguments or result.

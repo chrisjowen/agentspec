@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# A long-running research agent: bounded by limits, with model fallback and a context policy.
+# Every model switch and compaction is visible and guarded. A harness that cannot honour
+# model.fallback or model.context (see each adapter's capability matrix) refuses to load it.
+spec: agent/v1
+name: long-researcher
+version: 1.0.0
+description: Researches a topic over many turns and writes a cited brief.
+
+prompt: |
+  Research the topic you are given, one question at a time, and keep notes as you go.
+  When asked for the brief, write it with a citation for every claim.
+
+model:
+  prefer: [claude-opus, gpt-5]
+  reasoning: high
+  min_context: 200k
+  fallback:
+    - on: [unavailable, overloaded, rate_limited]
+      to: [claude-sonnet]
+      after: 2
+    - on: [context_exceeded]
+      to: [gemini-pro]
+      min_context: 1m
+    - on: [refused]
+      to: []
+  context:
+    strategy: compact
+    at: 80%
+    keep:
+      first_turns: 1
+      last_turns: 6
+      tools: [fetch_source]
+    summarizer: { prefer: [claude-haiku] }
+    max_compactions: 5
+
+tools:
+  search:
+    type: function
+    description: Search the web; returns titles, URLs and snippets.
+    parameters:
+      type: object
+      properties:
+        q: { type: string }
+      required: [q]
+  fetch_source:
+    type: function
+    description: Fetch a source by URL and return its text, for quoting and citing.
+    parameters:
+      type: object
+      properties:
+        url: { type: string }
+      required: [url]
+
+limits:
+  max_turns: 100
+  max_steps: 40
+  max_tool_calls: 300
+  tokens: { input: 5m, output: 400k }
+  timeout: 4h
+  turn_timeout: 10m
+  budget_usd: 20
+  on_exceeded: end_turn
+
+hooks:
+  on_limit:
+    - handler: audit-log
+      with: { level: warn }
+  on_model_switch:
+    - handler: audit-log
+      with: { level: warn }
+
+guards:
+  on_limit:
+    - handler: ask-on
+  on_model_switch:
+    - handler: model-allowlist
+      with: { allow: ["claude-*", "gemini-*"] }
+  before_compaction:
+    - handler: redact-pii

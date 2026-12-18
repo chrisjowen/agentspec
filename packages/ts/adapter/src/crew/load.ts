@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
+  limitCaps,
   parseLock,
   parseReference,
   parseYaml,
@@ -16,7 +17,7 @@ import {
   type RegistryResolver,
 } from 'agentspec';
 import { AgentLoadError } from '../errors.ts';
-import { handlerEntry, loadAgent, lockPathFor, parseDuration, remoteSpec } from '../load.ts';
+import { handlerEntry, loadAgent, lockPathFor, parseDuration, remoteSpec, workspaceSpec } from '../load.ts';
 import { sessionPolicy } from '../load-sources.ts';
 import type { HandlerEntry, ResolvedAgent } from '../types.ts';
 import type { LimitsSpec, MemberSpec, OutcomeSpec, ResolvedCrew } from './types.ts';
@@ -86,6 +87,8 @@ export async function loadCrew(path: string, options: LoadCrewOptions = {}): Pro
       overrides: {
         visibility: (overrides.visibility as 'transcript' | 'own' | 'none' | undefined) ?? 'transcript',
         ...(typeof overrides.prompt_append === 'string' ? { promptAppend: overrides.prompt_append } : {}),
+        ...(isObject(overrides.limits) ? { limits: Object.fromEntries(limitCaps(overrides.limits)) } : {}),
+        ...(isObject(overrides.workspace) ? { workspace: workspaceSpec(overrides.workspace) } : {}),
       },
     };
     if (isObject(entry.remote)) {
@@ -123,6 +126,9 @@ export async function loadCrew(path: string, options: LoadCrewOptions = {}): Pro
     limits: limitsSpec(doc.limits),
     hooks: handlerSection(doc.hooks, 'hooks'),
     guards: handlerSection(doc.guards, 'guards'),
+    secretsDeclared: validation.declarations?.declared ?? false,
+    secrets: validation.declarations?.secrets ?? {},
+    environment: validation.declarations?.environment ?? {},
     events: ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end', ...new Set([pattern, ...Object.values(validation.nested ?? {})].flatMap((p) => p.events))],
   };
   if (validation.nested) crew.nested = validation.nested;

@@ -1,4 +1,7 @@
 import type { Condition, Lock, UiLibraryManifest } from 'agentspec';
+import type { ContextPolicy } from './context.ts';
+import type { FallbackRule } from './fallback.ts';
+import type { AgentLimits } from './limits.ts';
 
 /** A JSON Schema object (draft 2020-12). */
 export type JsonSchema = Record<string, unknown>;
@@ -12,6 +15,10 @@ export interface ModelPreferences {
   reasoning?: Reasoning;
   /** Smallest acceptable context window, in tokens. */
   minContext?: number;
+  /** `model.fallback`: what to switch to when the model fails during a session (§5.6). */
+  fallback?: FallbackRule[];
+  /** `model.context`: what happens near the context window (§5.7). */
+  context?: ContextPolicy;
 }
 
 /** A `type: function` tool, declared in the agent or added by a tool set. */
@@ -26,6 +33,8 @@ export interface FunctionToolSpec {
   source: string;
   /** The tool is part of a session only when this holds over its params (a tool set's `when:` applies to each of its tools). */
   when?: Condition;
+  /** The part that declares it, as `used_by` names it: `tools.<key under tools>` (for a tool set, the `use` entry's key). */
+  part: string;
 }
 
 /** A `type: agent` tool: a complete, independent sub-agent the model calls as a tool. */
@@ -88,6 +97,8 @@ export interface LocalMcpServer extends McpServerBase {
   command: string;
   args: string[];
   env: Record<string, string>;
+  /** Where the server starts: the agent's workspace `cwd`, when it declares a workspace (§6.6). */
+  cwd?: string;
 }
 
 /** An MCP server entry. Strings may still hold `${secret:NAME}` placeholders until a session fills them. */
@@ -123,6 +134,38 @@ export interface Match {
   component?: string[];
   /** Media types of the event's file parts (agent/v1 §5.5). */
   media?: string[];
+  /** Path globs (workspace rules) over the call's path arguments, relative to the workspace root. */
+  path?: string[];
+  /** Narrows `path` to arguments read or written. */
+  access?: 'read' | 'write';
+  /** Host patterns over the hosts of the call's URL arguments. */
+  host?: string[];
+}
+
+/** A `workspace` block with its defaults applied (agent/v1 §6.6). */
+export interface WorkspaceSpec {
+  /** Relative to the host-provided root. Present only when the file wrote one. */
+  cwd?: string;
+  read: string[];
+  write: string[];
+  deny: string[];
+  /** `network.allow`. */
+  allow: string[];
+  enforce: 'required' | 'best_effort';
+}
+
+/** One secret an agent needs (agent/v1 §10.1): whether it may be missing, and the parts that use it. */
+export interface SecretNeed {
+  optional: boolean;
+  users: string[];
+  /** The file's own `used_by` list for this secret, present only when it wrote one (agent/v1 §10.1: the least-exposure boundary a registry-published need is checked against). */
+  usedBy?: string[];
+}
+
+/** One environment value an agent needs (agent/v1 §10.2). */
+export interface EnvironmentNeed {
+  default?: string;
+  users: string[];
 }
 
 /** A hook or guard entry, with guard sets already expanded in place. */
@@ -322,6 +365,16 @@ export interface ResolvedAgent {
   hash?: string;
   /** Every event hooks and guards may use: the core events plus those of declared extensions. */
   events: string[];
+  /** Where the agent works and what it may touch, when it declares a workspace. */
+  workspace?: WorkspaceSpec;
+  /** True when the file declares its secrets; otherwise `secrets` is derived from its placeholders. */
+  secretsDeclared: boolean;
+  /** Every secret the agent needs, by name. */
+  secrets: Record<string, SecretNeed>;
+  /** Every environment value the agent needs, by name. */
+  environment: Record<string, EnvironmentNeed>;
+  /** `limits` (§7.5): bounds on each session. */
+  limits?: AgentLimits;
   /** The declared shape of every answer (§5.4), with its schema or component library resolved. */
   output?: OutputSpec;
   /** The lock the references were held to, if there was one. */

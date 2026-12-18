@@ -1,0 +1,19 @@
+description: An on_limit guard that denies lets the limit apply.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  limits: { max_turns: 1 }
+  guards:
+    on_limit: [{ handler: deny-on, with: { reason: no more } }]
+  hooks:
+    on_limit: [{ handler: record }]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok }
+  - input: again
+    expect: { status: limit-exceeded, limit: max_turns }
+expect:
+  records: [on_limit=deny]

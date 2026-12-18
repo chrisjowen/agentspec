@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from ..adapter import DelegationResult, GateDecision
 from ..clock import iso, utc_now
 from ..errors import MediaError
+from ..limits import LimitExceededError, SessionMeter
 from ..output import UNSET, Produced, SessionOutput, answer, output_errors
 from ..policy import Policy
 from ..remote import RemoteConnection, RemoteReply
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 
 def message_refused(member: str, reply: MemberReply) -> str:
     """The text a sender is shown in place of a reply that did not come."""
+    if reply.status in ("limit-exceeded", "failed"):
+        return f"[{member}: {reply.reason}]"
     return f"[{member}: {'message denied' if reply.status == 'denied' else 'reply withheld'}: {reply.reason}]"
 
 
@@ -90,12 +93,14 @@ class LocalMemberSession:
                 cost_usd=result.cost_usd,
                 output=result.output,
                 ui=result.ui,
+                switches=result.switches,
                 attachments=attachments_of(result.parts),
             )
         if result.status == "invalid":
             # An answer that never matched the member's declared output is withheld like a denied response.
-            return MemberReply("withheld", reason=f"{result.code}: {result.reason}")
-        return MemberReply(result.status, reason=result.reason)
+            return MemberReply("withheld", reason=f"{result.code}: {result.reason}", cost_usd=result.cost_usd)
+        # What the call cost (real spend before the turn was withheld) still counts (§7.5).
+        return MemberReply(result.status, reason=result.reason, cost_usd=result.cost_usd)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
         for event in reply_events(await self.send(message)):
@@ -151,20 +156,31 @@ class NativeDelegate:
     """A delegate the lead's harness runs as a native sub-agent.
 
     The harness runs the model; this runs the delegate's own session and turn events around each
-    delegation, as an agent session would, and stores the session and each delegation as a turn in
-    the delegate agent's session store, like a coordinated member's.
+    delegation, as an agent session would, counts each delegation as a turn against the delegate's
+    limits, and stores the session and each delegation as a turn in the delegate agent's session
+    store, like a coordinated member's.
+
+    The lead's own turn cost already includes what its native delegates spent (§7.5), so a
+    delegation's reply never carries `cost_usd`: adding it on top of the lead's own reply
+    would double it. When the lead's harness can attribute a delegate's own usage separately
+    (`reports_usage`), that usage is still reported informationally as `reported_cost_usd`
+    (and stored as the delegation turn's cost); when it cannot, `reported_cost_usd` is `None`
+    (unknown, never a misleading `0`).
     """
 
-    def __init__(self, name: str, session: NativeSession, output: SessionOutput | None = None) -> None:
+    def __init__(self, name: str, session: NativeSession, reports_usage: bool, output: SessionOutput | None = None) -> None:
         self._name = name
         self._session = session
         self._policy: Policy = session.plan.policy
+        self._meter: SessionMeter = session.plan.limits
+        self._reports_usage = reports_usage
         self._output = output
+        self._answers = 0
         self._state: Literal["new", "open", "refused", "ended"] = "new"
         self._turns: TurnStore | None = None
         #: When the delegation in flight began, for its stored turn.
         self._at = ""
-        self._answers = 0
+        self._cost_before = 0.0
 
     async def before(self, task: str) -> MemberReply | None:
         if self._state == "new":
@@ -177,6 +193,17 @@ class NativeDelegate:
             return MemberReply("denied", reason=f"{self._name}'s session has ended")
         assert self._turns is not None
         self._at = iso(utc_now())
+        # Each delegation is one turn of the delegate's session, counted against its limits.
+        try:
+            await self._meter.begin_turn()
+        except LimitExceededError as error:
+            if self._meter.session_ended:
+                self._state = "ended"
+            # Stored like a denied turn: the delegation never reached the harness.
+            limited = TurnResult("limit-exceeded", reason=str(error), ended=self._state == "ended", limit=error.limit)
+            await self._turns.append(self._at, task, limited)
+            return MemberReply("limit-exceeded", reason=str(error))
+        self._cost_before = self._meter.counters.cost_usd
         before = await self._policy.evaluate("before_turn", {"input": task})
         if before.verdict != "deny":
             return None
@@ -186,6 +213,7 @@ class NativeDelegate:
 
     async def after(self, task: str, result: str) -> MemberReply:
         assert self._turns is not None
+        reported_cost_usd = (self._meter.counters.cost_usd - self._cost_before) if self._reports_usage else None
         text, output, ui = result, UNSET, None
         if self._output is not None:
             # The harness ran the delegate, so there is no retry: an answer that does not match its declared output is withheld.
@@ -197,13 +225,11 @@ class NativeDelegate:
                 errors = output_errors(spec, value)
             if errors:
                 reason = "; ".join(errors)
-                invalid = TurnResult("invalid", event="output", reason=reason, code="output-invalid", errors=errors)
+                invalid = TurnResult("invalid", event="output", reason=reason, cost_usd=reported_cost_usd, code="output-invalid", errors=errors)
                 await self._turns.append(self._at, task, invalid)
-                return MemberReply("withheld", reason=f"output-invalid: {reason}")
+                return MemberReply("withheld", reason=f"output-invalid: {reason}", reported_cost_usd=reported_cost_usd)
             self._answers += 1
-            shaped = await answer(
-                spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}"
-            )
+            shaped = await answer(spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}")
             text, output, ui = shaped.text, shaped.output, shaped.ui
         extra: dict[str, Any] = {}
         if output is not UNSET:
@@ -211,18 +237,17 @@ class NativeDelegate:
         if ui is not None:
             extra["ui"] = ui
         response = await self._policy.evaluate("before_response", {"input": task, "response": text, **extra})
-        after = await self._policy.evaluate(
-            "after_turn", {"input": task, "response": text if response.verdict == "allow" else None}
-        )
+        after = await self._policy.evaluate("after_turn", {"input": task, "response": text if response.verdict == "allow" else None})
         if after.verdict == "deny":
             self._state = "ended"
         ended = self._state == "ended"
         if response.verdict == "deny":
             reason = response.reason or "withheld"
-            await self._turns.append(self._at, task, TurnResult("withheld", event="before_response", reason=reason, ended=ended))
-            return MemberReply("withheld", reason=reason)
-        await self._turns.append(self._at, task, TurnResult("ok", text=text, ended=ended, output=output, ui=ui))
-        return MemberReply("ok", text=text, output=output, ui=ui)
+            withheld = TurnResult("withheld", event="before_response", reason=reason, ended=ended, cost_usd=reported_cost_usd)
+            await self._turns.append(self._at, task, withheld)
+            return MemberReply("withheld", reason=reason, reported_cost_usd=reported_cost_usd)
+        await self._turns.append(self._at, task, TurnResult("ok", text=text, ended=ended, cost_usd=reported_cost_usd, output=output, ui=ui))
+        return MemberReply("ok", text=text, output=output, ui=ui, reported_cost_usd=reported_cost_usd)
 
     async def stop(self) -> None:
         if self._state in ("new", "refused"):
