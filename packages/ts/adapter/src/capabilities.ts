@@ -97,6 +97,12 @@ const PART_LABELS: Record<CapabilityPart, string> = {
 /** The io capability parts (agent/v1 §5.5), which the core enforces itself. */
 export const IO_PARTS = CAPABILITY_PARTS.filter((part) => part.startsWith('io.'));
 
+/**
+ * Parts the core carries out itself (io, model fallback, model context), so no adapter can drop
+ * silently: the agent must refuse to load when the harness marks one of these unsupported.
+ */
+export const CORE_PARTS: readonly CapabilityPart[] = [...IO_PARTS, 'model.fallback', 'model.context'];
+
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
 export function capabilityTable(matrix: CapabilityMatrix): string {
   const rows = CAPABILITY_PARTS.map((part) => `| ${PART_LABELS[part]} | ${matrix[part].support} | ${matrix[part].note} |`);

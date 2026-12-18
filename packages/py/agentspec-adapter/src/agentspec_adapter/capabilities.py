@@ -67,6 +67,10 @@ CAPABILITY_PARTS = (
 #: The io capability parts (agent/v1 §5.5), which the core enforces itself.
 IO_PARTS = tuple(part for part in CAPABILITY_PARTS if part.startswith("io."))
 
+#: Parts the core carries out itself (io, model fallback, model context), so no adapter can drop
+#: them silently: the agent must refuse to load when the harness marks one of these unsupported.
+CORE_PARTS = (*IO_PARTS, "model.fallback", "model.context")
+
 CapabilityMatrix: TypeAlias = dict[str, Capability]
 
 _LABELS = {

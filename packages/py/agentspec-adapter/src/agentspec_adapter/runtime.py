@@ -20,7 +20,7 @@ from .adapter import (
     SubAgentPlan,
     ToolImplementation,
 )
-from .capabilities import IO_PARTS, Support, budget_issues, unsupported_issues
+from .capabilities import CORE_PARTS, Support, budget_issues, unsupported_issues
 from .context import ContextManager, HandlerSummarizer, Summarizer
 from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
@@ -219,8 +219,8 @@ class Agent:
             if key not in appliers and key not in options.ignore_extensions
         ]
         issues.extend(budget_issues(definition.limits, getattr(options.adapter, "crew", None)))
-        # The core enforces io itself, so no adapter can drop media it cannot carry.
-        issues.extend(issue for issue in unsupported_issues(definition, options.adapter.capabilities) if issue.part in IO_PARTS)
+        # The core carries out io, model.fallback and model.context itself, so no adapter can drop them silently.
+        issues.extend(issue for issue in unsupported_issues(definition, options.adapter.capabilities) if issue.part in CORE_PARTS)
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
         summarizer = definition.model.context.summarizer if definition.model and definition.model.context else None

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Lock, RegistryResolver } from 'agentspec';
 import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
-import { budgetIssues, IO_PARTS, unsupportedIssues, type Support } from './capabilities.ts';
+import { budgetIssues, CORE_PARTS, unsupportedIssues, type Support } from './capabilities.ts';
 import { ContextManager, type Summarizer } from './context.ts';
 import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
@@ -148,9 +148,9 @@ export class Agent {
       }
     }
     issues.push(...budgetIssues(definition.limits, options.adapter.crew));
-    // The core enforces io itself, so no adapter can drop media it cannot carry.
-    const io = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (IO_PARTS as readonly string[]).includes(issue.part));
-    issues.push(...io);
+    // The core carries out io, model.fallback and model.context itself, so no adapter can drop them silently.
+    const core = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (CORE_PARTS as readonly string[]).includes(issue.part));
+    issues.push(...core);
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
     const summarizer = definition.model?.context?.summarizer;
