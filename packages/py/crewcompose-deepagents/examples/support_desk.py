@@ -26,7 +26,11 @@ def make_adapter() -> DeepAgentsAdapter:
     if LIVE:
         from langchain_openai import ChatOpenAI
 
-        model = ChatOpenAI(model="anthropic/claude-haiku-4.5", api_key=os.environ["OPENROUTER_API_KEY"], base_url="https://openrouter.ai/api/v1")
+        model = ChatOpenAI(
+            model="anthropic/claude-haiku-4.5",
+            api_key=os.environ["OPENROUTER_API_KEY"],
+            base_url="https://openrouter.ai/api/v1",
+        )
         return DeepAgentsAdapter(models={"claude-haiku": ModelOption(model, 200_000)})
     # The model: a script that plays both turns offline.
     script = ScriptedModel()
@@ -47,8 +51,14 @@ async def main() -> None:
         HandlerRegistry()
         .hook(
             "audit-log",
-            lambda event, config: print(f"  [audit {config.get('level', 'info')}] {event.name} {event.tool} ({event.verdict})"),
-            schema={"type": "object", "properties": {"level": {"enum": ["debug", "info", "warn"]}}, "additionalProperties": False},
+            lambda event, config: print(
+                f"  [audit {config.get('level', 'info')}] {event.name} {event.tool} ({event.verdict})"
+            ),
+            schema={
+                "type": "object",
+                "properties": {"level": {"enum": ["debug", "info", "warn"]}},
+                "additionalProperties": False,
+            },
         )
         .guard("ask-on", lambda event, config: GuardDecision("ask", "refunds need a human"))
     )
@@ -63,7 +73,12 @@ async def main() -> None:
         handlers=handlers,
         registry=DirectoryRegistry(ROOT / "registry", default_registry="crewcompose"),
         tools={
-            "lookup_order": lambda args, ctx: {"order_id": args["order_id"], "status": "shipped", "shipped_on": "2026-12-02", "arrives": "tomorrow"},
+            "lookup_order": lambda args, ctx: {
+                "order_id": args["order_id"],
+                "status": "shipped",
+                "shipped_on": "2026-12-02",
+                "arrives": "tomorrow",
+            },
             "refund_order": lambda args, ctx: f"refunded {args['order_id']} at {ctx.params['store']}",
         },
         approve=approve,

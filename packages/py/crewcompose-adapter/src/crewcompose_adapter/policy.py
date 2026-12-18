@@ -54,7 +54,8 @@ def matches(match: Match | None, event: PolicyEvent) -> bool:
             return False
     if match.path is not None or match.access is not None:
         hit = any(
-            (match.path is None or any(path_glob_match(g, path) for g in match.path)) and (match.access is None or match.access == access)
+            (match.path is None or any(path_glob_match(g, path) for g in match.path))
+            and (match.access is None or match.access == access)
             for path, access in event.paths or []
         )
         if not hit:

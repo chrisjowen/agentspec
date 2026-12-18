@@ -70,21 +70,43 @@ class Parallel:
         asked: set[str] = set()
         for i, branch in enumerate(block.branches):
             if branch.key in keys:
-                issues.append(UnsupportedIssue("crew.parallel", f"/parallel/branches/{i}/key", f'two branches keep their result under "{branch.key}"; every branch needs its own key'))
+                issues.append(
+                    UnsupportedIssue(
+                        "crew.parallel",
+                        f"/parallel/branches/{i}/key",
+                        f'two branches keep their result under "{branch.key}"; every branch needs its own key',
+                    )
+                )
             keys.add(branch.key)
             unit = unit_of(branch.run)
             if unit is not None and unit.member is not None:
                 if unit.member in asked:
-                    issues.append(UnsupportedIssue("crew.parallel", f"/parallel/branches/{i}/run", f'member "{unit.member}" runs two branches; a member answers one message at a time'))
+                    issues.append(
+                        UnsupportedIssue(
+                            "crew.parallel",
+                            f"/parallel/branches/{i}/run",
+                            f'member "{unit.member}" runs two branches; a member answers one message at a time',
+                        )
+                    )
                 asked.add(unit.member)
         involved = list(dict.fromkeys(name for b in block.branches for name in unit_members(crew, b.run)))
-        requires = [CapabilityRequirement("parallel_sessions", involved, "/parallel/branches", "parallel@1 needs to run the branches at the same time")]
+        requires = [
+            CapabilityRequirement(
+                "parallel_sessions",
+                involved,
+                "/parallel/branches",
+                "parallel@1 needs to run the branches at the same time",
+            )
+        ]
         return PatternCheck(requires, issues)
 
     async def run(self, context: CrewContext) -> PatternOutcome:
         block = _parallel_block(context.crew)
         results = await asyncio.gather(
-            *(context.run_unit(b.run, f"{b.task}\n\n{context.input}" if b.task else context.input) for b in block.branches)
+            *(
+                context.run_unit(b.run, f"{b.task}\n\n{context.input}" if b.task else context.input)
+                for b in block.branches
+            )
         )
         outputs = {branch.key: result.answer or "" for branch, result in zip(block.branches, results, strict=True)}
         if block.member is not None:

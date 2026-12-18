@@ -98,7 +98,10 @@ def test_task_argument() -> None:
 
 def test_crew_capability_table() -> None:
     table = crew_capability_table(CREW)
-    assert table.splitlines()[2] == "| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |"
+    assert (
+        table.splitlines()[2]
+        == "| `native_subagents` | yes | Runs crew delegates as the harness's own sub-agents (orchestrator@1). |"
+    )
     assert table.splitlines()[-1].startswith("| `delegate_usage_reporting` | yes |")
     assert len(table.splitlines()) == 8
 

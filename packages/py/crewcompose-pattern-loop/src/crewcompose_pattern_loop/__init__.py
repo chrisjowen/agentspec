@@ -82,7 +82,13 @@ class Loop:
         block = _loop_block(crew)
         issues: list[UnsupportedIssue] = []
         if crew.limits.max_rounds is not None and block.max_iterations > crew.limits.max_rounds:
-            issues.append(UnsupportedIssue("crew.limits", "/loop/max_iterations", f"{block.max_iterations} iterations exceed limits.max_rounds ({crew.limits.max_rounds})"))
+            issues.append(
+                UnsupportedIssue(
+                    "crew.limits",
+                    "/loop/max_iterations",
+                    f"{block.max_iterations} iterations exceed limits.max_rounds ({crew.limits.max_rounds})",
+                )
+            )
         return PatternCheck([], issues)
 
     async def run(self, context: CrewContext) -> PatternOutcome:
@@ -92,7 +98,9 @@ class Loop:
         iteration = 0
         while iteration < block.max_iterations and not met:
             iteration += 1
-            last = await context.run_unit(block.body, iteration_input(context.input, iteration, block.max_iterations, last), round=iteration)
+            last = await context.run_unit(
+                block.body, iteration_input(context.input, iteration, block.max_iterations, last), round=iteration
+            )
             met = meets(last, block.until)
             data: dict[str, Any] = {"iteration": iteration, "met": met}
             if last.decision is not None:

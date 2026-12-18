@@ -45,12 +45,20 @@ class _HttpConnection:
         url = self._spec.url or ""
         parts = normalise_input(input)
         files = file_parts(parts)
-        payload: dict[str, Any] = {"input": text_of(parts), "context_id": context_id, **({"parts": parts_to_json(files)} if files else {})}
+        payload: dict[str, Any] = {
+            "input": text_of(parts),
+            "context_id": context_id,
+            **({"parts": parts_to_json(files)} if files else {}),
+        }
         try:
             response = await self._client.post(
                 url,
                 json=payload,
-                headers={"Content-Type": "application/json", "Accept": "application/json, text/plain", **_headers_of(self._spec)},
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/plain",
+                    **_headers_of(self._spec),
+                },
                 timeout=_timeout(self._spec),
             )
         except httpx.HTTPError as error:

@@ -107,7 +107,9 @@ def ui_problems(spec: UiOutputSpec, tree: Any) -> list[str]:
         denied = list(dict.fromkeys(c for c in found if not any(glob_match(g, c) for g in allowed)))
         if denied:
             names = ", ".join(f'"{c}"' for c in denied)
-            problems.append(f"component{'s' if len(denied) > 1 else ''} {names} not in ui.components ({', '.join(allowed)})")
+            problems.append(
+                f"component{'s' if len(denied) > 1 else ''} {names} not in ui.components ({', '.join(allowed)})"
+            )
     return problems
 
 

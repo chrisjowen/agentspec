@@ -129,7 +129,11 @@ async def create_agent(
         tool_secrets=tool_secrets or {},
         workspace_root=workspace_root,
     )
-    definition = source if isinstance(source, ResolvedAgent) else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
+    definition = (
+        source
+        if isinstance(source, ResolvedAgent)
+        else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
+    )
     options.instrumentation = resolve_instrumentation(instrumentation, agent_blocks(definition))
     return Agent.bind(definition, options)
 
@@ -175,7 +179,11 @@ class Agent:
     def bind(cls, definition: ResolvedAgent, options: AgentOptions) -> Agent:
         appliers = {**DEFAULT_EXTENSION_APPLIERS, **options.extensions}
         issues = [
-            UnsupportedIssue("extensions", f"/{key}", f'no applier for the "{key}" block of {ext.ref}; register one or list it in ignore_extensions')
+            UnsupportedIssue(
+                "extensions",
+                f"/{key}",
+                f'no applier for the "{key}" block of {ext.ref}; register one or list it in ignore_extensions',
+            )
             for ext in definition.extensions
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
@@ -191,13 +199,21 @@ class Agent:
         summarizer = definition.model.context.summarizer if definition.model and definition.model.context else None
         if isinstance(summarizer, HandlerSummarizer) and summarizer.handler not in options.summarizers:
             raise BindingError(f'no summariser "{summarizer.handler}" (model.context.summarizer.handler) is registered')
-        missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools and t.name not in options.doubles]
+        missing = [
+            t.name
+            for t in definition.tools
+            if t.kind == "function" and t.name not in options.tools and t.name not in options.doubles
+        ]
         if missing:
-            raise BindingError(f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}")
+            raise BindingError(
+                f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
+            )
         check_providers(definition, options.handlers)
         sessions = options.sessions if options.sessions is not None else MemorySessionStore()
         if definition.session is not None and definition.session.durable and not sessions.durable:
-            raise BindingError(f'agent "{definition.name}" asks for durable sessions (session.durable: true), but the session store is not durable')
+            raise BindingError(
+                f'agent "{definition.name}" asks for durable sessions (session.durable: true), but the session store is not durable'
+            )
         # Pre-flight: every required secret and environment value now, all missing ones at once. Sessions fill their own copies.
         checked = assert_preflight(definition, needs_of(options))
         options.adapter.prepare(definition)
@@ -211,13 +227,29 @@ class Agent:
             lock=definition.lock,
         )
         instrumented = bind_instrumentation(options.instrumentation, target)
-        sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent" and t.name not in options.doubles}
+        sub_agents = {
+            t.name: cls.bind(t.agent, options)
+            for t in definition.tools
+            if t.kind == "agent" and t.name not in options.doubles
+        }
         notices = [
             *workspace_notices(definition, options.adapter.capabilities),
-            *(UnsupportedIssue(part, "/" + part.replace(".", "/", 1), f"disabled: {reason}") for part, reason in checked.disabled.items()),
+            *(
+                UnsupportedIssue(part, "/" + part.replace(".", "/", 1), f"disabled: {reason}")
+                for part, reason in checked.disabled.items()
+            ),
         ]
         indexes = index_knowledge(definition, options.knowledge_indexer)
-        return cls(definition, options, sub_agents, appliers, sessions, indexes, compose_observers(options.observe, instrumented), notices)
+        return cls(
+            definition,
+            options,
+            sub_agents,
+            appliers,
+            sessions,
+            indexes,
+            compose_observers(options.observe, instrumented),
+            notices,
+        )
 
     async def start_session(
         self,
@@ -240,17 +272,23 @@ class Agent:
         `identity` is who the session is for: the ids `user`, `tenant` and `crew` memories are
         bound to. The other keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        extras = SessionExtras(prompt_append, tools, subagents, parent, limits, workspace_root, boundaries, cwd, inherited_cwd)
+        extras = SessionExtras(
+            prompt_append, tools, subagents, parent, limits, workspace_root, boundaries, cwd, inherited_cwd
+        )
         prepared = self._prepare(params, session_id, identity, extras, [], self.session_output())
         plan = prepared.plan
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params, "resumed": False})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
-        record = await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
+        record = await self.sessions.create(
+            new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention)
+        )
         harness = await self.adapter.create_session(plan)
         return self._session(prepared, 0, False, harness, record["generation"])
 
-    async def resume_session(self, session_id: str, *, identity: Identity | None = None, allow_changed: bool = False) -> AgentSession:
+    async def resume_session(
+        self, session_id: str, *, identity: Identity | None = None, allow_changed: bool = False
+    ) -> AgentSession:
         """Resume a stored session on this agent's harness.
 
         Its turns are replayed into a new harness session (or, for a harness that cannot be seeded,
@@ -265,12 +303,21 @@ class Agent:
         support = self.adapter.capabilities["sessions.resume"]
         if support.support == "unsupported":
             raise UnsupportedFeatureError(self.adapter.id, [UnsupportedIssue("sessions.resume", "", support.note)])
-        prepared = self._prepare(session["params"], session_id, session.get("identity"), SessionExtras(), history_of(turns), self.session_output())
+        prepared = self._prepare(
+            session["params"],
+            session_id,
+            session.get("identity"),
+            SessionExtras(),
+            history_of(turns),
+            self.session_output(),
+        )
         # The session's limits continue from its stored counters: resuming does not reset a budget (§7.5).
         counters = next((turn["counters"] for turn in reversed(turns) if "counters" in turn), None)
         if counters is not None:
             prepared.plan.limits.restore(counters)
-        start = await prepared.plan.policy.evaluate("on_session_start", {"params": prepared.plan.params, "resumed": True})
+        start = await prepared.plan.policy.evaluate(
+            "on_session_start", {"params": prepared.plan.params, "resumed": True}
+        )
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(prepared.plan)
@@ -290,7 +337,9 @@ class Agent:
         """
         return await forget_memories(self.definition, self._options, owner, memory)
 
-    def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession, generation: str) -> AgentSession:
+    def _session(
+        self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession, generation: str
+    ) -> AgentSession:
         plan, runtime = prepared.plan, self._runtime(prepared, turns, resumed, generation)
         return AgentSession(
             plan.session_id,
@@ -306,7 +355,16 @@ class Agent:
         )
 
     def _runtime(self, prepared: _Prepared, turns: int, resumed: bool, generation: str) -> SessionRuntime:
-        return SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, generation, self._options.redact, turns, resumed)
+        return SessionRuntime(
+            self.sessions,
+            prepared.sources,
+            prepared.recorder,
+            prepared.filled,
+            generation,
+            self._options.redact,
+            turns,
+            resumed,
+        )
 
     def session_output(self, support: Support | None = None) -> SessionOutput | None:
         """How one session of this agent produces its declared output: natively, or by the generated
@@ -316,7 +374,11 @@ class Agent:
         spec = self.definition.output
         if spec is None:
             return None
-        resolved = support if support is not None else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
+        resolved = (
+            support
+            if support is not None
+            else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
+        )
         return session_output(spec, resolved)
 
     def plan(
@@ -352,7 +414,9 @@ class Agent:
         `inherited_cwd` is a parent's effective cwd, used only when this agent declares no workspace.
         """
         out = self.session_output() if output is _NEW_OUTPUT else output
-        extras = SessionExtras(prompt_append, tools, subagents, parent, limits, workspace_root, boundaries, cwd, inherited_cwd)
+        extras = SessionExtras(
+            prompt_append, tools, subagents, parent, limits, workspace_root, boundaries, cwd, inherited_cwd
+        )
         return self._prepare(params, session_id, identity, extras, [], out).plan
 
     def delegate(
@@ -380,7 +444,11 @@ class Agent:
         plan = prepared.plan
 
         async def start() -> TurnStore:
-            record = await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
+            record = await self.sessions.create(
+                new_session_record(
+                    self.definition, plan.session_id, plan.params, identity, self._options.session_retention
+                )
+            )
             return TurnStore(plan.session_id, self._runtime(prepared, 0, False, record["generation"]))
 
         return NativeSession(plan, start)
@@ -405,7 +473,11 @@ class Agent:
         definition = agent_for_session(self.definition, described, options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
         own = [self.definition.workspace] if self.definition.workspace is not None else []
-        effective_cwd = extras.cwd if extras.cwd is not None else (None if self.definition.workspace is not None else extras.inherited_cwd)
+        effective_cwd = (
+            extras.cwd
+            if extras.cwd is not None
+            else (None if self.definition.workspace is not None else extras.inherited_cwd)
+        )
         root = extras.workspace_root or options.workspace_root or os.getcwd()
         workspace = WorkspaceGuard(root, [*own, *(extras.boundaries or [])], effective_cwd)
         bounded = bool(workspace.boundaries)
@@ -421,8 +493,26 @@ class Agent:
         # Every secret the session fills goes through this resolver, so its stored turns can be kept free of them.
         resolver, filled = track_secrets(options.secrets)
         needs = replace(needs_of(options), secrets=resolver)
-        sources = SessionSources(definition, options.handlers, self._indexes, identity or {}, session_id, policy, resolver, options.now, needs.environment)
-        prompt = "\n\n".join(p for p in (agent_prompt(definition, described, options, self._appliers), extras.prompt_append, out.prompt if out else None) if p)
+        sources = SessionSources(
+            definition,
+            options.handlers,
+            self._indexes,
+            identity or {},
+            session_id,
+            policy,
+            resolver,
+            options.now,
+            needs.environment,
+        )
+        prompt = "\n\n".join(
+            p
+            for p in (
+                agent_prompt(definition, described, options, self._appliers),
+                extras.prompt_append,
+                out.prompt if out else None,
+            )
+            if p
+        )
         # A harness that cannot be seeded with prior messages gets them as a prompt section.
         seed = history
         if history and self.adapter.capabilities["sessions.resume"].support != "native":
@@ -433,16 +523,31 @@ class Agent:
         if budget:
             raise UnsupportedFeatureError(self.adapter.id, budget)
         meter = SessionMeter(tightened, policy)
-        own_tools = agent_tools(self.definition, definition, options, self._sub_agents, session_id, params, meter, workspace, disabled, needs)
+        own_tools = agent_tools(
+            self.definition,
+            definition,
+            options,
+            self._sub_agents,
+            session_id,
+            params,
+            meter,
+            workspace,
+            disabled,
+            needs,
+        )
         bound = [*own_tools, *sources.tools(), *(extras.tools or []), *([out.tool] if out and out.tool else [])]
         names: set[str] = set()
         for tool in bound:
             if tool.name in names:
-                raise BindingError(f'tool "{tool.name}" is defined twice (a memory or knowledge source generates it too)')
+                raise BindingError(
+                    f'tool "{tool.name}" is defined twice (a memory or knowledge source generates it too)'
+                )
             names.add(tool.name)
         servers = []
         for server in definition.mcp:
-            if f"mcp.{server.name}" in disabled or (server.transport == "http" and bounded and not workspace.allows_url(server.url or "")):
+            if f"mcp.{server.name}" in disabled or (
+                server.transport == "http" and bounded and not workspace.allows_url(server.url or "")
+            ):
                 continue
             server = fill_server(server, needs, self.definition.environment)
             servers.append(replace(server, cwd=workspace.cwd) if server.transport == "stdio" and bounded else server)
@@ -482,7 +587,12 @@ class Agent:
     ) -> TurnResult:
         """Run one prompt (text, or message parts) in a fresh session and close it."""
         session = await self.start_session(
-            params, identity=identity, parent=parent, workspace_root=workspace_root, boundaries=boundaries, inherited_cwd=inherited_cwd
+            params,
+            identity=identity,
+            parent=parent,
+            workspace_root=workspace_root,
+            boundaries=boundaries,
+            inherited_cwd=inherited_cwd,
         )
         try:
             return await session.turn(input, cancelled=cancelled)

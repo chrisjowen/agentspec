@@ -37,7 +37,9 @@ def _open_file_store() -> FileSessionStore:
     return FileSessionStore(_file_dir["current"])
 
 
-test_file_store_conformance = session_store_conformance_test(_open_file_store, reopen=lambda: FileSessionStore(_file_dir["current"]))
+test_file_store_conformance = session_store_conformance_test(
+    _open_file_store, reopen=lambda: FileSessionStore(_file_dir["current"])
+)
 
 
 def _hold_lock_as(file: Path, token: str = "another-writer") -> Path:
@@ -81,7 +83,9 @@ async def test_keeps_session_ids_that_differ_only_in_case_in_different_files(tmp
     assert loaded_lower is not None and loaded_lower.turns[0]["input"] == "lower"
 
 
-async def test_reserves_an_id_across_agents_a_session_file_no_reservation_names_is_not_found_by_it(tmp_path: Path) -> None:
+async def test_reserves_an_id_across_agents_a_session_file_no_reservation_names_is_not_found_by_it(
+    tmp_path: Path,
+) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
     (tmp_path / "other").mkdir()
@@ -118,7 +122,9 @@ async def test_reports_a_damaged_line_in_the_middle_as_corrupt(tmp_path: Path) -
     assert caught.value.code == "corrupt"
 
 
-async def test_recovers_the_complete_turns_when_a_torn_last_line_stops_part_way_through_a_character(tmp_path: Path) -> None:
+async def test_recovers_the_complete_turns_when_a_torn_last_line_stops_part_way_through_a_character(
+    tmp_path: Path,
+) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
     await store.append_turn("s1", created["generation"], turn_record(0, input="café"))
@@ -170,7 +176,9 @@ async def test_delete_waits_for_the_lock_append_turn_holds(tmp_path: Path) -> No
     assert not file.exists()
 
 
-async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_waited_for_the_lock(tmp_path: Path) -> None:
+async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_waited_for_the_lock(
+    tmp_path: Path,
+) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
     file = tmp_path / "desk" / "s1.jsonl"
@@ -185,7 +193,9 @@ async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_wai
     assert not file.exists()
 
 
-async def test_rejects_an_append_whose_generation_predates_a_delete_and_recreate_while_it_waited_for_the_lock(tmp_path: Path) -> None:
+async def test_rejects_an_append_whose_generation_predates_a_delete_and_recreate_while_it_waited_for_the_lock(
+    tmp_path: Path,
+) -> None:
     store = FileSessionStore(tmp_path)
     first = await store.create({"id": "s1", "agent": "desk", "params": {}})
     file = tmp_path / "desk" / "s1.jsonl"
@@ -198,7 +208,14 @@ async def test_rejects_an_append_whose_generation_predates_a_delete_and_recreate
     with (tmp_path / "@ids" / "s1").open("x", encoding="utf-8") as out:
         out.write("desk")
     second_generation = "regenerated"
-    header = {"version": 1, "id": "s1", "agent": "desk", "params": {}, "generation": second_generation, "createdAt": "2026-01-02T00:00:00.000Z"}
+    header = {
+        "version": 1,
+        "id": "s1",
+        "agent": "desk",
+        "params": {},
+        "generation": second_generation,
+        "createdAt": "2026-01-02T00:00:00.000Z",
+    }
     file.write_text(json.dumps(header) + "\n", encoding="utf-8")
     _release(token)
     with pytest.raises(SessionStoreError) as caught:
@@ -244,7 +261,9 @@ async def test_hold_lock_renews_while_the_critical_section_blocks_the_event_loop
         # Synchronous work, as append_turn and delete do: the event loop cannot run while it lasts.
         time.sleep(0.5)
         assert os.listdir(lock) == [owner], "the owner token must not change across a renewal"
-        assert os.stat(lock / owner).st_mtime > mtime_before, "expected the lock's token to be touched while the loop was blocked"
+        assert os.stat(lock / owner).st_mtime > mtime_before, (
+            "expected the lock's token to be touched while the loop was blocked"
+        )
 
         # Simulate another writer having reclaimed the lock (e.g. after judging it stale) while this call still thinks it holds it.
         (lock / owner).unlink()
@@ -287,7 +306,9 @@ async def test_puts_the_transcript_in_the_prompt_for_a_harness_that_cannot_be_se
     assert "User: My name is Ada.\n\nAssistant: Hello Ada." in adapter.plans[1]["prompt"]
 
 
-async def test_refuses_a_harness_that_cannot_resume_another_agents_session_and_a_different_identity(tmp_path: Path) -> None:
+async def test_refuses_a_harness_that_cannot_resume_another_agents_session_and_a_different_identity(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "config.yaml").write_text(CONFIG, encoding="utf-8")
     (tmp_path / "other.yaml").write_text(CONFIG.replace("desk", "other"), encoding="utf-8")
     sessions = MemorySessionStore()
@@ -300,7 +321,9 @@ async def test_refuses_a_harness_that_cannot_resume_another_agents_session_and_a
     other = await create_agent(tmp_path / "other.yaml", ReferenceAdapter(model), sessions=sessions)
     with pytest.raises(SessionResumeError, match='belongs to agent "desk"'):
         await other.resume_session(session.id)
-    stuck = await create_agent(tmp_path / "config.yaml", _Watching(model, Capability("unsupported", "No.")), sessions=sessions)
+    stuck = await create_agent(
+        tmp_path / "config.yaml", _Watching(model, Capability("unsupported", "No.")), sessions=sessions
+    )
     with pytest.raises(UnsupportedFeatureError):
         await stuck.resume_session(session.id)
     with pytest.raises(SessionStoreError) as caught:
@@ -326,7 +349,8 @@ async def test_refuses_to_resume_when_only_one_side_of_the_agent_hash_is_known(t
 
 async def test_records_tool_calls_guard_verdicts_and_the_host_redaction_in_each_turn(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text(
-        CONFIG + "tools:\n  echo: { type: function, description: Echo., parameters: { type: object, properties: { text: { type: string } } } }\n",
+        CONFIG
+        + "tools:\n  echo: { type: function, description: Echo., parameters: { type: object, properties: { text: { type: string } } } }\n",
         encoding="utf-8",
     )
     sessions = MemorySessionStore()
@@ -345,12 +369,18 @@ async def test_records_tool_calls_guard_verdicts_and_the_host_redaction_in_each_
     assert stored is not None
     turn = stored.turns[0]
     assert turn["input"] == "I am [name]."
-    assert turn["toolCalls"] == [{"tool": "echo", "args": {"text": "hi"}, "verdict": "allow", "result": "echo: hi", "resultVerdict": "allow"}]
+    assert turn["toolCalls"] == [
+        {"tool": "echo", "args": {"text": "hi"}, "verdict": "allow", "result": "echo: hi", "resultVerdict": "allow"}
+    ]
     assert turn["output"] == "Done."
 
 
-async def test_stores_a_turn_a_limit_refuses_like_a_denied_one_and_a_session_a_limit_ended_cannot_be_resumed(tmp_path: Path) -> None:
-    (tmp_path / "config.yaml").write_text(f"{CONFIG}limits: {{ max_turns: 1, on_exceeded: end_session }}\n", encoding="utf-8")
+async def test_stores_a_turn_a_limit_refuses_like_a_denied_one_and_a_session_a_limit_ended_cannot_be_resumed(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "config.yaml").write_text(
+        f"{CONFIG}limits: {{ max_turns: 1, on_exceeded: end_session }}\n", encoding="utf-8"
+    )
     sessions = MemorySessionStore()
     model = ScriptedModel()
     agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model), sessions=sessions)

@@ -64,7 +64,8 @@ class KestSettings:
         errors = sorted(Draft202012Validator(block_schema()).iter_errors(block), key=lambda e: list(e.absolute_path))
         if errors:
             raise KestSettingsError(
-                "invalid kest block: " + "; ".join(f"/{'/'.join(map(str, e.absolute_path))}: {e.message}" for e in errors)
+                "invalid kest block: "
+                + "; ".join(f"/{'/'.join(map(str, e.absolute_path))}: {e.message}" for e in errors)
             )
         identity = block.get("identity", {})
         key = block.get("signing_key")

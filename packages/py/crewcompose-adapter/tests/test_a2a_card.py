@@ -100,6 +100,9 @@ def test_the_loader_keeps_the_metadata_for_the_card() -> None:
     desk = load_agent(ROOT / "examples/support-desk/config.yaml", registry=registry)
     assert desk.metadata is not None and desk.metadata["title"] == "Support Desk"
     card = agent_card(desk, "https://a.example")
-    assert card["provider"] == {"organization": "Crew Compose examples", "url": "https://github.com/chrisjowen/crewcompose"}
+    assert card["provider"] == {
+        "organization": "Crew Compose examples",
+        "url": "https://github.com/chrisjowen/crewcompose",
+    }
     assert card["skills"][0]["examples"] == ["Where is order 123?", "My order 123 arrived damaged. What can you do?"]
     assert card["skills"][0]["tags"] == ["support", "e-commerce", "refunds"]

@@ -88,7 +88,9 @@ def parse_context_policy(raw: dict[str, Any], tokens: Callable[[int | str], int]
         chosen = HandlerSummarizer(str(summarizer["handler"]), dict(summarizer.get("with") or {}))
     return ContextPolicy(
         strategy=raw["strategy"],
-        at=ContextThreshold(share=int(at[:-1]) / 100) if isinstance(at, str) and at.endswith("%") else ContextThreshold(tokens=tokens(at)),
+        at=ContextThreshold(share=int(at[:-1]) / 100)
+        if isinstance(at, str) and at.endswith("%")
+        else ContextThreshold(tokens=tokens(at)),
         keep=ContextKeep(keep.get("first_turns", 1), keep.get("last_turns", 2), list(keep.get("tools") or [])),
         summarizer=chosen,
         max_compactions=raw["max_compactions"] if isinstance(raw.get("max_compactions"), int) else None,
@@ -127,7 +129,9 @@ class ContextManager:
         strategy, max_compactions = self.policy.strategy, self.policy.max_compactions
 
         def fail(why: str) -> ModelError:
-            return ModelError("context_exceeded", f"the conversation reached the context threshold ({tokens} tokens): {why}")
+            return ModelError(
+                "context_exceeded", f"the conversation reached the context threshold ({tokens} tokens): {why}"
+            )
 
         if strategy == "fail":
             raise fail("model.context.strategy is fail")

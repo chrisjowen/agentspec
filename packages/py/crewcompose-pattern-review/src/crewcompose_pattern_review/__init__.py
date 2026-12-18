@@ -20,7 +20,12 @@ class _ReviewBlock:
 def _review_block(crew: ResolvedCrew) -> _ReviewBlock:
     block = block_of(crew)
     passes = [str(p) for p in block["passes"]] if isinstance(block.get("passes"), list) else ["pass"]
-    return _ReviewBlock(block.get("generator"), block.get("critic"), block["criteria"] if isinstance(block.get("criteria"), str) else None, passes)
+    return _ReviewBlock(
+        block.get("generator"),
+        block.get("critic"),
+        block["criteria"] if isinstance(block.get("criteria"), str) else None,
+        passes,
+    )
 
 
 def verdict_of(outcome: PatternOutcome, options: Sequence[str]) -> str | None:
@@ -56,7 +61,12 @@ class Review:
         critique = await context.run_unit(block.critic, ask, visibility="private")
         verdict = verdict_of(critique, options)
         passed = verdict is not None and verdict in block.passes
-        return PatternOutcome("ok", answer=draft, decision="pass" if passed else "fail", outputs={"draft": draft, "review": critique.answer or ""})
+        return PatternOutcome(
+            "ok",
+            answer=draft,
+            decision="pass" if passed else "fail",
+            outputs={"draft": draft, "review": critique.answer or ""},
+        )
 
 
 review = Review()

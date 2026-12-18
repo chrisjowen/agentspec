@@ -55,4 +55,6 @@ def select_model(
                 rejected.append(f"{family} (context {option.context_window} < min_context {prefs.min_context})")
                 continue
         return ModelChoice(family, option.model, False)
-    raise BindingError(f"{harness} can serve none of the preferred models: {', '.join(rejected)}; known families: {', '.join(catalog)}")
+    raise BindingError(
+        f"{harness} can serve none of the preferred models: {', '.join(rejected)}; known families: {', '.join(catalog)}"
+    )

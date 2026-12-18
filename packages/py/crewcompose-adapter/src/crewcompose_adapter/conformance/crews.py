@@ -65,7 +65,10 @@ def _crew_needs(crew: dict[str, Any]) -> list[str]:
         if isinstance(value, list):
             return any(parallel(v) for v in value)
         if isinstance(value, dict):
-            return any((k == "pattern" and isinstance(v, str) and v.startswith("parallel@")) or parallel(v) for k, v in value.items())
+            return any(
+                (k == "pattern" and isinstance(v, str) and v.startswith("parallel@")) or parallel(v)
+                for k, v in value.items()
+            )
         return False
 
     if parallel(crew):
@@ -141,7 +144,9 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
             loaded = load_crew(crew_path, registry=registry, handlers=handlers.catalog())
         except Exception:
             loaded = None
-        parts = loaded is not None and any(m.kind == "local" and unsupported_issues(m.agent, adapter.capabilities) for m in loaded.members)
+        parts = loaded is not None and any(
+            m.kind == "local" and unsupported_issues(m.agent, adapter.capabilities) for m in loaded.members
+        )
         if lacking or parts:
             expected["error"] = {"at": "create", "type": "UnsupportedFeatureError"}
     want_error: dict[str, Any] | None = expected.get("error")
@@ -154,9 +159,15 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
             return False
         _check(error is not None, f"expected {want_error['type']} at {at}, but it succeeded")
         assert error is not None
-        _check(type(error).__name__ == want_error["type"], f"expected {want_error['type']} at {at}, got {type(error).__name__}: {error}")
+        _check(
+            type(error).__name__ == want_error["type"],
+            f"expected {want_error['type']} at {at}, got {type(error).__name__}: {error}",
+        )
         if want_error.get("message_contains"):
-            _check(want_error["message_contains"] in str(error), f"error should mention {want_error['message_contains']!r}: {error}")
+            _check(
+                want_error["message_contains"] in str(error),
+                f"error should mention {want_error['message_contains']!r}: {error}",
+            )
         return True
 
     def tool(name: str, impl: Callable[[dict[str, Any]], Any]) -> Callable[[dict[str, Any], ToolContext], Any]:
@@ -212,13 +223,19 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
     if result is not None:
         _check(model.pending == 0, f"the crew did not consume the whole script ({model.pending} steps left)")
         if "status" in expected:
-            _check(result.status == expected["status"], f"status {result.status} ({result.text!r}), expected {expected['status']}")
+            _check(
+                result.status == expected["status"],
+                f"status {result.status} ({result.text!r}), expected {expected['status']}",
+            )
         if "text" in expected:
             _check(result.text.strip() == expected["text"], f"text {result.text!r}, expected {expected['text']!r}")
         for part in expected.get("text_contains") or []:
             _check(part in result.text, f"the result should contain {part!r}; it was:\n{result.text}")
         if "decision" in expected:
-            _check(result.decision == expected["decision"], f"decision {result.decision!r}, expected {expected['decision']!r}")
+            _check(
+                result.decision == expected["decision"],
+                f"decision {result.decision!r}, expected {expected['decision']!r}",
+            )
         if "votes" in expected:
             _check(result.votes == expected["votes"], f"votes {result.votes}, expected {expected['votes']}")
         if "outputs" in expected:
@@ -230,9 +247,15 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
             for i, message in enumerate(expected["messages"]):
                 content = result.transcript[i].content
                 if message.get("contains") is not None:
-                    _check(message["contains"] in content, f"message {i + 1} ({got[i]}) should contain {message['contains']!r}; it was:\n{content}")
+                    _check(
+                        message["contains"] in content,
+                        f"message {i + 1} ({got[i]}) should contain {message['contains']!r}; it was:\n{content}",
+                    )
                 if message.get("not_contains") is not None:
-                    _check(message["not_contains"] not in content, f"message {i + 1} ({got[i]}) should not contain {message['not_contains']!r}; it was:\n{content}")
+                    _check(
+                        message["not_contains"] not in content,
+                        f"message {i + 1} ({got[i]}) should not contain {message['not_contains']!r}; it was:\n{content}",
+                    )
     if "records" in expected:
         _check(records == expected["records"], f"hook records {records}, expected {expected['records']}")
     if "human_asked" in expected:
@@ -255,7 +278,10 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
     if remote is not None and (expected.get("remote_received") or expected.get("remote_auth")):
         received = await remote.received()
         for part in expected.get("remote_received") or []:
-            _check(any(part in r["text"] for r in received), f"the remote agent should have received {part!r}; it got {received}")
+            _check(
+                any(part in r["text"] for r in received),
+                f"the remote agent should have received {part!r}; it got {received}",
+            )
         if expected.get("remote_auth"):
             _check(
                 bool(received) and all(r["auth"] == expected["remote_auth"] for r in received),
@@ -264,7 +290,11 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
 
 
 def crew_conformance_test(
-    factory: AdapterFactory, *, skip: dict[str, str] | None = None, directory: Path | None = None, patterns: list[str] | None = None
+    factory: AdapterFactory,
+    *,
+    skip: dict[str, str] | None = None,
+    directory: Path | None = None,
+    patterns: list[str] | None = None,
 ) -> Callable[..., Any]:
     """A pytest test, parametrized over every crew scenario, for an adapter factory. Assign it to a `test_*` name.
 
@@ -276,7 +306,9 @@ def crew_conformance_test(
     if patterns is not None:
         files = [f for f in files if _parse(f, f.read_text(encoding="utf-8"))["crew"].get("pattern") in patterns]
     params = [
-        pytest.param(file, id=file.stem, marks=[pytest.mark.skip(reason=skip[file.stem])] if skip and file.stem in skip else [])
+        pytest.param(
+            file, id=file.stem, marks=[pytest.mark.skip(reason=skip[file.stem])] if skip and file.stem in skip else []
+        )
         for file in files
     ]
 

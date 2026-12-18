@@ -72,7 +72,9 @@ async def test_a_member_refuses_an_attachment_outside_its_io(tmp_path: Path) -> 
     await member.stop()
 
 
-async def test_a_member_refuses_a_message_with_a_malformed_base64_attachment_like_other_media_errors(tmp_path: Path) -> None:
+async def test_a_member_refuses_a_message_with_a_malformed_base64_attachment_like_other_media_errors(
+    tmp_path: Path,
+) -> None:
     model = ScriptedModel()
     io = {"input": {"image": True}}
     agent = await create_agent(write_agent(tmp_path, {"io": io}), ReferenceAdapter(model))

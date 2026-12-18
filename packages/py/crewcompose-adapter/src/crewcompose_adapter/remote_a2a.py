@@ -100,7 +100,11 @@ _FAILED = {"failed", "rejected", "canceled"}
 
 def _parts_data(parts: Any) -> Any:
     """The structured output of A2A parts: the last data part's data, or UNSET when there is none."""
-    data = [p.get("data") for p in (parts if isinstance(parts, list) else []) if isinstance(p, dict) and (p.get("kind") == "data" or ("data" in p and not isinstance(p.get("text"), str)))]
+    data = [
+        p.get("data")
+        for p in (parts if isinstance(parts, list) else [])
+        if isinstance(p, dict) and (p.get("kind") == "data" or ("data" in p and not isinstance(p.get("text"), str)))
+    ]
     return data[-1] if data else UNSET
 
 
@@ -122,12 +126,18 @@ def _result_text(result: Any) -> _Read:
     if result.get("kind") == "message" or (result.get("role") is not None and result.get("parts") is not None):
         parts = result.get("parts")
         return _Read(_parts_text(parts), context_id=context_id, output=_parts_data(parts), files=_parts_files(parts))
-    artifacts = [a for a in result["artifacts"] if isinstance(a, dict)] if isinstance(result.get("artifacts"), list) else []
+    artifacts = (
+        [a for a in result["artifacts"] if isinstance(a, dict)] if isinstance(result.get("artifacts"), list) else []
+    )
     artifact_text = "\n".join(t for t in (_parts_text(a.get("parts")) for a in artifacts) if t)
     data = [d for d in (_parts_data(a.get("parts")) for a in artifacts) if d is not UNSET]
     status = result.get("status") if isinstance(result.get("status"), dict) else {}
     message = status.get("message") if isinstance(status.get("message"), dict) else {}
-    files = [f for a in artifacts for f in _parts_files(a.get("parts"))] if artifacts else _parts_files(message.get("parts"))
+    files = (
+        [f for a in artifacts for f in _parts_files(a.get("parts"))]
+        if artifacts
+        else _parts_files(message.get("parts"))
+    )
     text = artifact_text or _parts_text(message.get("parts"))
     return _Read(text, status.get("state"), context_id, result.get("id") or None, data[-1] if data else UNSET, files)
 
@@ -140,7 +150,9 @@ async def _sse_data(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
         buffer += chunk
         while (match := separator.search(buffer)) is not None:
             event, buffer = buffer[: match.start()], buffer[match.end() :]
-            data = "\n".join(re.sub(r"^ ", "", line[5:]) for line in re.split(r"\r?\n", event) if line.startswith("data:"))
+            data = "\n".join(
+                re.sub(r"^ ", "", line[5:]) for line in re.split(r"\r?\n", event) if line.startswith("data:")
+            )
             if data:
                 yield data
 
@@ -156,7 +168,11 @@ class _A2AConnection:
         self._ids = 0
         outputs = card.get("defaultOutputModes") if isinstance(card.get("defaultOutputModes"), list) else []
         capabilities = card.get("capabilities") if isinstance(card.get("capabilities"), dict) else {}
-        self.capabilities: CrewCapabilities = {**_none(), "streaming": capabilities.get("streaming") is True, "structured_output": "application/json" in outputs}
+        self.capabilities: CrewCapabilities = {
+            **_none(),
+            "streaming": capabilities.get("streaming") is True,
+            "structured_output": "application/json" in outputs,
+        }
         self.name: str | None = card["name"] if isinstance(card.get("name"), str) else None
         self.description: str | None = card["description"] if isinstance(card.get("description"), str) else None
 
@@ -165,7 +181,9 @@ class _A2AConnection:
         client, owned = _http(spec, options)
         try:
             try:
-                response = await client.get(spec.card or "", headers={"Accept": "application/json", **_headers_of(spec)}, timeout=_timeout(spec))
+                response = await client.get(
+                    spec.card or "", headers={"Accept": "application/json", **_headers_of(spec)}, timeout=_timeout(spec)
+                )
                 if response.is_error:
                     raise RuntimeError(f"HTTP {response.status_code}")
                 card = response.json()
@@ -180,7 +198,12 @@ class _A2AConnection:
         return cls(spec, client, owned, card)
 
     def _message(self, input: TurnInput, context_id: str | None) -> dict[str, Any]:
-        message: dict[str, Any] = {"kind": "message", "role": "user", "messageId": str(uuid.uuid4()), "parts": _a2a_parts(input)}
+        message: dict[str, Any] = {
+            "kind": "message",
+            "role": "user",
+            "messageId": str(uuid.uuid4()),
+            "parts": _a2a_parts(input),
+        }
         if context_id:
             message["contextId"] = context_id
         return message
@@ -193,17 +216,27 @@ class _A2AConnection:
         return {"Content-Type": "application/json", "Accept": accept, **_headers_of(self._spec)}
 
     async def _call(self, method: str, params: dict[str, Any]) -> Any:
-        response = await self._client.post(self._endpoint, json=self._body(method, params), headers=self._request_headers("application/json"), timeout=_timeout(self._spec))
+        response = await self._client.post(
+            self._endpoint,
+            json=self._body(method, params),
+            headers=self._request_headers("application/json"),
+            timeout=_timeout(self._spec),
+        )
         if response.is_error:
             raise RemoteAgentError(f"A2A {method} to {self._endpoint} failed: HTTP {response.status_code}")
         body = response.json()
         if body.get("error"):
             error = body["error"]
-            raise RemoteAgentError(f"A2A {method} failed: {error.get('message') if isinstance(error, dict) and error.get('message') else json.dumps(error)}")
+            raise RemoteAgentError(
+                f"A2A {method} failed: {error.get('message') if isinstance(error, dict) and error.get('message') else json.dumps(error)}"
+            )
         return body.get("result")
 
     async def send(self, input: TurnInput, *, context_id: str | None = None) -> RemoteReply:
-        params = {"message": self._message(input, context_id), "configuration": {"blocking": True, "acceptedOutputModes": ["text/plain", "application/json"]}}
+        params = {
+            "message": self._message(input, context_id),
+            "configuration": {"blocking": True, "acceptedOutputModes": ["text/plain", "application/json"]},
+        }
         read = _result_text(await self._call("message/send", params))
         # A server may answer before the task finishes; poll it to the end.
         i = 0
@@ -226,14 +259,22 @@ class _A2AConnection:
         output: Any = UNSET
         status = ""
         state: str | None = None
-        async with self._client.stream("POST", self._endpoint, json=body, headers=self._request_headers("text/event-stream"), timeout=_timeout(self._spec)) as response:
+        async with self._client.stream(
+            "POST",
+            self._endpoint,
+            json=body,
+            headers=self._request_headers("text/event-stream"),
+            timeout=_timeout(self._spec),
+        ) as response:
             if response.is_error:
                 raise RemoteAgentError(f"A2A message/stream to {self._endpoint} failed: HTTP {response.status_code}")
             async for data in _sse_data(response.aiter_text()):
                 payload = json.loads(data)
                 if payload.get("error"):
                     error = payload["error"]
-                    raise RemoteAgentError(f"A2A message/stream failed: {error.get('message') if isinstance(error, dict) and error.get('message') else json.dumps(error)}")
+                    raise RemoteAgentError(
+                        f"A2A message/stream failed: {error.get('message') if isinstance(error, dict) and error.get('message') else json.dumps(error)}"
+                    )
                 event = payload.get("result")
                 if not isinstance(event, dict):
                     continue

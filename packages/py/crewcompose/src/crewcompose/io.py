@@ -47,7 +47,9 @@ def io_issues(doc: dict[str, Any]) -> list[IoIssue]:
                     at = pointer(["io", direction, modality, "types", i])
                     if modality != "file" and top != modality:
                         issues.append(
-                            IoIssue(at, f'"{type_}" is not an {modality} type; {modality} patterns start with "{modality}/"')
+                            IoIssue(
+                                at, f'"{type_}" is not an {modality} type; {modality} patterns start with "{modality}/"'
+                            )
                         )
                     if modality == "file" and top in _TOP_LEVEL:
                         issues.append(IoIssue(at, f'"{type_}" belongs under {top}, not file'))
@@ -112,7 +114,11 @@ def _template_sites(doc: dict[str, Any]) -> list[tuple[str, str]]:
 def _file_holes(doc: dict[str, Any]) -> list[IoIssue]:
     """Holes that name a file param itself (``{{params.photo}}``) rather than its media type, size, name or URL."""
     params = doc.get("params")
-    files = [name for name, schema in params.items() if is_object(schema) and "contentMediaType" in schema] if is_object(params) else []
+    files = (
+        [name for name, schema in params.items() if is_object(schema) and "contentMediaType" in schema]
+        if is_object(params)
+        else []
+    )
     issues: list[IoIssue] = []
     if not files:
         return issues

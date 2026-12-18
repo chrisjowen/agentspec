@@ -24,7 +24,9 @@ class NativeOutputAdapter(ReferenceAdapter):
     capabilities = {**CAPABILITIES, "output.json": Capability("native", "native, for this test")}
 
 
-async def test_native_subagent_always_uses_the_emulated_respond_tool_even_when_its_adapter_declares_output_native(tmp_path: Path) -> None:
+async def test_native_subagent_always_uses_the_emulated_respond_tool_even_when_its_adapter_declares_output_native(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: Lead.\n", encoding="utf-8")
     (tmp_path / "helper.yaml").write_text(
         "spec: agent/v1\nname: helper\nprompt: Helper.\noutput:\n  schema: { type: object, required: [verdict], properties: { verdict: { type: string } } }\n",
@@ -56,10 +58,17 @@ async def test_native_subagent_always_uses_the_emulated_respond_tool_even_when_i
 
 
 async def test_a_crew_member_answering_null_yields_an_output_event_with_output_none(tmp_path: Path) -> None:
-    (tmp_path / "a.yaml").write_text("spec: agent/v1\nname: a\nprompt: A.\noutput:\n  schema: { type: [object, 'null'] }\n", encoding="utf-8")
+    (tmp_path / "a.yaml").write_text(
+        "spec: agent/v1\nname: a\nprompt: A.\noutput:\n  schema: { type: [object, 'null'] }\n", encoding="utf-8"
+    )
     path = write_crew(
         tmp_path,
-        {"pattern": "committee@1", "members": {"a": {"agent": "file:./a.yaml"}}, "committee": {"rounds": 1}, "outcome": {"by": "last"}},
+        {
+            "pattern": "committee@1",
+            "members": {"a": {"agent": "file:./a.yaml"}},
+            "committee": {"rounds": 1},
+            "outcome": {"by": "last"},
+        },
         {},
     )
     model = ScriptedModel()
@@ -98,7 +107,12 @@ async def test_a_crew_member_answering_a_present_null_output_over_http_yields_an
 
     path = write_crew(
         tmp_path,
-        {"pattern": "committee@1", "members": {"r": {"remote": {"protocol": "http", "url": "http://agent/json"}}}, "committee": {"rounds": 1}, "outcome": {"by": "last"}},
+        {
+            "pattern": "committee@1",
+            "members": {"r": {"remote": {"protocol": "http", "url": "http://agent/json"}}},
+            "committee": {"rounds": 1},
+            "outcome": {"by": "last"},
+        },
         {},
     )
     options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(null_output)))
@@ -120,7 +134,12 @@ async def test_a_crew_member_answering_plain_text_over_http_yields_no_output_eve
 
     path = write_crew(
         tmp_path,
-        {"pattern": "committee@1", "members": {"r": {"remote": {"protocol": "http", "url": "http://agent/text"}}}, "committee": {"rounds": 1}, "outcome": {"by": "last"}},
+        {
+            "pattern": "committee@1",
+            "members": {"r": {"remote": {"protocol": "http", "url": "http://agent/text"}}},
+            "committee": {"rounds": 1},
+            "outcome": {"by": "last"},
+        },
         {},
     )
     options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(plain_text)))

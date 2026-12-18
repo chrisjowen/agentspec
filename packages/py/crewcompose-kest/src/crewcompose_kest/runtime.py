@@ -70,7 +70,9 @@ class Kest:
         if self.settings.signing_key is not None:
             value = secrets(self.settings.signing_key)
             if not value:
-                raise KestPolicyError(f"the kest signing key needs secret {self.settings.signing_key}, which is not available")
+                raise KestPolicyError(
+                    f"the kest signing key needs secret {self.settings.signing_key}, which is not available"
+                )
             try:
                 key = _read_key(value)
             except ValueError as error:
@@ -125,7 +127,9 @@ class Kest:
     def _load(self, path: Path, ref: str, engine: str | None) -> _Policy:
         engine_name = engine or path.suffix.lstrip(".")
         if engine_name not in _ENGINES:
-            raise KestPolicyError(f'policy "{ref}": say engine: rego or engine: cedar (the file is neither .rego nor .cedar)')
+            raise KestPolicyError(
+                f'policy "{ref}": say engine: rego or engine: cedar (the file is neither .rego nor .cedar)'
+            )
         with self._lock:
             cached = self._policies.get((path, engine_name))
             if cached is not None:
@@ -236,7 +240,7 @@ class Kest:
         reasons = self._reasons(policy, {**context, "resource": object_id})
         reason = "; ".join(reasons) if reasons else f"{kind} {object_id!r} is not allowed"
         verdict: Verdict = "ask" if config.get("on_deny") == "ask" else "deny"
-        return GuardOutcome(verdict, f'Kest policy {policy.ref} ({policy.engine_name}): {reason}')
+        return GuardOutcome(verdict, f"Kest policy {policy.ref} ({policy.engine_name}): {reason}")
 
     def decide(self, request: Mapping[str, Any], config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The kest gate decider (crew/v2): evaluate the gate's `with.policy`. A deny denies; an allow passes
@@ -276,7 +280,9 @@ class Kest:
             if lineage.trust is None:
                 trust = origin_score if origin_score is not None else self.settings.initial_trust
             else:
-                trust = self._kest.DefaultTrustEvaluator().calculate(origin_score if origin_score is not None else 100, [lineage.trust])
+                trust = self._kest.DefaultTrustEvaluator().calculate(
+                    origin_score if origin_score is not None else 100, [lineage.trust]
+                )
             taints = (set(lineage.taints) | set(added)) - set(removed)
             labels = {
                 "principal": self.principal,
@@ -350,7 +356,9 @@ class Kest:
             payload = self._kest.Passport._decode_payload(jws)
             principal = payload.get("labels", {}).get("principal")
             if principal not in providers or not hasattr(providers[principal], "public_key"):
-                raise LineageError(f"entry {payload.get('entry_id')} is signed by {principal!r}, whose key is not trusted")
+                raise LineageError(
+                    f"entry {payload.get('entry_id')} is signed by {principal!r}, whose key is not trusted"
+                )
         try:
             self._kest.PassportVerifier.verify(self._kest.Passport(entries=entries), providers)
         except ValueError as error:

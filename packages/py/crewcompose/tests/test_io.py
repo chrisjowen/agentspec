@@ -21,7 +21,13 @@ def test_accepts_the_issue_sketch() -> None:
                 },
                 "output": {"text": True, "audio": {"types": ["audio/mpeg"]}},
             },
-            params={"policy_document": {"type": "string", "contentMediaType": "application/pdf", "contentEncoding": "base64"}},
+            params={
+                "policy_document": {
+                    "type": "string",
+                    "contentMediaType": "application/pdf",
+                    "contentEncoding": "base64",
+                }
+            },
             guards={"before_turn": [{"handler": "h", "match": {"media": ["image/*", "audio/*"]}}]},
         )
     )
@@ -29,7 +35,9 @@ def test_accepts_the_issue_sketch() -> None:
 
 
 def test_accepts_boolean_modalities_and_integer_limits() -> None:
-    result = validate_agent(agent(io={"input": {"image": True, "file": {"max_bytes": 1000}}, "output": {"video": False}}))
+    result = validate_agent(
+        agent(io={"input": {"image": True, "file": {"max_bytes": 1000}}, "output": {"video": False}})
+    )
     assert result.diagnostics == []
 
 
@@ -40,10 +48,20 @@ INVALID: list[tuple[str, Any, str, str]] = [
     ("a malformed media type", agent(io={"input": {"image": {"types": ["png"]}}}), "schema", "/io/input/image"),
     ("an upper-case media type", agent(io={"input": {"image": {"types": ["image/PNG"]}}}), "schema", "/io/input/image"),
     ("empty types", agent(io={"input": {"image": {"types": []}}}), "schema", "/io/input/image"),
-    ("a malformed max_bytes", agent(io={"input": {"image": {"max_bytes": "10 megabytes"}}}), "schema", "/io/input/image"),
+    (
+        "a malformed max_bytes",
+        agent(io={"input": {"image": {"max_bytes": "10 megabytes"}}}),
+        "schema",
+        "/io/input/image",
+    ),
     ("a zero max_parts", agent(io={"input": {"image": {"max_parts": 0}}}), "schema", "/io/input/image"),
     ("a non-boolean text", agent(io={"output": {"text": "yes"}}), "schema", "/io/output/text"),
-    ("an audio type under image", agent(io={"input": {"image": {"types": ["audio/mpeg"]}}}), "io", "/io/input/image/types/0"),
+    (
+        "an audio type under image",
+        agent(io={"input": {"image": {"types": ["audio/mpeg"]}}}),
+        "io",
+        "/io/input/image/types/0",
+    ),
     (
         "an image type under file",
         agent(io={"output": {"file": {"types": ["application/pdf", "image/png"]}}}),
@@ -88,7 +106,13 @@ def test_accepts_templates_and_conditions_that_read_a_file_params_description() 
         agent(
             prompt="The policy is {{params.doc.size}} bytes of {{params.doc.media_type}}.",
             params={"doc": {"type": "string", "contentMediaType": "application/pdf", "contentEncoding": "base64"}},
-            tools={"t": {"type": "function", "description": "Read it.", "when": {"path": "params.doc.media_type", "equals": "application/pdf"}}},
+            tools={
+                "t": {
+                    "type": "function",
+                    "description": "Read it.",
+                    "when": {"path": "params.doc.media_type", "equals": "application/pdf"},
+                }
+            },
         )
     )
     assert result.diagnostics == []

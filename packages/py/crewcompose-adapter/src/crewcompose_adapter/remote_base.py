@@ -110,7 +110,13 @@ def _reply_parts(text: str, files: list[FilePart]) -> list[Part] | None:
 
 
 def _none() -> CrewCapabilities:
-    return {"native_subagents": False, "parallel_sessions": False, "structured_output": False, "streaming": False, "cost_reporting": False}
+    return {
+        "native_subagents": False,
+        "parallel_sessions": False,
+        "structured_output": False,
+        "streaming": False,
+        "cost_reporting": False,
+    }
 
 
 def _headers_of(spec: RemoteSpec) -> dict[str, str]:

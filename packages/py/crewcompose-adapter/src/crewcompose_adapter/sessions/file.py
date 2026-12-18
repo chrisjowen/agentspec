@@ -46,7 +46,11 @@ def file_name(value: str) -> str:
     Percent-encoded as JavaScript's `encodeURIComponent` does, with every upper-case letter
     percent-encoded too, so `UserA` (`%55ser%41`) and `usera` never fold onto the same file.
     """
-    return re.sub(r"%[0-9A-F]{2}|[A-Z]", lambda m: m.group(0) if len(m.group(0)) == 3 else f"%{ord(m.group(0)):02X}", encode_component(value))
+    return re.sub(
+        r"%[0-9A-F]{2}|[A-Z]",
+        lambda m: m.group(0) if len(m.group(0)) == 3 else f"%{ord(m.group(0)):02X}",
+        encode_component(value),
+    )
 
 
 class FileSessionStore:
@@ -69,7 +73,16 @@ class FileSessionStore:
         id = session.get("id") or str(uuid.uuid4())
         at = iso(self._now())
         rest = {k: copy.deepcopy(v) for k, v in session.items() if k != "id"}
-        record: SessionRecord = {**rest, "version": 1, "id": id, "generation": str(uuid.uuid4()), "createdAt": at, "updatedAt": at, "status": "active", "turns": 0}
+        record: SessionRecord = {
+            **rest,
+            "version": 1,
+            "id": id,
+            "generation": str(uuid.uuid4()),
+            "createdAt": at,
+            "updatedAt": at,
+            "status": "active",
+            "turns": 0,
+        }
         (self.dir / _IDS).mkdir(parents=True, exist_ok=True)
         try:
             with self._reservation(id).open("x", encoding="utf-8", newline="") as out:
@@ -102,7 +115,9 @@ class FileSessionStore:
             except FileNotFoundError:
                 raise SessionStoreError("not-found", f"no session {id}") from None
             if stored.session["generation"] != generation:
-                raise SessionStoreError("not-found", f"session {id} was deleted and replaced; this is a different session")
+                raise SessionStoreError(
+                    "not-found", f"session {id} was deleted and replaced; this is a different session"
+                )
             if check_append(id, stored.turns, turn) == "retry":
                 return
             # Drop a torn last line before appending, so the new turn starts on a line of its own.
@@ -122,7 +137,9 @@ class FileSessionStore:
             # A reservation whose session was never written (a crash between the two) holds no session.
             return None
 
-    async def list(self, *, agent: str | None = None, before: str | None = None, limit: int | None = None) -> list[SessionRecord]:
+    async def list(
+        self, *, agent: str | None = None, before: str | None = None, limit: int | None = None
+    ) -> list[SessionRecord]:
         records: list[SessionRecord] = []
         for folder in _entries(self.dir):
             if folder == _IDS or (agent is not None and folder != file_name(agent)):
@@ -179,7 +196,9 @@ def _read_session(file: Path, id: str) -> StoredSession:
     if not isinstance(first, dict) or first.get("id") != id or first.get("version") != 1:
         raise SessionStoreError("corrupt", f"{file}: not a session record for {id}")
     turns: list[TurnRecord] = parsed[1:]
-    return StoredSession(with_turns({**first, "updatedAt": first.get("createdAt"), "status": "active", "turns": 0}, turns), turns)
+    return StoredSession(
+        with_turns({**first, "updatedAt": first.get("createdAt"), "status": "active", "turns": 0}, turns), turns
+    )
 
 
 def _entries(directory: Path) -> list[str]:

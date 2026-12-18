@@ -48,7 +48,14 @@ class Usage:
 def usage_record(usage: Usage) -> dict[str, Any]:
     """A session's counters as a stored turn records them (the TypeScript adapter's `Usage` shape)."""
     tokens = {"input": usage.tokens.input, "output": usage.tokens.output, "total": usage.tokens.total}
-    return {"turns": usage.turns, "steps": usage.steps, "toolCalls": usage.tool_calls, "tokens": tokens, "costUsd": usage.cost_usd, "elapsedMs": usage.elapsed_ms}
+    return {
+        "turns": usage.turns,
+        "steps": usage.steps,
+        "toolCalls": usage.tool_calls,
+        "tokens": tokens,
+        "costUsd": usage.cost_usd,
+        "elapsedMs": usage.elapsed_ms,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,7 +249,9 @@ class SessionMeter:
         self._tool_calls += 1
         return None
 
-    async def run(self, work: Callable[[], Awaitable[T]], external: asyncio.Event | ExternalCancellation | None = None) -> T:
+    async def run(
+        self, work: Callable[[], Awaitable[T]], external: asyncio.Event | ExternalCancellation | None = None
+    ) -> T:
         """Run a turn under the wall-clock limits.
 
         When one trips (and `on_limit` does not extend it) the task running the turn is
@@ -264,7 +273,9 @@ class SessionMeter:
                 deadline = self._next_deadline()
                 waiting = {task} | ({stop} if stop is not None else set())
                 done, _ = await asyncio.wait(
-                    waiting, timeout=None if deadline is None else max(0.0, deadline[1] - _now()) / 1000, return_when=asyncio.FIRST_COMPLETED
+                    waiting,
+                    timeout=None if deadline is None else max(0.0, deadline[1] - _now()) / 1000,
+                    return_when=asyncio.FIRST_COMPLETED,
                 )
                 if task in done:
                     return task.result()
@@ -347,7 +358,9 @@ class SessionMeter:
             return ("timeout", session)
         return ("turn_timeout", turn)
 
-    async def _check(self, limit: LimitCap, used: Callable[[], float], *, reached: bool = False, ends_turn: bool = True) -> None:
+    async def _check(
+        self, limit: LimitCap, used: Callable[[], float], *, reached: bool = False, ends_turn: bool = True
+    ) -> None:
         """Trip `limit` when `used` passes its cap (or reaches it, for spend and time), unless an `on_limit` guard extends it.
 
         A trip that ends the turn is remembered; `timeout` and `on_exceeded: end_session` end the session too.
@@ -370,7 +383,9 @@ class SessionMeter:
         raise error
 
     async def _extend(self, limit: LimitCap, cap: float, used: float) -> bool:
-        decision = await self._policy.evaluate("on_limit", {"limit": limit, "cap": cap, "used": used, "counters": self.counters})
+        decision = await self._policy.evaluate(
+            "on_limit", {"limit": limit, "cap": cap, "used": used, "counters": self.counters}
+        )
         if not self._policy.guarded("on_limit") or decision.verdict != "allow":
             return False
         declared = self.spec.caps.get(limit, cap) if self.spec is not None else cap

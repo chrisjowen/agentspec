@@ -55,7 +55,9 @@ class InMemoryMemoryProvider(_Extracting):
         self._items: list[tuple[str, MemoryItem]] = []
         self._ids = 0
 
-    def seed(self, memory: str, text: str, scope: ScopeKey, *, created_at: str | None = None, id: str | None = None) -> MemoryItem:
+    def seed(
+        self, memory: str, text: str, scope: ScopeKey, *, created_at: str | None = None, id: str | None = None
+    ) -> MemoryItem:
         """Store an item as it is, for fixtures: `created_at` defaults to now."""
         if id is None:
             self._ids += 1
@@ -116,7 +118,13 @@ class FileMemoryProvider(_Extracting):
     `<file>.lock`, so a concurrent write can never bring back what was just forgotten.
     """
 
-    def __init__(self, dir: str | os.PathLike[str], *, extract: ExtractFacts | None = None, now: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self,
+        dir: str | os.PathLike[str],
+        *,
+        extract: ExtractFacts | None = None,
+        now: Callable[[], datetime] | None = None,
+    ) -> None:
         super().__init__(extract, now)
         self.dir = Path(dir)
 
@@ -140,12 +148,25 @@ class FileMemoryProvider(_Extracting):
                 if any(stale(row) for row in rows):
                     self._write(file, [row for row in rows if not stale(row)])
             with file.open("a", encoding="utf-8", newline="") as out:
-                out.write(_line({"id": item.id, "text": item.text, "createdAt": item.created_at, "scope": {"scope": item.scope.scope, "id": item.scope.id}}))
+                out.write(
+                    _line(
+                        {
+                            "id": item.id,
+                            "text": item.text,
+                            "createdAt": item.created_at,
+                            "scope": {"scope": item.scope.scope, "id": item.scope.id},
+                        }
+                    )
+                )
         return item
 
     async def list(self, request: MemoryRequest) -> list[MemoryItem]:
         rows = self._rows(self._file(request))
-        return [MemoryItem(row["id"], row["text"], row["createdAt"], request.scope) for row in rows if _owned(row, request.scope)]
+        return [
+            MemoryItem(row["id"], row["text"], row["createdAt"], request.scope)
+            for row in rows
+            if _owned(row, request.scope)
+        ]
 
     async def forget(self, request: MemoryRequest, ids: list[str] | None = None) -> int:
         file = self._file(request)
@@ -187,4 +208,6 @@ class InMemoryKnowledgeProvider:
 
     async def search(self, request: KnowledgeRequest) -> list[KnowledgeHit]:
         everything = [p for doc in self._documents.get(request.source, []) for p in passages(doc)]
-        return [replace(r.item, score=r.score) for r in rank(request.query, everything, lambda p: p.text, request.limit)]
+        return [
+            replace(r.item, score=r.score) for r in rank(request.query, everything, lambda p: p.text, request.limit)
+        ]

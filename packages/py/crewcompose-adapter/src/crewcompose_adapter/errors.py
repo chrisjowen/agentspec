@@ -40,7 +40,9 @@ class UnsupportedFeatureError(Exception):
 
     def __init__(self, harness: str, issues: list[UnsupportedIssue], subject: str = "this agent") -> None:
         """`subject` names what cannot run: an agent by default, or a crew."""
-        body = "\n".join(f"- {f'[{i.code}] ' if i.code else ''}{i.part} at {i.pointer or '/'}: {i.message}" for i in issues)
+        body = "\n".join(
+            f"- {f'[{i.code}] ' if i.code else ''}{i.part} at {i.pointer or '/'}: {i.message}" for i in issues
+        )
         super().__init__(f"{harness} cannot run {subject}:\n{body}")
         self.harness = harness
         self.issues = issues
@@ -97,5 +99,7 @@ class MediaError(Exception):
     sent; media is never dropped silently."""
 
     def __init__(self, problems: list[str]) -> None:
-        super().__init__(problems[0] if len(problems) == 1 else "media refused:\n" + "\n".join(f"- {p}" for p in problems))
+        super().__init__(
+            problems[0] if len(problems) == 1 else "media refused:\n" + "\n".join(f"- {p}" for p in problems)
+        )
         self.problems = problems

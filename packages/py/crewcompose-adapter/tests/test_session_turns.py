@@ -49,7 +49,9 @@ class CostingAdapter(ReferenceAdapter):
 
 
 async def test_keeps_the_reported_cost_on_a_withheld_turn(tmp_path: Path) -> None:
-    (tmp_path / "config.yaml").write_text("spec: agent/v1\nname: a\nprompt: a\nguards:\n  before_response: [{ handler: no }]\n")
+    (tmp_path / "config.yaml").write_text(
+        "spec: agent/v1\nname: a\nprompt: a\nguards:\n  before_response: [{ handler: no }]\n"
+    )
     sessions = MemorySessionStore()
     handlers = HandlerRegistry().guard("no", lambda *_: GuardDecision("deny", "withheld"))
     agent = await create_agent(tmp_path / "config.yaml", CostingAdapter("secret"), handlers=handlers, sessions=sessions)
@@ -76,10 +78,14 @@ async def test_tells_the_model_once_which_auto_facts_a_guard_refused(tmp_path: P
             ]
         )
     )
-    memory = InMemoryMemoryProvider(extract=lambda text, _response: [text[9:].strip(), "Likes tea."] if text.startswith("remember:") else [])
+    memory = InMemoryMemoryProvider(
+        extract=lambda text, _response: [text[9:].strip(), "Likes tea."] if text.startswith("remember:") else []
+    )
 
     def no_addresses(event: PolicyEvent, _config: dict[str, Any]) -> GuardDecision:
-        return GuardDecision("deny", "no addresses") if "Street" in str(event.data.get("text")) else GuardDecision("allow")
+        return (
+            GuardDecision("deny", "no addresses") if "Street" in str(event.data.get("text")) else GuardDecision("allow")
+        )
 
     handlers = HandlerRegistry().memory("mem", memory).guard("no-addresses", no_addresses)
     adapter = CostingAdapter("ok")

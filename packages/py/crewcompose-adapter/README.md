@@ -81,10 +81,12 @@ type, and an `ok` result has the whole response as `parts` beside the joined `te
 ```python
 from crewcompose_adapter import FilePart, TextPart
 
-result = await session.turn([
-    TextPart("Is this covered?"),
-    FilePart("image/jpeg", data=photo_bytes, name="bumper.jpg"),
-])
+result = await session.turn(
+    [
+        TextPart("Is this covered?"),
+        FilePart("image/jpeg", data=photo_bytes, name="bumper.jpg"),
+    ]
+)
 if result.status == "ok":
     for part in result.parts:
         if isinstance(part, FilePart) and part.media_type.startswith("audio/"):

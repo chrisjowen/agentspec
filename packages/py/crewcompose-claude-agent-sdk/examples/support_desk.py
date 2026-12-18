@@ -24,8 +24,14 @@ LIVE = "--live" in sys.argv
 
 def make_adapter() -> ClaudeAgentSdkAdapter:
     if LIVE:
-        env = {"ANTHROPIC_BASE_URL": "https://openrouter.ai/api", "ANTHROPIC_AUTH_TOKEN": os.environ["OPENROUTER_API_KEY"], "ANTHROPIC_API_KEY": ""}
-        return ClaudeAgentSdkAdapter(models={"claude-haiku": ModelOption("anthropic/claude-haiku-4.5", 200_000)}, sdk_options={"env": env})
+        env = {
+            "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+            "ANTHROPIC_AUTH_TOKEN": os.environ["OPENROUTER_API_KEY"],
+            "ANTHROPIC_API_KEY": "",
+        }
+        return ClaudeAgentSdkAdapter(
+            models={"claude-haiku": ModelOption("anthropic/claude-haiku-4.5", 200_000)}, sdk_options={"env": env}
+        )
     # The model: a script that plays both turns offline.
     script = ScriptedModel()
     script.push(
@@ -45,8 +51,14 @@ async def main() -> None:
         HandlerRegistry()
         .hook(
             "audit-log",
-            lambda event, config: print(f"  [audit {config.get('level', 'info')}] {event.name} {event.tool} ({event.verdict})"),
-            schema={"type": "object", "properties": {"level": {"enum": ["debug", "info", "warn"]}}, "additionalProperties": False},
+            lambda event, config: print(
+                f"  [audit {config.get('level', 'info')}] {event.name} {event.tool} ({event.verdict})"
+            ),
+            schema={
+                "type": "object",
+                "properties": {"level": {"enum": ["debug", "info", "warn"]}},
+                "additionalProperties": False,
+            },
         )
         .guard("ask-on", lambda event, config: GuardDecision("ask", "refunds need a human"))
     )
@@ -61,7 +73,12 @@ async def main() -> None:
         handlers=handlers,
         registry=DirectoryRegistry(ROOT / "registry", default_registry="crewcompose"),
         tools={
-            "lookup_order": lambda args, ctx: {"order_id": args["order_id"], "status": "shipped", "shipped_on": "2026-12-02", "arrives": "tomorrow"},
+            "lookup_order": lambda args, ctx: {
+                "order_id": args["order_id"],
+                "status": "shipped",
+                "shipped_on": "2026-12-02",
+                "arrives": "tomorrow",
+            },
             "refund_order": lambda args, ctx: f"refunded {args['order_id']} at {ctx.params['store']}",
         },
         approve=approve,

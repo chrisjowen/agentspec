@@ -36,7 +36,11 @@ class _OrchestratorBlock:
 def _orchestrator_block(crew: ResolvedCrew) -> _OrchestratorBlock:
     block = block_of(crew)
     lead = str(block.get("lead"))
-    delegates = [str(d) for d in block["delegates"]] if isinstance(block.get("delegates"), list) else [m.name for m in crew.members if m.name != lead]
+    delegates = (
+        [str(d) for d in block["delegates"]]
+        if isinstance(block.get("delegates"), list)
+        else [m.name for m in crew.members if m.name != lead]
+    )
     return _OrchestratorBlock(
         lead=lead,
         delegates=delegates,
@@ -61,7 +65,9 @@ def native_blocker(crew: ResolvedCrew, lead: str, delegate: str, adapters: Mappi
     if spec.agent.skills:
         return "it uses skills, which native sub-agents do not carry"
     if any(m.read == "auto" or m.write == "auto" for m in spec.agent.memory):
-        return "it has a memory source with read: auto or write: auto, which a native sub-agent cannot recall or extract"
+        return (
+            "it has a memory source with read: auto or write: auto, which a native sub-agent cannot recall or extract"
+        )
     if any(k.search == "auto" for k in spec.agent.knowledge):
         return "it has a knowledge source with search: auto, which a native sub-agent cannot recall"
     own_limits = spec.agent.limits is not None or bool(spec.overrides.limits)
@@ -89,9 +95,17 @@ class Orchestrator:
         issues: list[UnsupportedIssue] = []
         lead = next((m for m in members if m.name == block.lead), None)
         if lead is not None and lead.kind == "remote":
-            issues.append(UnsupportedIssue("crew.orchestrator", "/orchestrator/lead", f'the lead "{block.lead}" must be a local member: it is given the delegate tools'))
+            issues.append(
+                UnsupportedIssue(
+                    "crew.orchestrator",
+                    "/orchestrator/lead",
+                    f'the lead "{block.lead}" must be a local member: it is given the delegate tools',
+                )
+            )
         if block.lead in block.delegates:
-            issues.append(UnsupportedIssue("crew.orchestrator", "/orchestrator/delegates", "the lead cannot delegate to itself"))
+            issues.append(
+                UnsupportedIssue("crew.orchestrator", "/orchestrator/delegates", "the lead cannot delegate to itself")
+            )
         if block.mode == "native":
             for name in block.delegates:
                 member = next((m for m in members if m.name == name), None)
@@ -99,7 +113,13 @@ class Orchestrator:
                     continue
                 blocker = native_blocker(crew, block.lead, name, adapters)
                 if blocker:
-                    issues.append(UnsupportedIssue("crew.native_subagents", "/orchestrator/mode", f'mode native, but delegate "{name}" cannot be a native sub-agent: {blocker}'))
+                    issues.append(
+                        UnsupportedIssue(
+                            "crew.native_subagents",
+                            "/orchestrator/mode",
+                            f'mode native, but delegate "{name}" cannot be a native sub-agent: {blocker}',
+                        )
+                    )
         return PatternCheck([], issues)
 
     async def run(self, context: CrewContext) -> PatternOutcome:

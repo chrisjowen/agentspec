@@ -18,14 +18,28 @@ HANDLER = "kest"
 WITH_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "policy": {"type": "string", "pattern": "^file:", "description": "The Rego or Cedar policy, as a file: reference."},
+        "policy": {
+            "type": "string",
+            "pattern": "^file:",
+            "description": "The Rego or Cedar policy, as a file: reference.",
+        },
         "engine": {"enum": ["rego", "cedar"], "description": "Defaults to the policy file's extension."},
         "on_deny": {"enum": ["deny", "ask"], "description": "What a denial becomes (guards). Default deny."},
-        "on_allow": {"enum": ["ask", "approve"], "description": "What an allow becomes (gates). Default ask: the next decider decides."},
-        "classification": {"enum": ["system", "data", "critic", "snapshot", "sanitizer"], "description": "The recorded entry's Kest classification (hooks)."},
+        "on_allow": {
+            "enum": ["ask", "approve"],
+            "description": "What an allow becomes (gates). Default ask: the next decider decides.",
+        },
+        "classification": {
+            "enum": ["system", "data", "critic", "snapshot", "sanitizer"],
+            "description": "The recorded entry's Kest classification (hooks).",
+        },
         "add_taints": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "remove_taints": {"type": "array", "items": {"type": "string", "minLength": 1}},
-        "origin": {"type": "string", "minLength": 1, "description": "Where the result came from, as a Kest origin (hooks)."},
+        "origin": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the result came from, as a Kest origin (hooks).",
+        },
     },
     "additionalProperties": False,
 }

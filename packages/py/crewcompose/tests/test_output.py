@@ -9,11 +9,22 @@ from crewcompose import DirectoryRegistry, MemoryRegistry, create_lock, validate
 from helpers import ROOT, agent, at, codes
 
 registry = DirectoryRegistry(ROOT / "registry", default_registry="crewcompose")
-verdict = {"type": "object", "required": ["verdict"], "properties": {"verdict": {"enum": ["pass", "fail"]}, "summary": {"type": "string"}}}
+verdict = {
+    "type": "object",
+    "required": ["verdict"],
+    "properties": {"verdict": {"enum": ["pass", "fail"]}, "summary": {"type": "string"}},
+}
 
 
 def ui(**extra: Any) -> dict[str, Any]:
-    return agent(**{"extensions": ["ui@1"], "ui": {"library": "ui-lib://crewcompose/openui@1"}, "output": {"kind": "ui"}, **extra})
+    return agent(
+        **{
+            "extensions": ["ui@1"],
+            "ui": {"library": "ui-lib://crewcompose/openui@1"},
+            "output": {"kind": "ui"},
+            **extra,
+        }
+    )
 
 
 def test_accepts_an_inline_schema_a_text_pointer_and_retries() -> None:
@@ -76,11 +87,19 @@ def test_rejects_a_library_that_is_not_a_valid_ui_library_manifest() -> None:
     reg = MemoryRegistry(
         {
             "ext://crewcompose/ui": {
-                "1.0.0": {"extension.yaml": (ROOT / "registry/ext/crewcompose/ui/1.0.0/extension.yaml").read_text(encoding="utf-8")}
+                "1.0.0": {
+                    "extension.yaml": (ROOT / "registry/ext/crewcompose/ui/1.0.0/extension.yaml").read_text(
+                        encoding="utf-8"
+                    )
+                }
             },
-            "ui-lib://crewcompose/broken": {"1.0.0": {"library.yaml": "spec: ui-library/v1\nid: broken\nversion: 1.0.0\n"}},
+            "ui-lib://crewcompose/broken": {
+                "1.0.0": {"library.yaml": "spec: ui-library/v1\nid: broken\nversion: 1.0.0\n"}
+            },
             "ui-lib://crewcompose/badschema": {
-                "1.0.0": {"library.yaml": 'spec: ui-library/v1\nid: badschema\nversion: 1.0.0\nschema: { $ref: "#/nope" }\n'}
+                "1.0.0": {
+                    "library.yaml": 'spec: ui-library/v1\nid: badschema\nversion: 1.0.0\nschema: { $ref: "#/nope" }\n'
+                }
             },
         },
         default_registry="crewcompose",

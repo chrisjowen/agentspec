@@ -41,7 +41,9 @@ def _name(block: dict[str, Any]) -> str | None:
 def _file_part(block: dict[str, Any]) -> FilePart | None:
     """A standard media block as a file part: its bytes or its URL. None for a file id, which has neither."""
     mime = block.get("mime_type")
-    media_type = mime if isinstance(mime, str) else f"{'application' if block['type'] == 'file' else block['type']}/octet-stream"
+    media_type = (
+        mime if isinstance(mime, str) else f"{'application' if block['type'] == 'file' else block['type']}/octet-stream"
+    )
     if isinstance(block.get("base64"), str):
         return FilePart(media_type, data=base64.b64decode(block["base64"]), name=_name(block))
     if isinstance(block.get("url"), str):
@@ -76,6 +78,12 @@ def content_text(content: Any) -> str:
         for block in content:
             if isinstance(block, dict) and block.get("type") in MEDIA_BLOCKS:
                 continue
-            texts.append(block if isinstance(block, str) else str(block.get("text", block)) if isinstance(block, dict) else str(block))
+            texts.append(
+                block
+                if isinstance(block, str)
+                else str(block.get("text", block))
+                if isinstance(block, dict)
+                else str(block)
+            )
         return "\n".join(texts)
     return str(content)

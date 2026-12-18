@@ -147,10 +147,16 @@ def _check_used_by(
     listed = [p for p in used_by if isinstance(p, str)]
     for i, part in enumerate(listed):
         if not _part_exists(doc, part):
-            out.append(Diagnostic("used-by", pointer([*at, "used_by", i]), f'used_by names "{part}", which this file does not have'))
+            out.append(
+                Diagnostic(
+                    "used-by", pointer([*at, "used_by", i]), f'used_by names "{part}", which this file does not have'
+                )
+            )
     for part in derived:
         if part not in listed:
-            out.append(Diagnostic("used-by", pointer([*at, "used_by"]), f"{part} also uses {at[1]}; list it in used_by"))
+            out.append(
+                Diagnostic("used-by", pointer([*at, "used_by"]), f"{part} also uses {at[1]}; list it in used_by")
+            )
     return listed
 
 
@@ -211,7 +217,11 @@ def check_declarations(doc: Any, catalog: HandlerCatalog | None = None) -> tuple
                         f"secret {name} is used by nothing; remove it, or say what uses it in used_by",
                     )
                 )
-            declarations.secrets[name] = SecretNeed(optional=entry.get("optional") is True, users=users, used_by=listed if isinstance(entry.get("used_by"), list) else None)
+            declarations.secrets[name] = SecretNeed(
+                optional=entry.get("optional") is True,
+                users=users,
+                used_by=listed if isinstance(entry.get("used_by"), list) else None,
+            )
     else:
         for name, parts in derived.items():
             declarations.secrets[name] = SecretNeed(optional=False, users=sorted({*parts, *blocks(secret_uses, name)}))
@@ -222,7 +232,9 @@ def check_declarations(doc: Any, catalog: HandlerCatalog | None = None) -> tuple
         if name in environment:
             continue
         for ptr in use.pointers:
-            out.append(Diagnostic("undeclared-environment", ptr, f"environment value {name} is not declared under environment"))
+            out.append(
+                Diagnostic("undeclared-environment", ptr, f"environment value {name} is not declared under environment")
+            )
     for name, entry in environment.items():
         if not is_object(entry):
             continue

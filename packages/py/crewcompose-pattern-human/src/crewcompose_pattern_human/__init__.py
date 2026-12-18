@@ -55,7 +55,16 @@ async def decide(context: CrewContext, by: Sequence[str], request: HumanRequest)
     or the host's human channel; one that answers `ask` passes it on, and when all ask it is denied."""
     passed: list[str] = []
     for decider in by:
-        asked = HumanRequest(request.id, request.workflow, request.key, request.gate, request.question, request.context, list(passed), request.verdicts)
+        asked = HumanRequest(
+            request.id,
+            request.workflow,
+            request.key,
+            request.gate,
+            request.question,
+            request.context,
+            list(passed),
+            request.verdicts,
+        )
         if decider == "human":
             assert context.human is not None
             result = await context.human.ask(asked)
@@ -83,11 +92,27 @@ class Human:
         for i, decider in enumerate(block.by):
             if decider == "human":
                 if i != len(block.by) - 1:
-                    issues.append(UnsupportedIssue("crew.human", f"/human/by/{i}", "human must be the last decider: a person never passes a decision on"))
+                    issues.append(
+                        UnsupportedIssue(
+                            "crew.human",
+                            f"/human/by/{i}",
+                            "human must be the last decider: a person never passes a decision on",
+                        )
+                    )
                 if adapters.human is None:
-                    issues.append(UnsupportedIssue("crew.human", f"/human/by/{i}", "human@1 asks a person, but the host gave the crew no human channel"))
+                    issues.append(
+                        UnsupportedIssue(
+                            "crew.human",
+                            f"/human/by/{i}",
+                            "human@1 asks a person, but the host gave the crew no human channel",
+                        )
+                    )
             elif adapters.handlers is None or adapters.handlers.get_gate(decider[len("handler:") :]) is None:
-                issues.append(UnsupportedIssue("crew.human", f"/human/by/{i}", f'no gate handler "{decider[len("handler:") :]}" is registered'))
+                issues.append(
+                    UnsupportedIssue(
+                        "crew.human", f"/human/by/{i}", f'no gate handler "{decider[len("handler:") :]}" is registered'
+                    )
+                )
         return PatternCheck([], issues)
 
     async def run(self, context: CrewContext) -> PatternOutcome:
@@ -115,12 +140,19 @@ class Human:
             veto = await context.emit("on_approval", event)
             if veto.verdict == "deny":
                 decision = HumanDecision("deny", veto.reason or "denied by an on_approval guard")
-            outputs = {"proposal": proposal, **({"instructions": decision.instructions} if decision.instructions is not None else {})}
+            outputs = {
+                "proposal": proposal,
+                **({"instructions": decision.instructions} if decision.instructions is not None else {}),
+            }
             if decision.verdict == "approve":
                 if block.then is None:
                     return PatternOutcome("ok", answer=proposal, decision="approve", outputs=outputs)
-                conditions = f"\n\nConditions of the approval:\n{decision.instructions}" if decision.instructions else ""
-                done = await context.run_unit(block.then, f"{context.input}\n\nThis result was approved:\n{proposal}{conditions}")
+                conditions = (
+                    f"\n\nConditions of the approval:\n{decision.instructions}" if decision.instructions else ""
+                )
+                done = await context.run_unit(
+                    block.then, f"{context.input}\n\nThis result was approved:\n{proposal}{conditions}"
+                )
                 return PatternOutcome(done.status, answer=done.answer or "", decision="approve", outputs=outputs)
             if decision.verdict == "fix" and visit <= block.max_fixes:
                 guidance = decision.instructions or decision.reason or "no instructions given"

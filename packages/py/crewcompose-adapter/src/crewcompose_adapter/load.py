@@ -75,7 +75,9 @@ def load_agent_document(
     lock: Lock | None = None,
 ) -> ResolvedAgent:
     """Load an agent from an already parsed document. `file:` references resolve from `base_dir`."""
-    return _resolve_document(doc, registry, handlers, lock, None, str(base_dir) if base_dir is not None else None, [], None)
+    return _resolve_document(
+        doc, registry, handlers, lock, None, str(base_dir) if base_dir is not None else None, [], None
+    )
 
 
 def _load(
@@ -161,7 +163,9 @@ def _resolve_document(
     hooks = _resolve_handlers(state, doc.get("hooks"), "hooks")
     memory = resolve_memory(doc.get("memory"))
     knowledge = resolve_knowledge(state, doc.get("knowledge"))
-    output = resolve_output(doc, extensions, lambda raw, ptr, kind: fetch_part(state, raw, ptr, kind=kind), state.diagnostics)
+    output = resolve_output(
+        doc, extensions, lambda raw, ptr, kind: fetch_part(state, raw, ptr, kind=kind), state.diagnostics
+    )
     if state.diagnostics:
         raise AgentLoadError(file, state.diagnostics)
 
@@ -216,7 +220,9 @@ def _resolve_prompt(state: ResolveState, raw: str, params: list[str]) -> str | N
     return text
 
 
-def _function_tool(name: str, entry: dict[str, Any], source: str, declared: dict[str, Any], key: str) -> FunctionToolSpec:
+def _function_tool(
+    name: str, entry: dict[str, Any], source: str, declared: dict[str, Any], key: str
+) -> FunctionToolSpec:
     """A function tool; its `when:` comes from the entry that declared it (a tool set's `use` entry for its tools)."""
     parameters = entry.get("parameters")
     return FunctionToolSpec(

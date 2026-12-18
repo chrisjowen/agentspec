@@ -65,7 +65,9 @@ def resolve_memory(memory: Any) -> list[MemorySpec]:
 def session_policy(session: dict[str, Any]) -> SessionPolicy:
     """The `session:` block."""
     retention = session.get("retention")
-    return SessionPolicy(durable=session.get("durable") is True, retention=retention if isinstance(retention, str) else None)
+    return SessionPolicy(
+        durable=session.get("durable") is True, retention=retention if isinstance(retention, str) else None
+    )
 
 
 def document_glob(glob: str) -> re.Pattern[str]:
@@ -124,7 +126,9 @@ def resolve_knowledge(state: ResolveState, knowledge: Any) -> list[KnowledgeSpec
             issues = validate_issues(knowledge_validator, manifest)
             if issues:
                 for issue in issues:
-                    state.diagnostics.append(Diagnostic("schema", pointer, f"{raw}: knowledge.yaml{issue.pointer}: {issue.message}"))
+                    state.diagnostics.append(
+                        Diagnostic("schema", pointer, f"{raw}: knowledge.yaml{issue.pointer}: {issue.message}")
+                    )
                 continue
             globs = [document_glob(g) for g in manifest["documents"]]
             paths = [p for p in content.files if p != "knowledge.yaml" and any(g.search(p) for g in globs)]

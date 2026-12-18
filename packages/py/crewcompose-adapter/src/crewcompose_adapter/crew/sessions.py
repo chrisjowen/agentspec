@@ -168,7 +168,9 @@ class NativeDelegate:
     (unknown, never a misleading `0`).
     """
 
-    def __init__(self, name: str, session: NativeSession, reports_usage: bool, output: SessionOutput | None = None) -> None:
+    def __init__(
+        self, name: str, session: NativeSession, reports_usage: bool, output: SessionOutput | None = None
+    ) -> None:
         self._name = name
         self._session = session
         self._policy: Policy = session.plan.policy
@@ -184,10 +186,14 @@ class NativeDelegate:
 
     async def before(self, task: str) -> MemberReply | None:
         if self._state == "new":
-            start = await self._policy.evaluate("on_session_start", {"params": self._session.plan.params, "resumed": False})
+            start = await self._policy.evaluate(
+                "on_session_start", {"params": self._session.plan.params, "resumed": False}
+            )
             self._state = "refused" if start.verdict == "deny" else "open"
             if self._state == "refused":
-                return MemberReply("denied", reason=f"on_session_start was denied{f': {start.reason}' if start.reason else ''}")
+                return MemberReply(
+                    "denied", reason=f"on_session_start was denied{f': {start.reason}' if start.reason else ''}"
+                )
             self._turns = await self._session.start()
         if self._state != "open":
             return MemberReply("denied", reason=f"{self._name}'s session has ended")
@@ -225,11 +231,20 @@ class NativeDelegate:
                 errors = output_errors(spec, value)
             if errors:
                 reason = "; ".join(errors)
-                invalid = TurnResult("invalid", event="output", reason=reason, cost_usd=reported_cost_usd, code="output-invalid", errors=errors)
+                invalid = TurnResult(
+                    "invalid",
+                    event="output",
+                    reason=reason,
+                    cost_usd=reported_cost_usd,
+                    code="output-invalid",
+                    errors=errors,
+                )
                 await self._turns.append(self._at, task, invalid)
                 return MemberReply("withheld", reason=f"output-invalid: {reason}", reported_cost_usd=reported_cost_usd)
             self._answers += 1
-            shaped = await answer(spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}")
+            shaped = await answer(
+                spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}"
+            )
             text, output, ui = shaped.text, shaped.output, shaped.ui
         extra: dict[str, Any] = {}
         if output is not UNSET:
@@ -237,16 +252,22 @@ class NativeDelegate:
         if ui is not None:
             extra["ui"] = ui
         response = await self._policy.evaluate("before_response", {"input": task, "response": text, **extra})
-        after = await self._policy.evaluate("after_turn", {"input": task, "response": text if response.verdict == "allow" else None})
+        after = await self._policy.evaluate(
+            "after_turn", {"input": task, "response": text if response.verdict == "allow" else None}
+        )
         if after.verdict == "deny":
             self._state = "ended"
         ended = self._state == "ended"
         if response.verdict == "deny":
             reason = response.reason or "withheld"
-            withheld = TurnResult("withheld", event="before_response", reason=reason, ended=ended, cost_usd=reported_cost_usd)
+            withheld = TurnResult(
+                "withheld", event="before_response", reason=reason, ended=ended, cost_usd=reported_cost_usd
+            )
             await self._turns.append(self._at, task, withheld)
             return MemberReply("withheld", reason=reason, reported_cost_usd=reported_cost_usd)
-        await self._turns.append(self._at, task, TurnResult("ok", text=text, ended=ended, cost_usd=reported_cost_usd, output=output, ui=ui))
+        await self._turns.append(
+            self._at, task, TurnResult("ok", text=text, ended=ended, cost_usd=reported_cost_usd, output=output, ui=ui)
+        )
         return MemberReply("ok", text=text, output=output, ui=ui, reported_cost_usd=reported_cost_usd)
 
     async def stop(self) -> None:

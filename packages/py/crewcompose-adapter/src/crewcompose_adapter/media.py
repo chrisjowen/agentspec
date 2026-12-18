@@ -143,7 +143,13 @@ def is_parts(value: Any) -> bool:
 
 def _describe(part: Any) -> str:
     if isinstance(part, FilePart):
-        fields = {"type": "file", "media_type": part.media_type, "data": "<bytes>" if part.data is not None else None, "url": part.url, "name": part.name}
+        fields = {
+            "type": "file",
+            "media_type": part.media_type,
+            "data": "<bytes>" if part.data is not None else None,
+            "url": part.url,
+            "name": part.name,
+        }
         return json.dumps({k: v for k, v in fields.items() if v is not None})
     if isinstance(part, TextPart):
         return json.dumps({"type": "text", "text": part.text})
@@ -158,9 +164,15 @@ def normalise_input(input: TurnInput) -> list[Part]:
     for part in parts:
         if isinstance(part, TextPart) and isinstance(part.text, str):
             continue
-        if isinstance(part, FilePart) and isinstance(part.media_type, str) and (part.data is not None) != (part.url is not None):
+        if (
+            isinstance(part, FilePart)
+            and isinstance(part.media_type, str)
+            and (part.data is not None) != (part.url is not None)
+        ):
             continue
-        raise MediaError([f"invalid part {_describe(part)}: a file part has a media_type and exactly one of data and url"])
+        raise MediaError(
+            [f"invalid part {_describe(part)}: a file part has a media_type and exactly one of data and url"]
+        )
     return parts
 
 

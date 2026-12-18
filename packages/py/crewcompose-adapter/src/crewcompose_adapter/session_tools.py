@@ -40,7 +40,9 @@ class SessionExtras:
     inherited_cwd: str | None = None
 
 
-def agent_prompt(definition: ResolvedAgent, params: dict[str, Any], options: AgentOptions, appliers: dict[str, ExtensionApplier]) -> str:
+def agent_prompt(
+    definition: ResolvedAgent, params: dict[str, Any], options: AgentOptions, appliers: dict[str, ExtensionApplier]
+) -> str:
     """The session's prompt: the agent's own, rendered with its params, then what each extension block adds."""
     render = options.render_prompt
     parts = [render(definition.prompt, params) if render else definition.prompt]
@@ -57,7 +59,12 @@ def agent_prompt(definition: ResolvedAgent, params: dict[str, Any], options: Age
 
 def needs_of(options: AgentOptions) -> Needs:
     """What pre-flight and placeholder filling resolve secrets and environment values with."""
-    return Needs(options.secrets, options.environment, options.tool_secrets, frozenset(f"tools.{name}" for name in options.doubles))
+    return Needs(
+        options.secrets,
+        options.environment,
+        options.tool_secrets,
+        frozenset(f"tools.{name}" for name in options.doubles),
+    )
 
 
 def agent_tools(
@@ -85,7 +92,9 @@ def agent_tools(
     for tool in enabled:
         if tool.kind != "remote" or tool.name in options.doubles:
             continue
-        spec = fill_remote_secrets(tool.remote, needs.secrets, f'remote agent tool "{tool.name}"', needs.environment, root.environment)
+        spec = fill_remote_secrets(
+            tool.remote, needs.secrets, f'remote agent tool "{tool.name}"', needs.environment, root.environment
+        )
         remotes[tool.name] = spec
         endpoint = spec.card or spec.url
         if workspace.boundaries and endpoint is not None and not workspace.allows_url(endpoint):

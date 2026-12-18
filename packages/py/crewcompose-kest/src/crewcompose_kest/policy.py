@@ -73,7 +73,11 @@ def _kest_entries(document: Mapping[str, Any]) -> Iterable[Mapping[str, Any]]:
 
 def _referenced_files(document: Mapping[str, Any]) -> Iterable[str]:
     """The agent files an agent or crew document references with `file:`: members, templates and agent tools."""
-    holders = [*(document.get("members") or {}).values(), *(document.get("templates") or {}).values(), *(document.get("tools") or {}).values()]
+    holders = [
+        *(document.get("members") or {}).values(),
+        *(document.get("templates") or {}).values(),
+        *(document.get("tools") or {}).values(),
+    ]
     for holder in holders:
         if isinstance(holder, dict):
             for key in ("agent", "ref"):

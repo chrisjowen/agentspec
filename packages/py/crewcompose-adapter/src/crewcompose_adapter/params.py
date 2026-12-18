@@ -47,7 +47,11 @@ def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str,
     for key, schema in agent.params.items():
         if key in supplied:
             value = supplied[key]
-            params[key] = _file_value(key, schema, value, problems) if _is_file_param(schema) and isinstance(value, FilePart) and _is_part(value) else value
+            params[key] = (
+                _file_value(key, schema, value, problems)
+                if _is_file_param(schema) and isinstance(value, FilePart) and _is_part(value)
+                else value
+            )
         elif "default" in schema:
             params[key] = copy.deepcopy(schema["default"])
         else:
@@ -57,14 +61,21 @@ def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str,
         for error in errors:
             where = "".join(f"/{p}" for p in error.absolute_path)
             problems.append(f'param "{key}"{where}: {error.message}')
-        if not errors and _is_base64_param(schema) and isinstance(params[key], str) and decode_base64(params[key]) is None:
+        if (
+            not errors
+            and _is_base64_param(schema)
+            and isinstance(params[key], str)
+            and decode_base64(params[key]) is None
+        ):
             problems.append(f'param "{key}": is not valid base64')
     if problems:
         raise ParamsError(problems)
     return params
 
 
-def describe_params(agent: ResolvedAgent, params: dict[str, Any], supplied: dict[str, Any] | None = None) -> dict[str, Any]:
+def describe_params(
+    agent: ResolvedAgent, params: dict[str, Any], supplied: dict[str, Any] | None = None
+) -> dict[str, Any]:
     """Params as templates, ``when:`` conditions, prompts, extension appliers and guards see them: a
     file param is described (its media type and size, or its URL), never inlined (SPEC.md §5.1). A
     file the host supplied as a part keeps its own media type and name."""

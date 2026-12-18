@@ -1,7 +1,7 @@
 """The SessionStore conformance cases: the same cases every store (the memory and file stores here, and any optional backend package) must pass.
 
-    from crewcompose_adapter.conformance import session_store_conformance_test
-    test_my_store = session_store_conformance_test(lambda: MyStore(...), reopen=lambda: MyStore(...))
+from crewcompose_adapter.conformance import session_store_conformance_test
+test_my_store = session_store_conformance_test(lambda: MyStore(...), reopen=lambda: MyStore(...))
 """
 
 from __future__ import annotations
@@ -52,7 +52,9 @@ async def _rejects(code: str, action: Awaitable[Any]) -> None:
 
 
 async def _creates_and_loads(store: SessionStore) -> None:
-    created = await store.create({"agent": "desk", "params": {"tier": "pro"}, "identity": {"user": "u1"}, "agentHash": "sha256-a"})
+    created = await store.create(
+        {"agent": "desk", "params": {"tier": "pro"}, "identity": {"user": "u1"}, "agentHash": "sha256-a"}
+    )
     _check(created["version"] == 1 and created["turns"] == 0 and created["status"] == "active", f"created {created}")
     await store.append_turn(created["id"], created["generation"], turn_record(0))
     await store.append_turn(created["id"], created["generation"], turn_record(1))
@@ -74,14 +76,22 @@ async def _keeps_a_given_id(store: SessionStore) -> None:
 
 
 async def _creates_one_of_two_at_once(store: SessionStore) -> None:
-    results = await asyncio.gather(*(store.create({"id": "raced", "agent": agent, "params": {}}) for agent in ("alpha", "beta")), return_exceptions=True)
+    results = await asyncio.gather(
+        *(store.create({"id": "raced", "agent": agent, "params": {}}) for agent in ("alpha", "beta")),
+        return_exceptions=True,
+    )
     created = [r for r in results if not isinstance(r, BaseException)]
     _check(len(created) == 1, f"exactly one create should succeed: {results}")
     refused = [r for r in results if isinstance(r, BaseException)]
-    _check(all(isinstance(r, SessionStoreError) and r.code == "conflict" for r in refused), f"the other should be a conflict: {refused}")
+    _check(
+        all(isinstance(r, SessionStoreError) and r.code == "conflict" for r in refused),
+        f"the other should be a conflict: {refused}",
+    )
     await store.append_turn("raced", created[0]["generation"], turn_record(0))
     loaded = await store.load("raced")
-    _check(loaded is not None and loaded.session["agent"] == created[0]["agent"], "the session should be the one created")
+    _check(
+        loaded is not None and loaded.session["agent"] == created[0]["agent"], "the session should be the one created"
+    )
     listed = [s["agent"] for s in await store.list() if s["id"] == "raced"]
     _check(listed == [created[0]["agent"]], f"exactly one session should be listed: {listed}")
 
@@ -103,7 +113,9 @@ async def _retry_in_another_order(store: SessionStore) -> None:
     call = {"tool": "look", "args": {"query": "q", "options": {"limit": 2, "tags": ["a", "b"]}}, "verdict": "allow"}
     await store.append_turn(id, generation, turn_record(0, toolCalls=[call]))
     reordered: Any = dict(reversed(turn_record(0).items()))
-    reordered["toolCalls"] = [{"verdict": "allow", "args": {"options": {"tags": ["a", "b"], "limit": 2}, "query": "q"}, "tool": "look"}]
+    reordered["toolCalls"] = [
+        {"verdict": "allow", "args": {"options": {"tags": ["a", "b"], "limit": 2}, "query": "q"}, "tool": "look"}
+    ]
     await store.append_turn(id, generation, reordered)
     reordered["toolCalls"] = [{**call, "args": {"query": "q", "options": {"limit": 2, "tags": ["b", "a"]}}}]
     await _rejects("conflict", store.append_turn(id, generation, reordered))
@@ -170,11 +182,16 @@ async def _deletes(store: SessionStore) -> None:
 async def _concurrent_appends(store: SessionStore) -> None:
     created = await store.create({"agent": "desk", "params": {}})
     id, generation = created["id"], created["generation"]
-    results = await asyncio.gather(*(store.append_turn(id, generation, turn_record(i)) for i in range(4)), return_exceptions=True)
+    results = await asyncio.gather(
+        *(store.append_turn(id, generation, turn_record(i)) for i in range(4)), return_exceptions=True
+    )
     loaded = await store.load(id)
     assert loaded is not None
     _check([t["index"] for t in loaded.turns] == list(range(len(loaded.turns))), "stored turns are contiguous")
-    _check(sum(1 for r in results if not isinstance(r, BaseException)) == len(loaded.turns), "every append that succeeded is stored")
+    _check(
+        sum(1 for r in results if not isinstance(r, BaseException)) == len(loaded.turns),
+        "every append that succeeded is stored",
+    )
 
 
 _CASES: dict[str, Callable[[SessionStore], Awaitable[None]]] = {
@@ -222,7 +239,9 @@ def session_store_cases(durable: bool) -> list[str]:
     return [*_CASES, *([_DURABLE] if durable else [])]
 
 
-def session_store_conformance_test(open_store: StoreFactory, *, reopen: StoreFactory | None = None) -> Callable[..., Any]:
+def session_store_conformance_test(
+    open_store: StoreFactory, *, reopen: StoreFactory | None = None
+) -> Callable[..., Any]:
     """A pytest test, parametrized over every SessionStore case, for one store. Assign it to a `test_*` name.
 
     `reopen` makes a new store instance over the same data as the last `open_store`, for durable stores; omit it for stores that are not.

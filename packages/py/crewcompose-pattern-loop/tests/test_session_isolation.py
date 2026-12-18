@@ -77,7 +77,11 @@ async def test_nested_pattern_body_gets_a_fresh_session_each_iteration_too(tmp_p
             "name": "loop-isolation-nested",
             "pattern": "loop@1",
             "members": {"writer": {"agent": "file:./writer.yaml"}, "editor": {"agent": "file:./editor.yaml"}},
-            "loop": {"max_iterations": 3, "until": {"decision": "pass"}, "body": {"pattern": "review@1", "review": {"generator": "writer", "critic": "editor"}}},
+            "loop": {
+                "max_iterations": 3,
+                "until": {"decision": "pass"},
+                "body": {"pattern": "review@1", "review": {"generator": "writer", "critic": "editor"}},
+            },
         },
     )
     adapter = _Counting(replies={"editor": ["fail", "pass"]})

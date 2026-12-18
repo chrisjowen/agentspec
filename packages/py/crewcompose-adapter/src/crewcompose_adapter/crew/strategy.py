@@ -57,7 +57,12 @@ class PatternCheckContext(dict[str, HarnessAdapter]):
     (it is that mapping, as checks written before it expect), the crew's handlers and the host's
     human channel."""
 
-    def __init__(self, adapters: Mapping[str, HarnessAdapter], handlers: HandlerRegistry | None = None, human: HumanChannel | None = None) -> None:
+    def __init__(
+        self,
+        adapters: Mapping[str, HarnessAdapter],
+        handlers: HandlerRegistry | None = None,
+        human: HumanChannel | None = None,
+    ) -> None:
         super().__init__(adapters)
         self.handlers = handlers
         self.human = human

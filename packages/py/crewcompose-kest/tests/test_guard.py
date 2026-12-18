@@ -22,7 +22,9 @@ def test_rego_allows_and_denies_with_the_policys_reason(kest: Kest) -> None:
 
 
 def test_rego_sees_the_lineage_taints(kest: Kest) -> None:
-    kest.record(KestEvent("after_tool_call", {"result": "page"}, "s1", "ops", {"tool": "fetch"}), {"add_taints": ["internet"]})
+    kest.record(
+        KestEvent("after_tool_call", {"result": "page"}, "s1", "ops", {"tool": "fetch"}), {"add_taints": ["internet"]}
+    )
     denied = kest.check(shell("ls"), {"policy": "file:./shell.rego"})
     assert denied.verdict == "deny"
     assert denied.reason == "Kest policy file:./shell.rego (rego): tool 'shell' is not allowed"
@@ -31,13 +33,25 @@ def test_rego_sees_the_lineage_taints(kest: Kest) -> None:
 
 
 def test_cedar_reads_the_trust_score(kest: Kest) -> None:
-    message = KestEvent("before_message", {"message": {"content": "deploy", "round": 1.5, "reply_to": None}}, "run", "crew", {"from": "lead", "to": "ops"})
+    message = KestEvent(
+        "before_message",
+        {"message": {"content": "deploy", "round": 1.5, "reply_to": None}},
+        "run",
+        "crew",
+        {"from": "lead", "to": "ops"},
+    )
     rule = {"policy": "file:./messages.cedar"}
     assert kest.check(message, rule).verdict == "allow"
-    kest.record(KestEvent("after_tool_call", {"result": "x"}, "run:lead", "lead", {"tool": "fetch"}), {"origin": "third_party_api"})
+    kest.record(
+        KestEvent("after_tool_call", {"result": "x"}, "run:lead", "lead", {"tool": "fetch"}),
+        {"origin": "third_party_api"},
+    )
     assert kest.state("run")["trust_score"] == 60
     assert kest.check(message, rule).verdict == "allow"
-    kest.record(KestEvent("after_tool_call", {"result": "y"}, "run:lead", "lead", {"tool": "fetch"}), {"origin": "third_party_api"})
+    kest.record(
+        KestEvent("after_tool_call", {"result": "y"}, "run:lead", "lead", {"tool": "fetch"}),
+        {"origin": "third_party_api"},
+    )
     assert kest.state("run")["trust_score"] == 36
     denied = kest.check(message, rule)
     assert denied.verdict == "deny"
@@ -75,16 +89,22 @@ async def test_through_crewcompose_a_failing_kest_guard_denies(kest: Kest) -> No
     policy = policy_for(kest, {}, {"before_tool_call": [{"with": {"policy": "file:./missing.rego"}}]})
     decision = await policy.evaluate("before_tool_call", {"args": {"command": "ls"}}, tool="shell")
     assert decision.verdict == "deny"
-    assert decision.reason is not None and 'guard "kest" failed' in decision.reason and "cannot be read" in decision.reason
+    assert (
+        decision.reason is not None and 'guard "kest" failed' in decision.reason and "cannot be read" in decision.reason
+    )
 
 
 async def test_through_crewcompose_the_guard_allows_denies_and_respects_match(kest: Kest) -> None:
-    policy = policy_for(kest, {}, {"before_tool_call": [{"match": {"tool": "shell"}, "with": {"policy": "file:./shell.rego"}}]})
+    policy = policy_for(
+        kest, {}, {"before_tool_call": [{"match": {"tool": "shell"}, "with": {"policy": "file:./shell.rego"}}]}
+    )
     assert (await policy.evaluate("before_tool_call", {"args": {"command": "ls"}}, tool="shell")).verdict == "allow"
     denied = await policy.evaluate("before_tool_call", {"args": {"command": "rm -rf /"}}, tool="shell")
     assert (denied.verdict, denied.reason) == ("deny", "Kest policy file:./shell.rego (rego): rm is not allowed here")
     # The entry matches only `shell`.
-    assert (await policy.evaluate("before_tool_call", {"args": {"command": "rm -rf /"}}, tool="other")).verdict == "allow"
+    assert (
+        await policy.evaluate("before_tool_call", {"args": {"command": "rm -rf /"}}, tool="other")
+    ).verdict == "allow"
 
 
 def test_without_kest_the_handlers_say_how_to_install_it(monkeypatch: pytest.MonkeyPatch, policies: Path) -> None:
@@ -98,7 +118,9 @@ def test_without_kest_the_handlers_say_how_to_install_it(monkeypatch: pytest.Mon
     assert 'pip install "crewcompose-kest[kest]"' in message
 
 
-def test_without_the_engines_extra_the_guard_says_which_to_install(monkeypatch: pytest.MonkeyPatch, policies: Path) -> None:
+def test_without_the_engines_extra_the_guard_says_which_to_install(
+    monkeypatch: pytest.MonkeyPatch, policies: Path
+) -> None:
     kest = make_kest(policies)
     monkeypatch.setitem(sys.modules, "regopy", None)
     with pytest.raises(KestNotInstalledError, match=r'pip install "kest\[rego\]"'):
@@ -115,7 +137,12 @@ def test_the_context_has_kests_shape(kest: Kest) -> None:
         "trust_score": 100,
         "taints": [],
     }
-    assert context["object"] == {"id": "shell", "kind": "tool", "tool": "shell", "attributes": {"args": {"command": "ls"}}}
+    assert context["object"] == {
+        "id": "shell",
+        "kind": "tool",
+        "tool": "shell",
+        "attributes": {"args": {"command": "ls"}},
+    }
     assert context["environment"]["is_root"] is True
     assert context["environment"]["policy_names"] == ["shell"]
     assert (context["principal"], context["trust_score"]) == ("spiffe://test/agents", 100)

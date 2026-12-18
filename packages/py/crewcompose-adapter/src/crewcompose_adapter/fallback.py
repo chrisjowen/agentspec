@@ -157,7 +157,9 @@ class ModelFallback:
                 continue
             self._tried.add(family)
             from_ = self.current if self.current is not None else "unknown"
-            decision = await self.policy.evaluate("on_model_switch", {"from": from_, "to": family, "reason": error.error_class})
+            decision = await self.policy.evaluate(
+                "on_model_switch", {"from": from_, "to": family, "reason": error.error_class}
+            )
             if decision.verdict == "deny":
                 return FallbackDecision("fail", error=error)
             self.switches.append(ModelSwitch(from_, family, error.error_class))

@@ -57,7 +57,13 @@ def write_agent(tmp_path: Path, agent: dict[str, Any]) -> Path:
 
 
 def test_modalities_patterns_and_sizes() -> None:
-    assert [modality_of(t) for t in ("image/png", "AUDIO/mpeg", "video/mp4", "application/pdf", "nonsense")] == ["image", "audio", "video", "file", "file"]
+    assert [modality_of(t) for t in ("image/png", "AUDIO/mpeg", "video/mp4", "application/pdf", "nonsense")] == [
+        "image",
+        "audio",
+        "video",
+        "file",
+        "file",
+    ]
     assert media_matches("image/*", "image/png") and media_matches("image/png", "Image/PNG; charset=x")
     assert not media_matches("image/png", "image/jpeg") and not media_matches("audio/*", "image/png")
     assert [parse_bytes(v) for v in (7, "1b", "512kb", "10MB", "1gb")] == [7, 1, 512_000, 10_000_000, 1_000_000_000]
@@ -68,7 +74,16 @@ def test_modalities_patterns_and_sizes() -> None:
 def test_resolve_io_applies_defaults() -> None:
     plain = resolve_io(None)
     assert plain.input == IoDirection() and plain.output == IoDirection()
-    io = resolve_io({"input": {"text": False, "image": {"types": ["image/png"], "max_bytes": "1kb", "max_parts": 2}, "audio": True, "video": False}})
+    io = resolve_io(
+        {
+            "input": {
+                "text": False,
+                "image": {"types": ["image/png"], "max_bytes": "1kb", "max_parts": 2},
+                "audio": True,
+                "video": False,
+            }
+        }
+    )
     assert io.input.text is False
     assert io.input.image == ModalitySpec(["image/png"], 1_000, 2)
     assert io.input.audio == ModalitySpec() and io.input.video is None and io.input.file is None
@@ -81,13 +96,19 @@ def test_parts_helpers() -> None:
         normalise_input([FilePart("image/png")])
     with pytest.raises(MediaError, match="<bytes>"):
         normalise_input([FilePart("image/png", data=b"x", url="https://x")])
-    assert is_parts([TextPart("a"), PNG]) and not is_parts([]) and not is_parts(["a"]) and not is_parts({"type": "text"})
+    assert (
+        is_parts([TextPart("a"), PNG]) and not is_parts([]) and not is_parts(["a"]) and not is_parts({"type": "text"})
+    )
     assert not is_parts([FilePart("image/png")]), "neither data nor url"
     assert not is_parts([FilePart("image/png", data=b"x", url="https://x")]), "both data and url"
     parts = [TextPart("a"), PNG, TextPart("b")]
     assert text_of(parts) == "a\nb"
     assert part_info(PNG) == {"type": "file", "media_type": "image/png", "size": 4, "name": "dot.png"}
-    assert part_info(FilePart("image/png", url="https://x")) == {"type": "file", "media_type": "image/png", "url": "https://x"}
+    assert part_info(FilePart("image/png", url="https://x")) == {
+        "type": "file",
+        "media_type": "image/png",
+        "url": "https://x",
+    }
     assert media_of([TextPart("a")]) == ({}, None)
     assert media_of(parts) == ({"parts": [part_info(PNG)]}, ["image/png"])
 
@@ -108,7 +129,11 @@ def test_wire_form_and_base64() -> None:
 
 def test_check_parts_lists_every_problem() -> None:
     io = IoDirection(text=False, image=ModalitySpec(["image/png"], max_bytes=3, max_parts=1))
-    problems = check_parts(io, [TextPart("hi"), TextPart(""), PNG, FilePart("image/jpeg", data=b"x"), FilePart("audio/mpeg", data=b"x")], "turn")
+    problems = check_parts(
+        io,
+        [TextPart("hi"), TextPart(""), PNG, FilePart("image/jpeg", data=b"x"), FilePart("audio/mpeg", data=b"x")],
+        "turn",
+    )
     assert problems == [
         "turn: text is not accepted",
         "turn: image/png (dot.png) is 4 bytes, over max_bytes 3",
@@ -140,7 +165,12 @@ def test_media_match_and_capabilities(tmp_path: Path) -> None:
     assert not matches(Match(media=["audio/*"]), event)
     assert not matches(Match(media=["*"]), PolicyEvent("before_turn", {}, SessionInfo("s", "a", {})))
 
-    agent = load_agent(write_agent(tmp_path, {"io": {"input": {"image": True, "audio": False}, "output": {"file": {"types": ["application/pdf"]}}}}))
+    agent = load_agent(
+        write_agent(
+            tmp_path,
+            {"io": {"input": {"image": True, "audio": False}, "output": {"file": {"types": ["application/pdf"]}}}},
+        )
+    )
     io_used = [used for used in parts_used(agent) if used[0].startswith("io.")]
     assert io_used == [("io.input.image", "/io/input/image"), ("io.output.file", "/io/output/file")]
     older = {part: c for part, c in CAPABILITIES.items() if not part.startswith("io.")}
@@ -171,7 +201,9 @@ async def test_a_turn_with_parts(tmp_path: Path) -> None:
     path = write_agent(tmp_path, {"io": {"input": {"image": True}, "output": {"audio": True}}, "hooks": hooks})
     model = ScriptedModel()
     agent = await create_agent(path, ReferenceAdapter(model), handlers=handlers)
-    model.push([{"parts": [{"type": "text", "text": "Hello."}, {"type": "file", "media_type": "audio/mpeg", "data": "SUQz"}]}])
+    model.push(
+        [{"parts": [{"type": "text", "text": "Hello."}, {"type": "file", "media_type": "audio/mpeg", "data": "SUQz"}]}]
+    )
     result = await agent.run([TextPart("what is this?"), PNG])
     assert result.status == "ok" and result.text == "Hello."
     assert result.parts == [TextPart("Hello."), FilePart("audio/mpeg", data=b"ID3")]
@@ -212,7 +244,9 @@ class TextOnlyAdapter(ReferenceAdapter):
 
 
 async def test_a_harness_without_send_parts_is_named(tmp_path: Path) -> None:
-    agent = await create_agent(write_agent(tmp_path, {"io": {"input": {"image": True}}}), TextOnlyAdapter(ScriptedModel()))
+    agent = await create_agent(
+        write_agent(tmp_path, {"io": {"input": {"image": True}}}), TextOnlyAdapter(ScriptedModel())
+    )
     with pytest.raises(MediaError, match="reference: this harness session cannot take file parts"):
         await agent.run([PNG])
 
@@ -220,23 +254,40 @@ async def test_a_harness_without_send_parts_is_named(tmp_path: Path) -> None:
 async def test_tools_carry_media(tmp_path: Path) -> None:
     tools = {"snap": {"type": "function", "description": "Snap."}}
     path = write_agent(tmp_path, {"io": {"input": {"image": True}}, "tools": tools})
-    agent = await create_agent(path, ReferenceAdapter(ScriptedModel()), tools={"snap": lambda _args, _ctx: [TextPart("taken"), PNG]})
+    agent = await create_agent(
+        path, ReferenceAdapter(ScriptedModel()), tools={"snap": lambda _args, _ctx: [TextPart("taken"), PNG]}
+    )
     (tool,) = agent.plan().tools
     assert await tool.invoke_parts({}) == [TextPart("taken"), PNG]
     with pytest.raises(MediaError, match="must call invoke_parts"):
         await tool.invoke({})
 
-    plain = await create_agent(write_agent(tmp_path, {"tools": tools}), ReferenceAdapter(ScriptedModel()), tools={"snap": lambda _a, _c: [PNG]})
+    plain = await create_agent(
+        write_agent(tmp_path, {"tools": tools}), ReferenceAdapter(ScriptedModel()), tools={"snap": lambda _a, _c: [PNG]}
+    )
     with pytest.raises(MediaError, match=r'tool "snap" result \(io\.input\): image/png'):
         await plain.plan().tools[0].invoke_parts({})
-    text = await create_agent(write_agent(tmp_path, {"tools": tools}), ReferenceAdapter(ScriptedModel()), tools={"snap": lambda _a, _c: {"n": 1}})
+    text = await create_agent(
+        write_agent(tmp_path, {"tools": tools}),
+        ReferenceAdapter(ScriptedModel()),
+        tools={"snap": lambda _a, _c: {"n": 1}},
+    )
     assert await text.plan().tools[0].invoke_parts({}) == [TextPart('{"n":1}')]
 
 
 def test_file_arguments() -> None:
-    schema = {"properties": {"photo": {"type": "string", "contentMediaType": "image/png", "contentEncoding": "base64"}, "url": {"type": "string", "contentMediaType": "image/png"}}}
-    assert file_arguments(schema, {"photo": "iVBORw==", "url": "https://x"}) == [{"type": "file", "media_type": "image/png", "size": 4, "name": "photo"}]
-    assert file_arguments(schema, {"photo": "not base64!"}) == [{"type": "file", "media_type": "image/png", "name": "photo"}]
+    schema = {
+        "properties": {
+            "photo": {"type": "string", "contentMediaType": "image/png", "contentEncoding": "base64"},
+            "url": {"type": "string", "contentMediaType": "image/png"},
+        }
+    }
+    assert file_arguments(schema, {"photo": "iVBORw==", "url": "https://x"}) == [
+        {"type": "file", "media_type": "image/png", "size": 4, "name": "photo"}
+    ]
+    assert file_arguments(schema, {"photo": "not base64!"}) == [
+        {"type": "file", "media_type": "image/png", "name": "photo"}
+    ]
     assert file_arguments(None, {"photo": "iVBORw=="}) == []
 
 
@@ -251,13 +302,24 @@ async def test_file_params(tmp_path: Path) -> None:
         seen.append(values)
         return prompt
 
-    agent = await create_agent(write_agent(tmp_path, {"params": params}), ReferenceAdapter(ScriptedModel()), render_prompt=render)
+    agent = await create_agent(
+        write_agent(tmp_path, {"params": params}), ReferenceAdapter(ScriptedModel()), render_prompt=render
+    )
     resolved = agent.definition
-    assert validate_params(resolved, {"doc": FilePart("application/pdf", data=b"%PDF")}) == {"doc": "JVBERg==", "photo": "https://x/default.png"}
-    assert validate_params(resolved, {"doc": "JVBERg==", "photo": FilePart("image/png", url="https://x/p.png")})["photo"] == "https://x/p.png"
+    assert validate_params(resolved, {"doc": FilePart("application/pdf", data=b"%PDF")}) == {
+        "doc": "JVBERg==",
+        "photo": "https://x/default.png",
+    }
+    assert (
+        validate_params(resolved, {"doc": "JVBERg==", "photo": FilePart("image/png", url="https://x/p.png")})["photo"]
+        == "https://x/p.png"
+    )
     with pytest.raises(ParamsError) as refused:
         validate_params(resolved, {"doc": "not base64!", "photo": FilePart("audio/mpeg", url="https://x/a.mp3")})
-    assert refused.value.problems == ['param "doc": is not valid base64', 'param "photo": audio/mpeg does not match contentMediaType image/*']
+    assert refused.value.problems == [
+        'param "doc": is not valid base64',
+        'param "photo": audio/mpeg does not match contentMediaType image/*',
+    ]
     with pytest.raises(ParamsError, match="give the file's bytes"):
         validate_params(resolved, {"doc": FilePart("application/pdf", url="https://x/a.pdf")})
     with pytest.raises(ParamsError):
@@ -269,7 +331,11 @@ async def test_file_params(tmp_path: Path) -> None:
         "photo": {"type": "file", "media_type": "image/*", "url": "https://x/p.png"},
     }
     plan = agent.plan({"doc": "JVBERg=="})
-    assert plan.params["doc"] == "JVBERg==" and seen[-1]["doc"] == {"type": "file", "media_type": "application/pdf", "size": 4}
+    assert plan.params["doc"] == "JVBERg==" and seen[-1]["doc"] == {
+        "type": "file",
+        "media_type": "application/pdf",
+        "size": 4,
+    }
 
 
 async def test_http_remote_carries_parts() -> None:
@@ -277,20 +343,37 @@ async def test_http_remote_carries_parts() -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"output": "here", "parts": [{"type": "file", "media_type": "image/png", "data": "iVBORw==", "name": "r.png"}]})
+        return httpx.Response(
+            200,
+            json={
+                "output": "here",
+                "parts": [{"type": "file", "media_type": "image/png", "data": "iVBORw==", "name": "r.png"}],
+            },
+        )
 
     options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     connection = await connect_remote(RemoteSpec("http", url="http://agent/json"), options)
     reply = await connection.send([TextPart("look"), PNG])
-    assert sent == [{"input": "look", "context_id": None, "parts": [{"type": "file", "media_type": "image/png", "data": "iVBORw==", "name": "dot.png"}]}]
-    assert reply.text == "here" and reply.parts == [TextPart("here"), FilePart("image/png", data=b"\x89PNG", name="r.png")]
+    assert sent == [
+        {
+            "input": "look",
+            "context_id": None,
+            "parts": [{"type": "file", "media_type": "image/png", "data": "iVBORw==", "name": "dot.png"}],
+        }
+    ]
+    assert reply.text == "here" and reply.parts == [
+        TextPart("here"),
+        FilePart("image/png", data=b"\x89PNG", name="r.png"),
+    ]
     await connection.send("just text")
     assert sent[-1] == {"input": "just text", "context_id": None}
 
 
 async def test_http_remote_refuses_malformed_base64_parts() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"output": "here", "parts": [{"type": "file", "media_type": "image/png", "data": "not base64!"}]})
+        return httpx.Response(
+            200, json={"output": "here", "parts": [{"type": "file", "media_type": "image/png", "data": "not base64!"}]}
+        )
 
     options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     connection = await connect_remote(RemoteSpec("http", url="http://agent/json"), options)
@@ -310,7 +393,11 @@ async def test_a2a_remote_refuses_malformed_base64_file_part() -> None:
             json={
                 "jsonrpc": "2.0",
                 "id": body["id"],
-                "result": {"kind": "message", "role": "agent", "parts": [{"kind": "file", "file": {"bytes": "not base64!", "mimeType": "image/png"}}]},
+                "result": {
+                    "kind": "message",
+                    "role": "agent",
+                    "parts": [{"kind": "file", "file": {"bytes": "not base64!", "mimeType": "image/png"}}],
+                },
             },
         )
 
@@ -336,16 +423,31 @@ def test_mcp_files() -> None:
     with pytest.raises(MediaError, match="invalid base64"):
         mcp_files([{"type": "image", "data": "not base64!", "mimeType": "image/png"}])
     with pytest.raises(MediaError, match="invalid base64"):
-        mcp_files([{"type": "resource", "resource": {"uri": "file:///a.pdf", "mimeType": "application/pdf", "blob": "not base64!"}}])
+        mcp_files(
+            [
+                {
+                    "type": "resource",
+                    "resource": {"uri": "file:///a.pdf", "mimeType": "application/pdf", "blob": "not base64!"},
+                }
+            ]
+        )
 
 
 async def test_templates_and_when_read_a_file_params_description(tmp_path: Path) -> None:
     agent_file = {
         "prompt": "Read the {{params.photo.media_type}} ({{params.photo.size}} bytes).",
         "params": {"photo": {"type": "string", "contentMediaType": "image/*", "contentEncoding": "base64"}},
-        "tools": {"crop": {"type": "function", "description": "Crop.", "when": {"path": "params.photo.media_type", "equals": "image/png"}}},
+        "tools": {
+            "crop": {
+                "type": "function",
+                "description": "Crop.",
+                "when": {"path": "params.photo.media_type", "equals": "image/png"},
+            }
+        },
     }
-    agent = await create_agent(write_agent(tmp_path, agent_file), ReferenceAdapter(ScriptedModel()), tools={"crop": lambda _a, _c: "cropped"})
+    agent = await create_agent(
+        write_agent(tmp_path, agent_file), ReferenceAdapter(ScriptedModel()), tools={"crop": lambda _a, _c: "cropped"}
+    )
     png = agent.plan({"photo": PNG})
     assert png.prompt == "Read the image/png (4 bytes)."
     assert [t.name for t in png.tools] == ["crop"]

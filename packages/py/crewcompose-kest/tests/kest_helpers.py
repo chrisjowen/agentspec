@@ -20,8 +20,8 @@ def write_policies(tmp_path: Path) -> Path:
         "package test.shell\n"
         "import rego.v1\n"
         "default allow := false\n"
-        "allow if { not startswith(input.object.attributes.args.command, \"rm \"); not \"internet\" in input.taints }\n"
-        "reason := \"rm is not allowed here\" if startswith(input.object.attributes.args.command, \"rm \")\n"
+        'allow if { not startswith(input.object.attributes.args.command, "rm "); not "internet" in input.taints }\n'
+        'reason := "rm is not allowed here" if startswith(input.object.attributes.args.command, "rm ")\n'
     )
     (tmp_path / "messages.cedar").write_text(
         "permit (principal, action, resource);\n"
@@ -31,7 +31,9 @@ def write_policies(tmp_path: Path) -> Path:
 
 
 def make_kest(policies: Path) -> Kest:
-    return Kest(KestSettings(principal="spiffe://test/agents", signing_key="KEST_SIGNING_KEY"), root=policies, secrets=secrets)
+    return Kest(
+        KestSettings(principal="spiffe://test/agents", signing_key="KEST_SIGNING_KEY"), root=policies, secrets=secrets
+    )
 
 
 def policy_for(kest: Kest, hooks: dict, guards: dict, session: str = "s1", agent: str = "agent") -> Policy:
@@ -45,7 +47,9 @@ def policy_for(kest: Kest, hooks: dict, guards: dict, session: str = "s1", agent
                     "kest",
                     e.get("with", {}),
                     f"/{event}/{i}",
-                    Match(**{("from_" if k == "from" else k): [v] for k, v in e["match"].items()}) if "match" in e else None,
+                    Match(**{("from_" if k == "from" else k): [v] for k, v in e["match"].items()})
+                    if "match" in e
+                    else None,
                 )
                 for i, e in enumerate(items)
             ]
@@ -62,7 +66,9 @@ def policy_for(kest: Kest, hooks: dict, guards: dict, session: str = "s1", agent
 
 def example_crew():
     """The kest-crew example, loaded and bound: its crew, its two members and the Kest that guards them."""
-    crew = load_crew(EXAMPLE / "crew.yaml", registry=DirectoryRegistry(str(ROOT / "registry"), default_registry="crewcompose"))
+    crew = load_crew(
+        EXAMPLE / "crew.yaml", registry=DirectoryRegistry(str(ROOT / "registry"), default_registry="crewcompose")
+    )
     lead, operator = (member.agent for member in crew.members)
     kest = Kest(load_settings(EXAMPLE / "agents" / "lead.yaml"), secrets=secrets).bind(EXAMPLE / "crew.yaml")
     handlers = register_kest(HandlerRegistry(), kest)

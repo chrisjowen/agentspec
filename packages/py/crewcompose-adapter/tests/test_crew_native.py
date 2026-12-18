@@ -29,11 +29,21 @@ from reference_adapter import CREW, ReferenceAdapter
 async def test_a_native_delegates_own_spend_counts_against_the_crew_run_too(tmp_path: Path) -> None:
     path = write_crew(
         tmp_path,
-        {"pattern": "orchestrator@1", "members": {"lead": {"agent": "file:./lead.yaml"}, "helper": {"agent": "file:./helper.yaml"}}, "orchestrator": {"lead": "lead"}},
+        {
+            "pattern": "orchestrator@1",
+            "members": {"lead": {"agent": "file:./lead.yaml"}, "helper": {"agent": "file:./helper.yaml"}},
+            "orchestrator": {"lead": "lead"},
+        },
         {"lead": "Lead.", "helper": "Helper."},
     )
     model = ScriptedModel()
-    model.push([{"tool_calls": [{"name": "helper", "args": {"prompt": "one"}}]}, {"text": "Helped.", "usage": {"cost_usd": 0.3}}, {"text": "Done."}])
+    model.push(
+        [
+            {"tool_calls": [{"name": "helper", "args": {"prompt": "one"}}]},
+            {"text": "Helped.", "usage": {"cost_usd": 0.3}},
+            {"text": "Done."},
+        ]
+    )
     crew = await create_crew(path, ReferenceAdapter(model), registry=REGISTRY)
     result = await crew.run("Go")
     assert result.text == "Done."
@@ -46,9 +56,13 @@ class NoDelegateUsageAdapter(ReferenceAdapter):
     crew = {**CREW, "delegate_usage_reporting": False}
 
 
-async def test_refuses_mode_native_for_a_delegate_with_its_own_limits_without_delegate_usage_reporting(tmp_path: Path) -> None:
+async def test_refuses_mode_native_for_a_delegate_with_its_own_limits_without_delegate_usage_reporting(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: Lead.\n", encoding="utf-8")
-    (tmp_path / "helper.yaml").write_text("spec: agent/v1\nname: helper\nprompt: Helper.\nlimits: { max_turns: 3 }\n", encoding="utf-8")
+    (tmp_path / "helper.yaml").write_text(
+        "spec: agent/v1\nname: helper\nprompt: Helper.\nlimits: { max_turns: 3 }\n", encoding="utf-8"
+    )
     path = tmp_path / "crew.yaml"
     path.write_text(
         json.dumps(
@@ -67,7 +81,9 @@ async def test_refuses_mode_native_for_a_delegate_with_its_own_limits_without_de
 
 
 async def test_stores_a_native_delegates_session_and_each_delegation_with_the_crews_retention(tmp_path: Path) -> None:
-    (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: You are lead.\nsession: { retention: 1d }\n")
+    (tmp_path / "lead.yaml").write_text(
+        "spec: agent/v1\nname: lead\nprompt: You are lead.\nsession: { retention: 1d }\n"
+    )
     (tmp_path / "helper.yaml").write_text(
         "spec: agent/v1\nname: helper\nprompt: You are helper.\n"
         "hooks:\n  on_session_start: [{ handler: record }]\n  on_session_end: [{ handler: record }]\n"
@@ -99,7 +115,11 @@ async def test_stores_a_native_delegates_session_and_each_delegation_with_the_cr
         events.append(f"{event.name} resumed={event.data.get('resumed')}")
 
     def no_secret(event: PolicyEvent, _config: dict[str, Any]) -> GuardDecision:
-        return GuardDecision("deny", "no secrets") if "secret" in str(event.data.get("response") or "") else GuardDecision("allow")
+        return (
+            GuardDecision("deny", "no secrets")
+            if "secret" in str(event.data.get("response") or "")
+            else GuardDecision("allow")
+        )
 
     handlers = HandlerRegistry().hook("record", record).guard("no-secret", no_secret)
     sessions = MemorySessionStore()
@@ -170,7 +190,9 @@ async def test_a_native_delegation_a_limit_refuses_is_stored_like_a_denied_one()
     async def start() -> Any:
         return SimpleNamespace(append=append)
 
-    delegate = NativeDelegate("helper", NativeSession(SimpleNamespace(policy=policy, params={}, limits=meter), start), True)  # type: ignore[arg-type]
+    delegate = NativeDelegate(
+        "helper", NativeSession(SimpleNamespace(policy=policy, params={}, limits=meter), start), True
+    )  # type: ignore[arg-type]
     assert await delegate.before("one") is None
     await delegate.after("one", "answer")
     refused = await delegate.before("two")

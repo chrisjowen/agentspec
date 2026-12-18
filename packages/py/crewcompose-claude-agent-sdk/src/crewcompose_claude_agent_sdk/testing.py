@@ -26,7 +26,11 @@ from crewcompose_adapter.conformance import ScriptedModel
 from . import ClaudeAgentSdkAdapter
 from .media import content_text, response_files
 
-_INIT_PARAMS = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake-claude", "version": "0"}}
+_INIT_PARAMS = {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {"name": "fake-claude", "version": "0"},
+}
 
 #: A tool name the fake CLI treats as a genuine execution crash (PostToolUseFailure), not a graceful tool error.
 CRASH_TOOL = "__crash__"
@@ -54,7 +58,9 @@ class _StdioMcp:
     async def request(self, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         assert self._process.stdin is not None and self._process.stdout is not None
         request_id = next(self._ids)
-        self._process.stdin.write((json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}}) + "\n").encode())
+        self._process.stdin.write(
+            (json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}}) + "\n").encode()
+        )
         await self._process.stdin.drain()
         while True:
             line = await self._process.stdout.readline()
@@ -151,7 +157,13 @@ class FakeClaudeCode(Transport):
         return await future
 
     async def _mcp(self, server: str, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        response = await self._request({"subtype": "mcp_message", "server_name": server, "message": {"jsonrpc": "2.0", "id": next(self._rpc), "method": method, "params": params or {}}})
+        response = await self._request(
+            {
+                "subtype": "mcp_message",
+                "server_name": server,
+                "message": {"jsonrpc": "2.0", "id": next(self._rpc), "method": method, "params": params or {}},
+            }
+        )
         return response.get("mcp_response") or {}
 
     async def _handle(self, message: dict[str, Any]) -> None:
@@ -161,11 +173,31 @@ class FakeClaudeCode(Transport):
                 response: dict[str, Any] = {}
                 if body.get("subtype") == "initialize":
                     await self._setup(body)
-                    response = {"commands": [], "agents": [], "output_style": "default", "available_output_styles": ["default"], "models": [], "account": {}}
+                    response = {
+                        "commands": [],
+                        "agents": [],
+                        "output_style": "default",
+                        "available_output_styles": ["default"],
+                        "models": [],
+                        "account": {},
+                    }
                 elif body.get("subtype") == "mcp_status":
-                    servers = [*((name, tools) for name, tools in self._sdk_servers.items()), *((name, tools) for name, (_, tools) in self._external.items())]
-                    response = {"mcpServers": [{"name": name, "status": "connected", "tools": [{"name": t} for t in tools]} for name, tools in servers]}
-                await self._send({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": response}})
+                    servers = [
+                        *((name, tools) for name, tools in self._sdk_servers.items()),
+                        *((name, tools) for name, (_, tools) in self._external.items()),
+                    ]
+                    response = {
+                        "mcpServers": [
+                            {"name": name, "status": "connected", "tools": [{"name": t} for t in tools]}
+                            for name, tools in servers
+                        ]
+                    }
+                await self._send(
+                    {
+                        "type": "control_response",
+                        "response": {"subtype": "success", "request_id": message["request_id"], "response": response},
+                    }
+                )
             elif message.get("type") == "user":
                 await self._turn((message.get("message") or {}).get("content"))
 
@@ -183,14 +215,31 @@ class FakeClaudeCode(Transport):
                 listed = await client.request("tools/list")
                 self._external[name] = (client, [t["name"] for t in (listed.get("result") or {}).get("tools", [])])
 
-    async def _run_hooks(self, event: str, tool_name: str, extra: dict[str, Any], tool_use_id: str) -> list[dict[str, Any]]:
+    async def _run_hooks(
+        self, event: str, tool_name: str, extra: dict[str, Any], tool_use_id: str
+    ) -> list[dict[str, Any]]:
         outputs = []
         for matcher in self._hooks.get(event, []):
             if matcher.get("matcher") and not re.fullmatch(f"(?:{matcher['matcher']})", tool_name):
                 continue
             for callback_id in matcher.get("hookCallbackIds", []):
-                payload = {"hook_event_name": event, "session_id": self._session, "tool_name": tool_name, "tool_use_id": tool_use_id, **extra}
-                outputs.append(await self._request({"subtype": "hook_callback", "callback_id": callback_id, "tool_use_id": tool_use_id, "input": payload}))
+                payload = {
+                    "hook_event_name": event,
+                    "session_id": self._session,
+                    "tool_name": tool_name,
+                    "tool_use_id": tool_use_id,
+                    **extra,
+                }
+                outputs.append(
+                    await self._request(
+                        {
+                            "subtype": "hook_callback",
+                            "callback_id": callback_id,
+                            "tool_use_id": tool_use_id,
+                            "input": payload,
+                        }
+                    )
+                )
         return outputs
 
     async def _call_tool(self, name: str, args: dict[str, Any]) -> tuple[list[Any], bool]:
@@ -200,12 +249,16 @@ class FakeClaudeCode(Transport):
             if tool in self._sdk_servers.get(server, []):
                 response = await self._mcp(server, "tools/call", {"name": tool, "arguments": args})
                 result = response.get("result") or {}
-                return result.get("content") or [{"type": "text", "text": json.dumps(response.get("error"))}], bool(result.get("isError") or response.get("error"))
+                return result.get("content") or [{"type": "text", "text": json.dumps(response.get("error"))}], bool(
+                    result.get("isError") or response.get("error")
+                )
             if server in self._external and tool in self._external[server][1]:
                 response = await self._external[server][0].request("tools/call", {"name": tool, "arguments": args})
                 result = response.get("result") or {}
                 return result.get("content") or [], bool(result.get("isError"))
-        return [{"type": "text", "text": f"<tool_use_error>Error: No such tool available: {name}</tool_use_error>"}], True
+        return [
+            {"type": "text", "text": f"<tool_use_error>Error: No such tool available: {name}</tool_use_error>"}
+        ], True
 
     def _all_tools(self) -> list[str]:
         return [
@@ -227,12 +280,21 @@ class FakeClaudeCode(Transport):
         """PreToolUse, the call (an Agent call runs the sub-agent's own loop) and PostToolUse for one call."""
         where = {"agent_id": f"agent-{agent}", "agent_type": agent} if agent is not None else {}
         pre = await self._run_hooks("PreToolUse", call["name"], {"tool_input": call["input"], **where}, call["id"])
-        denied = next((o.get("hookSpecificOutput") for o in pre if (o.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"), None)
+        denied = next(
+            (
+                o.get("hookSpecificOutput")
+                for o in pre
+                if (o.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny"
+            ),
+            None,
+        )
         if denied:
             return denied.get("permissionDecisionReason", "denied"), True
         if call["name"] == CRASH_TOOL:
             message = call["input"].get("message") if isinstance(call["input"].get("message"), str) else "tool crashed"
-            post = await self._run_hooks("PostToolUseFailure", call["name"], {"tool_input": call["input"], "error": message, **where}, call["id"])
+            post = await self._run_hooks(
+                "PostToolUseFailure", call["name"], {"tool_input": call["input"], "error": message, **where}, call["id"]
+            )
             text = message
             for output in post:
                 context = (output.get("hookSpecificOutput") or {}).get("additionalContext")
@@ -246,7 +308,12 @@ class FakeClaudeCode(Transport):
             blocks, is_error = await self._call_tool(call["name"], call["input"])
         text = content_text(blocks)
         shown = blocks
-        post = await self._run_hooks("PostToolUse", call["name"], {"tool_input": call["input"], "tool_response": {"content": blocks, "isError": is_error}, **where}, call["id"])
+        post = await self._run_hooks(
+            "PostToolUse",
+            call["name"],
+            {"tool_input": call["input"], "tool_response": {"content": blocks, "isError": is_error}, **where},
+            call["id"],
+        )
         for output in post:
             specific = output.get("hookSpecificOutput") or {}
             replaced = specific.get("updatedMCPToolOutput", specific.get("updatedToolOutput"))
@@ -274,16 +341,28 @@ class FakeClaudeCode(Transport):
             calls = []
             for c in step.tool_calls:
                 name = self._harness_name(c.name, c.mcp, allowed)
-                tool_input = {"description": f"Delegate to {c.name}", "prompt": str(c.args.get("prompt", "")), "subagent_type": c.name} if name == "Agent" else c.args
+                tool_input = (
+                    {
+                        "description": f"Delegate to {c.name}",
+                        "prompt": str(c.args.get("prompt", "")),
+                        "subagent_type": c.name,
+                    }
+                    if name == "Agent"
+                    else c.args
+                )
                 calls.append({"id": self._script.id(), "name": name, "input": tool_input})
             if agent is None:
                 content = [{"type": "tool_use", "id": c["id"], "name": c["name"], "input": c["input"]} for c in calls]
-                await self._send({"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": content}})
+                await self._send(
+                    {"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": content}}
+                )
             results = []
             for call in calls:
                 text, is_error = await self._execute(call, agent)
                 self._script.saw_tool_result(text)
-                results.append({"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": is_error})
+                results.append(
+                    {"type": "tool_result", "tool_use_id": call["id"], "content": text, "is_error": is_error}
+                )
             if agent is None:
                 await self._send({"type": "user", **base, "message": {"role": "user", "content": results}})
         raise _TooManyTurns()
@@ -294,17 +373,51 @@ class FakeClaudeCode(Transport):
         for block in content if isinstance(content, list) else []:
             if block.get("type") in ("image", "document") and isinstance(block.get("source"), dict):
                 self._script.saw_media(str(block["source"].get("media_type")))
-        await self._send({"type": "system", "subtype": "init", "session_id": self._session, "tools": self._all_tools(), "mcp_servers": [], "model": "fake"})
+        await self._send(
+            {
+                "type": "system",
+                "subtype": "init",
+                "session_id": self._session,
+                "tools": self._all_tools(),
+                "mcp_servers": [],
+                "model": "fake",
+            }
+        )
         try:
             text = await self._loop(None)
         except _TooManyTurns:
             await self._send(
-                {"type": "result", "subtype": "error_max_turns", "is_error": True, "errors": ["too many turns"], "num_turns": 25, "duration_ms": 0, "duration_api_ms": 0, "session_id": self._session}
+                {
+                    "type": "result",
+                    "subtype": "error_max_turns",
+                    "is_error": True,
+                    "errors": ["too many turns"],
+                    "num_turns": 25,
+                    "duration_ms": 0,
+                    "duration_api_ms": 0,
+                    "session_id": self._session,
+                }
             )
             return
-        await self._send({"type": "assistant", **base, "message": {"role": "assistant", "model": "fake", "content": [{"type": "text", "text": text}]}})
         await self._send(
-            {"type": "result", "subtype": "success", "result": text, "is_error": False, "num_turns": 1, "duration_ms": 0, "duration_api_ms": 0, "total_cost_usd": self._cost, "session_id": self._session}
+            {
+                "type": "assistant",
+                **base,
+                "message": {"role": "assistant", "model": "fake", "content": [{"type": "text", "text": text}]},
+            }
+        )
+        await self._send(
+            {
+                "type": "result",
+                "subtype": "success",
+                "result": text,
+                "is_error": False,
+                "num_turns": 1,
+                "duration_ms": 0,
+                "duration_api_ms": 0,
+                "total_cost_usd": self._cost,
+                "session_id": self._session,
+            }
         )
 
 

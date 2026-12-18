@@ -83,16 +83,32 @@ class Hierarchy:
         block = _hierarchy_block(crew)
         issues: list[UnsupportedIssue] = []
         if block.root not in block.managers:
-            issues.append(UnsupportedIssue("crew.hierarchy", "/hierarchy/root", f'the root "{block.root}" must be one of the managers'))
+            issues.append(
+                UnsupportedIssue(
+                    "crew.hierarchy", "/hierarchy/root", f'the root "{block.root}" must be one of the managers'
+                )
+            )
         for name in block.managers:
             member = next((m for m in members if m.name == name), None)
             if member is not None and member.kind == "remote":
-                issues.append(UnsupportedIssue("crew.hierarchy", "/hierarchy/managers", f'the manager "{name}" must be a local member: it is given the delegate tools'))
+                issues.append(
+                    UnsupportedIssue(
+                        "crew.hierarchy",
+                        "/hierarchy/managers",
+                        f'the manager "{name}" must be a local member: it is given the delegate tools',
+                    )
+                )
         tree = tree_depth(block.root, block.managers)
         if isinstance(tree, str):
             issues.append(UnsupportedIssue("crew.hierarchy", "/hierarchy/managers", tree))
         elif tree > block.max_depth:
-            issues.append(UnsupportedIssue("crew.hierarchy", "/hierarchy/max_depth", f"the tree is {tree} levels deep, more than max_depth ({block.max_depth})"))
+            issues.append(
+                UnsupportedIssue(
+                    "crew.hierarchy",
+                    "/hierarchy/max_depth",
+                    f"the tree is {tree} levels deep, more than max_depth ({block.max_depth})",
+                )
+            )
         return PatternCheck([], issues)
 
     async def run(self, context: CrewContext) -> PatternOutcome:

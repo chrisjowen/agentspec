@@ -13,7 +13,9 @@ from .types import ExtensionSpec, JsonOutputSpec, JsonSchema, OutputSpec, UiLibr
 FetchPart: TypeAlias = Callable[[str, str, Literal["schemas", "ui-lib"]], "tuple[Reference, Resolved] | None"]
 
 
-def resolve_output(agent: dict[str, Any], extensions: Sequence[ExtensionSpec], fetch: FetchPart, diagnostics: list[Diagnostic]) -> OutputSpec | None:
+def resolve_output(
+    agent: dict[str, Any], extensions: Sequence[ExtensionSpec], fetch: FetchPart, diagnostics: list[Diagnostic]
+) -> OutputSpec | None:
     """The agent's `output:` as an OutputSpec: a kind json schema read inline or from its
     `schema_ref`, or for kind ui the ui@1 block's component library, resolved and compiled. The
     document has been validated, so only resolution can fail here."""
@@ -22,7 +24,9 @@ def resolve_output(agent: dict[str, Any], extensions: Sequence[ExtensionSpec], f
         return None
     require = output.get("require") is not False
     on_invalid = output.get("on_invalid")
-    retries = on_invalid["retries"] if isinstance(on_invalid, dict) and isinstance(on_invalid.get("retries"), int) else 1
+    retries = (
+        on_invalid["retries"] if isinstance(on_invalid, dict) and isinstance(on_invalid.get("retries"), int) else 1
+    )
 
     if output.get("kind") == "ui":
         block = next((e.blocks.get("ui") for e in extensions if e.id == "ui"), None)

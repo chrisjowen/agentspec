@@ -11,7 +11,17 @@ from typing import Literal, TypeAlias, get_args
 from ._jsregex import JS_WHITESPACE_CLASS
 
 RegistryKind: TypeAlias = Literal[
-    "skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "knowledge", "schemas", "ui-lib", "agent", "pattern",
+    "skills",
+    "prompts",
+    "ext",
+    "guardsets",
+    "toolsets",
+    "mcp",
+    "knowledge",
+    "schemas",
+    "ui-lib",
+    "agent",
+    "pattern",
     "evals",
 ]
 

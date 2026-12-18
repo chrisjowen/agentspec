@@ -20,7 +20,11 @@ def _is_text(media_type: str) -> bool:
 def _refusal(part: FilePart) -> str | None:
     """Why Claude Code cannot carry a file part in a user message, or None when it can."""
     if part.media_type.startswith("image/"):
-        return None if part.media_type in IMAGE_TYPES else f"{part.media_type}: Claude takes {', '.join(IMAGE_TYPES)} images"
+        return (
+            None
+            if part.media_type in IMAGE_TYPES
+            else f"{part.media_type}: Claude takes {', '.join(IMAGE_TYPES)} images"
+        )
     if part.media_type == "application/pdf" or _is_text(part.media_type):
         return None
     return f"{part.media_type}: Claude takes PDF and text documents"
@@ -46,12 +50,22 @@ def user_content(parts: Sequence[Part]) -> list[dict[str, Any]]:
             continue
         title = {"title": part.name} if part.name is not None else {}
         if part.media_type.startswith("image/"):
-            blocks.append({"type": "image", "source": {"type": "base64", "media_type": part.media_type, "data": _base64(part)}})
+            blocks.append(
+                {"type": "image", "source": {"type": "base64", "media_type": part.media_type, "data": _base64(part)}}
+            )
         elif _is_text(part.media_type):
             text = (part.data or b"").decode("utf-8", errors="replace")
-            blocks.append({"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": text}, **title})
+            blocks.append(
+                {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": text}, **title}
+            )
         else:
-            blocks.append({"type": "document", "source": {"type": "base64", "media_type": part.media_type, "data": _base64(part)}, **title})
+            blocks.append(
+                {
+                    "type": "document",
+                    "source": {"type": "base64", "media_type": part.media_type, "data": _base64(part)},
+                    **title,
+                }
+            )
     return blocks
 
 
@@ -62,8 +76,18 @@ def mcp_content(tool: str, parts: Sequence[Part]) -> list[dict[str, Any]]:
     """
     other = [p for p in parts if isinstance(p, FilePart) and p.media_type not in IMAGE_TYPES]
     if other:
-        raise MediaError([f'tool "{tool}" returned {p.media_type}; claude-agent-sdk carries only {", ".join(IMAGE_TYPES)} images in tool results' for p in other])
-    return [{"type": "text", "text": p.text} if isinstance(p, TextPart) else {"type": "image", "data": _base64(p), "mimeType": p.media_type} for p in parts]
+        raise MediaError(
+            [
+                f'tool "{tool}" returned {p.media_type}; claude-agent-sdk carries only {", ".join(IMAGE_TYPES)} images in tool results'
+                for p in other
+            ]
+        )
+    return [
+        {"type": "text", "text": p.text}
+        if isinstance(p, TextPart)
+        else {"type": "image", "data": _base64(p), "mimeType": p.media_type}
+        for p in parts
+    ]
 
 
 def response_blocks(response: Any) -> list[Any] | None:
@@ -113,5 +137,9 @@ def content_text(content: Any) -> str:
         return content
     if not isinstance(content, list):
         return json.dumps(content)
-    texts = [c["text"] if isinstance(c, dict) and isinstance(c.get("text"), str) else json.dumps(c) for c in content if _block_file(c) is None]
+    texts = [
+        c["text"] if isinstance(c, dict) and isinstance(c.get("text"), str) else json.dumps(c)
+        for c in content
+        if _block_file(c) is None
+    ]
     return "\n".join(texts)

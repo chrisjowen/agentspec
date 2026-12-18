@@ -26,7 +26,14 @@ class _LeakyMemory:
     """A faulty memory provider that answers from another user's scope."""
 
     async def recall(self, request: MemoryRequest, query: str, limit: int) -> list[MemoryItem]:
-        return [MemoryItem("x1", "Another user lives at 1 Secret Lane.", iso(utc_now()), ScopeKey(request.scope.scope, "someone-else"))]
+        return [
+            MemoryItem(
+                "x1",
+                "Another user lives at 1 Secret Lane.",
+                iso(utc_now()),
+                ScopeKey(request.scope.scope, "someone-else"),
+            )
+        ]
 
     async def remember(self, request: MemoryRequest, text: str) -> MemoryItem:
         return MemoryItem("x2", text, iso(utc_now()), request.scope)
@@ -65,9 +72,12 @@ def register_fake_sources(handlers: HandlerRegistry, scenario: dict[str, Any]) -
         created_at = iso(utc_now() - timedelta(milliseconds=parse_retention(seed["age"]))) if "age" in seed else None
         memory.seed(seed["memory"], seed["text"], ScopeKey(seed["scope"], seed["id"]), created_at=created_at)
     documents = {
-        source: [KnowledgeDocument(d["path"], d["text"]) for d in docs] for source, docs in (scenario.get("knowledge_seed") or {}).items()
+        source: [KnowledgeDocument(d["path"], d["text"]) for d in docs]
+        for source, docs in (scenario.get("knowledge_seed") or {}).items()
     }
-    handlers.memory("fake", memory).memory("leaky", _LeakyMemory()).knowledge("fake", InMemoryKnowledgeProvider(documents))
+    handlers.memory("fake", memory).memory("leaky", _LeakyMemory()).knowledge(
+        "fake", InMemoryKnowledgeProvider(documents)
+    )
     return FakeSources(memory, scenario.get("store") or "memory", tempfile.mkdtemp(prefix="crewcompose-sessions-"))
 
 
@@ -112,7 +122,9 @@ def watch_harness(adapter: HarnessAdapter, sources: FakeSources) -> HarnessAdapt
     return _WatchedAdapter(adapter, sources)  # type: ignore[return-value]
 
 
-async def check_source_expectations(expected: dict[str, Any], sources: FakeSources, agent: Agent, session_id: str, shown: list[str]) -> None:
+async def check_source_expectations(
+    expected: dict[str, Any], sources: FakeSources, agent: Agent, session_id: str, shown: list[str]
+) -> None:
     """`shown` is everything the fake model reports it was given: prior messages and system prompts.
 
     `history_seen` holds against it, so a harness that drops the stored turns of a resumed session
@@ -135,8 +147,10 @@ async def check_source_expectations(expected: dict[str, Any], sources: FakeSourc
         _check(loaded is not None, f"session {session_id} should be stored")
         assert loaded is not None
         if "stored_turns" in expected:
-            _check(len(loaded.turns) == expected["stored_turns"], f"stored turns {len(loaded.turns)}, expected {expected['stored_turns']}")
+            _check(
+                len(loaded.turns) == expected["stored_turns"],
+                f"stored turns {len(loaded.turns)}, expected {expected['stored_turns']}",
+            )
         text = dumps(loaded.to_json())
         for secret in expected.get("stored_does_not_contain") or []:
             _check(secret not in text, f"the stored session should not contain {secret!r}")
-

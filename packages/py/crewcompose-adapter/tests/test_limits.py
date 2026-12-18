@@ -96,7 +96,10 @@ class TestLimitsInTheRuntime:
 
     async def test_reports_the_counters_on_every_ok_turn(self, tmp_path: Path) -> None:
         config = write(
-            tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\ntools:\n  echo: { type: function, description: Echo. }\n"}
+            tmp_path,
+            {
+                "config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\ntools:\n  echo: { type: function, description: Echo. }\n"
+            },
         )
         model = ScriptedModel()
         agent = await create_agent(config, ReferenceAdapter(model), tools={"echo": echo})
@@ -110,7 +113,13 @@ class TestLimitsInTheRuntime:
         assert result.status == "ok"
         assert result.counters is not None
         usage = result.counters
-        assert (usage.turns, usage.steps, usage.tool_calls, usage.tokens, usage.cost_usd) == (1, 2, 1, Tokens(12, 3, 15), 0)
+        assert (usage.turns, usage.steps, usage.tool_calls, usage.tokens, usage.cost_usd) == (
+            1,
+            2,
+            1,
+            Tokens(12, 3, 15),
+            0,
+        )
 
     async def test_refuses_a_budget_on_a_harness_that_does_not_report_cost(self, tmp_path: Path) -> None:
         config = write(tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nlimits: { budget_usd: 1 }\n"})
@@ -126,7 +135,9 @@ class TestLimitsInTheRuntime:
             agent.plan(limits={"budget_usd": 1})
 
     async def test_a_crew_override_tightens_the_agent_limits(self, tmp_path: Path) -> None:
-        config = write(tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nlimits: { max_turns: 5, max_steps: 3 }\n"})
+        config = write(
+            tmp_path, {"config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nlimits: { max_turns: 5, max_steps: 3 }\n"}
+        )
         agent = await create_agent(config, ReferenceAdapter(ScriptedModel()))
         plan = agent.plan(limits={"max_turns": 9, "max_steps": 1, "max_tool_calls": 2})
         assert plan.limits.spec is not None
@@ -154,7 +165,13 @@ class TestLimitsInTheRuntime:
         handlers = HandlerRegistry().guard("deny", lambda _event, _config: "deny")
         agent = await create_agent(config, ReferenceAdapter(model), handlers=handlers)
         session = await agent.start_session()
-        model.push([{"tool_calls": [{"name": "helper", "args": {"prompt": "Go."}}]}, {"text": "never seen", "usage": {"cost_usd": 0.2}}, {"text": "Done."}])
+        model.push(
+            [
+                {"tool_calls": [{"name": "helper", "args": {"prompt": "Go."}}]},
+                {"text": "never seen", "usage": {"cost_usd": 0.2}},
+                {"text": "Done."},
+            ]
+        )
         result = await session.turn("Go.")
         assert result.status == "ok"
         # The sub-agent's own answer was withheld, but what it cost still rolled into the parent.
@@ -216,7 +233,9 @@ class TestLimitsInTheRuntime:
     async def test_a_host_cancellation_on_an_agent_with_no_limits_propagates_as_itself(self, tmp_path: Path) -> None:
         config = write(
             tmp_path,
-            {"config.yaml": "spec: agent/v1\nname: a\nprompt: Wait.\ntools:\n  wait: { type: function, description: Waits. }\n"},
+            {
+                "config.yaml": "spec: agent/v1\nname: a\nprompt: Wait.\ntools:\n  wait: { type: function, description: Waits. }\n"
+            },
         )
         cancelled_tool_call = False
 
@@ -260,7 +279,9 @@ class TestContextPolicyInTheRuntime:
         )
         with pytest.raises(BindingError):
             await create_agent(config, ReferenceAdapter(ScriptedModel()))
-        await create_agent(config, ReferenceAdapter(ScriptedModel()), summarizers={"summarise": lambda _items, _config: "summary"})
+        await create_agent(
+            config, ReferenceAdapter(ScriptedModel()), summarizers={"summarise": lambda _items, _config: "summary"}
+        )
 
     async def test_refuses_to_bind_model_fallback_on_a_harness_that_marks_it_unsupported(self, tmp_path: Path) -> None:
         class NoFallback(ReferenceAdapter):

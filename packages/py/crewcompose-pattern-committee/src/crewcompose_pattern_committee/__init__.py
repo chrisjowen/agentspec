@@ -49,11 +49,15 @@ def _committee_block(crew: ResolvedCrew) -> _CommitteeBlock:
     return _CommitteeBlock(
         rounds=block["rounds"] if _number(block.get("rounds")) else 1,
         visibility=block.get("visibility") or "open",
-        voters=[str(v) for v in block["voters"]] if isinstance(block.get("voters"), list) else [m.name for m in crew.members if m.name != chair],
+        voters=[str(v) for v in block["voters"]]
+        if isinstance(block.get("voters"), list)
+        else [m.name for m in crew.members if m.name != chair],
         tie_break=block.get("tie_break") or "none",
         parallel=block.get("parallel") is True,
         chair=chair,
-        vote=_Vote(vote.get("method") or "majority", [str(o) for o in vote["options"]]) if isinstance(vote, dict) and isinstance(vote.get("options"), list) else None,
+        vote=_Vote(vote.get("method") or "majority", [str(o) for o in vote["options"]])
+        if isinstance(vote, dict) and isinstance(vote.get("options"), list)
+        else None,
     )
 
 
@@ -68,7 +72,9 @@ class Tally:
     winner: str | None = None
 
 
-def tally(votes: Mapping[str, str | None], method: Literal["majority", "plurality", "unanimous"], options: Sequence[str]) -> Tally:
+def tally(
+    votes: Mapping[str, str | None], method: Literal["majority", "plurality", "unanimous"], options: Sequence[str]
+) -> Tally:
     """Tally votes by method: the winning option, or the options tied for the lead when nothing wins."""
     cast = list(votes.values())
     counts = {o: sum(1 for v in cast if v == o) for o in options}
@@ -103,15 +109,38 @@ class Committee:
         issues: list[UnsupportedIssue] = []
         chairs = [m for m in crew.members if m.role == "chair"]
         if len(chairs) > 1:
-            issues.append(UnsupportedIssue("crew.committee", "/members", f"a committee has at most one member with role chair (found {', '.join(c.name for c in chairs)})"))
+            issues.append(
+                UnsupportedIssue(
+                    "crew.committee",
+                    "/members",
+                    f"a committee has at most one member with role chair (found {', '.join(c.name for c in chairs)})",
+                )
+            )
         if block.tie_break == "chair" and not chairs:
-            issues.append(UnsupportedIssue("crew.committee", "/committee/tie_break", "tie_break: chair needs a member with role chair"))
+            issues.append(
+                UnsupportedIssue(
+                    "crew.committee", "/committee/tie_break", "tie_break: chair needs a member with role chair"
+                )
+            )
         if crew.outcome.by == "vote" and block.vote is None:
             issues.append(UnsupportedIssue("crew.committee", "/outcome/by", "outcome by vote needs committee.vote"))
         if crew.limits.max_rounds is not None and block.rounds > crew.limits.max_rounds:
-            issues.append(UnsupportedIssue("crew.limits", "/committee/rounds", f"{block.rounds} rounds exceed limits.max_rounds ({crew.limits.max_rounds})"))
+            issues.append(
+                UnsupportedIssue(
+                    "crew.limits",
+                    "/committee/rounds",
+                    f"{block.rounds} rounds exceed limits.max_rounds ({crew.limits.max_rounds})",
+                )
+            )
         requires = (
-            [CapabilityRequirement("parallel_sessions", block.voters, "/committee/parallel", "committee.parallel needs to ask the voters at the same time")]
+            [
+                CapabilityRequirement(
+                    "parallel_sessions",
+                    block.voters,
+                    "/committee/parallel",
+                    "committee.parallel needs to ask the voters at the same time",
+                )
+            ]
             if block.parallel
             else []
         )
@@ -134,7 +163,9 @@ class Committee:
         def listing(items: list[_Position]) -> str:
             if not items:
                 return ""
-            return "\n\nWhat the committee has said so far:\n" + "\n".join(f"- {p.member} (round {p.round}): {p.text}" for p in items)
+            return "\n\nWhat the committee has said so far:\n" + "\n".join(
+                f"- {p.member} (round {p.round}): {p.text}" for p in items
+            )
 
         async def ask(member: str, round: int) -> None:
             content = f"{context.input}\n\nThis is round {round} of {block.rounds} of a committee discussion. Give your position on the question above in a few sentences.{listing(shown(member, round))}"
@@ -148,7 +179,9 @@ class Committee:
             else:
                 for member in block.voters:
                     await ask(member, round)
-            end = await context.emit("on_round_end", {"round": round, "positions": [p for p in positions if p.round == round]})
+            end = await context.emit(
+                "on_round_end", {"round": round, "positions": [p for p in positions if p.round == round]}
+            )
             if end.verdict == "deny":
                 break
 

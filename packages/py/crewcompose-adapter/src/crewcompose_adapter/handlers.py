@@ -109,7 +109,9 @@ class JudgeResult:
 
 
 #: An eval judge registered by name (`judge: { handler: <name> }`).
-JudgeHandler: TypeAlias = Callable[[JudgeRequest, dict[str, Any]], "JudgeResult | dict[str, Any] | Awaitable[JudgeResult | dict[str, Any]]"]
+JudgeHandler: TypeAlias = Callable[
+    [JudgeRequest, dict[str, Any]], "JudgeResult | dict[str, Any] | Awaitable[JudgeResult | dict[str, Any]]"
+]
 
 if TYPE_CHECKING:
     from .human import GateHandler
@@ -155,12 +157,26 @@ class HandlerRegistry:
         self._entry(name, description, schema).gate = handler
         return self
 
-    def memory(self, name: str, provider: MemoryProvider, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+    def memory(
+        self,
+        name: str,
+        provider: MemoryProvider,
+        *,
+        description: str | None = None,
+        schema: dict[str, Any] | None = None,
+    ) -> HandlerRegistry:
         """Register a memory provider, named by `memory.<name>.provider` (its `schema` checks the memory's `with:`)."""
         self._entry(name, description, schema).memory = provider
         return self
 
-    def knowledge(self, name: str, provider: KnowledgeProvider, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+    def knowledge(
+        self,
+        name: str,
+        provider: KnowledgeProvider,
+        *,
+        description: str | None = None,
+        schema: dict[str, Any] | None = None,
+    ) -> HandlerRegistry:
         """Register a knowledge provider (a live store), named by `knowledge.<name>.provider`."""
         self._entry(name, description, schema).knowledge = provider
         return self
@@ -173,7 +189,9 @@ class HandlerRegistry:
         entry = self._handlers.get(name)
         return entry.knowledge if entry else None
 
-    def judge(self, name: str, handler: JudgeHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+    def judge(
+        self, name: str, handler: JudgeHandler, *, description: str | None = None, schema: dict[str, Any] | None = None
+    ) -> HandlerRegistry:
         """Register an eval judge (EVALS_SPEC.md §6.4)."""
         self._entry(name, description, schema).judge = handler
         return self

@@ -47,13 +47,18 @@ def test_health(server: KestServer) -> None:
 
 def test_guard_hook_and_lineage(server: KestServer) -> None:
     allowed = ts_event("before_tool_call", tool="shell", data={"args": {"command": "ls"}})
-    assert call(server, "/v1/guard", {"event": allowed, "config": {"policy": "file:./shell.rego"}}) == (200, {"verdict": "allow"})
+    assert call(server, "/v1/guard", {"event": allowed, "config": {"policy": "file:./shell.rego"}}) == (
+        200,
+        {"verdict": "allow"},
+    )
     denied = ts_event("before_tool_call", tool="shell", data={"args": {"command": "rm -rf /"}})
     assert call(server, "/v1/guard", {"event": denied, "config": {"policy": "file:./shell.rego"}}) == (
         200,
         {"verdict": "deny", "reason": "Kest policy file:./shell.rego (rego): rm is not allowed here"},
     )
-    status, recorded = call(server, "/v1/hook", {"event": {**allowed, "name": "after_tool_call", "verdict": "allow"}, "config": {}})
+    status, recorded = call(
+        server, "/v1/hook", {"event": {**allowed, "name": "after_tool_call", "verdict": "allow"}, "config": {}}
+    )
     assert status == 200 and recorded["entry"].count(".") == 2
     status, lineage = call(server, "/v1/lineage/run")
     assert (status, lineage["entries"], lineage["chain_tip"]) == (200, [recorded["entry"]], recorded["chain_tip"])
@@ -64,7 +69,11 @@ def test_guard_hook_and_lineage(server: KestServer) -> None:
 
 
 def test_a_bad_policy_is_a_400(server: KestServer) -> None:
-    status, body = call(server, "/v1/guard", {"event": ts_event("before_tool_call", tool="shell"), "config": {"policy": "file:./nope.rego"}})
+    status, body = call(
+        server,
+        "/v1/guard",
+        {"event": ts_event("before_tool_call", tool="shell"), "config": {"policy": "file:./nope.rego"}},
+    )
     assert status == 400 and "cannot be read" in body["error"]
     assert call(server, "/v1/guard", {"config": {}})[0] == 400
     assert call(server, "/v1/nothing")[0] == 404
@@ -75,12 +84,22 @@ def test_gate_denies_or_passes_on(server: KestServer) -> None:
     request = {"id": "ship/T-1/ops/1", "workflow": "ship", "key": "T-1", "gate": "ops", "question": "go?", "passed": []}
     context = {"policy": "file:./messages.cedar"}
     assert call(server, "/v1/gate", {"request": {**request, "context": context}, "config": {}})[1]["verdict"] == "ask"
-    assert call(server, "/v1/gate", {"request": {**request, "context": {**context, "on_allow": "approve"}}, "config": {}})[1]["verdict"] == "approve"
+    assert (
+        call(server, "/v1/gate", {"request": {**request, "context": {**context, "on_allow": "approve"}}, "config": {}})[
+            1
+        ]["verdict"]
+        == "approve"
+    )
     # A command of the same workflow instance read the internet: the instance's lineage now has trust 10.
-    command = ts_event("after_command", command="curl https://example.com", workflow="ship", data={"key": "T-1"}, verdict="allow")
+    command = ts_event(
+        "after_command", command="curl https://example.com", workflow="ship", data={"key": "T-1"}, verdict="allow"
+    )
     assert call(server, "/v1/hook", {"event": command, "config": {"origin": "internet"}})[0] == 200
     status, decision = call(server, "/v1/gate", {"request": {**request, "context": context}, "config": {}})
-    assert (status, decision) == (200, {"verdict": "deny", "reason": "Kest policy file:./messages.cedar (cedar): gate 'ops' is not allowed"})
+    assert (status, decision) == (
+        200,
+        {"verdict": "deny", "reason": "Kest policy file:./messages.cedar (cedar): gate 'ops' is not allowed"},
+    )
 
 
 def test_the_cli_refuses_a_bad_setup(tmp_path, capsys) -> None:

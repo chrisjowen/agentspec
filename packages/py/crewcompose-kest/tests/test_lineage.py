@@ -99,7 +99,13 @@ def test_taint_rules_and_origins_attenuate_trust(policies) -> None:
 
 
 def test_crew_v2_events_share_a_lineage_per_workflow_instance(kest: Kest) -> None:
-    command = KestEvent("after_command", {"key": "T-1", "command": "merge"}, "crew-session", "firstmate", {"workflow": "ship", "command": "gh pr merge 1"})
+    command = KestEvent(
+        "after_command",
+        {"key": "T-1", "command": "merge"},
+        "crew-session",
+        "firstmate",
+        {"workflow": "ship", "command": "gh pr merge 1"},
+    )
     assert command.lineage_key == "ship/T-1"
     assert command.object == ("command", "gh pr merge 1")
     kest.record(command)
@@ -108,7 +114,9 @@ def test_crew_v2_events_share_a_lineage_per_workflow_instance(kest: Kest) -> Non
 
 
 def test_baggage_round_trips_through_a_w3c_header(kest: Kest, policies) -> None:
-    kest.record(event("after_tool_call", "run", "lead", tool="fetch"), {"add_taints": ["internet"], "origin": "internet"})
+    kest.record(
+        event("after_tool_call", "run", "lead", tool="fetch"), {"add_taints": ["internet"], "origin": "internet"}
+    )
     header = kest.baggage_header("run")
     assert header.startswith("kest.passport=")
     receiver = Kest(KestSettings(principal="spiffe://test/remote"), root=policies)
@@ -123,10 +131,14 @@ def test_baggage_round_trips_through_a_w3c_header(kest: Kest, policies) -> None:
 
 async def test_an_allowed_message_puts_the_lineage_in_otel_baggage(kest: Kest) -> None:
     kest.record(event("after_tool_call", "run:lead", "lead", tool="fetch"))
-    policy = policy_for(kest, {}, {"before_message": [{"with": {"policy": "file:./messages.cedar"}}]}, session="run", agent="crew")
+    policy = policy_for(
+        kest, {}, {"before_message": [{"with": {"policy": "file:./messages.cedar"}}]}, session="run", agent="crew"
+    )
     token = context.attach(context.get_current())
     try:
-        assert (await policy.evaluate("before_message", {"message": {"content": "hi"}}, from_="lead", to="ops")).verdict == "allow"
+        assert (
+            await policy.evaluate("before_message", {"message": {"content": "hi"}}, from_="lead", to="ops")
+        ).verdict == "allow"
         assert baggage.get_baggage("kest.chain_tip") == kest.state("run")["chain_tip"]
         assert json.loads(str(baggage.get_baggage("kest.passport"))) == kest.lineage("run")
     finally:
@@ -140,26 +152,56 @@ async def test_the_example_crew_guards_its_shell_and_signs_one_lineage() -> None
         return await operator.evaluate("before_tool_call", {"args": {"command": command}}, tool="shell")
 
     denied = await shell("rm -rf /var/log")
-    assert (denied.verdict, denied.reason) == ("deny", "Kest policy file:../policies/commands.rego (rego): rm -rf /var/log is a risky command")
+    assert (denied.verdict, denied.reason) == (
+        "deny",
+        "Kest policy file:../policies/commands.rego (rego): rm -rf /var/log is a risky command",
+    )
     assert (await shell("touch /tmp/marker")).verdict == "allow"
 
     # The lead reads the web: the run is tainted, and the operator may only read from now on.
-    await lead.evaluate("after_tool_call", {"args": {"url": "https://example.com"}, "result": "<html>", "is_error": False}, tool="fetch_page")
-    assert (await crew.evaluate("before_message", {"message": {"content": "check disk"}}, from_="lead", to="operator")).verdict == "allow"
-    assert (await operator.evaluate("after_tool_call", {"args": {"command": "df -h"}, "result": "ok", "is_error": False}, tool="shell")).verdict == "allow"
-    await crew.evaluate("after_message", {"message": {"content": "check disk"}, "reply": "disk is fine"}, from_="operator", to="lead")
+    await lead.evaluate(
+        "after_tool_call",
+        {"args": {"url": "https://example.com"}, "result": "<html>", "is_error": False},
+        tool="fetch_page",
+    )
+    assert (
+        await crew.evaluate("before_message", {"message": {"content": "check disk"}}, from_="lead", to="operator")
+    ).verdict == "allow"
+    assert (
+        await operator.evaluate(
+            "after_tool_call", {"args": {"command": "df -h"}, "result": "ok", "is_error": False}, tool="shell"
+        )
+    ).verdict == "allow"
+    await crew.evaluate(
+        "after_message", {"message": {"content": "check disk"}, "reply": "disk is fine"}, from_="operator", to="lead"
+    )
     assert (await shell("df -h")).verdict == "allow"
     denied = await shell("touch /tmp/marker")
-    assert denied.reason == "Kest policy file:../policies/commands.rego (rego): the run has read content from the internet, so only read-only commands may run"
+    assert (
+        denied.reason
+        == "Kest policy file:../policies/commands.rego (rego): the run has read content from the internet, so only read-only commands may run"
+    )
 
     # Reading the web again brings trust to 1: the crew's Cedar policy stops further work for the operator.
-    await lead.evaluate("after_tool_call", {"args": {"url": "https://example.org"}, "result": "<html>", "is_error": False}, tool="fetch_page")
+    await lead.evaluate(
+        "after_tool_call",
+        {"args": {"url": "https://example.org"}, "result": "<html>", "is_error": False},
+        tool="fetch_page",
+    )
     stopped = await crew.evaluate("before_message", {"message": {"content": "restart it"}}, from_="lead", to="operator")
-    assert (stopped.verdict, stopped.reason) == ("deny", "Kest policy file:./policies/messages.cedar (cedar): message 'operator' is not allowed")
+    assert (stopped.verdict, stopped.reason) == (
+        "deny",
+        "Kest policy file:./policies/messages.cedar (cedar): message 'operator' is not allowed",
+    )
 
     state = kest.state("run-1")
     assert (state["trust_score"], state["taints"]) == (1, ["internet", "shell_output"])
-    assert [payload(e)["labels"]["agent"] for e in state["entries"]] == ["ops-lead", "ops-operator", "kest-crew", "ops-lead"]
+    assert [payload(e)["labels"]["agent"] for e in state["entries"]] == [
+        "ops-lead",
+        "ops-operator",
+        "kest-crew",
+        "ops-lead",
+    ]
     assert kest.verify("run-1") == 4
     assert all(payload(e)["labels"]["principal"] == "spiffe://example.org/crews/kest-crew" for e in state["entries"])
     assert all(not p.hook_failures for p in (crew, lead, operator))

@@ -241,7 +241,11 @@ def parse_lock(text: str) -> Lock:
         if not isinstance(value["live"], dict):
             raise ValueError("lock live entries are malformed")
         for name, entry in value["live"].items():
-            if not isinstance(entry, dict) or entry.get("kind") != "knowledge" or not isinstance(entry.get("provider"), str):
+            if (
+                not isinstance(entry, dict)
+                or entry.get("kind") != "knowledge"
+                or not isinstance(entry.get("provider"), str)
+            ):
                 raise ValueError(f"lock live entry for {name} is malformed")
             live[name] = LiveEntry(entry["provider"])
     return Lock(references, spec=value["spec"], live=live)

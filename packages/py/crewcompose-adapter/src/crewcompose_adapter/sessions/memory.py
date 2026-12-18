@@ -35,7 +35,14 @@ class MemorySessionStore:
             raise SessionStoreError("conflict", f"session {id} already exists")
         at = iso(self._now())
         record: SessionRecord = {
-            **copy.deepcopy(session), "version": 1, "id": id, "generation": str(uuid.uuid4()), "createdAt": at, "updatedAt": at, "status": "active", "turns": 0
+            **copy.deepcopy(session),
+            "version": 1,
+            "id": id,
+            "generation": str(uuid.uuid4()),
+            "createdAt": at,
+            "updatedAt": at,
+            "status": "active",
+            "turns": 0,
         }
         self._sessions[id] = StoredSession(record, [])
         return copy.deepcopy(record)
@@ -55,7 +62,9 @@ class MemorySessionStore:
         stored = self._sessions.get(id)
         return copy.deepcopy(stored) if stored is not None else None
 
-    async def list(self, *, agent: str | None = None, before: str | None = None, limit: int | None = None) -> list[SessionRecord]:
+    async def list(
+        self, *, agent: str | None = None, before: str | None = None, limit: int | None = None
+    ) -> list[SessionRecord]:
         records = [copy.deepcopy(s.session) for s in self._sessions.values()]
         return filter_sessions(records, agent=agent, before=before, limit=limit)
 

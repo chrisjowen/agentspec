@@ -25,7 +25,9 @@ async def test_resolves_the_first_servable_family_with_reasoning(tmp_path: Path)
         calls.append((model, reasoning))
         return ScriptedChatModel(script)
 
-    path = agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Hi.\nmodel: { prefer: [mistral-large, gpt-5], reasoning: high }\n")
+    path = agent_file(
+        tmp_path, "spec: agent/v1\nname: a\nprompt: Hi.\nmodel: { prefer: [mistral-large, gpt-5], reasoning: high }\n"
+    )
     agent = await create_agent(path, DeepAgentsAdapter(resolve_model=resolve))
     result = await agent.run("hi")
     assert (result.status, result.text, result.model, result.ended) == ("ok", "ok", "gpt-5", False)
@@ -44,12 +46,27 @@ async def test_refuses_unservable_models(tmp_path: Path) -> None:
 
 async def test_sends_files_as_standard_blocks_and_returns_output_blocks_as_parts(tmp_path: Path) -> None:
     script = ScriptedModel()
-    script.push([{"parts": [{"type": "text", "text": "a chart"}, {"type": "file", "media_type": "image/png", "data": "iVBORw==", "name": "chart.png"}]}])
-    path = agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Chart.\nio: { input: { file: { types: [application/pdf] } }, output: { image: true } }\n")
+    script.push(
+        [
+            {
+                "parts": [
+                    {"type": "text", "text": "a chart"},
+                    {"type": "file", "media_type": "image/png", "data": "iVBORw==", "name": "chart.png"},
+                ]
+            }
+        ]
+    )
+    path = agent_file(
+        tmp_path,
+        "spec: agent/v1\nname: a\nprompt: Chart.\nio: { input: { file: { types: [application/pdf] } }, output: { image: true } }\n",
+    )
     agent = await create_agent(path, DeepAgentsAdapter(model=ScriptedChatModel(script), on_notice=lambda _: None))
     result = await agent.run([TextPart("chart this"), FilePart("application/pdf", data=b"%PDF", name="data.pdf")])
     assert (result.status, result.text) == ("ok", "a chart")
-    assert result.parts == [TextPart("a chart"), FilePart("image/png", data=bytes([0x89, 0x50, 0x4E, 0x47]), name="chart.png")]
+    assert result.parts == [
+        TextPart("a chart"),
+        FilePart("image/png", data=bytes([0x89, 0x50, 0x4E, 0x47]), name="chart.png"),
+    ]
     assert script.media == ["application/pdf"]
 
 

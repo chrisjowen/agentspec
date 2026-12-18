@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 T = TypeVar("T")
 
+
 def to_text(value: Any) -> str:
     """Text a tool result is sent to the model as."""
     if isinstance(value, str):
@@ -116,7 +117,9 @@ def bound_tool(
     return BoundTool(name, description, parameters, kind, invoke, mcp, invoke_parts=invoke_parts)
 
 
-def text_tool(name: str, description: str, parameters: JsonSchema, kind: str, invoke: Callable[[dict[str, Any]], Awaitable[str]]) -> BoundTool:
+def text_tool(
+    name: str, description: str, parameters: JsonSchema, kind: str, invoke: Callable[[dict[str, Any]], Awaitable[str]]
+) -> BoundTool:
     """A tool whose result is always text, as a BoundTool."""
 
     async def invoke_parts(args: dict[str, Any]) -> list[Part]:
@@ -142,24 +145,38 @@ def bind_tools(tools: list[ToolSpec], binding: ToolBinding) -> list[BoundTool]:
         double = binding.doubles.get(tool.name)
         if tool.kind == "function" or double is not None:
             impl = double if double is not None else binding.implementations[tool.name]
-            secrets, environment = binding.exposure(tool) if tool.kind == "function" and binding.exposure is not None else ({}, {})
+            secrets, environment = (
+                binding.exposure(tool) if tool.kind == "function" and binding.exposure is not None else ({}, {})
+            )
             context = ToolContext(binding.session_id, binding.agent, binding.params, secrets, environment)
             parameters = (
                 tool.parameters
                 if tool.kind == "function"
-                else {"type": "object", "properties": {"prompt": {"type": "string", "description": "The task."}}, "required": ["prompt"]}
+                else {
+                    "type": "object",
+                    "properties": {"prompt": {"type": "string", "description": "The task."}},
+                    "required": ["prompt"],
+                }
             )
 
-            async def run_function(args: dict[str, Any], impl: ToolImplementation = impl, context: ToolContext = context) -> list[Part]:
+            async def run_function(
+                args: dict[str, Any], impl: ToolImplementation = impl, context: ToolContext = context
+            ) -> list[Part]:
                 return _as_parts(await cancellable(_maybe_await(impl(args, context))))
 
             kind = "function" if tool.kind == "function" else "agent"
             mcp = tool.mcp if tool.kind == "function" else None
-            bound.append(bound_tool(tool.name, tool.description, parameters, kind, run_function, binding.io, binding.fetch_media, mcp))
+            bound.append(
+                bound_tool(
+                    tool.name, tool.description, parameters, kind, run_function, binding.io, binding.fetch_media, mcp
+                )
+            )
         elif tool.kind == "remote":
             spec = binding.remotes[tool.name]
 
-            async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec, refused: str | None = binding.blocked.get(tool.name)) -> list[Part]:
+            async def call_remote(
+                args: dict[str, Any], spec: RemoteSpec = spec, refused: str | None = binding.blocked.get(tool.name)
+            ) -> list[Part]:
                 if refused is not None:
                     return [TextPart(refused)]
                 # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
@@ -174,8 +191,16 @@ def bind_tools(tools: list[ToolSpec], binding: ToolBinding) -> list[BoundTool]:
                 finally:
                     await connection.close()
 
-            parameters = {"type": "object", "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}}, "required": ["prompt"]}
-            bound.append(bound_tool(tool.name, tool.description, parameters, "agent", call_remote, binding.io, binding.fetch_media))
+            parameters = {
+                "type": "object",
+                "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}},
+                "required": ["prompt"],
+            }
+            bound.append(
+                bound_tool(
+                    tool.name, tool.description, parameters, "agent", call_remote, binding.io, binding.fetch_media
+                )
+            )
         else:
             properties: dict[str, Any] = {"prompt": {"type": "string", "description": "The task for the sub-agent."}}
             if tool.agent.params:
@@ -185,7 +210,9 @@ def bind_tools(tools: list[ToolSpec], binding: ToolBinding) -> list[BoundTool]:
                 return await binding.run_sub_agent(name, str(args.get("prompt", "")), args.get("params") or {})
 
             parameters = {"type": "object", "properties": properties, "required": ["prompt"]}
-            bound.append(bound_tool(tool.name, tool.description, parameters, "agent", run_sub, binding.io, binding.fetch_media))
+            bound.append(
+                bound_tool(tool.name, tool.description, parameters, "agent", run_sub, binding.io, binding.fetch_media)
+            )
     return bound
 
 
@@ -195,7 +222,12 @@ def file_arguments(parameters: JsonSchema | None, args: dict[str, Any]) -> list[
     files: list[PartInfo] = []
     for name, schema in properties.items():
         value = args.get(name)
-        if not isinstance(schema, dict) or not isinstance(schema.get("contentMediaType"), str) or schema.get("contentEncoding") != "base64" or not isinstance(value, str):
+        if (
+            not isinstance(schema, dict)
+            or not isinstance(schema.get("contentMediaType"), str)
+            or schema.get("contentEncoding") != "base64"
+            or not isinstance(value, str)
+        ):
             continue
         info: PartInfo = {"type": "file", "media_type": schema["contentMediaType"]}
         decoded = decode_base64(value)
@@ -227,7 +259,11 @@ class _Gate:
         return own or self.builtins.get(call.harness_name) or self.builtins.get(call.tool)
 
     def _targets(self, call: ToolCallInfo) -> CallTargets:
-        return self.workspace.targets(call.args, self._describe(call)) if self.workspace is not None else CallTargets([], [])
+        return (
+            self.workspace.targets(call.args, self._describe(call))
+            if self.workspace is not None
+            else CallTargets([], [])
+        )
 
     @staticmethod
     def _subject(targets: CallTargets) -> dict[str, Any]:
@@ -246,14 +282,24 @@ class _Gate:
         targets = self._targets(call)
         verdict = self.workspace.check(call.tool, targets, self._describe(call)) if self.workspace is not None else None
         d = await self.policy.evaluate(
-            "before_tool_call", data, tool=call.tool, mcp=call.mcp, media=media, runtime=RuntimeVerdict("workspace", verdict), **self._subject(targets)
+            "before_tool_call",
+            data,
+            tool=call.tool,
+            mcp=call.mcp,
+            media=media,
+            runtime=RuntimeVerdict("workspace", verdict),
+            **self._subject(targets),
         )
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
-    async def after(self, call: ToolCallInfo, result: str, is_error: bool, parts: list[Part] | None = None) -> GateDecision:
+    async def after(
+        self, call: ToolCallInfo, result: str, is_error: bool, parts: list[Part] | None = None
+    ) -> GateDecision:
         extra, media = media_of(parts or [])
         data = {"args": call.args, "result": result, "is_error": is_error, **extra}
-        d = await self.policy.evaluate("after_tool_call", data, tool=call.tool, mcp=call.mcp, media=media, **self._subject(self._targets(call)))
+        d = await self.policy.evaluate(
+            "after_tool_call", data, tool=call.tool, mcp=call.mcp, media=media, **self._subject(self._targets(call))
+        )
         return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
 
 

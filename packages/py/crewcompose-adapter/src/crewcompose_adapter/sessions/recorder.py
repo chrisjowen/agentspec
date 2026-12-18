@@ -37,7 +37,11 @@ class TurnRecorder:
         if event.name in _SESSION_EVENTS:
             return
         if event.name == "before_tool_call" and event.tool is not None:
-            call: ToolCallRecord = {"tool": event.tool, "args": copy.deepcopy(event.data.get("args") or {}), "verdict": decision.verdict}
+            call: ToolCallRecord = {
+                "tool": event.tool,
+                "args": copy.deepcopy(event.data.get("args") or {}),
+                "verdict": decision.verdict,
+            }
             if event.mcp is not None:
                 call["mcp"] = event.mcp
             if decision.reason is not None:
@@ -66,7 +70,9 @@ class TurnRecorder:
         record: EventRecord = {"event": event.name, "verdict": decision.verdict}
         if decision.reason is not None:
             record["reason"] = decision.reason
-        subject = event.tool if event.tool is not None else event.memory if event.memory is not None else event.knowledge
+        subject = (
+            event.tool if event.tool is not None else event.memory if event.memory is not None else event.knowledge
+        )
         if subject is not None:
             record["subject"] = subject
         self._events.append(record)

@@ -49,7 +49,9 @@ class NativeHarness:
     id = "native"
     crew = CREW
 
-    def __init__(self, values: list[Any], plans: list[SessionPlan], inputs: list[str], unsupported: str | None = None) -> None:
+    def __init__(
+        self, values: list[Any], plans: list[SessionPlan], inputs: list[str], unsupported: str | None = None
+    ) -> None:
         native = Capability("native", "native")
         self.capabilities = {**CAPABILITIES, "output.json": native, "output.ui": native}
         if unsupported is not None:
@@ -70,10 +72,14 @@ def _config(tmp_path: Path, extra: str = "") -> Path:
     return path
 
 
-async def test_takes_a_native_harness_value_without_a_respond_tool_and_asks_again_with_the_errors(tmp_path: Path) -> None:
+async def test_takes_a_native_harness_value_without_a_respond_tool_and_asks_again_with_the_errors(
+    tmp_path: Path,
+) -> None:
     plans: list[SessionPlan] = []
     inputs: list[str] = []
-    agent = await create_agent(_config(tmp_path), NativeHarness([{"verdict": "maybe"}, {"verdict": "pass"}], plans, inputs))
+    agent = await create_agent(
+        _config(tmp_path), NativeHarness([{"verdict": "maybe"}, {"verdict": "pass"}], plans, inputs)
+    )
     result = await agent.run("review")
     assert result.status == "ok"
     assert result.output == {"verdict": "pass"}
@@ -111,7 +117,9 @@ class RetryFilesHarness:
         return _RetryFilesSession(self._turns)
 
 
-async def test_carries_the_accepted_retrys_files_not_the_rejected_attempts_and_checks_them_against_io_output(tmp_path: Path) -> None:
+async def test_carries_the_accepted_retrys_files_not_the_rejected_attempts_and_checks_them_against_io_output(
+    tmp_path: Path,
+) -> None:
     from crewcompose_adapter.media import FilePart, TextPart
 
     file_a = FilePart("image/png", data=b"\x01")
@@ -162,10 +170,14 @@ async def test_an_invalid_answer_fails_closed_after_its_retries(tmp_path: Path) 
     agent = await create_agent(_config(tmp_path), NativeHarness([{"verdict": "maybe"}, {"verdict": "nope"}], [], []))
     result = await agent.run("review")
     assert (result.status, result.event, result.code) == ("invalid", "output", "output-invalid")
-    assert result.reason is not None and result.reason.startswith("the answer did not match the declared output after 2 attempts: ")
+    assert result.reason is not None and result.reason.startswith(
+        "the answer did not match the declared output after 2 attempts: "
+    )
 
 
-async def test_a_legitimate_null_answer_from_the_respond_tool_validates_instead_of_counting_as_no_answer(tmp_path: Path) -> None:
+async def test_a_legitimate_null_answer_from_the_respond_tool_validates_instead_of_counting_as_no_answer(
+    tmp_path: Path,
+) -> None:
     seen: list[dict[str, Any]] = []
 
     def capture(event: Any, _config: dict[str, Any]) -> GuardDecision:
@@ -189,7 +201,8 @@ async def test_a_legitimate_null_answer_from_the_respond_tool_validates_instead_
 
 async def test_a_sub_agent_that_answers_null_gives_the_literal_json_null_as_its_tool_result(tmp_path: Path) -> None:
     (tmp_path / "reviewer.yaml").write_text(
-        "spec: agent/v1\nname: reviewer\nprompt: Review.\noutput:\n  schema: { type: [object, 'null'] }\n", encoding="utf-8"
+        "spec: agent/v1\nname: reviewer\nprompt: Review.\noutput:\n  schema: { type: [object, 'null'] }\n",
+        encoding="utf-8",
     )
     (tmp_path / "config.yaml").write_text(
         'spec: agent/v1\nname: a\nprompt: Delegate.\ntools:\n  review: { type: agent, description: Reviews., ref: "file:./reviewer.yaml" }\n',
@@ -227,7 +240,11 @@ LIBRARY = {
     "tree": {"component": "type", "children": ["items", "slots/*"]},
     "components": {"card": {"fallback": "{{title}}"}, "note": {"fallback": "{{missing}}"}},
 }
-TREE = {"type": "card", "title": "A", "items": [{"type": "x.custom", "slots": {"a": {"type": "card", "title": "B"}, "b": [{"type": "note"}]}}]}
+TREE = {
+    "type": "card",
+    "title": "A",
+    "items": [{"type": "x.custom", "slots": {"a": {"type": "card", "title": "B"}, "b": [{"type": "note"}]}}],
+}
 
 
 def test_walks_by_the_library_rules_custom_components_included() -> None:
@@ -246,7 +263,13 @@ def test_typed_choice_reads_verdict_then_decision() -> None:
 
 
 def test_review_and_loop_read_typed_verdicts_first() -> None:
-    assert verdict_of(PatternOutcome("ok", answer="fail, then pass", output={"verdict": "Pass"}), ["pass", "fail"]) == "pass"
+    assert (
+        verdict_of(PatternOutcome("ok", answer="fail, then pass", output={"verdict": "Pass"}), ["pass", "fail"])
+        == "pass"
+    )
     assert verdict_of(PatternOutcome("ok", answer="fail"), ["pass", "fail"]) == "fail"
-    assert meets(PatternOutcome("ok", answer="approved, mostly", output={"verdict": "revise"}), Until(says="approved")) is False
+    assert (
+        meets(PatternOutcome("ok", answer="approved, mostly", output={"verdict": "revise"}), Until(says="approved"))
+        is False
+    )
     assert meets(PatternOutcome("ok", answer="Approved."), Until(says="approved")) is True

@@ -39,7 +39,9 @@ def check_providers(agent: ResolvedAgent, handlers: HandlerRegistry) -> None:
         if provider is None:
             raise BindingError(f'no memory provider "{memory.provider}" is registered (memory "{memory.name}")')
         if memory.write == "auto" and getattr(provider, "extract", None) is None:
-            raise BindingError(f'memory "{memory.name}" has write: auto, but provider "{memory.provider}" cannot extract facts from a turn')
+            raise BindingError(
+                f'memory "{memory.name}" has write: auto, but provider "{memory.provider}" cannot extract facts from a turn'
+            )
     for source in agent.knowledge:
         if source.kind == "live" and handlers.get_knowledge(source.provider) is None:
             raise BindingError(f'no knowledge provider "{source.provider}" is registered (knowledge "{source.name}")')
@@ -62,7 +64,9 @@ def scope_key(memory: MemorySpec, identity: Identity, agent: str, session_id: st
     }
     value = ids[memory.scope]
     if value is None or value == "":
-        raise MemoryScopeError(memory.name, f'scope "{memory.scope}" needs the session\'s {memory.scope} identity, and none was given')
+        raise MemoryScopeError(
+            memory.name, f'scope "{memory.scope}" needs the session\'s {memory.scope} identity, and none was given'
+        )
     return ScopeKey(memory.scope, value)
 
 
@@ -70,10 +74,15 @@ def check_memory_scope(memory_name: str, provider_name: str, scope: ScopeKey, it
     """Check every item a provider returned truly belongs to the scope it was asked for; a provider bug must not leak another scope's items."""
     for item in items:
         if getattr(item, "scope", None) != scope:
-            raise MemoryScopeError(memory_name, f'provider "{provider_name}" returned an item from outside the requested {scope.scope} scope')
+            raise MemoryScopeError(
+                memory_name,
+                f'provider "{provider_name}" returned an item from outside the requested {scope.scope} scope',
+            )
 
 
-def recallable(memory_name: str, provider_name: str, request: MemoryRequest, items: list[MemoryItem], now: datetime) -> list[MemoryItem]:
+def recallable(
+    memory_name: str, provider_name: str, request: MemoryRequest, items: list[MemoryItem], now: datetime
+) -> list[MemoryItem]:
     """What a recall may deliver of the items a provider returned for `request`.
 
     Each is checked to belong to the requested scope (`check_memory_scope`), and none older than
@@ -82,7 +91,9 @@ def recallable(memory_name: str, provider_name: str, request: MemoryRequest, ite
     """
     check_memory_scope(memory_name, provider_name, request.scope, items)
     at = now.timestamp() * 1000
-    return [item for item in items if request.retention_ms is None or at - epoch_ms(item.created_at) <= request.retention_ms]
+    return [
+        item for item in items if request.retention_ms is None or at - epoch_ms(item.created_at) <= request.retention_ms
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,38 +175,66 @@ class SessionSources:
             if memory.read == "tool":
 
                 async def recall(args: dict[str, Any], memory: MemorySpec = memory) -> str:
-                    result = await self.recall(memory, str(args.get("query", "")), _limit_of(args.get("limit"), memory.top_k))
+                    result = await self.recall(
+                        memory, str(args.get("query", "")), _limit_of(args.get("limit"), memory.top_k)
+                    )
                     if not result.ok:
                         return f"Recall withheld: {result.reason}"
                     return _listing([item.text for item in result.value or []], "Nothing recalled.")
 
-                tools.append(BoundTool(f"recall_{memory.name}", f"Recall facts remembered in {about}.", _query(about, memory.top_k), "function", recall))
+                tools.append(
+                    BoundTool(
+                        f"recall_{memory.name}",
+                        f"Recall facts remembered in {about}.",
+                        _query(about, memory.top_k),
+                        "function",
+                        recall,
+                    )
+                )
             if memory.write == "tool":
 
                 async def remember(args: dict[str, Any], memory: MemorySpec = memory) -> str:
                     result = await self.remember(memory, str(args.get("text", "")))
                     return "Remembered." if result.ok else f"Memory write denied: {result.reason}"
 
-                parameters = {"type": "object", "properties": {"text": {"type": "string", "description": "The fact, in one sentence."}}, "required": ["text"]}
-                tools.append(BoundTool(f"remember_{memory.name}", f"Remember one fact in {about} for later sessions.", parameters, "function", remember))
+                parameters = {
+                    "type": "object",
+                    "properties": {"text": {"type": "string", "description": "The fact, in one sentence."}},
+                    "required": ["text"],
+                }
+                tools.append(
+                    BoundTool(
+                        f"remember_{memory.name}",
+                        f"Remember one fact in {about} for later sessions.",
+                        parameters,
+                        "function",
+                        remember,
+                    )
+                )
         for source in self._agent.knowledge:
             if source.search != "tool":
                 continue
             about = source.description or f'the "{source.name}" knowledge source'
 
             async def search(args: dict[str, Any], source: KnowledgeSpec = source) -> str:
-                result = await self.search(source, str(args.get("query", "")), _limit_of(args.get("limit"), source.top_k))
+                result = await self.search(
+                    source, str(args.get("query", "")), _limit_of(args.get("limit"), source.top_k)
+                )
                 if not result.ok:
                     return f"Search results withheld: {result.reason}"
                 return _listing([_hit_line(hit) for hit in result.value or []], "Nothing found.")
 
-            tools.append(BoundTool(f"search_{source.name}", f"Search {about}.", _query(about, source.top_k), "function", search))
+            tools.append(
+                BoundTool(f"search_{source.name}", f"Search {about}.", _query(about, source.top_k), "function", search)
+            )
         return tools
 
     @property
     def recalls_automatically(self) -> bool:
         """Whether any memory or knowledge source recalls into turns (`read: auto`, `search: auto`)."""
-        return any(m.read == "auto" for m in self._agent.memory) or any(k.search == "auto" for k in self._agent.knowledge)
+        return any(m.read == "auto" for m in self._agent.memory) or any(
+            k.search == "auto" for k in self._agent.knowledge
+        )
 
     async def augment(self, text: str) -> str:
         """The turn's input with what `read: auto` memories and `search: auto` sources recall for it.
@@ -206,7 +245,8 @@ class SessionSources:
         since the last turn, so the model is told it was not stored.
         """
         sections = [
-            f'<memory-write-denied source="memory:{name}">\n' + "\n".join(lines) + "\n</memory-write-denied>" for name, lines in self._refused.items()
+            f'<memory-write-denied source="memory:{name}">\n' + "\n".join(lines) + "\n</memory-write-denied>"
+            for name, lines in self._refused.items()
         ]
         self._refused = {}
         for memory in self._agent.memory:
@@ -244,14 +284,20 @@ class SessionSources:
         items = await self._provider(memory).recall(request, query, limit)
         kept = recallable(memory.name, memory.provider, request, items, self._now())[:limit]
         decision = await self._policy.evaluate(
-            "after_recall", {"query": query, "items": [item.text for item in kept], "scope": request.scope.scope}, memory=memory.name
+            "after_recall",
+            {"query": query, "items": [item.text for item in kept], "scope": request.scope.scope},
+            memory=memory.name,
         )
-        return Outcome(True, kept) if decision.verdict == "allow" else Outcome(False, reason=decision.reason or "denied")
+        return (
+            Outcome(True, kept) if decision.verdict == "allow" else Outcome(False, reason=decision.reason or "denied")
+        )
 
     async def remember(self, memory: MemorySpec, text: str) -> Outcome[MemoryItem]:
         """Write one fact through `before_memory_write`; a denied fact is not stored."""
         request = self._request(memory)
-        decision = await self._policy.evaluate("before_memory_write", {"text": text, "scope": request.scope.scope}, memory=memory.name)
+        decision = await self._policy.evaluate(
+            "before_memory_write", {"text": text, "scope": request.scope.scope}, memory=memory.name
+        )
         if decision.verdict == "deny":
             return Outcome(False, reason=decision.reason or "denied")
         item = await self._provider(memory).remember(request, text)
@@ -267,13 +313,19 @@ class SessionSources:
         else:
             provider = self._handlers.get_knowledge(source.provider)
             assert provider is not None  # checked by check_providers
-            config = fill_deep(source.with_, self._secrets, f'knowledge "{source.name}"', self._environment, self._agent.environment)
+            config = fill_deep(
+                source.with_, self._secrets, f'knowledge "{source.name}"', self._environment, self._agent.environment
+            )
             hits = await provider.search(KnowledgeRequest(source.name, self._agent.name, query, limit, config))
         kept = list(hits)[:limit]
         decision = await self._policy.evaluate(
-            "after_recall", {"query": query, "items": [hit.text for hit in kept], "live": source.kind == "live"}, knowledge=source.name
+            "after_recall",
+            {"query": query, "items": [hit.text for hit in kept], "live": source.kind == "live"},
+            knowledge=source.name,
         )
-        return Outcome(True, kept) if decision.verdict == "allow" else Outcome(False, reason=decision.reason or "denied")
+        return (
+            Outcome(True, kept) if decision.verdict == "allow" else Outcome(False, reason=decision.reason or "denied")
+        )
 
     def drain_writes(self) -> list[str]:
         """The memory ids written since the last call."""
@@ -286,5 +338,7 @@ class SessionSources:
         return provider
 
     def _request(self, memory: MemorySpec) -> MemoryRequest:
-        config = fill_deep(memory.with_, self._secrets, f'memory "{memory.name}"', self._environment, self._agent.environment)
+        config = fill_deep(
+            memory.with_, self._secrets, f'memory "{memory.name}"', self._environment, self._agent.environment
+        )
         return MemoryRequest(memory.name, self._agent.name, self._scopes[memory.name], config, memory.retention_ms)

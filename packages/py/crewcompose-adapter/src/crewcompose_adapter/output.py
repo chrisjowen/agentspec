@@ -146,7 +146,9 @@ def session_output(spec: OutputSpec, support: Support) -> SessionOutput:
     )
     output.tool = BoundTool(RESPOND_TOOL, description, parameters, "function", invoke)
     how = "with the answer in its `value` argument" if wrapped else "with the answer as its arguments"
-    lines = [f"Give every answer by calling the `{RESPOND_TOOL}` tool once, {how}; it must match the tool's schema. Then reply with a short plain-text summary."]
+    lines = [
+        f"Give every answer by calling the `{RESPOND_TOOL}` tool once, {how}; it must match the tool's schema. Then reply with a short plain-text summary."
+    ]
     if spec.kind == "ui":
         lines.append(f"The answer is a UI component tree. {library_guide(spec.library.manifest)}")
         lines.append("A component the library's schema accepts but that is not listed is allowed too.")
@@ -159,7 +161,13 @@ def session_output(spec: OutputSpec, support: Support) -> SessionOutput:
 def retry_message(output: SessionOutput, errors: list[str]) -> str:
     """The message that asks the model again after an answer did not validate."""
     how = f" by calling the `{RESPOND_TOOL}` tool" if output.plan.emulated else ""
-    return "\n".join(["Your answer did not match the declared output:", *(f"- {e}" for e in errors), f"Answer again{how}, fixing these problems."])
+    return "\n".join(
+        [
+            "Your answer did not match the declared output:",
+            *(f"- {e}" for e in errors),
+            f"Answer again{how}, fixing these problems.",
+        ]
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +254,9 @@ async def answer(spec: OutputSpec, produced: Produced, policy: Policy, input: st
         fallback,
         ("text/markdown" if spec.fallback == "markdown" else "text/plain") if fallback is not None else None,
     )
-    decision = await policy.evaluate("after_ui", {"input": input, "ui": ui, "response": text}, component=tree_components(library, produced.value))
+    decision = await policy.evaluate(
+        "after_ui", {"input": input, "ui": ui, "response": text}, component=tree_components(library, produced.value)
+    )
     if decision.verdict == "deny":
         return Answer(f"{own}\n\n{fallback}" if fallback and own else text, ui_withheld=decision.reason or "withheld")
     return Answer(text, produced.value, ui)

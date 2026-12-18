@@ -44,7 +44,9 @@ def fetch_part(state: ResolveState, raw: str, pointer: str, **kind: Any) -> tupl
         state.diagnostics.append(Diagnostic(error.code, pointer, str(error)))
         return None
     try:
-        resolved = resolve_pinned(ref, base_dir=state.base_dir, registry=state.registry, lock=state.lock, pin_files=True)
+        resolved = resolve_pinned(
+            ref, base_dir=state.base_dir, registry=state.registry, lock=state.lock, pin_files=True
+        )
     except ResolveError as error:
         code = error.code if error.code in ("integrity-mismatch", "file-escape") else "reference-unresolved"
         state.diagnostics.append(Diagnostic(code, pointer, str(error)))
@@ -52,7 +54,9 @@ def fetch_part(state: ResolveState, raw: str, pointer: str, **kind: Any) -> tupl
     return ref, resolved
 
 
-def part_document(state: ResolveState, content: Content, file_name: str, spec: str, raw: str, pointer: str) -> dict[str, Any] | None:
+def part_document(
+    state: ResolveState, content: Content, file_name: str, spec: str, raw: str, pointer: str
+) -> dict[str, Any] | None:
     """Read and parse a YAML part document (`toolset.yaml`, `guardset.yaml`, `server.yaml`, `knowledge.yaml`), checking its `spec`."""
     data = content_file(content, file_name)
     if data is None:

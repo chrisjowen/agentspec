@@ -29,7 +29,9 @@ def model_preferences(model: dict[str, Any]) -> ModelPreferences:
         prefer=[str(p) for p in model.get("prefer", [])],
         reasoning=model.get("reasoning"),
         min_context=parse_context(model["min_context"]) if "min_context" in model else None,
-        fallback=[parse_fallback_rule(r, parse_context) for r in fallback if isinstance(r, dict)] if isinstance(fallback, list) else None,
+        fallback=[parse_fallback_rule(r, parse_context) for r in fallback if isinstance(r, dict)]
+        if isinstance(fallback, list)
+        else None,
         context=parse_context_policy(context, parse_context) if isinstance(context, dict) else None,
     )
 

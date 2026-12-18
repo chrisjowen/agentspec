@@ -154,7 +154,9 @@ class SessionStore(Protocol):
 
     async def load(self, id: str) -> StoredSession | None: ...
 
-    async def list(self, *, agent: str | None = None, before: str | None = None, limit: int | None = None) -> list[SessionRecord]:
+    async def list(
+        self, *, agent: str | None = None, before: str | None = None, limit: int | None = None
+    ) -> list[SessionRecord]:
         """Sessions, most recently updated first: of one agent, last updated before an ISO 8601 time, at most `limit`."""
         ...
 
@@ -193,9 +195,19 @@ def same_json(a: Any, b: Any) -> bool:
     if isinstance(a, bool) or isinstance(b, bool):
         return isinstance(a, bool) and isinstance(b, bool) and a == b
     if isinstance(a, dict) or isinstance(b, dict):
-        return isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys() and all(same_json(v, b[k]) for k, v in a.items())
+        return (
+            isinstance(a, dict)
+            and isinstance(b, dict)
+            and a.keys() == b.keys()
+            and all(same_json(v, b[k]) for k, v in a.items())
+        )
     if isinstance(a, list | tuple) or isinstance(b, list | tuple):
-        return isinstance(a, list | tuple) and isinstance(b, list | tuple) and len(a) == len(b) and all(map(same_json, a, b))
+        return (
+            isinstance(a, list | tuple)
+            and isinstance(b, list | tuple)
+            and len(a) == len(b)
+            and all(map(same_json, a, b))
+        )
     if isinstance(a, int | float) and isinstance(b, int | float):
         return a == b
     return type(a) is type(b) and a == b
@@ -205,7 +217,9 @@ def filter_sessions(
     records: list[SessionRecord], *, agent: str | None = None, before: str | None = None, limit: int | None = None
 ) -> list[SessionRecord]:
     """Apply a session filter to session records, most recently updated first (ties by id)."""
-    kept = [r for r in records if (agent is None or r["agent"] == agent) and (before is None or r["updatedAt"] < before)]
+    kept = [
+        r for r in records if (agent is None or r["agent"] == agent) and (before is None or r["updatedAt"] < before)
+    ]
     kept.sort(key=lambda r: r["id"])
     kept.sort(key=lambda r: r["updatedAt"], reverse=True)
     return kept[:limit] if limit is not None else kept

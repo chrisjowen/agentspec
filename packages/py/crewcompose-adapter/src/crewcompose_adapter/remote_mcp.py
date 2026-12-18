@@ -47,7 +47,9 @@ def task_argument(schema: dict[str, Any] | None) -> str | None:
         return required_strings[0]
     if len(required) > 1:
         return None
-    return next((name for name in TASK_ARGUMENTS if name in strings), None) or (strings[0] if len(strings) == 1 else None)
+    return next((name for name in TASK_ARGUMENTS if name in strings), None) or (
+        strings[0] if len(strings) == 1 else None
+    )
 
 
 def _get(item: Any, key: str) -> Any:
@@ -72,7 +74,13 @@ def mcp_files(content: Sequence[Any]) -> list[FilePart]:
             data = decode_base64(_get(resource, "blob"))
             if data is None:
                 raise MediaError(["the MCP tool's resource content has an invalid base64 blob"])
-            files.append(FilePart(str(_get(resource, "mimeType") or "application/octet-stream"), data=data, name=str(_get(resource, "uri") or "")))
+            files.append(
+                FilePart(
+                    str(_get(resource, "mimeType") or "application/octet-stream"),
+                    data=data,
+                    name=str(_get(resource, "uri") or ""),
+                )
+            )
     return files
 
 
@@ -119,7 +127,9 @@ class _SdkMcpClient:
         return [McpTool(t.name, t.description, t.inputSchema) for t in result.tools]
 
     async def call_tool(self, name: str, args: dict[str, Any], timeout: float | None = None) -> McpCallResult:
-        result = await self._session.call_tool(name, args, read_timeout_seconds=timedelta(seconds=timeout) if timeout is not None else None)
+        result = await self._session.call_tool(
+            name, args, read_timeout_seconds=timedelta(seconds=timeout) if timeout is not None else None
+        )
         content = list(result.content or [])
         text = "\n".join(getattr(c, "text", "") for c in content if getattr(c, "type", None) == "text")
         return McpCallResult(text, result.isError is True, mcp_files(content))
@@ -156,7 +166,9 @@ class _McpConnection:
             tools = await client.list_tools()
             tool = next((t for t in tools if t.name == spec.tool), None)
             if tool is None:
-                raise RemoteAgentError(f'the MCP server at {spec.url} has no tool "{spec.tool}" (it has {", ".join(t.name for t in tools) or "none"})')
+                raise RemoteAgentError(
+                    f'the MCP server at {spec.url} has no tool "{spec.tool}" (it has {", ".join(t.name for t in tools) or "none"})'
+                )
             argument = task_argument(tool.input_schema)
             if argument is None:
                 raise RemoteAgentError(
@@ -172,7 +184,9 @@ class _McpConnection:
         if file_parts(parts):
             raise RemoteAgentError(f'the MCP tool "{self._spec.tool}" takes text only; it cannot be sent files')
         timeout = self._spec.timeout_ms / 1000 if self._spec.timeout_ms is not None else None
-        result = await asyncio.wait_for(self._client.call_tool(self._spec.tool or "", {self._argument: text_of(parts)}, timeout), timeout)
+        result = await asyncio.wait_for(
+            self._client.call_tool(self._spec.tool or "", {self._argument: text_of(parts)}, timeout), timeout
+        )
         if result.is_error:
             raise RemoteAgentError(f'the MCP tool "{self._spec.tool}" failed: {result.text}')
         return RemoteReply(result.text, parts=_reply_parts(result.text, list(result.files)))

@@ -57,14 +57,22 @@ class ScriptedChatModel(BaseChatModel):
         bound._seen = self._seen
         return bound
 
-    def _generate(self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
+    def _generate(
+        self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any
+    ) -> ChatResult:
         script: ScriptedModel = self.script
         for message in messages:
             blocks = message.content_blocks if isinstance(message.content, list) else []
             text = _text(message.content, blocks)
             if message.type == "system":
                 script.saw_system_prompt(text)
-            seen_id = getattr(message, "tool_call_id", "") if message.type == "tool" else message.id if message.type == "human" else None
+            seen_id = (
+                getattr(message, "tool_call_id", "")
+                if message.type == "tool"
+                else message.id
+                if message.type == "human"
+                else None
+            )
             if seen_id is None or seen_id in self._seen:
                 continue
             self._seen.add(seen_id)
@@ -82,7 +90,9 @@ class ScriptedChatModel(BaseChatModel):
                 calls.append(
                     {
                         "name": mcp_tool_name(c.mcp, c.name) if c.mcp else TASK_TOOL if delegate else c.name,
-                        "args": {"description": str(c.args.get("prompt", "")), "subagent_type": c.name} if delegate else c.args,
+                        "args": {"description": str(c.args.get("prompt", "")), "subagent_type": c.name}
+                        if delegate
+                        else c.args,
                         "id": script.id(),
                         "type": "tool_call",
                     }

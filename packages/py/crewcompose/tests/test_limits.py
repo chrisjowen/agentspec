@@ -101,7 +101,9 @@ class TestAgentLimits:
             "turn_timeout": 300_000,
             "budget_usd": 5,
         }
-        widened = widened_limits({"timeout": "30m", "tokens": {"input": "2m"}}, {"timeout": "1h", "tokens": {"input": "1m"}, "max_steps": 3})
+        widened = widened_limits(
+            {"timeout": "30m", "tokens": {"input": "2m"}}, {"timeout": "1h", "tokens": {"input": "1m"}, "max_steps": 3}
+        )
         assert [w.cap for w in widened] == ["timeout"]
 
     def test_parses_counts_and_durations(self) -> None:
@@ -156,7 +158,12 @@ class TestOverridesLimits:
         assert at(result, "limit-widened") == ["/members/coder/overrides/limits/tokens/input"]
 
     def test_rejects_limits_on_a_remote_member(self, crew_dir: Path) -> None:
-        far = {"far": {"remote": {"protocol": "http", "url": "https://x.example"}, "overrides": {"limits": {"max_turns": 1}}}}
+        far = {
+            "far": {
+                "remote": {"protocol": "http", "url": "https://x.example"},
+                "overrides": {"limits": {"max_turns": 1}},
+            }
+        }
         result = validate_crew(crew({"budget_usd": 1}, far), base_dir=crew_dir, registry=registry)
         assert at(result, "member-override") == ["/members/far/overrides/limits"]
 

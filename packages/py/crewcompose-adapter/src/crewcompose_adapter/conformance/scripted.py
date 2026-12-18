@@ -93,17 +93,23 @@ class ScriptedModel:
             self._steps.append(
                 ScriptStep(
                     text=step.get("text"),
-                    tool_calls=[ScriptedToolCall(c["name"], c.get("args") or {}, c.get("mcp")) for c in calls] if calls else None,
+                    tool_calls=[ScriptedToolCall(c["name"], c.get("args") or {}, c.get("mcp")) for c in calls]
+                    if calls
+                    else None,
                     parts=step.get("parts"),
                     error=step.get("error"),
-                    usage=ScriptedUsage(usage.get("input"), usage.get("output"), usage.get("cost_usd")) if isinstance(usage, dict) else None,
+                    usage=ScriptedUsage(usage.get("input"), usage.get("output"), usage.get("cost_usd"))
+                    if isinstance(usage, dict)
+                    else None,
                 )
             )
 
     def serve(self, families: dict[str, dict[str, Any]] | None) -> None:
         """Serve only these families (a scenario's `models:`), or any family when None."""
         if families is not None:
-            self.families = {name: ScriptedFamily(f.get("context_window"), f.get("tools", True)) for name, f in families.items()}
+            self.families = {
+                name: ScriptedFamily(f.get("context_window"), f.get("tools", True)) for name, f in families.items()
+            }
 
     def next(self) -> ScriptStep:
         """The next response. An exhausted script answers with a marker text."""
@@ -181,7 +187,10 @@ async def start_fake_remote() -> FakeRemote:
     if node is None:
         raise RuntimeError("the fake remote agent needs node on PATH")
     process = await asyncio.create_subprocess_exec(
-        node, str(CONFORMANCE_DIR / "fixtures" / "a2a-server.mjs"), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE
+        node,
+        str(CONFORMANCE_DIR / "fixtures" / "a2a-server.mjs"),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
     )
     assert process.stdout is not None
     line = (await asyncio.wait_for(process.stdout.readline(), 30)).decode().strip()

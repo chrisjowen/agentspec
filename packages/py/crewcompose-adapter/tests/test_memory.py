@@ -58,7 +58,9 @@ def test_matches_lower_cased_ascii_words_and_ranks_by_shared_words_ties_in_order
 async def test_splits_documents_into_paragraph_passages() -> None:
     doc = KnowledgeDocument("a.md", "# Title\n\nFirst para\nstill first.\n\n  \nSecond.")
     assert [p.id for p in passages(doc)] == ["a.md#1", "a.md#2", "a.md#3"]
-    index = lexical_indexer(KnowledgePartSpec("kb", "file:./kb", "sha256-x", [KnowledgeDocument("a.md", "Cats purr.\n\nDogs bark.")]))
+    index = lexical_indexer(
+        KnowledgePartSpec("kb", "file:./kb", "sha256-x", [KnowledgeDocument("a.md", "Cats purr.\n\nDogs bark.")])
+    )
     assert [h.text for h in index.search("do dogs bark", 5)] == ["Dogs bark."]
 
 
@@ -103,17 +105,32 @@ async def test_checks_a_memorys_retention_against_the_injected_clock_not_the_wal
         return datetime(2020, 6, 1, tzinfo=UTC)
 
     (tmp_path / "config.yaml").write_text(
-        "\n".join(["spec: agent/v1", "name: desk", "prompt: Help.", "memory:", "  customer: { provider: mem, scope: user, retention: 180d }"]),
+        "\n".join(
+            [
+                "spec: agent/v1",
+                "name: desk",
+                "prompt: Help.",
+                "memory:",
+                "  customer: { provider: mem, scope: user, retention: 180d }",
+            ]
+        ),
         encoding="utf-8",
     )
     memory = InMemoryMemoryProvider(now=fake_now)
     memory.seed("customer", "Prefers metric units.", ScopeKey("user", "u1"))
     model = ScriptedModel()
     model.push([{"tool_calls": [{"name": "recall_customer", "args": {"query": "units"}}]}, {"text": "done"}])
-    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model), handlers=HandlerRegistry().memory("mem", memory), now=fake_now)
+    agent = await create_agent(
+        tmp_path / "config.yaml",
+        ReferenceAdapter(model),
+        handlers=HandlerRegistry().memory("mem", memory),
+        now=fake_now,
+    )
     session = await agent.start_session(identity={"user": "u1"})
     await session.turn("Which units?")
-    assert any("Prefers metric units." in s for s in model.seen), f"expected the recalled fact in what the model saw:\n{chr(10).join(model.seen)}"
+    assert any("Prefers metric units." in s for s in model.seen), (
+        f"expected the recalled fact in what the model saw:\n{chr(10).join(model.seen)}"
+    )
 
 
 class _NaiveMemoryProvider:
@@ -137,10 +154,25 @@ class _NaiveMemoryProvider:
 
 
 async def test_clamps_a_negative_limit_to_zero_rather_than_slicing_from_the_end() -> None:
-    items = [MemoryItem(f"m{i}", text, datetime.now(UTC).isoformat(), ScopeKey("user", "u1")) for i, text in enumerate(["a", "b", "c"])]
+    items = [
+        MemoryItem(f"m{i}", text, datetime.now(UTC).isoformat(), ScopeKey("user", "u1"))
+        for i, text in enumerate(["a", "b", "c"])
+    ]
     handlers = HandlerRegistry().memory("mem", _NaiveMemoryProvider(items))
     memory_spec = MemorySpec(name="customer", provider="mem", scope="user", read="tool", write="none", top_k=5)
-    agent_def = ResolvedAgent(name="desk", prompt="Help.", params={}, tools=[], mcp=[], skills=[], hooks={}, guards={}, extensions=[], events=[], memory=[memory_spec])
+    agent_def = ResolvedAgent(
+        name="desk",
+        prompt="Help.",
+        params={},
+        tools=[],
+        mcp=[],
+        skills=[],
+        hooks={},
+        guards={},
+        extensions=[],
+        events=[],
+        memory=[memory_spec],
+    )
     policy = Policy(agent_def, SessionInfo("s1", "desk", {}), handlers)
     sources = SessionSources(agent_def, handlers, {}, {"user": "u1"}, "s1", policy, lambda _name: None)
     result = await sources.recall(memory_spec, "units", -1)
@@ -171,14 +203,37 @@ async def test_fills_env_name_in_a_memory_and_knowledge_sources_with_the_same_as
             return []
 
     handlers = HandlerRegistry().memory("mem", _Memory()).knowledge("kb", _Knowledge())
-    memory_spec = MemorySpec(name="customer", provider="mem", scope="user", read="tool", write="none", top_k=5, with_={"space": "${env:MEM_SPACE}"})
-    knowledge_spec = KnowledgeLiveSpec(name="kb", provider="kb", search="tool", top_k=5, with_={"space": "${env:KB_SPACE}"})
+    memory_spec = MemorySpec(
+        name="customer",
+        provider="mem",
+        scope="user",
+        read="tool",
+        write="none",
+        top_k=5,
+        with_={"space": "${env:MEM_SPACE}"},
+    )
+    knowledge_spec = KnowledgeLiveSpec(
+        name="kb", provider="kb", search="tool", top_k=5, with_={"space": "${env:KB_SPACE}"}
+    )
     agent_def = ResolvedAgent(
-        name="desk", prompt="Help.", params={}, tools=[], mcp=[], skills=[], hooks={}, guards={}, extensions=[], events=[], memory=[memory_spec], knowledge=[knowledge_spec]
+        name="desk",
+        prompt="Help.",
+        params={},
+        tools=[],
+        mcp=[],
+        skills=[],
+        hooks={},
+        guards={},
+        extensions=[],
+        events=[],
+        memory=[memory_spec],
+        knowledge=[knowledge_spec],
     )
     policy = Policy(agent_def, SessionInfo("s1", "desk", {}), handlers)
     environment = {"MEM_SPACE": "prod-mem", "KB_SPACE": "prod-kb"}.get
-    sources = SessionSources(agent_def, handlers, {}, {"user": "u1"}, "s1", policy, lambda _name: None, environment=environment)
+    sources = SessionSources(
+        agent_def, handlers, {}, {"user": "u1"}, "s1", policy, lambda _name: None, environment=environment
+    )
     await sources.recall(memory_spec, "units", 5)
     await sources.search(knowledge_spec, "units", 5)
     assert seen["memory"] == {"space": "prod-mem"}
@@ -203,7 +258,9 @@ async def test_shows_a_user_what_the_agent_remembers_about_them_and_forgets_it_o
     memory.seed("customer", "Prefers metric units.", ScopeKey("user", "u1"))
     memory.seed("customer", "Prefers imperial units.", ScopeKey("user", "u2"))
     memory.seed("notes", "Team note.", ScopeKey("agent", "desk"))
-    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=HandlerRegistry().memory("mem", memory))
+    agent = await create_agent(
+        tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=HandlerRegistry().memory("mem", memory)
+    )
     mine = await agent.memories({"user": "u1"})
     assert list(mine) == ["customer"]
     assert [i.text for i in mine["customer"]] == ["Prefers metric units."]
@@ -264,9 +321,14 @@ async def test_fires_on_memory_forget_as_a_hook_that_cannot_block_the_deletion(t
     assert events == [{"scope": "user", "ids": "all", "count": 1}]
 
 
-async def test_refuses_write_auto_on_a_provider_that_cannot_extract_and_an_unregistered_provider(tmp_path: Path) -> None:
+async def test_refuses_write_auto_on_a_provider_that_cannot_extract_and_an_unregistered_provider(
+    tmp_path: Path,
+) -> None:
     config = tmp_path / "config.yaml"
-    config.write_text("spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  notes: { provider: mem, scope: agent, write: auto }\n", encoding="utf-8")
+    config.write_text(
+        "spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  notes: { provider: mem, scope: agent, write: auto }\n",
+        encoding="utf-8",
+    )
     handlers = HandlerRegistry().memory("mem", InMemoryMemoryProvider())
     with pytest.raises(BindingError, match="cannot extract"):
         await create_agent(config, ReferenceAdapter(ScriptedModel()), handlers=handlers)
@@ -292,7 +354,8 @@ class _LeakingMemoryProvider:
 
 async def test_refuses_memories_when_a_buggy_provider_leaks_another_scopes_item_into_list(tmp_path: Path) -> None:
     (tmp_path / "config.yaml").write_text(
-        "spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  customer: { provider: mem, scope: user, write: tool }\n", encoding="utf-8"
+        "spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  customer: { provider: mem, scope: user, write: tool }\n",
+        encoding="utf-8",
     )
     handlers = HandlerRegistry().memory("mem", _LeakingMemoryProvider())
     agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=handlers)
@@ -305,13 +368,17 @@ async def test_keeps_scope_ids_that_differ_only_in_case_in_different_files(tmp_p
     await provider.remember(request("UserA"), "UserA's fact.")
     await provider.remember(request("usera"), "usera's fact.")
     assert file_name("UserA").lower() != file_name("usera").lower()
-    assert sorted(p.name for p in (tmp_path / "customer" / "user").iterdir()) == sorted([f"{file_name('UserA')}.jsonl", "usera.jsonl"])
+    assert sorted(p.name for p in (tmp_path / "customer" / "user").iterdir()) == sorted(
+        [f"{file_name('UserA')}.jsonl", "usera.jsonl"]
+    )
     assert [i.text for i in await provider.list(request("UserA"))] == ["UserA's fact."]
     assert await provider.forget(request("usera")) == 1
     assert [i.text for i in await provider.list(request("UserA"))] == ["UserA's fact."]
 
 
-async def test_never_returns_or_forgets_a_line_stored_under_another_scope_even_in_the_requested_scopes_file(tmp_path: Path) -> None:
+async def test_never_returns_or_forgets_a_line_stored_under_another_scope_even_in_the_requested_scopes_file(
+    tmp_path: Path,
+) -> None:
     provider = FileMemoryProvider(tmp_path)
     await provider.remember(request("u1"), "u1's fact.")
     file = tmp_path / "customer" / "user" / "u1.jsonl"
@@ -334,7 +401,9 @@ def test_never_brings_back_facts_a_concurrent_forget_deleted(tmp_path: Path) -> 
         asyncio.run(past.remember(scope, "Expired fact."))
         asyncio.run(provider.remember(scope, "Forgotten fact."))
         # remember drops the expired fact (a rewrite) while forget deletes everything, each on its own thread.
-        remembering = threading.Thread(target=lambda s=scope: asyncio.run(provider.remember(replace(s, retention_ms=86_400_000), "New fact.")))
+        remembering = threading.Thread(
+            target=lambda s=scope: asyncio.run(provider.remember(replace(s, retention_ms=86_400_000), "New fact."))
+        )
         forgetting = threading.Thread(target=lambda s=scope: asyncio.run(provider.forget(s)))
         remembering.start()
         forgetting.start()
@@ -344,7 +413,9 @@ def test_never_brings_back_facts_a_concurrent_forget_deleted(tmp_path: Path) -> 
         assert "Forgotten fact." not in left, f"round {round}: a forgotten fact came back: {left}"
 
 
-async def test_never_shows_an_item_past_the_memorys_retention_in_memories_nor_hands_it_to_after_recall(tmp_path: Path) -> None:
+async def test_never_shows_an_item_past_the_memorys_retention_in_memories_nor_hands_it_to_after_recall(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "config.yaml").write_text(
         "\n".join(
             [
@@ -368,7 +439,11 @@ async def test_never_shows_an_item_past_the_memorys_retention_in_memories_nor_ha
     memory.seed("customer", "Fresh fact.", ScopeKey("user", "u1"), created_at="2020-05-20T00:00:00.000Z")
     memory.seed("customer", "Expired fact.", ScopeKey("user", "u1"), created_at="2020-01-01T00:00:00.000Z")
     recalled: list[Any] = []
-    handlers = HandlerRegistry().memory("mem", memory).hook("record", lambda event, _config: recalled.append(event.data["items"]))
+    handlers = (
+        HandlerRegistry()
+        .memory("mem", memory)
+        .hook("record", lambda event, _config: recalled.append(event.data["items"]))
+    )
     agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=handlers, now=now)
     assert [i.text for i in (await agent.memories({"user": "u1"}))["customer"]] == ["Fresh fact."]
     assert recalled == [["Fresh fact."]]

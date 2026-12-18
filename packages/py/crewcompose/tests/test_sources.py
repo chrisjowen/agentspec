@@ -119,7 +119,9 @@ def test_checks_providers_against_the_catalogue_name_kind_and_with() -> None:
 
 
 def test_keeps_credentials_in_a_provider_with_as_placeholders() -> None:
-    bad = validate_agent(agent(memory={"a": {"provider": "mem0", "scope": "user", "with": {"api_key": "plain-text-key"}}}))
+    bad = validate_agent(
+        agent(memory={"a": {"provider": "mem0", "scope": "user", "with": {"api_key": "plain-text-key"}}})
+    )
     assert at(bad, "literal-secret") == ["/memory/a/with/api_key"]
     good = validate_agent(agent(knowledge={"a": {"provider": "docket", "with": {"api_key": "${secret:DOCKET_KEY}"}}}))
     assert good.diagnostics == []
@@ -156,7 +158,10 @@ def test_resolves_knowledge_parts_from_a_registry() -> None:
     registry = memory_registry(
         {
             "knowledge://acme/policies": {
-                "3.0.1": {"knowledge.yaml": 'spec: knowledge/v1\ndocuments: ["*.md"]\n', "refunds.md": "Refunds take 5 days."}
+                "3.0.1": {
+                    "knowledge.yaml": 'spec: knowledge/v1\ndocuments: ["*.md"]\n',
+                    "refunds.md": "Refunds take 5 days.",
+                }
             }
         }
     )

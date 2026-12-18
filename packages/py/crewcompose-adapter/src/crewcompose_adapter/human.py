@@ -41,7 +41,9 @@ class HumanRequest:
 
 
 #: A gate decider registered by name (`handler:<name>`).
-GateHandler: TypeAlias = Callable[[HumanRequest, dict[str, Any]], "HumanDecision | GateVerdict | Awaitable[HumanDecision | GateVerdict]"]
+GateHandler: TypeAlias = Callable[
+    [HumanRequest, dict[str, Any]], "HumanDecision | GateVerdict | Awaitable[HumanDecision | GateVerdict]"
+]
 
 
 class HumanChannel(Protocol):

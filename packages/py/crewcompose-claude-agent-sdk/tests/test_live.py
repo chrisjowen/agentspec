@@ -16,7 +16,13 @@ async def test_live_tool_call() -> None:
     adapter = ClaudeAgentSdkAdapter(
         models={"claude-haiku": ModelOption("anthropic/claude-haiku-4.5", 200_000)},
         max_turns=6,
-        sdk_options={"env": {"ANTHROPIC_BASE_URL": "https://openrouter.ai/api", "ANTHROPIC_AUTH_TOKEN": KEY or "", "ANTHROPIC_API_KEY": ""}},
+        sdk_options={
+            "env": {
+                "ANTHROPIC_BASE_URL": "https://openrouter.ai/api",
+                "ANTHROPIC_AUTH_TOKEN": KEY or "",
+                "ANTHROPIC_API_KEY": "",
+            }
+        },
     )
     result = await live_smoke(adapter)
     assert "pineapple" in result.text.lower()

@@ -202,7 +202,11 @@ class AgentSession:
         sent = parts
 
         async def send() -> HarnessTurn:
-            return harness_turn(await self._send_parts(with_recall(sent, text, prompt)) if file_parts(sent) else await self._harness.send(prompt))
+            return harness_turn(
+                await self._send_parts(with_recall(sent, text, prompt))
+                if file_parts(sent)
+                else await self._harness.send(prompt)
+            )
 
         turn = await self._run(send, cancelled)
         response_parts: list[Part] = list(turn.parts) if turn.parts is not None else [TextPart(turn.text)]
@@ -248,11 +252,21 @@ class AgentSession:
         if shaped.ui is not None:
             extra["ui"] = shaped.ui
         out_data, out_media = media_of(response_parts)
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response, **extra, **out_data}, media=out_media)
+        decision = await self.policy.evaluate(
+            "before_response", {"input": text, "response": response, **extra, **out_data}, media=out_media
+        )
         await self._after_turn(text, response if decision.verdict == "allow" else None, cost, usage)
         if decision.verdict == "deny":
             reason = decision.reason or "withheld"
-            return TurnResult("withheld", event="before_response", reason=reason, ended=self.ended, cost_usd=cost, usage=usage, counters=self._meter.counters)
+            return TurnResult(
+                "withheld",
+                event="before_response",
+                reason=reason,
+                ended=self.ended,
+                cost_usd=cost,
+                usage=usage,
+                counters=self._meter.counters,
+            )
         if sources is not None:
             await sources.extract(text, response)
         switches = self._fallback.turn_switches
@@ -293,14 +307,26 @@ class AgentSession:
         used = usage or TokenUsage()
         self._meter.settle_turn(ReportedUsage(used.input_tokens, used.output_tokens, cost_usd))
 
-    async def _withheld_io(self, text: str, outside: list[str], cost_usd: float | None, usage: TokenUsage | None) -> TurnResult:
+    async def _withheld_io(
+        self, text: str, outside: list[str], cost_usd: float | None, usage: TokenUsage | None
+    ) -> TurnResult:
         """A response with a part outside `io.output`: withheld, after_turn told there was no response."""
         self._settle(cost_usd, usage)
         await self._after_turn(text, None, cost_usd, usage)
         reason = "; ".join(outside)
-        return TurnResult("withheld", event="io", reason=reason, ended=self.ended, cost_usd=cost_usd, usage=usage, counters=self._meter.counters)
+        return TurnResult(
+            "withheld",
+            event="io",
+            reason=reason,
+            ended=self.ended,
+            cost_usd=cost_usd,
+            usage=usage,
+            counters=self._meter.counters,
+        )
 
-    async def _after_turn(self, text: str, response: str | None, cost_usd: float | None = None, usage: TokenUsage | None = None) -> None:
+    async def _after_turn(
+        self, text: str, response: str | None, cost_usd: float | None = None, usage: TokenUsage | None = None
+    ) -> None:
         spent: dict[str, Any] = {}
         if cost_usd is not None:
             spent["cost_usd"] = cost_usd
@@ -319,11 +345,20 @@ class AgentSession:
     def _limited(self, error: LimitExceededError) -> TurnResult:
         if self._meter.session_ended:
             self._ended = "limit-exceeded"
-        return TurnResult("limit-exceeded", reason=str(error), ended=self.ended, counters=self._meter.counters, limit=error.limit)
+        return TurnResult(
+            "limit-exceeded", reason=str(error), ended=self.ended, counters=self._meter.counters, limit=error.limit
+        )
 
     def _failed(self, error: ModelError) -> TurnResult:
         switches = self._fallback.turn_switches
-        return TurnResult("failed", reason=str(error), ended=self.ended, counters=self._meter.counters, switches=switches or None, error=error.error_class)
+        return TurnResult(
+            "failed",
+            reason=str(error),
+            ended=self.ended,
+            counters=self._meter.counters,
+            switches=switches or None,
+            error=error.error_class,
+        )
 
     async def dispatch(
         self,
@@ -337,7 +372,9 @@ class AgentSession:
         knowledge: str | None = None,
     ) -> Decision:
         """Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision."""
-        return await self.policy.evaluate(event, data or {}, tool=tool, mcp=mcp, skill=skill, memory=memory, knowledge=knowledge)
+        return await self.policy.evaluate(
+            event, data or {}, tool=tool, mcp=mcp, skill=skill, memory=memory, knowledge=knowledge
+        )
 
     async def close(self) -> None:
         """Close the harness session and run `on_session_end`. The stored session stays resumable unless it ended."""
@@ -345,7 +382,10 @@ class AgentSession:
             return
         self._closed = True
         await self._harness.close()
-        await self.policy.evaluate("on_session_end", {"reason": self._ended or "closed", "counters": self._meter.counters, "resumed": self.resumed})
+        await self.policy.evaluate(
+            "on_session_end",
+            {"reason": self._ended or "closed", "counters": self._meter.counters, "resumed": self.resumed},
+        )
 
     async def _stored(self, at: str, text: str, result: TurnResult) -> TurnResult:
         if self._store is not None:

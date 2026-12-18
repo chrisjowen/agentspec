@@ -68,7 +68,9 @@ class KestRequestHandler(BaseHTTPRequestHandler):
             if method == "POST" and parts == ["v1", "guard"]:
                 body = self._body()
                 outcome = kest.check(KestEvent.from_json(body["event"]), body.get("config") or {})
-                return self._send(200, {"verdict": outcome.verdict, **({"reason": outcome.reason} if outcome.reason else {})})
+                return self._send(
+                    200, {"verdict": outcome.verdict, **({"reason": outcome.reason} if outcome.reason else {})}
+                )
             if method == "POST" and parts == ["v1", "hook"]:
                 body = self._body()
                 event = KestEvent.from_json(body["event"])
@@ -119,14 +121,28 @@ class KestServer(ThreadingHTTPServer):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="crewcompose-kest", description="The kest handlers for crewcompose, over local HTTP.")
+    parser = argparse.ArgumentParser(
+        prog="crewcompose-kest", description="The kest handlers for crewcompose, over local HTTP."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     serve = commands.add_parser("serve", help="Run the Kest sidecar.")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8787, help="0 picks a free port (printed on start).")
-    serve.add_argument("--root", default=".", help="Where unbound policy references resolve (default: the current directory).")
-    serve.add_argument("--bind", action="append", default=[], metavar="FILE", help="An agent or crew file whose kest policies resolve against it (repeatable).")
-    serve.add_argument("--settings", metavar="FILE", help="A YAML file with a top-level kest: block (an agent file that declares kest@1 will do).")
+    serve.add_argument(
+        "--root", default=".", help="Where unbound policy references resolve (default: the current directory)."
+    )
+    serve.add_argument(
+        "--bind",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="An agent or crew file whose kest policies resolve against it (repeatable).",
+    )
+    serve.add_argument(
+        "--settings",
+        metavar="FILE",
+        help="A YAML file with a top-level kest: block (an agent file that declares kest@1 will do).",
+    )
     serve.add_argument("--verbose", action="store_true", help="Log every request.")
     args = parser.parse_args(argv)
 

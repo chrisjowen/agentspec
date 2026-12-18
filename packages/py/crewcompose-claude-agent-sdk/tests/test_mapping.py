@@ -57,7 +57,10 @@ async def test_maps_model_reasoning_isolation_and_skills(tmp_path: Path) -> None
 
 async def test_refuses_non_claude_models(tmp_path: Path) -> None:
     with pytest.raises(BindingError):
-        await create_agent(agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Hi.\nmodel: { prefer: [gpt-5] }\n"), ClaudeAgentSdkAdapter())
+        await create_agent(
+            agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Hi.\nmodel: { prefer: [gpt-5] }\n"),
+            ClaudeAgentSdkAdapter(),
+        )
 
 
 async def test_threads_a_genuine_tool_crash_into_after_tool_call_as_is_error(tmp_path: Path) -> None:
@@ -90,20 +93,31 @@ async def test_sends_pdf_and_text_files_as_document_blocks_the_model_is_shown(tm
     script.push([{"text": "read"}])
     yaml = "spec: agent/v1\nname: a\nprompt: Read.\nio: { input: { file: { types: [application/pdf, text/*] } } }\n"
     agent = await create_agent(agent_file(tmp_path, yaml), scripted_claude_adapter(script))
-    result = await agent.run([TextPart("read these"), FilePart("application/pdf", data=b"%PDF", name="policy.pdf"), FilePart("text/markdown", data=b"# Notes")])
+    result = await agent.run(
+        [
+            TextPart("read these"),
+            FilePart("application/pdf", data=b"%PDF", name="policy.pdf"),
+            FilePart("text/markdown", data=b"# Notes"),
+        ]
+    )
     assert result.status == "ok"
     assert script.media == ["application/pdf", "text/plain"]
 
 
 async def test_refuses_an_image_type_claude_does_not_take_before_sending_the_turn(tmp_path: Path) -> None:
     script = ScriptedModel()
-    agent = await create_agent(agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Look.\nio: { input: { image: true } }\n"), scripted_claude_adapter(script))
+    agent = await create_agent(
+        agent_file(tmp_path, "spec: agent/v1\nname: a\nprompt: Look.\nio: { input: { image: true } }\n"),
+        scripted_claude_adapter(script),
+    )
     with pytest.raises(MediaError):
         await agent.run([FilePart("image/bmp", data=b"BM")])
     assert script.calls == 0
 
 
-async def test_fails_a_tool_call_whose_result_has_a_file_other_than_an_image_so_the_model_is_told(tmp_path: Path) -> None:
+async def test_fails_a_tool_call_whose_result_has_a_file_other_than_an_image_so_the_model_is_told(
+    tmp_path: Path,
+) -> None:
     script = ScriptedModel()
     script.push([{"tool_calls": [{"name": "report", "args": {}}]}, {"text": "no report"}])
     yaml = "spec: agent/v1\nname: a\nprompt: Report.\nio: { input: { file: true } }\ntools:\n  report: { type: function, description: Make a report. }\n"
@@ -135,7 +149,9 @@ async def test_a_delegates_own_tool_result_is_checked_against_the_delegates_own_
         return [FilePart("image/png", data=b"\x89PNG\r\n\x1a\n", name="x.png")]
 
     (tmp_path / "agents").mkdir()
-    (tmp_path / "agents/lead.yaml").write_text("spec: agent/v1\nname: lead\ndescription: Leads.\nprompt: You are the lead.\n", encoding="utf-8")
+    (tmp_path / "agents/lead.yaml").write_text(
+        "spec: agent/v1\nname: lead\ndescription: Leads.\nprompt: You are the lead.\n", encoding="utf-8"
+    )
     (tmp_path / "agents/snapper.yaml").write_text(
         "spec: agent/v1\nname: snapper\ndescription: Takes photos.\nprompt: You are the snapper.\n"
         "io: { input: { image: true } }\ntools:\n  snap: { type: function, description: Take a photo. }\n",
@@ -169,7 +185,9 @@ async def test_refuses_an_mcp_image_the_agent_io_input_does_not_accept_and_tells
 
     server = json.dumps(str(CONFORMANCE_DIR / "fixtures" / "mcp-server.mjs"))
     yaml = f"spec: agent/v1\nname: a\nprompt: Snap.\nmcp:\n  fixture: {{ command: node, args: [{server}] }}\nhooks: {{ after_tool_call: [{{ handler: record }}] }}\n"
-    agent = await create_agent(agent_file(tmp_path, yaml), scripted_claude_adapter(script), handlers=HandlerRegistry().hook("record", record))
+    agent = await create_agent(
+        agent_file(tmp_path, yaml), scripted_claude_adapter(script), handlers=HandlerRegistry().hook("record", record)
+    )
     assert (await agent.run("snap")).status == "ok"
     assert any("io.input" in text for text in script.seen), script.seen
     assert script.media == []
