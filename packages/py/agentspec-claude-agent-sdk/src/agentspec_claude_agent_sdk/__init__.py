@@ -95,6 +95,9 @@ CAPABILITIES: CapabilityMatrix = {
     "limits.steps": Capability("unsupported", "Not mapped yet: the SDK's `max_turns` is not driven by `max_steps`, so a declared one is refused."),
     "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported per call, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
+    "memory": Capability("emulated", "Recall and remember tools and automatic recall into the turn input, run by the core."),
+    "knowledge": Capability("emulated", "Search tools and automatic recall into the turn input, run by the core."),
+    "sessions.resume": Capability("emulated", "The core puts the stored turns in the system prompt."),
     "workspace.fs": Capability(
         "emulated",
         "The core's workspace guard checks every tool call's path arguments in PreToolUse, Claude Code's file tools included; Bash is denied while a required workspace applies.",

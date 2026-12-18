@@ -1,0 +1,3 @@
+spec: knowledge/v1
+description: Refund and shipping policies.
+documents: ["*.md"]

@@ -26,7 +26,7 @@ class PolicySource(Protocol):
 
 
 #: The event fields `match:` can narrow on: the Match attribute and the PolicyEvent attribute.
-_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "component", "media")
+_MATCH_KEYS = ("tool", "mcp", "skill", "memory", "knowledge", "from_", "to", "component", "media")
 
 
 def glob_match(glob: str, name: str) -> bool:
@@ -102,7 +102,7 @@ class HookFailure:
     error: BaseException
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class GuardTrace:
     """What one guard said about an event. A guard that raised (or is not registered) shows as `error`, which denies."""
 
@@ -111,7 +111,7 @@ class GuardTrace:
     reason: str | None = None
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class HookTrace:
     """Whether one hook ran cleanly."""
 
@@ -173,6 +173,8 @@ class Policy:
         tool: str | None = None,
         mcp: str | None = None,
         skill: str | None = None,
+        memory: str | None = None,
+        knowledge: str | None = None,
         from_: str | None = None,
         to: str | None = None,
         component: list[str] | None = None,
@@ -192,6 +194,8 @@ class Policy:
             tool=tool,
             mcp=mcp,
             skill=skill,
+            memory=memory,
+            knowledge=knowledge,
             from_=from_,
             to=to,
             component=component,

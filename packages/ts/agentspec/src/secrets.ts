@@ -1,7 +1,7 @@
 import { isObject, pointer } from './locations.ts';
 
 export interface SecretFinding {
-  code: 'literal-secret' | 'invalid-secret-placeholder';
+  code: 'literal-secret' | 'invalid-secret-placeholder' | 'schema';
   pointer: string;
   message: string;
 }
@@ -18,6 +18,14 @@ const SECRET_NAME = /^[A-Z][A-Z0-9_]*$/;
 const SENSITIVE_KEY = /(authorization|(?:^|[-_])auth(?:$|[-_])|token|secret|password|passwd|api[-_]?key|apikey|credential|private[-_]?key|cookie|session)/i;
 /** Authentication scheme words allowed around a placeholder, e.g. `Bearer ${secret:X}`. */
 const AUTH_SCHEMES = /\b(bearer|basic|token|digest)\b/gi;
+/** A `${...}` that is not a secret placeholder. */
+const UNRESOLVED = /\$\{(?!secret:)[^}]*\}/;
+
+/** Provider-settings keys that name where a provider lives: an endpoint, a host or a connection string. */
+const ENDPOINT_KEY = /(endpoint|url|dsn|connection|hostname|(?:^|[-_])(?:uri|host|conn)(?:$|[-_]))/i;
+/** A URL with a scheme: `https://…`, `postgres://…`, `mongodb+srv://…`. */
+const SCHEME_URL = /\b[a-z][a-z0-9+.-]*:\/\//i;
+const ENDPOINT_MESSAGE = 'provider settings must not name an endpoint or connection string; the runtime binds the provider';
 
 /** Well-known credential shapes. The message names the shape, never the value. */
 const TOKEN_PATTERNS: readonly { name: string; pattern: RegExp }[] = [
@@ -75,6 +83,57 @@ function credentialMaps(doc: unknown): { path: string[]; field: string; map: Rec
   return out;
 }
 
+/**
+ * Memory and knowledge provider settings (`memory.<name>.with`, `knowledge.<name>.with`), at any depth.
+ * A key naming an endpoint, host or connection string, or a string holding a URL with a scheme, is a
+ * `schema` error: the runtime binds the provider. A string under a credential-like key must be
+ * `${secret:NAME}` placeholders only (never `${env:NAME}`); any `${...}` that is neither
+ * `${secret:NAME}` nor `${env:NAME}` is an error.
+ */
+function checkProviderSettings(doc: unknown, findings: SecretFinding[]): void {
+  if (!isObject(doc) || isCrew(doc)) return;
+  for (const block of ['memory', 'knowledge']) {
+    const sources = doc[block];
+    if (!isObject(sources)) continue;
+    for (const [name, source] of Object.entries(sources)) {
+      if (isObject(source) && isObject(source.with)) walkSettings(doc, source.with, [block, name, 'with'], '', findings);
+    }
+  }
+}
+
+/** `key` is the nearest enclosing object key; array items inherit their array's key. */
+function walkSettings(doc: unknown, value: unknown, path: (string | number)[], key: string, findings: SecretFinding[]): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => walkSettings(doc, item, [...path, i], key, findings));
+    return;
+  }
+  if (isObject(value)) {
+    for (const [k, item] of Object.entries(value)) {
+      if (ENDPOINT_KEY.test(k)) findings.push({ code: 'schema', pointer: pointer([...path, k]), message: ENDPOINT_MESSAGE });
+      else walkSettings(doc, item, [...path, k], k, findings);
+    }
+    return;
+  }
+  if (typeof value !== 'string') return;
+  const ptr = pointer(path);
+  const unresolved = OTHER_PLACEHOLDER.exec(value);
+  if (unresolved) {
+    findings.push({
+      code: 'invalid-secret-placeholder',
+      pointer: ptr,
+      message: `"${unresolved[0]}" is not ${SPEC_OF(doc)} placeholder; secrets are written \${secret:NAME} and environment values \${env:NAME}`,
+    });
+  } else if (SCHEME_URL.test(value)) {
+    findings.push({ code: 'schema', pointer: ptr, message: ENDPOINT_MESSAGE });
+  } else if (SENSITIVE_KEY.test(key) && /\$\{env:/.test(value)) {
+    findings.push({ code: 'invalid-secret-placeholder', pointer: ptr, message: `with value for "${key}" is a credential; use \${secret:NAME}, not \${env:NAME}` });
+  } else if (SENSITIVE_KEY.test(key) && value.replaceAll(PLACEHOLDER, '').replaceAll(ENV_PLACEHOLDER, '').replaceAll(AUTH_SCHEMES, '').trim() !== '') {
+    if (!findings.some((f) => f.pointer === ptr)) {
+      findings.push({ code: 'literal-secret', pointer: ptr, message: `with value for "${key}" holds a literal credential; use \${secret:NAME}` });
+    }
+  }
+}
+
 /** crew/v2 pointers where a secret or environment placeholder is allowed to resolve: a command's `env`, and a remote member's `auth.bearer` or `headers`. */
 function allowedSecretPointers(doc: unknown): Set<string> {
   const allowed = new Set<string>();
@@ -92,7 +151,8 @@ function allowedSecretPointers(doc: unknown): Set<string> {
  * Every string in the document is checked for well-known credential shapes; the
  * values of MCP `headers` and `env` maps and of remote agents' `headers` must also keep
  * credentials in placeholders, and a remote agent's `auth.bearer` must be placeholders only.
- * In a crew/v2 file, a well-formed placeholder is only resolved in a command's `env` and a
+ * Memory and knowledge `with:` settings carry no endpoints or connection strings and keep credentials in
+ * placeholders at any depth (`checkProviderSettings`). In a crew/v2 file, a well-formed placeholder is only resolved in a command's `env` and a
  * remote member's `auth`/`headers` (§14); elsewhere (args, cwd, a gate's `with`/`question`,
  * a step's `with`) it would run or render as the literal, unresolved text.
  */
@@ -168,12 +228,14 @@ export function findSecrets(doc: unknown): SecretFinding[] {
     }
   }
 
+  checkProviderSettings(doc, findings);
+
   // A remote agent's bearer token is a credential through and through: placeholders only.
   for (const { path, remote } of remoteAgents(doc)) {
     const auth = remote.auth;
     if (!isObject(auth) || typeof auth.bearer !== 'string') continue;
     const ptr = pointer([...path, 'auth', 'bearer']);
-    const unresolved = /\$\{(?!secret:)[^}]*\}/.exec(auth.bearer);
+    const unresolved = UNRESOLVED.exec(auth.bearer);
     if (unresolved) {
       findings.push({
         code: 'invalid-secret-placeholder',

@@ -12,6 +12,7 @@ from .fallback import ModelFallback
 from .limits import SessionMeter
 from .media import Part, TextPart
 from .policy import Policy
+from .sessions.recorder import HistoryTurn
 from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec
 
 if TYPE_CHECKING:
@@ -160,6 +161,9 @@ class SessionPlan:
     #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
     #: `crew["native_subagents"]` and a crew's pattern asked for them.
     subagents: list[SubAgentPlan] = field(default_factory=list)
+    #: A resumed session's earlier exchanges, oldest first, to seed the harness conversation with.
+    #: Empty unless the adapter declares `sessions.resume` native; otherwise the core puts them in the prompt instead.
+    history: list[HistoryTurn] = field(default_factory=list)
     #: The session's workspace, when a boundary applies (agent/v1 §6.6).
     workspace: PlanWorkspace | None = None
     #: The context policy (§5.7), for adapters that declare `model.context`; None when the agent has none.

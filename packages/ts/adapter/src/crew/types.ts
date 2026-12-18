@@ -1,7 +1,7 @@
 import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
 import type { ModelSwitch } from '../fallback.ts';
 import type { LimitCap } from '../limits.ts';
-import type { EnvironmentNeed, HandlerEntry, RemoteSpec, ResolvedAgent, SecretNeed, WorkspaceSpec } from '../types.ts';
+import type { EnvironmentNeed, HandlerEntry, RemoteSpec, ResolvedAgent, SecretNeed, SessionPolicy, WorkspaceSpec } from '../types.ts';
 import type { UiEvent } from '../ui.ts';
 
 /**
@@ -153,6 +153,8 @@ export interface ResolvedCrew {
   members: MemberSpec[];
   outcome: OutcomeSpec;
   limits: LimitsSpec;
+  /** The crew's `session:` block: whether its members' sessions must be kept in a durable store. */
+  session?: SessionPolicy;
   hooks: Record<string, HandlerEntry[]>;
   guards: Record<string, HandlerEntry[]>;
   /** The patterns nested in the pattern's block (composition), by reference as written. */

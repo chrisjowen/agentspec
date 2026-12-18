@@ -8,6 +8,7 @@ import {
   CORE_EVENTS,
   CORE_KEYS,
   handlerSites,
+  HOOK_ONLY_EVENTS,
   isObject,
   pointer,
   referenceSites,
@@ -23,6 +24,7 @@ import { checkDeclarations, type Declarations } from './declarations.ts';
 import { findSecrets } from './secrets.ts';
 import { egressDiagnostics, workspaceDiagnostics } from './workspace.ts';
 import { ioIssues } from './io.ts';
+import { checkSources } from './sources.ts';
 import { validateCrew, type PatternInfo } from './crew.ts';
 import { validateCrewV2 } from './crew-v2.ts';
 import { badEvalsPointers, besideDiagnostics, validateEvals } from './evals.ts';
@@ -203,13 +205,19 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
   for (const problem of await outputProblems(doc, extensions, options, options.lock)) add(problem.code, problem.pointer, problem.message);
 
   // Events.
+  const hookOnlyEvents = new Set<string>(HOOK_ONLY_EVENTS);
   for (const section of ['hooks', 'guards'] as const) {
     const byEvent = doc[section];
     if (!isObject(byEvent)) continue;
     for (const event of Object.keys(byEvent)) {
-      if (events.has(event)) continue;
-      const hint = suggest(event, events);
-      add('unknown-event', pointer([section, event]), `unknown event "${event}"${hint ? ` (did you mean "${hint}"?)` : ''}`);
+      if (!events.has(event)) {
+        const hint = suggest(event, events);
+        add('unknown-event', pointer([section, event]), `unknown event "${event}"${hint ? ` (did you mean "${hint}"?)` : ''}`);
+        continue;
+      }
+      if (section === 'guards' && hookOnlyEvents.has(event)) {
+        add('hook-only-event', pointer([section, event]), `"${event}" is a hook-only event: a guard cannot attach to it`);
+      }
     }
   }
 
@@ -238,6 +246,9 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
 
   // Templates and when: conditions.
   checkAgentTemplates(doc, add);
+
+  // Memory and knowledge: generated tool names and providers.
+  checkSources(doc, options.handlers, add);
 
   // Media (io and file params).
   for (const issue of ioIssues(doc)) add('io', issue.pointer, issue.message);

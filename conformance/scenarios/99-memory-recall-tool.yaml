@@ -1,0 +1,23 @@
+description: A read-tool memory generates recall_<name>; recall passes after_recall and returns the session user's facts.
+memory_seed:
+  - { memory: customer, scope: user, id: u1, text: Prefers metric units. }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user, read: tool }
+  hooks:
+    after_recall: [{ handler: record }]
+    before_tool_call: [{ handler: record }]
+session:
+  identity: { user: u1 }
+turns:
+  - input: What units do I like?
+    model:
+      - tool_calls: [{ name: recall_customer, args: { query: units } }]
+      - text: Metric.
+    expect: { status: ok, text: Metric. }
+expect:
+  records: [before_tool_call:recall_customer=allow, after_recall:customer=allow]
+  model_saw: ['- Prefers metric units.']

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { relative, sep } from 'node:path';
 import type { Lock, RegistryResolver } from 'agentspec';
 import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
+import type { AgentOptions, CrewSessionOptions, ResumeOptions, SessionOptions } from './agent-options.ts';
+import { trackSecrets } from './bindings.ts';
 import { budgetIssues, CORE_PARTS, unsupportedIssues, workspaceNotices, type Support } from './capabilities.ts';
 import { ContextManager, type Summarizer } from './context.ts';
 import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
@@ -11,9 +13,12 @@ import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { SessionMeter, tightenLimits, type LimitCap } from './limits.ts';
 import { loadAgent } from './load.ts';
-import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, type MediaFetcher, type Part, type TurnInput } from './media.ts';
+import { fileParts, type MediaFetcher, type TurnInput } from './media.ts';
+import { forgetOwner, ownerMemories, type MemoryAdmin, type MemoryOwner } from './memory/admin.ts';
+import { checkProviders, indexKnowledge, SessionSources } from './memory/sources.ts';
+import type { Identity, KnowledgeIndex, KnowledgeIndexer, MemoryItem } from './memory/types.ts';
+import { sessionOutput, type SessionOutput } from './output.ts';
 import { describeParams, validateParams } from './params.ts';
-import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import {
   assertPreflight,
@@ -27,93 +32,22 @@ import {
 } from './preflight.ts';
 import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
-import { AgentSession, type TurnResult } from './session.ts';
+import { checkResumable, newSessionRecord } from './session-record.ts';
+import { AgentSession, TurnStore, type NativeSession, type SessionRuntime, type TurnResult } from './session.ts';
+import { MemorySessionStore } from './sessions/memory.ts';
+import { historyOf, transcript, TurnRecorder, type HistoryTurn } from './sessions/recorder.ts';
+import { SessionStoreError, type SessionStore, type TurnRecord } from './sessions/types.ts';
 import { bindTools, toolGate } from './tools.ts';
 import type { RemoteSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
 import { WorkspaceGuard } from './workspace.ts';
 
-export { AgentSession, type TurnResult, type TurnRules } from './session.ts';
+export type { MemoryOwner } from './memory/admin.ts';
+export { AgentSession, type NativeSession, type TurnResult, type TurnRules } from './session.ts';
 export { deniedMessage, toText } from './tools.ts';
 export { validateParams } from './params.ts';
 export { envSecrets, fillRemoteSecrets, type SecretResolver } from './preflight.ts';
 
-export interface AgentOptions {
-  /** The harness to run on. */
-  adapter: HarnessAdapter;
-  /** Hook and guard handlers. Every handler the agent names must be registered. */
-  handlers?: HandlerRegistry | undefined;
-  /** Implementations of the agent's function tools (including tool-set tools), by name. */
-  tools?: Record<string, ToolImplementation> | undefined;
-  /** Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation, sub-agent or remote agent (eval doubles). */
-  doubles?: Record<string, ToolImplementation> | undefined;
-  /** Decides guard `ask` verdicts. Without one, `ask` denies. */
-  approve?: Approver | undefined;
-  /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
-  secrets?: SecretResolver | undefined;
-  /** Supplies declared environment values (`${env:NAME}`, agent/v1 §10.2). Defaults to environment variables, then the declared default. */
-  environment?: EnvironmentResolver | undefined;
-  /** The secrets each function-tool binding needs, by tool name: the tool registry's half of agent/v1 §10.1. */
-  toolSecrets?: Record<string, string[]> | undefined;
-  /** The root a declared workspace is relative to (a worktree, a temp dir). Default the process's working directory. */
-  workspaceRoot?: string | undefined;
-  /** Extension block appliers by block key, merged over the built-in `persona` and `emoji` ones. */
-  extensions?: Record<string, ExtensionApplier> | undefined;
-  /** Extension blocks the host deliberately ignores. Any other block without an applier is an error. */
-  ignoreExtensions?: string[] | undefined;
-  /** Render the prompt further with the session's params, after its `{{params...}}` templates are filled (SPEC.md §5.2). */
-  renderPrompt?: ((prompt: string, params: Record<string, unknown>) => string) | undefined;
-  onHookError?: ((failure: HookFailure) => void) | undefined;
-  /** Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run. */
-  observe?: PolicyObserver | undefined;
-  /**
-   * Telemetry and run tracking for every session. Default: `@agentspec/otel` when an OTLP endpoint
-   * is configured and `@agentspec/mlops` when the file has an `mlops` block (see defaultInstrumentation).
-   * `false` turns both off.
-   */
-  instrumentation?: Instrumentation[] | false | undefined;
-  /** For loading by path: the registry for registry references. */
-  registry?: RegistryResolver | undefined;
-  /** For loading by path: the lock to hold references to (default: the sibling .lock file). */
-  lock?: Lock | false | undefined;
-  /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
-  remote?: RemoteOptions | undefined;
-  /** Summarisers by name, for `model.context.summarizer.handler` (§5.7). Every one the agent names must be registered. */
-  summarizers?: Record<string, Summarizer> | undefined;
-  /**
-   * Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without
-   * one, a URL part in a turn or a tool result is refused with `MediaError`.
-   */
-  fetchMedia?: MediaFetcher | undefined;
-}
-
-export interface SessionOptions {
-  params?: Record<string, unknown>;
-  sessionId?: string;
-  /** The session or crew run this one is started from, for telemetry. */
-  parent?: SessionParent | undefined;
-  /** Aborts the turn, e.g. a calling session's own wall-clock limit, for a sub-agent run. */
-  signal?: AbortSignal;
-  /**
-   * Where this session's workspace is rooted, and boundaries a parent agent or a crew grants
-   * on top of the agent's own: the effective boundary is their intersection (agent/v1 §6.6).
-   * `cwd` is a crew override's explicit working directory (relative to `root`), which wins over
-   * the agent's own; `inheritedCwd` is a parent's effective one, used only when this agent
-   * declares no `workspace.cwd` of its own.
-   */
-  workspace?: { root?: string | undefined; boundaries?: WorkspaceSpec[] | undefined; cwd?: string | undefined; inheritedCwd?: string | undefined } | undefined;
-}
-
-/** What a crew adds to a member's session. */
-export interface CrewSessionOptions extends SessionOptions {
-  /** Appended to the prompt (a member's `overrides.prompt_append`). */
-  promptAppend?: string | undefined;
-  /** Extra tools, such as a lead's delegate tools. They pass through the agent's tool guards like its own. */
-  tools?: BoundTool[] | undefined;
-  /** Delegates for the harness to run as native sub-agents. */
-  subagents?: SubAgentPlan[] | undefined;
-  /** Tighter limits (a member's or template's `overrides.limits`): each cap applies as the smaller of it and the agent's. */
-  limits?: Partial<Record<LimitCap, number>> | undefined;
-}
+export type { AgentOptions, CrewSessionOptions, ResumeOptions, SessionOptions } from './agent-options.ts';
 
 /**
  * Load (if given a path), validate and bind an agent to a harness. Fails before any
@@ -137,14 +71,27 @@ function blocksOf(definition: ResolvedAgent): Record<string, unknown> {
   return Object.assign({}, ...definition.extensions.map((e) => e.blocks));
 }
 
+/** What a session plan comes with that only the runtime sees. */
+interface Prepared {
+  plan: SessionPlan;
+  sources: SessionSources;
+  recorder: TurnRecorder;
+  filled: ReadonlyMap<string, string>;
+  /** How the session produces its declared output, when the agent has one. */
+  output: SessionOutput | undefined;
+}
+
 export class Agent {
   readonly definition: ResolvedAgent;
   readonly adapter: HarnessAdapter;
+  /** Where this agent's sessions are kept. */
+  readonly sessions: SessionStore;
   /** What the operator should know: workspace parts a `best_effort` workspace leaves unenforced, and parts an optional secret disabled. */
   readonly notices: UnsupportedIssue[];
   readonly #options: BoundOptions;
   readonly #subAgents: Map<string, Agent>;
   readonly #appliers: Record<string, ExtensionApplier>;
+  readonly #indexes: Map<string, KnowledgeIndex>;
   readonly #observe: PolicyObserver | undefined;
 
   private constructor(
@@ -152,15 +99,19 @@ export class Agent {
     options: BoundOptions,
     subAgents: Map<string, Agent>,
     appliers: Record<string, ExtensionApplier>,
+    sessions: SessionStore,
+    indexes: Map<string, KnowledgeIndex>,
     observe: PolicyObserver | undefined,
     notices: UnsupportedIssue[],
   ) {
     this.definition = definition;
     this.adapter = options.adapter;
+    this.sessions = sessions;
     this.notices = notices;
     this.#options = options;
     this.#subAgents = subAgents;
     this.#appliers = appliers;
+    this.#indexes = indexes;
     this.#observe = observe;
   }
 
@@ -189,6 +140,11 @@ export class Agent {
     }
     const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
+    checkProviders(definition, options.handlers);
+    const sessions = options.sessions ?? new MemorySessionStore();
+    if (definition.session?.durable && !sessions.durable) {
+      throw new BindingError(`agent "${definition.name}" asks for durable sessions (session.durable: true), but the session store is not durable`);
+    }
 
     // Pre-flight: every required secret and environment value now, all missing ones at once. Sessions fill their own copies.
     const checked = assertPreflight(definition, needsOf(options));
@@ -207,25 +163,83 @@ export class Agent {
     for (const tool of definition.tools) {
       if (tool.kind === 'agent' && !options.doubles?.[tool.name]) subAgents.set(tool.name, await Agent.bind(tool.agent, options));
     }
+    const indexes = await indexKnowledge(definition, options.knowledgeIndexer);
     const notices = [
       ...workspaceNotices(definition, options.adapter.capabilities),
       ...[...checked.disabled].map(([part, reason]) => ({ part, pointer: `/${part.replace('.', '/')}`, message: `disabled: ${reason}` })),
     ];
-    return new Agent(definition, options, subAgents, appliers, composeObservers(options.observe, instrumented), notices);
+    return new Agent(definition, options, subAgents, appliers, sessions, indexes, composeObservers(options.observe, instrumented), notices);
   }
 
   get #needs(): Needs {
     return needsOf(this.#options);
   }
 
-  /** Start a session: validate params, run `on_session_start`, then open the harness session. */
+  /** Start a session: validate params, run `on_session_start`, store the session, then open the harness session. */
   async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
-    const output = this.sessionOutput();
-    const plan = this.plan(options, output);
-    const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
+    const prepared = this.#prepare(options, [], this.sessionOutput());
+    const { plan } = prepared;
+    const start = await plan.policy.evaluate('on_session_start', { params: plan.params, resumed: false });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
+    const record = await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, output, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
+    return this.#session(prepared, 0, false, harness, record.generation);
+  }
+
+  /**
+   * Resume a stored session on this agent's harness: its turns are replayed into a new harness
+   * session (or, for a harness that cannot be seeded, into the prompt) and new turns continue
+   * after them. Refused when the session ended, belongs to another agent, or the agent file or
+   * lock changed since it started (unless `allowChanged`).
+   */
+  async resumeSession(id: string, options: ResumeOptions = {}): Promise<AgentSession> {
+    const stored = await this.sessions.load(id);
+    if (!stored) throw new SessionStoreError('not-found', `no session ${id}`);
+    const { session, turns } = stored;
+    checkResumable(session, this.definition, options);
+    const support = this.adapter.capabilities['sessions.resume'];
+    if (support.support === 'unsupported') throw new UnsupportedFeatureError(this.adapter.id, [{ part: 'sessions.resume', pointer: '', message: support.note }]);
+    const prepared = this.#prepare({ params: session.params, sessionId: id, identity: session.identity }, historyOf(turns), this.sessionOutput());
+    // The session's limits continue from its stored counters: resuming does not reset a budget (§7.5).
+    const counters = turns.findLast((turn) => turn.counters !== undefined)?.counters;
+    if (counters) prepared.plan.limits.restore(counters);
+    const start = await prepared.plan.policy.evaluate('on_session_start', { params: prepared.plan.params, resumed: true });
+    if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
+    const harness = await this.adapter.createSession(prepared.plan);
+    return this.#session(prepared, turns.length, true, harness, session.generation);
+  }
+
+  /**
+   * Every item the agent's memories hold for an owner, by memory: how a user sees what the
+   * agent remembers about them. A recall like any other: only items within the memory's retention
+   * (by the agent's clock), `after_recall` runs per memory, and a denied memory's items are withheld.
+   */
+  async memories(owner: MemoryOwner): Promise<Record<string, MemoryItem[]>> {
+    return ownerMemories(this.#memoryAdmin(), owner);
+  }
+
+  /**
+   * Delete everything the agent's memories hold for an owner ("forget me"), or one memory's.
+   * Returns the count deleted, by memory. A deletion the person asked for, not a recall or a
+   * write: `on_memory_forget` runs hooks only, so nothing here can be blocked or altered.
+   */
+  async forget(owner: MemoryOwner, options: { memory?: string } = {}): Promise<Record<string, number>> {
+    return forgetOwner(this.#memoryAdmin(), owner, options.memory);
+  }
+
+  #memoryAdmin(): MemoryAdmin {
+    const { handlers, approve, onHookError, observe } = this.#options;
+    return { agent: this.definition, handlers, secrets: this.#needs.secrets, environment: this.#needs.environment, approve, onHookError, observe, now: this.#options.now?.() ?? new Date() };
+  }
+
+  #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>, generation: string): AgentSession {
+    const { plan } = prepared;
+    const rules = { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia };
+    return new AgentSession(plan.sessionId, plan.policy, harness, plan.limits, plan.fallback, this.#runtime(prepared, turns, resumed, generation), prepared.output, rules);
+  }
+
+  #runtime(prepared: Prepared, turns: number, resumed: boolean, generation: string): SessionRuntime {
+    return { store: this.sessions, sources: prepared.sources, recorder: prepared.recorder, filled: prepared.filled, redact: this.#options.redact, turns, resumed, generation };
   }
 
   /**
@@ -241,10 +255,32 @@ export class Agent {
 
   /**
    * The session plan a harness would be given, without running any event or opening a
-   * session. A crew uses it to hand a delegate to its lead's harness as a native sub-agent;
-   * the caller then owns the plan's policy events.
+   * session. The caller then owns the plan's policy events.
    */
   plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
+    return this.#prepare(options, [], output).plan;
+  }
+
+  /**
+   * A session for the lead's harness to run as a native sub-agent (a crew delegate): its plan,
+   * and `start`, which stores the session like {@link startSession} does. The caller runs its
+   * session and turn events around each delegation and stores each delegation as a turn.
+   * `output` is how the delegate produces its declared output (a crew passes the emulated one).
+   */
+  delegate(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): NativeSession {
+    const prepared = this.#prepare(options, [], output);
+    const { plan } = prepared;
+    return {
+      plan,
+      ...(output ? { output } : {}),
+      start: async () => {
+        const record = await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
+        return new TurnStore(plan.sessionId, this.#runtime(prepared, 0, false, record.generation));
+      },
+    };
+  }
+
+  #prepare(options: CrewSessionOptions, history: HistoryTurn[], output: SessionOutput | undefined): Prepared {
     // Pre-flight again, before on_session_start: a secret can go away between bind and session.
     const { disabled } = assertPreflight(this.definition, this.#needs);
     const params = validateParams(this.definition, options.params ?? {});
@@ -253,6 +289,7 @@ export class Agent {
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, described, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
+    const recorder = new TurnRecorder();
     const ws = options.workspace;
     const cwd = ws?.cwd ?? (this.definition.workspace ? undefined : ws?.inheritedCwd);
     const workspace = new WorkspaceGuard(
@@ -265,17 +302,47 @@ export class Agent {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
-      observe: this.#observe,
+      observe: composeObservers(recorder.observe.bind(recorder), this.#observe),
     });
-    const prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    // Every secret the session fills is remembered by value, so its stored turns never carry it.
+    const { resolver, filled } = trackSecrets(this.#needs.secrets);
+    const needs: Needs = { ...this.#needs, secrets: resolver };
+    const sources = new SessionSources({
+      agent: definition,
+      handlers: this.#options.handlers,
+      indexes: this.#indexes,
+      identity: options.identity ?? {},
+      sessionId,
+      policy,
+      secrets: resolver,
+      environment: needs.environment,
+      ...(this.#options.now ? { now: this.#options.now } : {}),
+    });
+    let prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    // A harness that cannot be seeded with prior messages gets them as a prompt section.
+    let seed = history;
+    if (history.length > 0 && this.adapter.capabilities['sessions.resume'].support !== 'native') {
+      prompt = `${prompt}\n\n${transcript(history)}`;
+      seed = [];
+    }
     const limits = tightenLimits(definition.limits, options.limits);
     const budget = budgetIssues(limits, this.adapter.crew);
     if (budget.length > 0) throw new UnsupportedFeatureError(this.adapter.id, budget);
     const meter = new SessionMeter(limits, policy);
     const model = definition.model;
-    const tools = [...this.#tools(definition, sessionId, params, meter, workspace, disabled), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
+    const tools = [
+      ...this.#tools(definition, sessionId, params, meter, workspace, disabled, needs),
+      ...sources.tools(),
+      ...(options.tools ?? []),
+      ...(output?.tool ? [output.tool] : []),
+    ];
+    const names = new Set<string>();
+    for (const tool of tools) {
+      if (names.has(tool.name)) throw new BindingError(`tool "${tool.name}" is defined twice (a memory or knowledge source, or the declared output's respond tool, generates it too)`);
+      names.add(tool.name);
+    }
     const bounded = workspace.boundaries.length > 0;
-    return {
+    const plan: SessionPlan = {
       agent: definition,
       sessionId,
       prompt,
@@ -285,20 +352,22 @@ export class Agent {
       mcp: definition.mcp
         .filter((server) => !disabled.has(`mcp.${server.name}`) && (server.transport !== 'http' || !bounded || workspace.allowsUrl(server.url)))
         .map((server) => {
-          const filled = fillServer(structuredClone(server), this.#needs, this.definition.environment);
-          if (filled.transport === 'stdio' && bounded) filled.cwd = workspace.cwd;
-          return filled;
+          const filledServer = fillServer(structuredClone(server), needs, this.definition.environment);
+          if (filledServer.transport === 'stdio' && bounded) filledServer.cwd = workspace.cwd;
+          return filledServer;
         }),
       skills: definition.skills,
       gate: toolGate(policy, tools, meter, workspace, this.adapter.toolArguments),
       policy,
       subagents: options.subagents ?? [],
+      history: seed,
       limits: meter,
       fallback: new ModelFallback(model, policy, tools.length > 0 || definition.mcp.length > 0),
       context: model?.context ? new ContextManager(model.context, policy, this.#options.summarizers ?? {}) : undefined,
       ...(output ? { output: output.plan } : {}),
       ...(bounded ? { workspace: { root: workspace.root, cwd: workspace.cwd } } : {}),
     };
+    return { plan, sources, recorder, filled, output };
   }
 
   /** Run one prompt in a fresh session and close it. */
@@ -324,8 +393,15 @@ export class Agent {
     return parts.join('\n\n');
   }
 
-  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, meter: SessionMeter, workspace: WorkspaceGuard, disabled: Map<string, string>): BoundTool[] {
-    const needs = this.#needs;
+  #tools(
+    definition: ResolvedAgent,
+    sessionId: string,
+    params: Record<string, unknown>,
+    meter: SessionMeter,
+    workspace: WorkspaceGuard,
+    disabled: Map<string, string>,
+    needs: Needs,
+  ): BoundTool[] {
     const enabled = definition.tools.filter((tool) => !disabled.has(tool.kind === 'function' ? tool.part : `tools.${tool.name}`));
     const remotes = new Map<string, RemoteSpec>();
     const blocked = new Map<string, string>();

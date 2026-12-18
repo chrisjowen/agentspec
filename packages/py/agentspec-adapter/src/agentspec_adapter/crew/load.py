@@ -27,6 +27,7 @@ from agentspec import (
 
 from ..errors import AgentLoadError
 from ..load import AUTO, load_agent, lock_path_for
+from ..load_sources import session_policy
 from ..specs import handler_entry, parse_duration, remote_spec
 from ..types import HandlerEntry, ResolvedAgent
 from ..workspace import workspace_spec
@@ -153,6 +154,7 @@ def load_crew(
         version=doc["version"] if isinstance(doc.get("version"), str) else None,
         description=doc["description"] if isinstance(doc.get("description"), str) else None,
         lock=used,
+        session=session_policy(doc["session"]) if isinstance(doc.get("session"), dict) else None,
         secrets_declared=validation.declarations.declared if validation.declarations else False,
         secrets=validation.declarations.secrets if validation.declarations else {},
         environment=validation.declarations.environment if validation.declarations else {},

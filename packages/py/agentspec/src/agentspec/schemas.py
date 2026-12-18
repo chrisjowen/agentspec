@@ -1,4 +1,4 @@
-"""The agent/v1, crew/v1, extension/v1, handlers/v1, pattern/v1, evals/v1, eval-report/v1 and ui-library/v1 JSON Schemas, and JSON Schema validation configured like the TypeScript validator's Ajv.
+"""The agent/v1, crew/v1, extension/v1, handlers/v1, pattern/v1, knowledge/v1, evals/v1, eval-report/v1 and ui-library/v1 JSON Schemas, and JSON Schema validation configured like the TypeScript validator's Ajv.
 
 * Draft 2020-12, all errors collected, `format` not asserted (Ajv `validateFormats: false`).
 * `pattern`, `patternProperties` and the matching inside `additionalProperties` use
@@ -43,6 +43,8 @@ handlers_schema: dict[str, Any] = _load_schema("handlers.schema.json")
 crew_schema: dict[str, Any] = _load_schema("crew.schema.json")
 #: The pattern/v1 manifest JSON Schema (schema/pattern.schema.json).
 pattern_schema: dict[str, Any] = _load_schema("pattern.schema.json")
+#: The knowledge/v1 manifest JSON Schema (schema/knowledge.schema.json).
+knowledge_schema: dict[str, Any] = _load_schema("knowledge.schema.json")
 #: The evals/v1 JSON Schema (schema/evals.schema.json).
 evals_schema: dict[str, Any] = _load_schema("evals.schema.json")
 #: The eval-report/v1 JSON Schema (schema/eval-report.schema.json).
@@ -283,6 +285,7 @@ extension_validator = compile_schema(extension_schema)
 handlers_validator = compile_schema(handlers_schema)
 crew_validator = compile_schema(crew_schema)
 pattern_validator = compile_schema(pattern_schema)
+knowledge_validator = compile_schema(knowledge_schema)
 evals_validator = compile_schema(evals_schema)
 eval_report_validator = compile_schema(eval_report_schema)
 ui_library_validator = compile_schema(ui_library_schema)

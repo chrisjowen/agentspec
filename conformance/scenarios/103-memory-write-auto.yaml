@@ -1,0 +1,19 @@
+description: A write-auto memory stores what the provider extracts from a finished turn, each fact through before_memory_write.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    notes: { provider: fake, scope: user, read: tool, write: auto }
+  hooks:
+    before_memory_write: [{ handler: record }]
+session:
+  identity: { user: u1 }
+turns:
+  - input: "remember: Lives in Perth.\nWhat time is it?"
+    model:
+      - text: Noon.
+    expect: { status: ok, text: Noon. }
+expect:
+  records: [before_memory_write:notes=allow]
+  memory_stored: ['notes:user/u1: Lives in Perth.']

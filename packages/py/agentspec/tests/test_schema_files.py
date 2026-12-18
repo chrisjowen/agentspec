@@ -20,6 +20,7 @@ def test_every_canonical_schema_is_packaged() -> None:
         "evals.schema.json",
         "extension.schema.json",
         "handlers.schema.json",
+        "knowledge.schema.json",
         "pattern.schema.json",
         "ui-library.schema.json",
     ]

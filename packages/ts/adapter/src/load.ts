@@ -7,21 +7,15 @@ import {
   CORE_EVENTS,
   normaliseCondition,
   parseLock,
-  parseReference,
   parseYaml,
-  resolvePinned,
-  ResolveError,
   validateAgent,
-  type Content,
-  type Diagnostic,
-  type DiagnosticCode,
   type HandlerCatalog,
   type Lock,
-  type Reference,
   type RegistryResolver,
-  type Resolved,
 } from 'agentspec';
 import { AgentLoadError } from './errors.ts';
+import { checkFragment, decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
+import { agentHash, resolveKnowledge, resolveMemory, sessionPolicy } from './load-sources.ts';
 import { parseLimits } from './limits.ts';
 import { modelPreferences, remoteSpec, serverSpec, workspaceSpec } from './specs.ts';
 import { resolveOutput } from './output-load.ts';
@@ -56,8 +50,6 @@ export interface LoadOptions {
 type Json = Record<string, unknown>;
 type Conditional = Pick<HandlerEntry, 'when' | 'optional'>;
 
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
-const decode = (data: Uint8Array) => new TextDecoder().decode(data);
 /** An entry's `when:` (validated already) in structured form, and a guard's `optional:`. */
 const conditional = (entry: Json): Conditional => ({
   ...(entry.when !== undefined ? { when: normaliseCondition(entry.when) } : {}),
@@ -85,20 +77,21 @@ export async function loadAgentDocument(
   options: LoadOptions & { baseDir?: string | undefined } = {},
 ): Promise<ResolvedAgent> {
   const lock = options.lock === false ? undefined : options.lock;
-  return resolveDocument(doc, { ...options, lock }, undefined, options.baseDir, []);
+  return resolveDocument(doc, { ...options, lock }, undefined, options.baseDir, [], undefined);
 }
 
 async function load(path: string, options: LoadOptions, stack: string[]): Promise<ResolvedAgent> {
   if (stack.includes(path)) {
     throw new AgentLoadError(path, [{ code: 'invalid-reference', pointer: '', message: `sub-agent cycle: ${[...stack, path].join(' → ')}` }]);
   }
-  let text: string;
+  // Read once: the hash a session records is of these bytes, the ones parsed.
+  let bytes: Buffer;
   try {
-    text = await readFile(path, 'utf8');
+    bytes = await readFile(path);
   } catch (error) {
     throw new AgentLoadError(path, [{ code: 'file-not-found', pointer: '', message: (error as Error).message }]);
   }
-  const parsed = parseYaml(text);
+  const parsed = parseYaml(bytes.toString('utf8'));
   if (parsed.diagnostics.length > 0) throw new AgentLoadError(path, parsed.diagnostics);
 
   let lock: Lock | undefined;
@@ -114,7 +107,7 @@ async function load(path: string, options: LoadOptions, stack: string[]): Promis
     }
   }
   try {
-    return await resolveDocument(parsed.value, { ...options, lock }, path, dirname(path), [...stack, path]);
+    return await resolveDocument(parsed.value, { ...options, lock }, path, dirname(path), [...stack, path], bytes);
   } catch (error) {
     if (!(error instanceof AgentLoadError) || error.file !== path) throw error;
     const located = error.diagnostics.map((d) => {
@@ -125,21 +118,13 @@ async function load(path: string, options: LoadOptions, stack: string[]): Promis
   }
 }
 
-interface ResolveState {
-  registry: RegistryResolver | undefined;
-  handlers: HandlerCatalog | undefined;
-  lock: Lock | undefined;
-  baseDir: string | undefined;
-  file: string | undefined;
-  diagnostics: Diagnostic[];
-}
-
 async function resolveDocument(
   doc: unknown,
   options: { registry?: RegistryResolver | undefined; handlers?: HandlerCatalog | undefined; lock?: Lock | undefined },
   file: string | undefined,
   baseDir: string | undefined,
   stack: string[],
+  source: Uint8Array | undefined,
 ): Promise<ResolvedAgent> {
   const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock, ignoreEvals: true });
   if (!validation.valid) throw new AgentLoadError(file, validation.diagnostics);
@@ -166,6 +151,8 @@ async function resolveDocument(
   const skills = await resolveSkills(state, agent.skills);
   const guards = await resolveHandlers(state, agent.guards, 'guards');
   const hooks = await resolveHandlers(state, agent.hooks, 'hooks');
+  const memory = resolveMemory(agent.memory);
+  const knowledge = await resolveKnowledge(state, agent.knowledge);
   const output = await resolveOutput(agent, extensions, (raw, pointer, kind) => fetchPart(state, raw, pointer, { kind }), state.diagnostics);
   if (state.diagnostics.length > 0) throw new AgentLoadError(file, state.diagnostics);
 
@@ -181,6 +168,8 @@ async function resolveDocument(
     hooks,
     guards,
     extensions,
+    memory,
+    knowledge,
     secretsDeclared: validation.declarations?.declared ?? false,
     secrets: validation.declarations?.secrets ?? {},
     environment: validation.declarations?.environment ?? {},
@@ -190,60 +179,15 @@ async function resolveDocument(
   if (typeof agent.version === 'string') resolved.version = agent.version;
   if (typeof agent.description === 'string') resolved.description = agent.description;
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
+  if (isObject(agent.session)) resolved.session = sessionPolicy(agent.session);
   if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
   if (isObject(agent.workspace)) resolved.workspace = workspaceSpec(agent.workspace);
   const limits = parseLimits(agent.limits);
   if (limits) resolved.limits = limits;
   if (output) resolved.output = output;
   if (options.lock !== undefined) resolved.lock = options.lock;
+  resolved.hash = agentHash(source, doc);
   return resolved;
-}
-
-/** Resolve a reference held to the lock, reporting failures as diagnostics. */
-async function fetchPart(state: ResolveState, raw: string, pointer: string, kind: Parameters<typeof parseReference>[1]): Promise<{ ref: Reference; resolved: Resolved } | undefined> {
-  const parsed = parseReference(raw, kind);
-  if (!parsed.ok) {
-    state.diagnostics.push({ code: parsed.code, pointer, message: parsed.message });
-    return undefined;
-  }
-  try {
-    const resolved = await resolvePinned(parsed.ref, { baseDir: state.baseDir, registry: state.registry }, state.lock, { pinFiles: true });
-    return { ref: parsed.ref, resolved };
-  } catch (error) {
-    if (!(error instanceof ResolveError)) throw error;
-    const code: DiagnosticCode =
-      error.code === 'integrity-mismatch' ? 'integrity-mismatch' : error.code === 'file-escape' ? 'file-escape' : 'reference-unresolved';
-    state.diagnostics.push({ code, pointer, message: error.message });
-    return undefined;
-  }
-}
-
-/** Read and parse a YAML part document (`toolset.yaml`, `guardset.yaml`, `server.yaml`), checking its `spec`. */
-function partDocument(state: ResolveState, content: Content, fileName: string, spec: string, raw: string, pointer: string): Json | undefined {
-  const data = contentFile(content, fileName);
-  if (!data) {
-    state.diagnostics.push({ code: 'reference-unresolved', pointer, message: `${raw} has no ${fileName}` });
-    return undefined;
-  }
-  const parsed = parseYaml(decode(data));
-  if (parsed.diagnostics.length > 0 || !isObject(parsed.value)) {
-    state.diagnostics.push({ code: 'yaml', pointer, message: `${raw}: ${parsed.diagnostics[0]?.message ?? 'not a mapping'}` });
-    return undefined;
-  }
-  if (parsed.value.spec !== spec) {
-    state.diagnostics.push({ code: 'schema', pointer, message: `${raw}: expected spec: ${spec}` });
-    return undefined;
-  }
-  return parsed.value;
-}
-
-/** Check a fragment of a part against the agent/v1 rules by validating it inside a minimal agent document. */
-async function checkFragment(state: ResolveState, fragment: Json, raw: string, pointer: string): Promise<boolean> {
-  const result = await validateAgent({ spec: 'agent/v1', name: 'part', prompt: 'part', ...fragment }, { handlers: state.handlers });
-  for (const d of result.diagnostics) {
-    state.diagnostics.push({ code: d.code, pointer, message: `${raw}${d.pointer}: ${d.message}` });
-  }
-  return result.valid;
 }
 
 async function resolvePrompt(state: ResolveState, raw: string, params: string[]): Promise<string | undefined> {

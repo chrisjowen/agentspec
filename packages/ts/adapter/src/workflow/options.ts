@@ -7,6 +7,7 @@ import type { Instrumentation } from '../instrumentation.ts';
 import type { Approver, HookFailure, PolicyObserver } from '../policy.ts';
 import type { EnvironmentResolver } from '../preflight.ts';
 import type { SecretResolver } from '../runtime.ts';
+import type { SessionStore } from '../sessions/types.ts';
 import type { ResolvedAgent } from '../types.ts';
 import type { StateStore } from './state.ts';
 import type { Scope } from './template.ts';
@@ -59,6 +60,8 @@ export interface WorkflowCrewOptions {
   params?: Record<string, unknown> | undefined;
   /** Where instances are kept. Default in memory; a crew with `state.durable: true` needs a durable store. */
   store?: StateStore | undefined;
+  /** Where agents' sessions are kept. A crew with `session.durable: true` needs a durable store. Default: each agent's own memory store. */
+  sessions?: SessionStore | undefined;
   /** Where commands' relative working directories resolve from. Default the crew file's directory. */
   baseDir?: string | undefined;
   /** The environment commands start from. Default the runtime's own. */

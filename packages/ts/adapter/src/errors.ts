@@ -74,6 +74,26 @@ export class SessionDeniedError extends Error {
   }
 }
 
+/** A memory was asked for outside its scope: the identity it needs is missing, or a provider answered from another scope. */
+export class MemoryScopeError extends Error {
+  readonly memory: string;
+  constructor(memory: string, message: string) {
+    super(`memory "${memory}": ${message}`);
+    this.name = 'MemoryScopeError';
+    this.memory = memory;
+  }
+}
+
+/** A stored session cannot be resumed: it ended, it belongs to another agent, or the agent file or lock changed since. */
+export class SessionResumeError extends Error {
+  readonly sessionId: string;
+  constructor(sessionId: string, message: string) {
+    super(`cannot resume session ${sessionId}: ${message}`);
+    this.name = 'SessionResumeError';
+    this.sessionId = sessionId;
+  }
+}
+
 /** A crew run hit one of its `limits`: the timeout. (Message and budget limits deny messages instead.) */
 export class CrewLimitError extends Error {
   readonly limit: 'timeout';

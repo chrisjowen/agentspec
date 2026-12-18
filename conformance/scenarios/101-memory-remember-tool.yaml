@@ -1,0 +1,21 @@
+description: A write-tool memory generates remember_<name>; the write passes before_memory_write and is stored under the session user.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user, read: tool, write: tool }
+  hooks:
+    before_memory_write: [{ handler: record }]
+session:
+  identity: { user: u1 }
+turns:
+  - input: I prefer metric.
+    model:
+      - tool_calls: [{ name: remember_customer, args: { text: Prefers metric units. } }]
+      - text: Noted.
+    expect: { status: ok, text: Noted. }
+expect:
+  records: [before_memory_write:customer=allow]
+  memory_stored: ['customer:user/u1: Prefers metric units.']
+  model_saw: [Remembered.]

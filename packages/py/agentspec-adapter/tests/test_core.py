@@ -1,3 +1,4 @@
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -7,9 +8,11 @@ from agentspec import DirectoryRegistry, parse_handler_catalog, parse_yaml
 from agentspec_adapter import (
     AgentLoadError,
     BindingError,
+    FilePart,
     ModelOption,
     ModelPreferences,
     ParamsError,
+    TextPart,
     capability_table,
     create_agent,
     glob_match,
@@ -19,6 +22,7 @@ from agentspec_adapter import (
     validate_params,
 )
 from agentspec_adapter.conformance import ScriptedModel
+from agentspec_adapter.session import with_recall
 from reference_adapter import CAPABILITIES, ReferenceAdapter
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -118,6 +122,33 @@ def test_helpers_and_table() -> None:
     assert parse_context("1M") == 1_000_000
     table = capability_table(CAPABILITIES)
     assert table.startswith("| Part | Support | How |\n| --- | --- | --- |\n| `prompt` / `prompt_ref` | native |")
-    assert len(table.splitlines()) == 39
+    assert len(table.splitlines()) == 42
     with pytest.raises(KeyError, match=r"io\.output\.file"):
         capability_table({part: cap for part, cap in CAPABILITIES.items() if part != "io.output.file"})
+
+
+def test_the_agent_hash_is_of_the_bytes_parsed_even_when_the_file_changes_while_references_resolve(tmp_path: Path) -> None:
+    text = "spec: agent/v1\nname: a\nprompt: Old.\ntools:\n  git:\n    use: toolsets://agentspec/git-readonly@1\n"
+    path = tmp_path / "config.yaml"
+    path.write_bytes(text.encode("utf-8"))
+    resolved: list[str] = []
+
+    class Changing:
+        def resolve(self, ref):  # type: ignore[no-untyped-def]
+            resolved.append(str(ref))
+            path.write_bytes(text.replace("Old.", "New.").encode("utf-8"))
+            return REGISTRY.resolve(ref)
+
+    agent = load_agent(path, registry=Changing())
+    assert resolved, "the file changed during resolution"
+    assert agent.prompt == "Old."
+    assert agent.hash == f"sha256-{hashlib.sha256(text.encode('utf-8')).hexdigest()}"
+
+
+def test_recall_joins_the_text_of_a_turn_with_file_parts_and_keeps_the_files_in_place() -> None:
+    image = FilePart("image/png", data=b"png")
+    recalled = "<memory>\n- likes tea\n</memory>\n\n"
+    assert with_recall([image, TextPart("hi")], "hi", recalled + "hi") == [image, TextPart(recalled + "hi")]
+    assert with_recall([image], "", recalled) == [TextPart(recalled.rstrip("\n")), image]
+    parts = [TextPart("hi"), image]
+    assert with_recall(parts, "hi", "hi") is parts

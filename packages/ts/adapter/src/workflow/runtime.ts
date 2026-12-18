@@ -8,7 +8,7 @@ import { globMatch, Policy, type PolicyObserver, type Subject } from '../policy.
 import { envSecrets, type Agent } from '../runtime.ts';
 import { SecretsMissingError } from '../preflight.ts';
 import { textTool } from '../tools.ts';
-import { bindAgent, Slots, type LiveSession } from './agents.ts';
+import { bindAgent, sessionSpec, Slots, type LiveSession } from './agents.ts';
 import { instanceMissing, needsFor } from './preflight.ts';
 import { runCommand, type CommandResult } from './command.ts';
 import { decideGate } from './gates.ts';
@@ -418,35 +418,31 @@ export class WorkflowCrew {
   }
 
   async #session(kind: 'agent' | 'template', name: string, key: string, cwd: string | undefined, record: InstanceRecord): Promise<LiveSession> {
-    const id = `${kind}:${name}\0${key}`;
+    // Sessions belong to one workflow instance: two instances never share one (or its crew memory), even under the same member and key.
+    const id = JSON.stringify([instanceOf(record), kind, name, key]);
     const existing = this.#sessions.get(id);
     if (existing) return existing;
-    const member = kind === 'agent' ? this.definition.members.find((m) => m.name === name) : undefined;
-    const template = kind === 'template' ? this.definition.templates.find((t) => t.name === name) : undefined;
-    const spec = member?.kind === 'local' ? member.agent : template?.agent;
-    if (!spec) throw new BindingError(`no local ${kind === 'agent' ? 'member' : 'template'} "${name}"`);
+    const { spec, template, commands, promptAppend, limits, narrow, params } = sessionSpec(this.definition, kind, name);
     const context: AgentContext = { kind: kind === 'agent' ? 'member' : 'template', name, key, workflow: record.workflow, agent: spec, ...(cwd !== undefined ? { cwd } : {}) };
     // One harness for all: the agent bound at creation. A harness per context: bind it for this one.
-    const agent = typeof this.#options.adapter === 'function' ? await bindAgent(spec, context, this.#options) : this.#agents.get(`${kind}:${name}`)!;
+    const agent = typeof this.#options.adapter === 'function' ? await bindAgent(spec, context, this.#options, this.definition.session?.retention) : this.#agents.get(`${kind}:${name}`)!;
     const slot = template ? await this.#slots.get(name)?.acquire() : undefined;
-    const commands = (member ? this.definition.memberCommands[name] : template?.commands) ?? [];
     try {
-      const promptAppend = member?.kind === 'local' ? member.overrides.promptAppend : template?.promptAppend;
-      const limits = member?.kind === 'local' ? member.overrides.limits : template?.limits;
-      const narrow = member?.kind === 'local' ? member.overrides.workspace : template?.workspace;
       const root = cwd !== undefined ? resolve(this.#baseDir(), cwd) : (this.#options.workspaceRoot ?? this.#baseDir());
       const within = spec.workspace || narrow ? root : undefined;
       const session = await agent.startSession({
         ...(limits !== undefined ? { limits } : {}),
-        params: (member?.kind === 'local' ? member.params : template?.params) ?? {},
+        params,
         parent: { id: this.#policy.session.id },
+        // A crew-scoped memory is shared by every agent working on this workflow instance.
+        identity: { crew: `${this.definition.name}/${record.workflow}/${record.key}` },
         ...(promptAppend !== undefined ? { promptAppend } : {}),
         tools: commands.map((command) => this.#commandTool(command, record, within)),
         workspace: { root, boundaries: narrow ? [narrow] : [], cwd: narrow?.cwd },
       });
-      const live: LiveSession = { session, instance: `${record.workflow}\0${record.key}`, ...(slot ? { slot } : {}) };
+      const live: LiveSession = { session, instance: instanceOf(record), ...(slot ? { slot } : {}) };
       this.#sessions.set(id, live);
-      await this.#log(record, 'session_start', { [kind === 'agent' ? 'member' : 'template']: name, key, ...(cwd !== undefined ? { cwd } : {}) });
+      await this.#log(record, 'session_start', { [kind === 'agent' ? 'member' : 'template']: name, key, session: session.id, ...(cwd !== undefined ? { cwd } : {}) });
       return live;
     } catch (error) {
       slot?.release();
@@ -483,7 +479,7 @@ export class WorkflowCrew {
   }
 
   async #closeSessions(record: InstanceRecord): Promise<void> {
-    const instance = `${record.workflow}\0${record.key}`;
+    const instance = instanceOf(record);
     for (const [id, live] of [...this.#sessions]) {
       if (live.instance !== instance) continue;
       this.#sessions.delete(id);
@@ -495,4 +491,9 @@ export class WorkflowCrew {
       }
     }
   }
+}
+
+/** A workflow instance's identity among the crew's sessions: its workflow and key. */
+function instanceOf(record: InstanceRecord): string {
+  return JSON.stringify([record.workflow, record.key]);
 }

@@ -1,4 +1,4 @@
-"""Handler catalogues (handlers/v1): the hook, guard, gate and judge handler names a runtime registers."""
+"""Handler catalogues (handlers/v1): the hook, guard, gate and judge handler and memory and knowledge provider names a runtime registers."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from jsonschema.protocols import Validator
 from .locations import is_object
 from .schemas import SchemaIssue, compile_foreign_schema, handlers_validator, validate_issues
 
-#: Where a handler may be used: hooks, guards, (crew/v2) gate deciders and (evals/v1) judges.
-HandlerKind: TypeAlias = Literal["hook", "guard", "gate", "judge"]
+#: Where a handler may be used: hooks, guards, (crew/v2) gate deciders, (evals/v1) judges, and memory and knowledge providers.
+HandlerKind: TypeAlias = Literal["hook", "guard", "gate", "judge", "memory", "knowledge"]
 
 
 class HandlerInfo(TypedDict, total=False):

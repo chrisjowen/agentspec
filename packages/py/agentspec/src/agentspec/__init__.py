@@ -31,12 +31,23 @@ from .locations import (
     CORE_KEYS,
     CREW_EVENTS,
     CREW_KEYS,
+    HOOK_ONLY_EVENTS,
     ReferenceSite,
     crew_reference_sites,
     evals_sites,
     reference_sites,
 )
-from .lock import Lock, LockEntry, LockResult, LockSpec, create_lock, parse_lock, resolve_pinned, serialize_lock
+from .lock import (
+    LiveEntry,
+    Lock,
+    LockEntry,
+    LockResult,
+    LockSpec,
+    create_lock,
+    parse_lock,
+    resolve_pinned,
+    serialize_lock,
+)
 from .metadata import MAX_ICON_BYTES, icon_problem, is_spdx_expression, metadata_diagnostics, unsafe_svg
 from .output import UiLibraryManifest, is_ui_extension, output_problems, read_output_schema, read_ui_library
 from .reference import (
@@ -77,13 +88,18 @@ from .schemas import (
     evals_schema,
     extension_schema,
     handlers_schema,
+    knowledge_schema,
+    knowledge_validator,
     pattern_schema,
+    schema_issues,
     ui_library_schema,
     validate_eval_report_schema,
     validate_evals_schema,
+    validate_issues,
 )
 from .secret_set import EffectiveEntry, EffectiveSet, effective_set
 from .secrets import SecretFinding, find_secrets
+from .sources import GeneratedTool, check_sources, generated_tools
 from .template import (
     Condition,
     ConditionError,
@@ -123,6 +139,7 @@ __all__ = [
     "CREW_EVENTS",
     "CREW_KEYS",
     "ENV_REF",
+    "HOOK_ONLY_EVENTS",
     "LIMIT_CAPS",
     "MAX_ICON_BYTES",
     "MODALITIES",
@@ -148,6 +165,7 @@ __all__ = [
     "FileContent",
     "FileReference",
     "FileResolver",
+    "GeneratedTool",
     "HandlerCatalog",
     "HandlerInfo",
     "HandlerKind",
@@ -155,6 +173,7 @@ __all__ = [
     "IndexVersion",
     "IoIssue",
     "LimitCap",
+    "LiveEntry",
     "LoadedSuite",
     "Lock",
     "LockEntry",
@@ -194,6 +213,7 @@ __all__ = [
     "check_agent_templates",
     "check_declarations",
     "check_param_templates",
+    "check_sources",
     "compare_versions",
     "compile_foreign_schema",
     "condition_paths",
@@ -213,6 +233,7 @@ __all__ = [
     "extension_reference_sites",
     "extension_schema",
     "find_secrets",
+    "generated_tools",
     "handlers_schema",
     "has_param_template",
     "holds",
@@ -223,6 +244,8 @@ __all__ = [
     "is_exact_version",
     "is_spdx_expression",
     "is_ui_extension",
+    "knowledge_schema",
+    "knowledge_validator",
     "limit_caps",
     "load_extension",
     "metadata_diagnostics",
@@ -249,6 +272,7 @@ __all__ = [
     "resolve_pinned",
     "resolve_reference",
     "satisfies",
+    "schema_issues",
     "select_version",
     "serialize_lock",
     "token_count",
@@ -263,6 +287,7 @@ __all__ = [
     "validate_evals",
     "validate_evals_schema",
     "validate_file",
+    "validate_issues",
     "value_at",
     "widened_limits",
     "workspace_diagnostics",

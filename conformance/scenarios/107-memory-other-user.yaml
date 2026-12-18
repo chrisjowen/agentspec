@@ -1,0 +1,18 @@
+description: A memory is never read outside its scope; another user's facts are not recalled.
+memory_seed:
+  - { memory: customer, scope: user, id: u2, text: Prefers imperial units. }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user, read: auto }
+session:
+  identity: { user: u1 }
+turns:
+  - input: Which units do I prefer?
+    model:
+      - text: I do not know yet.
+    expect: { status: ok }
+expect:
+  harness_inputs_do_not_contain: [Prefers imperial units.]

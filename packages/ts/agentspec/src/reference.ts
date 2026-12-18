@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-/** Registry reference kinds: those of agent/v1 (including `evals`, for eval suites; `schemas` for output schemas; `ui-lib` for ui@1 component libraries), plus `agent` and `pattern`, which crew/v1 uses. */
+/** Registry reference kinds: those of agent/v1 (including `knowledge` for knowledge sources, `evals` for eval suites, `schemas` for output schemas and `ui-lib` for ui@1 component libraries), plus `agent` and `pattern`, which crew/v1 uses. */
 export const REGISTRY_KINDS = [
   'skills',
   'prompts',
@@ -8,6 +8,7 @@ export const REGISTRY_KINDS = [
   'guardsets',
   'toolsets',
   'mcp',
+  'knowledge',
   'schemas',
   'ui-lib',
   'agent',

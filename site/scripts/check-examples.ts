@@ -15,7 +15,7 @@
  *   checked by validating a minimal crew that uses them.
  * - `spec: ui-library/v1` component libraries are served as `ui-lib://docs/<id>`, and checked
  *   by validating a minimal agent that answers with them (`ui@1`, `output: { kind: ui }`).
- * - `spec: handlers/v1` catalogues must parse.
+ * - `spec: handlers/v1` catalogues must parse, and `spec: knowledge/v1` manifests must match their schema.
  * - `spec: evals/v1` suites are validated on their own (schema, case ids, judge handlers);
  *   checks against the subject (starters, doubles, params) need an agent file, which a block lacks.
  * - Tool set, guard set and MCP server parts are checked as the `tools`, `guards` or
@@ -39,6 +39,7 @@ import {
   parseYaml,
   validateAgent,
   validateDocument,
+  validateKnowledgeSchema,
   type HandlerCatalog,
   type RegistryResolver,
 } from 'agentspec';
@@ -194,6 +195,9 @@ for (const pageBlocks of pages) {
       agent = { spec: 'agent/v1', name: 'docs-example', prompt: 'x' };
       if (doc.spec === 'mcp/v1') agent.mcp = { part: body.server };
       else Object.assign(agent, body);
+    } else if (doc.spec === 'knowledge/v1') {
+      if (!validateKnowledgeSchema(doc)) failures.push(`${where(block)}: knowledge manifest: ${JSON.stringify(validateKnowledgeSchema.errors)}`);
+      continue;
     } else if (doc.spec === 'agent/v1' || doc.spec === undefined) {
       const unknown = Object.keys(doc).filter((k) => !CORE.has(k));
       if (doc.spec === undefined && unknown.length > 0 && !('extensions' in doc)) {

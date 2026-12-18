@@ -38,6 +38,9 @@ export const referenceCapabilities: CapabilityMatrix = {
   'limits.steps': native('Counted before every scripted call.'),
   'limits.tokens': native('Each scripted call reports its usage.'),
   extensions: native('Applied by the core.'),
+  memory: native('Recall and remember tools and automatic recall, run by the core.'),
+  knowledge: native('Search tools and automatic recall, run by the core.'),
+  'sessions.resume': native('Seeded with the stored turns: the model is given them as prior messages.'),
   'workspace.fs': { support: 'emulated', note: "The core's workspace guard checks every tool call's path arguments." },
   'workspace.network': { support: 'emulated', note: "The core's workspace guard checks every tool call's URL arguments." },
   'output.json': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
@@ -224,6 +227,12 @@ export function referenceAdapter(model: ScriptedModel): HarnessAdapter {
       const first = plan.model?.prefer.find((family) => serves({ family, tools: false }));
       if (first) plan.fallback.current = first;
       const convo = newConversation();
+      // Native resume: the stored turns become the model's prior messages.
+      for (const past of plan.history) {
+        model.sawHistory(past.input, past.output);
+        convo.turn++;
+        convo.history.push({ kind: 'user', text: past.input, turn: convo.turn }, { kind: 'assistant', text: past.output, turn: convo.turn });
+      }
       const turn = async (input: string, signal: AbortSignal | undefined, parts: readonly Part[] = []): Promise<HarnessTurn> => {
         convo.turn++;
         convo.costUsd = 0;

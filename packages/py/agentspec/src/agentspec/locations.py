@@ -25,6 +25,9 @@ CORE_KEYS: tuple[str, ...] = (
     "skills",
     "hooks",
     "guards",
+    "memory",
+    "knowledge",
+    "session",
     "metadata",
     "evals",
     "workspace",
@@ -43,11 +46,17 @@ CORE_EVENTS: tuple[str, ...] = (
     "after_tool_call",
     "before_response",
     "on_session_end",
+    "before_memory_write",
+    "after_recall",
+    "on_memory_forget",
     "on_limit",
     "on_model_switch",
     "before_compaction",
     "after_compaction",
 )
+
+#: Events a guard cannot attach to: a deletion the person asked for fires these as hooks only.
+HOOK_ONLY_EVENTS: tuple[str, ...] = ("on_memory_forget",)
 
 #: The fixed top-level keys of crew/v1.
 CREW_KEYS: tuple[str, ...] = (
@@ -59,6 +68,7 @@ CREW_KEYS: tuple[str, ...] = (
     "members",
     "outcome",
     "limits",
+    "session",
     "hooks",
     "guards",
     "metadata",
@@ -149,6 +159,10 @@ def reference_sites(doc: Any) -> list[ReferenceSite]:
         for name, server in doc["mcp"].items():
             if is_object(server) and "ref" in server:
                 add(["mcp", name, "ref"], server["ref"], ParseReferenceOptions(kind="mcp"))
+    if is_object(doc.get("knowledge")):
+        for name, source in doc["knowledge"].items():
+            if is_object(source) and "use" in source:
+                add(["knowledge", name, "use"], source["use"], ParseReferenceOptions(kind="knowledge"))
     if is_object(doc.get("guards")):
         for event, entries in doc["guards"].items():
             if not isinstance(entries, list):

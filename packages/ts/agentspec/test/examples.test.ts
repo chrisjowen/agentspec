@@ -23,6 +23,7 @@ const examples = [
   'tiered-support',
   'coder',
   'telemetry',
+  'memory-desk',
   'long-researcher',
   'pr-reviewer',
   'trip-planner',

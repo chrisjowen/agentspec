@@ -16,6 +16,8 @@ import {
   validateParams,
 } from '../src/index.ts';
 import { ScriptedModel } from '../src/conformance/index.ts';
+import { InMemoryMemoryProvider } from '../src/memory/providers.ts';
+import { MemorySessionStore } from '../src/sessions/memory.ts';
 import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
 import { exampleHandlers, registry, ROOT, tempDir } from './helpers.ts';
 
@@ -118,7 +120,7 @@ describe('capabilities', () => {
   it('renders a Markdown table', () => {
     const table = capabilityTable(referenceCapabilities);
     assert.match(table, /^\| Part \| Support \| How \|\n\| --- \| --- \| --- \|\n\| `prompt` \/ `prompt_ref` \| native \|/);
-    assert.equal(table.split('\n').length, 39);
+    assert.equal(table.split('\n').length, 42);
   });
 });
 
@@ -196,5 +198,60 @@ describe('observe', () => {
     const turn = traces.find((t) => t.event.name === 'before_turn')!;
     assert.deepEqual(turn.guards, [{ handler: 'broken', verdict: 'error', reason: 'guard "broken" failed: boom' }]);
     assert.equal(turn.decision.verdict, 'deny');
+  });
+});
+
+describe('session turns', () => {
+  /** A harness that answers each input with `reply(input)`, reporting a cost, and records every input it was sent. */
+  function costing(reply: (input: string) => string) {
+    const inputs: string[] = [];
+    const adapter = {
+      ...referenceAdapter(new ScriptedModel()),
+      async createSession() {
+        return { send: async (input: string) => (inputs.push(input), { text: reply(input), costUsd: 0.5 }), close: async () => {} };
+      },
+    };
+    return { adapter, inputs };
+  }
+
+  it('keeps the reported cost on a turn whose response before_response withheld', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: a\nprompt: a\nguards:\n  before_response: [{ handler: no }]\n' });
+    const { adapter } = costing(() => 'secret');
+    const sessions = new MemorySessionStore();
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter, sessions, handlers: new HandlerRegistry().guard('no', () => ({ verdict: 'deny', reason: 'withheld' })) });
+    const session = await agent.startSession();
+    const result = await session.turn('hi');
+    assert.equal(result.status, 'withheld');
+    assert.equal(result.status === 'withheld' ? result.costUsd : undefined, 0.5);
+    const [turn] = (await sessions.load(session.id))!.turns;
+    assert.deepEqual([turn?.status, turn?.costUsd, turn?.output], ['withheld', 0.5, undefined]);
+  });
+
+  it('tells the model, once, with the next input, which write: auto facts before_memory_write refused', async () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: a',
+        'prompt: a',
+        'memory:',
+        '  notes: { provider: mem, scope: user, read: tool, write: auto }',
+        'guards:',
+        '  before_memory_write: [{ handler: no-addresses }]',
+      ].join('\n'),
+    });
+    const memory = new InMemoryMemoryProvider({ extract: (input) => (input.startsWith('remember:') ? [input.slice(9).trim(), 'Likes tea.'] : []) });
+    const handlers = new HandlerRegistry()
+      .memory('mem', memory)
+      .guard('no-addresses', (e) => (String(e.data.text).includes('Street') ? { verdict: 'deny', reason: 'no addresses' } : 'allow'));
+    const { adapter, inputs } = costing(() => 'ok');
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter, handlers });
+    const session = await agent.startSession({ identity: { user: 'u1' } });
+    await session.turn('remember: Lives on Main Street.');
+    await session.turn('second');
+    await session.turn('third');
+    assert.deepEqual(memory.all().map((item) => item.text), ['Likes tea.']);
+    assert.equal(inputs[0], 'remember: Lives on Main Street.');
+    assert.equal(inputs[1], '<memory-write-denied source="memory:notes">\n- Lives on Main Street.: no addresses\n</memory-write-denied>\n\nsecond');
+    assert.equal(inputs[2], 'third');
   });
 });

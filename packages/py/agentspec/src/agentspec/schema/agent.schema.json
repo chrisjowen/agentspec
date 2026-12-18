@@ -55,6 +55,9 @@
     },
     "hooks": { "$ref": "#/$defs/hooks" },
     "guards": { "$ref": "#/$defs/guards" },
+    "memory": { "$ref": "#/$defs/memory" },
+    "knowledge": { "$ref": "#/$defs/knowledge" },
+    "session": { "$ref": "#/$defs/session" },
     "metadata": { "$ref": "#/$defs/metadata" },
     "evals": { "$ref": "#/$defs/evals" },
     "limits": { "$ref": "#/$defs/limits" },
@@ -139,6 +142,13 @@
       "type": "string",
       "anyOf": [
         { "pattern": "^mcp://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "knowledgeRef": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^knowledge://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
         { "$ref": "#/$defs/fileRef" }
       ]
     },
@@ -570,13 +580,15 @@
       ]
     },
     "match": {
-      "description": "Narrows an entry to calls whose tool, MCP server or skill name (or, for ui@1 events, any component in the tree) matches a glob, or whose path or host arguments match. All given keys must match.",
+      "description": "Narrows an entry to events whose tool, MCP server, skill, memory or knowledge source name (or, for ui@1 events, any component in the tree; for media, any file part's media type) matches a glob, or whose path or host arguments match. All given keys must match.",
       "type": "object",
       "minProperties": 1,
       "properties": {
         "tool": { "$ref": "#/$defs/glob" },
         "mcp": { "$ref": "#/$defs/glob" },
         "skill": { "$ref": "#/$defs/glob" },
+        "memory": { "$ref": "#/$defs/glob" },
+        "knowledge": { "$ref": "#/$defs/glob" },
         "component": { "$ref": "#/$defs/glob" },
         "media": {
           "description": "Media types of the event's file parts (image/png, audio/*). Matches when any part's media type matches.",
@@ -683,6 +695,9 @@
         "after_tool_call": { "$ref": "#/$defs/hookList" },
         "before_response": { "$ref": "#/$defs/hookList" },
         "on_session_end": { "$ref": "#/$defs/hookList" },
+        "before_memory_write": { "$ref": "#/$defs/hookList" },
+        "after_recall": { "$ref": "#/$defs/hookList" },
+        "on_memory_forget": { "$ref": "#/$defs/hookList" },
         "on_limit": { "$ref": "#/$defs/hookList" },
         "on_model_switch": { "$ref": "#/$defs/hookList" },
         "before_compaction": { "$ref": "#/$defs/hookList" },
@@ -706,6 +721,8 @@
         "after_tool_call": { "$ref": "#/$defs/guardList" },
         "before_response": { "$ref": "#/$defs/guardList" },
         "on_session_end": { "$ref": "#/$defs/guardList" },
+        "before_memory_write": { "$ref": "#/$defs/guardList" },
+        "after_recall": { "$ref": "#/$defs/guardList" },
         "on_limit": { "$ref": "#/$defs/guardList" },
         "on_model_switch": { "$ref": "#/$defs/guardList" },
         "before_compaction": { "$ref": "#/$defs/guardList" },
@@ -717,6 +734,100 @@
     "guardList": {
       "type": "array",
       "items": { "$ref": "#/$defs/guardEntry" }
+    },
+    "sourceName": {
+      "description": "A memory or knowledge source name. It names the generated tools (recall_<name>, remember_<name>, search_<name>).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,47}$"
+    },
+    "providerName": {
+      "description": "Name of a memory or knowledge provider the runtime registers, like a handler name. Never an endpoint.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "retention": {
+      "description": "How long a record is kept, e.g. 12h, 30d or 180d.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(h|d)$"
+    },
+    "topK": {
+      "description": "At most this many items are recalled or found per request.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    },
+    "memory": {
+      "description": "Long-term memories: facts the agent keeps across sessions, each bound by name to a memory provider the runtime registers.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/sourceName" },
+      "additionalProperties": { "$ref": "#/$defs/memoryEntry" }
+    },
+    "memoryEntry": {
+      "type": "object",
+      "required": ["provider", "scope"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/providerName" },
+        "description": { "description": "What this memory holds; shown to the model in the generated tools.", "type": "string", "minLength": 1 },
+        "scope": {
+          "description": "Whose memory it is: the runtime binds the scope to an identity (a user, the agent, a crew run, a tenant or one session) and never reads it outside that identity.",
+          "enum": ["user", "agent", "crew", "tenant", "session"]
+        },
+        "read": {
+          "description": "auto: relevant memories are recalled into the turn before the model runs; tool: the model calls recall_<name>. Default tool.",
+          "enum": ["auto", "tool"]
+        },
+        "write": {
+          "description": "tool: the model calls remember_<name>; auto: the runtime extracts facts after each turn; none: never written. Default none.",
+          "enum": ["tool", "auto", "none"]
+        },
+        "retention": { "$ref": "#/$defs/retention" },
+        "top_k": { "$ref": "#/$defs/topK" },
+        "with": { "description": "Provider settings, validated against the provider's published schema.", "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "knowledge": {
+      "description": "Knowledge sources the agent can search: document parts (locked) or live stores bound by name to a knowledge provider (not locked).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/sourceName" },
+      "additionalProperties": { "$ref": "#/$defs/knowledgeEntry" }
+    },
+    "knowledgeEntry": {
+      "type": "object",
+      "if": { "required": ["use"] },
+      "then": {
+        "properties": {
+          "use": { "$ref": "#/$defs/knowledgeRef" },
+          "description": { "type": "string", "minLength": 1 },
+          "search": { "$ref": "#/$defs/searchMode" },
+          "top_k": { "$ref": "#/$defs/topK" }
+        },
+        "additionalProperties": false
+      },
+      "else": {
+        "required": ["provider"],
+        "properties": {
+          "provider": { "$ref": "#/$defs/providerName" },
+          "description": { "type": "string", "minLength": 1 },
+          "search": { "$ref": "#/$defs/searchMode" },
+          "top_k": { "$ref": "#/$defs/topK" },
+          "with": { "description": "Provider settings, validated against the provider's published schema.", "type": "object" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "searchMode": {
+      "description": "tool: the model calls search_<name>; auto: the top results are recalled into the turn before the model runs. Default tool.",
+      "enum": ["tool", "auto"]
+    },
+    "session": {
+      "description": "What the agent asks of session persistence. The runtime picks the store; a file never names one.",
+      "type": "object",
+      "properties": {
+        "durable": { "description": "The runtime must keep sessions in a durable SessionStore, or refuse to load the agent.", "type": "boolean" },
+        "retention": { "$ref": "#/$defs/retention" }
+      },
+      "additionalProperties": false
     },
     "metadata": {
       "description": "Catalogue metadata (SPEC.md §3.1): how registries, galleries and UIs present this file. Never changes behaviour.",

@@ -6,6 +6,7 @@ import type { Part } from './media.ts';
 import type { CrewCapabilities } from './crew/types.ts';
 import type { OutputPlan } from './output.ts';
 import type { Policy } from './policy.ts';
+import type { HistoryTurn } from './sessions/recorder.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
 import type { ToolArguments } from './workspace.ts';
 
@@ -110,6 +111,12 @@ export interface SessionPlan {
    * `crew.native_subagents` and a crew's pattern asked for them.
    */
   subagents: SubAgentPlan[];
+  /**
+   * A resumed session's earlier exchanges, oldest first, to seed the harness conversation
+   * with. Empty unless the adapter declares `sessions.resume` native; otherwise the core
+   * puts them in the prompt instead.
+   */
+  history: HistoryTurn[];
   /**
    * The session's limits (§7.5). Adapters that emulate `limits.steps` call `step()` before
    * every model call; those that emulate `limits.tokens` report each call's `usage()`.

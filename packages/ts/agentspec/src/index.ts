@@ -22,7 +22,7 @@ export {
   type Condition,
   type Scope,
 } from './template.ts';
-export { createLock, parseLock, resolvePinned, serializeLock, type CreateLockOptions, type Lock, type LockEntry, type LockResult, type LockSpec, type PinOptions } from './lock.ts';
+export { createLock, parseLock, resolvePinned, serializeLock, type CreateLockOptions, type LiveEntry, type Lock, type LockEntry, type LockResult, type LockSpec, type PinOptions } from './lock.ts';
 export {
   DirectoryRegistry,
   FileResolver,
@@ -57,6 +57,7 @@ export { RegistryChain, registryChainFrom, type RegistriesConfig, type RegistryC
 export { contentFile, integrityOf, type Content } from './content.ts';
 export { handlerWithValidator, parseHandlerCatalog, type HandlerCatalog, type HandlerInfo, type HandlerKind } from './handlers.ts';
 export { findSecrets, type SecretFinding } from './secrets.ts';
+export { checkSources, generatedTools, type GeneratedTool } from './sources.ts';
 export { checkDeclarations, ENV_REF, SECRET_REF, type Declarations } from './declarations.ts';
 export { effectiveSet, type EffectiveEntry, type EffectiveSet } from './secret-set.ts';
 export {
@@ -73,7 +74,7 @@ export {
 } from './workspace.ts';
 export { ioIssues, MODALITIES, type IoIssue } from './io.ts';
 export { durationMs, LIMIT_CAPS, limitCaps, tokenCount, widenedLimits, type LimitCap } from './limits.ts';
-export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, evalsSites, referenceSites } from './locations.ts';
+export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, evalsSites, HOOK_ONLY_EVENTS, referenceSites } from './locations.ts';
 export { parseYaml, type ParsedYaml } from './yaml.ts';
 export { besideDiagnostics, evalsFieldDiagnostics, validateEvals, type EvalsFieldOptions, type EvalsOptions, type LoadedSuite } from './evals.ts';
 export { iconProblem, isSpdxExpression, MAX_ICON_BYTES, metadataDiagnostics, unsafeSvg, type MetadataOptions } from './metadata.ts';
@@ -86,9 +87,13 @@ export {
   evalsSchema,
   extensionSchema,
   handlersSchema,
+  knowledgeSchema,
   patternSchema,
+  schemaIssues,
   uiLibrarySchema,
   validateEvalReportSchema,
+  validateKnowledgeSchema,
+  type SchemaIssue,
 } from './schemas.ts';
 export { blockReferenceSites, extensionReferenceSites, loadExtension, valueAt, type ExtensionManifest } from './extension-manifest.ts';
 export { isUiExtension, outputProblems, readOutputSchema, readUiLibrary, type UiLibraryManifest } from './output.ts';

@@ -17,6 +17,9 @@ export const CORE_KEYS = [
   'skills',
   'hooks',
   'guards',
+  'memory',
+  'knowledge',
+  'session',
   'metadata',
   'evals',
   'limits',
@@ -35,14 +38,20 @@ export const CORE_EVENTS = [
   'after_tool_call',
   'before_response',
   'on_session_end',
+  'before_memory_write',
+  'after_recall',
+  'on_memory_forget',
   'on_limit',
   'on_model_switch',
   'before_compaction',
   'after_compaction',
 ] as const;
 
+/** Events a guard cannot attach to: a deletion the person asked for fires these as hooks only. */
+export const HOOK_ONLY_EVENTS = ['on_memory_forget'] as const;
+
 /** The fixed top-level keys of crew/v1. */
-export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'hooks', 'guards', 'metadata', 'evals', 'secrets', 'environment'] as const;
+export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'session', 'hooks', 'guards', 'metadata', 'evals', 'secrets', 'environment'] as const;
 
 /** Hook and guard events defined by crew/v1. Patterns may add more. */
 export const CREW_EVENTS = ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end'] as const;
@@ -61,6 +70,7 @@ export const CREW_V2_KEYS = [
   'commands',
   'workflows',
   'state',
+  'session',
   'limits',
   'hooks',
   'guards',
@@ -145,6 +155,11 @@ export function referenceSites(doc: unknown): ReferenceSite[] {
   if (isObject(doc.mcp)) {
     for (const [name, server] of Object.entries(doc.mcp)) {
       if (isObject(server) && 'ref' in server) add(['mcp', name, 'ref'], server.ref, { kind: 'mcp' });
+    }
+  }
+  if (isObject(doc.knowledge)) {
+    for (const [name, source] of Object.entries(doc.knowledge)) {
+      if (isObject(source) && 'use' in source) add(['knowledge', name, 'use'], source.use, { kind: 'knowledge' });
     }
   }
   if (isObject(doc.guards)) {

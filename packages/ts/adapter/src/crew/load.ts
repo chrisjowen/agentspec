@@ -18,6 +18,7 @@ import {
 } from 'agentspec';
 import { AgentLoadError } from '../errors.ts';
 import { handlerEntry, loadAgent, lockPathFor, parseDuration, remoteSpec, workspaceSpec } from '../load.ts';
+import { sessionPolicy } from '../load-sources.ts';
 import type { HandlerEntry, ResolvedAgent } from '../types.ts';
 import type { LimitsSpec, MemberSpec, OutcomeSpec, ResolvedCrew } from './types.ts';
 
@@ -131,6 +132,7 @@ export async function loadCrew(path: string, options: LoadCrewOptions = {}): Pro
     events: ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end', ...new Set([pattern, ...Object.values(validation.nested ?? {})].flatMap((p) => p.events))],
   };
   if (validation.nested) crew.nested = validation.nested;
+  if (isObject(doc.session)) crew.session = sessionPolicy(doc.session);
   if (typeof doc.version === 'string') crew.version = doc.version;
   if (typeof doc.description === 'string') crew.description = doc.description;
   if (lock !== undefined) crew.lock = lock;

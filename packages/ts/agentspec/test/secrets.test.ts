@@ -67,3 +67,71 @@ describe('literal secrets', () => {
     assert.deepEqual(findings.map((f) => f.pointer), ['/persona/greeting']);
   });
 });
+
+describe('provider settings (memory and knowledge with:)', () => {
+  const ENDPOINT = 'provider settings must not name an endpoint or connection string; the runtime binds the provider';
+  const memory = (settings: Record<string, unknown>) => agent({ memory: { a: { provider: 'mem0', scope: 'user', with: settings } } });
+  const knowledge = (settings: Record<string, unknown>) => agent({ knowledge: { k: { provider: 'docket', with: settings } } });
+
+  it('finds a literal credential at any depth', async () => {
+    const result = await validateAgent(
+      memory({ auth: { password: 'hunter2' }, options: [{ api_key: 'plain-key' }], tokens: ['abc'], user: 'svc' }),
+    );
+    assert.deepEqual(at(result, 'literal-secret').sort(), [
+      '/memory/a/with/auth/password',
+      '/memory/a/with/options/0/api_key',
+      '/memory/a/with/tokens/0',
+    ]);
+    assert.ok(result.diagnostics.every((d) => !d.message.includes('hunter2')));
+  });
+
+  it('rejects an endpoint or host key at any depth', async () => {
+    const result = await validateAgent(
+      knowledge({ index: { endpoint: 'search.internal' }, store: { connection: { host: 'db', port: 5432 } }, base_url: 'x', dsn: 'y' }),
+    );
+    assert.deepEqual(at(result, 'schema').sort(), [
+      '/knowledge/k/with/base_url',
+      '/knowledge/k/with/dsn',
+      '/knowledge/k/with/index/endpoint',
+      '/knowledge/k/with/store/connection',
+    ]);
+    assert.ok(result.diagnostics.filter((d) => d.code === 'schema').every((d) => d.message === ENDPOINT));
+  });
+
+  it('rejects a connection string or URL under any key', async () => {
+    const result = await validateAgent(
+      memory({ target: 'postgres://db.example.com/mem', options: { cache: ['redis://cache:6379'], cluster: 'mongodb+srv://c.example.net' } }),
+    );
+    assert.deepEqual(at(result, 'schema').sort(), [
+      '/memory/a/with/options/cache/0',
+      '/memory/a/with/options/cluster',
+      '/memory/a/with/target',
+    ]);
+  });
+
+  it('rejects an endpoint even when it is a placeholder', async () => {
+    const result = await validateAgent(memory({ url: '${secret:MEM_URL}' }));
+    assert.deepEqual(at(result, 'schema'), ['/memory/a/with/url']);
+  });
+
+  it('allows nested placeholders where a credential would be', async () => {
+    const result = await validateAgent(
+      memory({ collection: 'memory-desk', auth: { api_key: '${secret:MEM_KEY}', authorization: 'Bearer ${secret:MEM_TOKEN}' }, tags: ['support'] }),
+    );
+    assert.deepEqual(result.diagnostics, []);
+    assert.deepEqual((await validateAgent(knowledge({ space: 'support-handbook' }))).diagnostics, []);
+  });
+
+  it('rejects an environment-style placeholder at any depth', async () => {
+    const result = await validateAgent(knowledge({ auth: { token: '${MEM_TOKEN}' } }));
+    assert.deepEqual(at(result, 'invalid-secret-placeholder'), ['/knowledge/k/with/auth/token']);
+  });
+
+  it('reads a declared environment value, but never as a credential', async () => {
+    const space = { ...knowledge({ space: '${env:MEM_SPACE}' }), environment: { MEM_SPACE: { description: 'Docket space.' } } };
+    assert.deepEqual((await validateAgent(space)).diagnostics, []);
+    const result = await validateAgent({ ...memory({ auth: { token: '${env:MEM_TOKEN}' } }), environment: { MEM_TOKEN: { description: 'Not a credential.' } } });
+    assert.deepEqual(at(result, 'invalid-secret-placeholder'), ['/memory/a/with/auth/token']);
+    assert.deepEqual(at(result, 'literal-secret'), []);
+  });
+});

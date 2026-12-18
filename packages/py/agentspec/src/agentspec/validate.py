@@ -22,13 +22,23 @@ from .extension_manifest import (
 )
 from .handlers import HandlerCatalog, handler_with_validator
 from .io import io_issues
-from .locations import CORE_EVENTS, CORE_KEYS, handler_sites, is_object, pointer, reference_sites, suggest
+from .locations import (
+    CORE_EVENTS,
+    CORE_KEYS,
+    HOOK_ONLY_EVENTS,
+    handler_sites,
+    is_object,
+    pointer,
+    reference_sites,
+    suggest,
+)
 from .lock import Lock, resolve_pinned
 from .output import output_problems
 from .reference import FileReference, Reference, ReferenceParseError
 from .resolver import RegistryResolver, ResolveError
 from .schemas import SchemaCompileError, agent_validator, compile_foreign_schema, validate_issues
 from .secrets import find_secrets
+from .sources import check_sources
 from .workspace import egress_diagnostics, workspace_diagnostics
 from .yaml_load import parse_yaml
 
@@ -236,19 +246,22 @@ def validate_agent(
     diagnostics.extend(output_problems(doc, extensions, base_dir, registry, lock))
 
     # Events.
+    hook_only_events = set(HOOK_ONLY_EVENTS)
     for section in ("hooks", "guards"):
         by_event = doc.get(section)
         if not is_object(by_event):
             continue
         for event in by_event:
-            if event in events:
+            if event not in events:
+                hint = suggest(event, events)
+                add(
+                    "unknown-event",
+                    pointer([section, event]),
+                    f'unknown event "{event}"' + (f' (did you mean "{hint}"?)' if hint else ""),
+                )
                 continue
-            hint = suggest(event, events)
-            add(
-                "unknown-event",
-                pointer([section, event]),
-                f'unknown event "{event}"' + (f' (did you mean "{hint}"?)' if hint else ""),
-            )
+            if section == "guards" and event in hook_only_events:
+                add("hook-only-event", pointer([section, event]), f'"{event}" is a hook-only event: a guard cannot attach to it')
 
     # Handlers.
     if handlers is not None:
@@ -282,6 +295,9 @@ def validate_agent(
 
     # Templates and when: conditions.
     check_agent_templates(doc, add)
+
+    # Memory and knowledge: generated tool names and providers.
+    check_sources(doc, handlers, add)
 
     # Media (io and file params).
     for issue in io_issues(doc):

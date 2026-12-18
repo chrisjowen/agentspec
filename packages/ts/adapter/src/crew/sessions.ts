@@ -4,6 +4,7 @@ import { answer, outputErrors, type SessionOutput } from '../output.ts';
 import type { Policy } from '../policy.ts';
 import type { RemoteConnection } from '../remote.ts';
 import type { AgentSession } from '../runtime.ts';
+import type { NativeSession, TurnResult, TurnStore } from '../session.ts';
 import type { UiEvent } from '../ui.ts';
 import { attachmentsOf, messageInput } from './attachments.ts';
 import type { Envelope, MemberReply, MemberSession, SessionEvent } from './types.ts';
@@ -102,71 +103,97 @@ export class RemoteMemberSession implements MemberSession {
 /**
  * A delegate the lead's harness runs as a native sub-agent. The harness runs the model;
  * this runs the delegate's own session and turn events around each delegation, as an
- * agent session would.
+ * agent session would, counts each delegation as a turn against the delegate's limits, and
+ * stores the session and each delegation as a turn in the delegate agent's session store,
+ * like a coordinated member's.
  *
  * The lead's own turn cost already includes what its native delegates spent (§7.5), so a
  * delegation's reply never carries `costUsd`: adding it on top of the lead's own reply
  * would double it. When the lead's harness can attribute a delegate's own usage separately
- * (`reportsUsage`), that usage is still reported informationally as `reportedCostUsd`; when
- * it cannot, `reportedCostUsd` is `null` (unknown, never a misleading `0`).
+ * (`reportsUsage`), that usage is still reported informationally as `reportedCostUsd` (and
+ * stored as the delegation's cost); when it cannot, `reportedCostUsd` is `null` (unknown,
+ * never a misleading `0`).
  */
 export class NativeDelegate {
   readonly #name: string;
+  readonly #session: NativeSession;
   readonly #policy: Policy;
-  readonly #params: Record<string, unknown>;
   readonly #meter: SessionMeter;
   readonly #reportsUsage: boolean;
   readonly #output: SessionOutput | undefined;
   #state: 'new' | 'open' | 'refused' | 'ended' = 'new';
+  #endedBy: 'denied' | 'limit-exceeded' = 'denied';
+  #turns: TurnStore | undefined;
+  /** When the delegation in flight began, for its stored turn. */
+  #at = '';
   #costBefore = 0;
   #answers = 0;
 
-  constructor(name: string, policy: Policy, params: Record<string, unknown>, meter: SessionMeter, reportsUsage: boolean, output?: SessionOutput) {
+  constructor(name: string, session: NativeSession, reportsUsage: boolean) {
     this.#name = name;
-    this.#policy = policy;
-    this.#params = params;
-    this.#meter = meter;
+    this.#session = session;
+    this.#policy = session.plan.policy;
+    this.#meter = session.plan.limits;
     this.#reportsUsage = reportsUsage;
-    this.#output = output;
+    this.#output = session.output;
   }
 
   async before(task: string): Promise<Exclude<MemberReply, { status: 'ok' }> | undefined> {
     if (this.#state === 'new') {
-      const start = await this.#policy.evaluate('on_session_start', { params: this.#params });
+      const start = await this.#policy.evaluate('on_session_start', { params: this.#session.plan.params, resumed: false });
       this.#state = start.verdict === 'deny' ? 'refused' : 'open';
       if (this.#state === 'refused') return { status: 'denied', reason: `on_session_start was denied${start.reason ? `: ${start.reason}` : ''}` };
+      this.#turns = await this.#session.start();
     }
     if (this.#state !== 'open') return { status: 'denied', reason: `${this.#name}'s session has ended` };
+    this.#at = new Date().toISOString();
     // Each delegation is one turn of the delegate's session, counted against its limits.
     try {
       await this.#meter.beginTurn();
     } catch (error) {
       if (!(error instanceof LimitExceededError)) throw error;
-      if (this.#meter.sessionEnded) this.#state = 'ended';
+      const ended = this.#meter.sessionEnded;
+      if (ended) this.#end('limit-exceeded');
+      // Stored like a denied turn: the delegate never ran.
+      await this.#store(task, { status: 'limit-exceeded', limit: error.limit, reason: error.message, ended, counters: this.#meter.counters });
       return { status: 'limit-exceeded', reason: error.message };
     }
     this.#costBefore = this.#meter.counters.costUsd;
     const before = await this.#policy.evaluate('before_turn', { input: task });
-    return before.verdict === 'deny' ? { status: 'denied', reason: before.reason ?? 'denied' } : undefined;
+    if (before.verdict === 'allow') return undefined;
+    const reason = before.reason ?? 'denied';
+    await this.#store(task, { status: 'denied', event: 'before_turn', reason, ended: false });
+    return { status: 'denied', reason };
   }
 
   async after(task: string, result: string): Promise<MemberReply> {
     let text = result;
     let extra: { output?: unknown; ui?: UiEvent } = {};
+    const reportedCostUsd = this.#reportsUsage ? this.#meter.counters.costUsd - this.#costBefore : null;
+    const spent = reportedCostUsd !== null ? { costUsd: reportedCostUsd } : {};
     if (this.#output) {
       // The harness ran the delegate, so there is no retry: an answer that does not match its declared output is withheld.
       const value = this.#output.slot.take();
       const errors = value === undefined ? (this.#output.spec.require ? ['no answer was given in the declared output'] : []) : outputErrors(this.#output.spec, value);
-      if (errors.length > 0) return { status: 'withheld', reason: `output-invalid: ${errors.join('; ')}` };
+      if (errors.length > 0) {
+        const reason = `output-invalid: ${errors.join('; ')}`;
+        await this.#store(task, { status: 'invalid', event: 'output', code: 'output-invalid', reason, errors, ended: false, counters: this.#meter.counters, ...spent });
+        return { status: 'withheld', reason, reportedCostUsd };
+      }
       const shaped = await answer(this.#output.spec, { text, value, errors }, this.#policy, task, `${this.#name}:ui:${++this.#answers}`);
       text = shaped.text;
       extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };
     }
     const response = await this.#policy.evaluate('before_response', { input: task, response: text, ...extra });
     const after = await this.#policy.evaluate('after_turn', { input: task, response: response.verdict === 'allow' ? text : undefined });
-    if (after.verdict === 'deny') this.#state = 'ended';
-    const reportedCostUsd = this.#reportsUsage ? this.#meter.counters.costUsd - this.#costBefore : null;
-    if (response.verdict === 'deny') return { status: 'withheld', reason: response.reason ?? 'withheld', reportedCostUsd };
+    if (after.verdict === 'deny') this.#end('denied');
+    const ended = this.#state === 'ended';
+    if (response.verdict === 'deny') {
+      const reason = response.reason ?? 'withheld';
+      await this.#store(task, { status: 'withheld', event: 'before_response', reason, ended, counters: this.#meter.counters, ...spent });
+      return { status: 'withheld', reason, reportedCostUsd };
+    }
+    await this.#store(task, { status: 'ok', text, parts: [{ type: 'text', text }], ended, counters: this.#meter.counters, ...spent, ...extra });
     return { status: 'ok', text, ...extra, reportedCostUsd };
   }
 
@@ -174,6 +201,16 @@ export class NativeDelegate {
     if (this.#state === 'new' || this.#state === 'refused') return;
     const ended = this.#state === 'ended';
     this.#state = 'ended';
-    await this.#policy.evaluate('on_session_end', { reason: ended ? 'denied' : 'closed' });
+    await this.#policy.evaluate('on_session_end', { reason: ended ? this.#endedBy : 'closed', counters: this.#meter.counters, resumed: false });
+  }
+
+  #end(by: 'denied' | 'limit-exceeded'): void {
+    this.#state = 'ended';
+    this.#endedBy = by;
+  }
+
+  /** Store the delegation as a turn of the delegate's session, with its counters after it. */
+  async #store(task: string, result: TurnResult): Promise<void> {
+    await this.#turns!.append(this.#at, task, result, this.#meter.counters);
   }
 }

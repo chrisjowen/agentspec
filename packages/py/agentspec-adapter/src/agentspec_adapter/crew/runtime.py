@@ -31,6 +31,7 @@ from ..policy import Approver, HookFailure, Policy, PolicyObserver
 from ..preflight import EnvironmentResolver, Needs, assert_crew_preflight, fill_remote_secrets
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
 from ..runtime import Agent, AgentOptions, SecretResolver
+from ..sessions.types import SessionStore
 from .compose import crew_views
 from .context import CrewContext, CrewRun
 from .load import load_crew
@@ -65,6 +66,7 @@ async def create_crew(
     lock: Lock | bool | str = AUTO,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    sessions: SessionStore | None = None,
     environment: EnvironmentResolver | None = None,
     workspace_root: str | os.PathLike[str] | None = None,
 ) -> Crew:
@@ -88,15 +90,15 @@ async def create_crew(
     * `registry`, `lock`: for loading by path.
     * `observe`: sees every event the crew evaluates and every event of its local members' sessions.
     * `instrumentation`: telemetry and run tracking, as for `create_agent`.
+    * `sessions`: where local members' sessions are kept. A crew with `session.durable: true` needs a
+      durable store. Default: each member's own memory store.
     """
     handlers = handlers or HandlerRegistry()
     secrets = secrets or os.environ.get
     environment = environment or os.environ.get
-    crew = (
-        source
-        if isinstance(source, ResolvedCrew)
-        else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
-    )
+    crew = source if isinstance(source, ResolvedCrew) else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
+    if crew.session is not None and crew.session.durable and not (sessions is not None and sessions.durable):
+        raise BindingError(f'crew "{crew.name}" asks for durable member sessions (session.durable: true), and no durable session store is given')
     # Pre-flight: the crew's own secrets and every local member's, all missing ones at once, before anything connects.
     local = [(m.name, m.agent) for m in crew.members if m.kind == "local"]
     assert_crew_preflight(crew.name, crew.secrets, crew.environment, local, Needs(secrets, environment), crew.secrets_declared)
@@ -147,6 +149,9 @@ async def create_crew(
                         remote=remote,
                         observe=observe,
                         instrumentation=instruments,
+                        sessions=sessions,
+                        # A member whose own file sets no session retention takes the crew's.
+                        session_retention=crew.session.retention if crew.session is not None else None,
                     ),
                 )
                 agents[spec.name] = member_agent

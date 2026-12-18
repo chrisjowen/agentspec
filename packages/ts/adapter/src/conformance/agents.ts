@@ -12,8 +12,9 @@ import type { ModelSwitch } from '../fallback.ts';
 import { HandlerRegistry, type PolicyEvent } from '../handlers.ts';
 import { loadAgent } from '../load.ts';
 import { fileParts, partsFromJson, type Part, type WirePart } from '../media.ts';
-import { createAgent, type AgentSession } from '../runtime.ts';
+import { createAgent, type Agent, type AgentSession } from '../runtime.ts';
 import { CONFORMANCE_DIR, escape, ScriptedModel, startFakeRemote, type ConformanceTarget, type ScriptedFamily, type ScriptStep } from './scripted.ts';
+import { checkSourceExpectations, registerFakeSources, watchHarness, type SourceExpectations, type SourceScenario } from './sources.ts';
 
 type ErrorExpectation = { at: 'create' | 'session'; type: string; message_contains?: string };
 
@@ -42,7 +43,7 @@ interface TurnExpect {
   parts?: string[];
 }
 
-interface Scenario {
+interface Scenario extends SourceScenario {
   description: string;
   /** Start the fake remote agent (fixtures/a2a-server.mjs); `@@A2A@@` becomes its base URL. */
   remote?: boolean;
@@ -60,9 +61,17 @@ interface Scenario {
   requires?: string[];
   approve?: boolean;
   ignore_extensions?: string[];
-  session?: { params?: Record<string, unknown> };
-  turns?: { input?: string; parts?: WirePart[]; dispatch?: { event: string; data?: Record<string, unknown> }; model?: ScriptStep[]; expect: TurnExpect }[];
-  expect?: {
+  session?: { params?: Record<string, unknown>; identity?: Record<string, string> };
+  turns?: {
+    input?: string;
+    parts?: WirePart[];
+    dispatch?: { event: string; data?: Record<string, unknown> };
+    /** Close the session and resume it by id on a newly created agent: a restart. `prompt` first rewrites the agent's prompt. */
+    restart?: { prompt?: string; allow_changed?: boolean };
+    model?: ScriptStep[];
+    expect: TurnExpect;
+  }[];
+  expect?: SourceExpectations & {
     error?: ErrorExpectation;
     tool_runs?: { tool: string; args: Record<string, unknown> }[];
     records?: string[];
@@ -106,8 +115,9 @@ export function runConformance(target: ConformanceTarget): void {
 }
 
 function recordOf(event: PolicyEvent & { verdict: string }): string {
+  const name = event.tool ?? event.memory ?? event.knowledge;
   const subject =
-    event.tool !== undefined ? `:${event.mcp !== undefined ? `${event.mcp}/` : ''}${event.tool}` : event.component !== undefined ? `:${event.component.join(',')}` : '';
+    name !== undefined ? `:${event.mcp !== undefined ? `${event.mcp}/` : ''}${name}` : event.component !== undefined ? `:${event.component.join(',')}` : '';
   const error = event.data.isError === true ? ':is_error' : '';
   return `${event.name}${subject}=${event.verdict}${error}`;
 }
@@ -151,16 +161,18 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
       throw new Error('guard exploded');
     });
 
+  const sources = registerFakeSources(handlers, scenario);
   const model = new ScriptedModel();
   model.families = scenario.models;
-  const adapter = withoutParts(target.adapter(model), scenario.harness_lacks ?? []);
+  const harness = withoutParts(target.adapter(model), scenario.harness_lacks ?? []);
   // The first plan is the scenario's session (sub-agents open theirs later, on the same adapter).
   const plans: SessionPlan[] = [];
-  const createSession = adapter.createSession.bind(adapter);
-  adapter.createSession = (plan) => {
+  const createSession = harness.createSession.bind(harness);
+  harness.createSession = (plan) => {
     plans.push(plan);
     return createSession(plan);
   };
+  const adapter = watchHarness(harness, sources);
   const expected = { ...scenario.expect };
   // A part the adapter declares unsupported must be refused up front, never dropped.
   const registry = scenario.registry ? new DirectoryRegistry(join(CONFORMANCE_DIR, '..', 'registry'), { defaultRegistry: 'agentspec' }) : undefined;
@@ -176,6 +188,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
     createAgent(configPath, {
       adapter,
       handlers,
+      sessions: sources.store(),
       registry,
       tools: {
         echo: (args) => {
@@ -257,16 +270,33 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
     }
   };
 
-  const agent = (await expectError('create', create)) as Awaited<ReturnType<typeof create>> | undefined;
+  const agent = (await expectError('create', create)) as Agent | undefined;
   if (!agent) return;
   if (expected.notices) assert.deepEqual(agent.notices.map((n) => `${n.part} ${n.pointer}`), expected.notices, 'notices');
-  const session = (await expectError('session', () => agent.startSession({ params: scenario.session?.params ?? {} }))) as AgentSession | undefined;
+  let session = (await expectError('session', () =>
+    agent.startSession({ params: scenario.session?.params ?? {}, ...(scenario.session?.identity ? { identity: scenario.session.identity } : {}) }),
+  )) as AgentSession | undefined;
   if (!session) return;
+  let current: Agent = agent;
 
   try {
     for (const [i, turn] of (scenario.turns ?? []).entries()) {
       const where = `turn ${i + 1}`;
       model.push(turn.model ?? []);
+      if (turn.restart) {
+        await session.close();
+        if (turn.restart.prompt !== undefined) writeFileSync(configPath, stringify({ ...scenario.agent, prompt: turn.restart.prompt }));
+        current = await create();
+        try {
+          session = await current.resumeSession(session.id, { allowChanged: turn.restart.allow_changed ?? false });
+        } catch (error) {
+          if (!turn.expect.error) throw error;
+          assert.equal((error as Error).name, turn.expect.error, where);
+          return;
+        }
+        assert.ok(!turn.expect.error, `${where}: expected ${turn.expect.error}`);
+        continue;
+      }
       if (turn.dispatch) {
         const decision = await session.dispatch(turn.dispatch.event, turn.dispatch.data ?? {});
         if (turn.expect.verdict) assert.equal(decision.verdict, turn.expect.verdict, where);
@@ -307,6 +337,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
     await session.close();
   }
 
+  await checkSourceExpectations(expected, sources, current, session.id, [...model.history, ...model.systemPrompts]);
   if (expected.tool_runs) assert.deepEqual(runs, expected.tool_runs, 'tool runs');
   if (expected.records) assert.deepEqual(records, expected.records, 'hook records');
   if (expected.approvals !== undefined) assert.equal(approvals, expected.approvals, 'approvals');

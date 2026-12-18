@@ -52,6 +52,7 @@ guards: { before_command: [{ handler: allow-commands, with: { allow: [treehouse]
 | `commands` | mapping of command name to command | no | §6 |
 | `workflows` | mapping of workflow name to workflow, at least one | yes | §7 |
 | `state` | mapping | no | §11 |
+| `session` | mapping | no | §11 |
 | `limits` | mapping | no | §13 |
 | `hooks`, `guards` | mappings of event to handler entries | no | §12 |
 | `metadata` | mapping | no | `agent/v1` §3.1 |
@@ -275,6 +276,8 @@ On every wake (and when an instance ends, which frees a slot) the runner runs `i
 
 A stage that was running when the runtime stopped runs again on resume: stages are **at least once**. A command with an `idempotency` key that already succeeded in the instance is not run again, which makes the steps that must happen once (leasing a worktree, opening a pull request) exactly once. A gate waiting on a person is asked again with the same request id (§8); a gate whose decision was already checkpointed is not decided again on resume, and its `then` is not run again once it is recorded done — but, like a stage, a `then` interrupted mid-run is at least once, not exactly once (§8). Harness sessions are not durable: a resumed `template:` or `agent:` step starts a fresh session.
 
+`session` takes the keys of an agent's `session` block (`agent/v1` §6.9): `durable: true` requires the runtime to keep its members' and templates' sessions in a durable session store, or refuse to start the crew. Workflow instance state stays instance state, not memory: a `crew`-scoped memory (`agent/v1` §6.7.1) is bound to one workflow instance (`<crew>/<workflow>/<key>`), so the agents working on one task share it, and the instance's event log records each session's id. An agent session started for a workflow instance records the crew's `session.retention` when the agent file sets none (the agent's own wins). Agent sessions belong to one workflow instance: two instances never share a session or its crew memory identity, even under the same member or template key.
+
 The reference runtime ships a file store (`FileStateStore`: a JSON checkpoint per instance, replaced atomically, and a JSON Lines event log beside it) behind a `StateStore` interface, so a database or a durable-execution engine can take its place.
 
 ## 12. Events, hooks and guards
@@ -337,7 +340,7 @@ A conforming validator MUST check, for one crew/v2 file:
 10. Commands are programs, not shells.
 11. Event names; handler names, kinds and `with:` schemas when the runtime supplies a catalogue.
 12. Secrets, and declared secrets and environment (§14).
-13. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 10 and 11).
+13. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 11 and 12).
 
 It reports the codes of `agent/v1` §12.1 and `crew/v1` §15, and these:
 

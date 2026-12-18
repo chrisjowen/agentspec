@@ -1,0 +1,13 @@
+description: A session is not resumed once the agent file has changed since it started.
+store: file
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok }
+  - restart: { prompt: Be terse. }
+    expect: { error: SessionResumeError }

@@ -2,7 +2,7 @@ import type { Lock, PatternInfo } from 'agentspec';
 import type { MemberSpec } from '../crew/types.ts';
 import type { GateDecision } from '../handlers.ts';
 import type { LimitCap } from '../limits.ts';
-import type { EnvironmentNeed, HandlerEntry, JsonSchema, ResolvedAgent, SecretNeed, WorkspaceSpec } from '../types.ts';
+import type { EnvironmentNeed, HandlerEntry, JsonSchema, ResolvedAgent, SecretNeed, SessionPolicy, WorkspaceSpec } from '../types.ts';
 import type { Condition } from './template.ts';
 
 /** What a step does. */
@@ -155,6 +155,8 @@ export interface ResolvedCrewV2 {
   commands: Record<string, CommandSpec>;
   workflows: Record<string, WorkflowSpec>;
   durable: boolean;
+  /** The crew's `session:` block: whether its agents' sessions must be kept in a durable store. */
+  session?: SessionPolicy;
   limits: WorkflowLimits;
   hooks: Record<string, HandlerEntry[]>;
   guards: Record<string, HandlerEntry[]>;

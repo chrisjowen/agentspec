@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { cpSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -115,5 +116,24 @@ describe('helpers', () => {
   it('reads SKILL.md front matter', () => {
     assert.deepEqual(skillFrontMatter('---\nname: x\ndescription: Does x.\n---\nBody'), { name: 'x', description: 'Does x.' });
     assert.deepEqual(skillFrontMatter('No front matter'), {});
+  });
+});
+
+describe('agent hash', () => {
+  it('is the hash of the bytes that were parsed, even when the file changes while references resolve', async () => {
+    const text = 'spec: agent/v1\nname: a\nprompt: Old.\ntools:\n  git:\n    use: toolsets://agentspec/git-readonly@1\n';
+    const path = join(tempDir({ 'config.yaml': text }), 'config.yaml');
+    let resolved = 0;
+    const changing = {
+      resolve: async (ref: Parameters<typeof registry.resolve>[0]) => {
+        resolved++;
+        writeFileSync(path, text.replace('Old.', 'New.'));
+        return registry.resolve(ref);
+      },
+    };
+    const agent = await loadAgent(path, { registry: changing });
+    assert.ok(resolved > 0, 'the file changed during resolution');
+    assert.equal(agent.prompt, 'Old.');
+    assert.equal(agent.hash, `sha256-${createHash('sha256').update(text).digest('hex')}`);
   });
 });

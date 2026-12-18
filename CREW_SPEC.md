@@ -62,6 +62,7 @@ guards: { before_message: [{ handler: redact-pii }] }
 | `members` | mapping of member name to member, at least one | yes | §4 |
 | `outcome` | mapping | no | §9 |
 | `limits` | mapping | no | §10 |
+| `session` | mapping | no | §10.1 |
 | `hooks` | mapping | no | §11 |
 | `guards` | mapping | no | §11 |
 | `metadata` | mapping | no | `agent/v1` §3.1 |
@@ -204,7 +205,7 @@ One member, the **lead**, plans the work and delegates tasks to the others.
 
 The user's input is the first message, from `user` to the lead. The lead answers it; that answer is the outcome `lead` (the default). The lead delegates through one tool per delegate, named after the delegate and taking `prompt`, the task. Each delegation is a message from the lead to the delegate through the coordinator, and the delegate's answer is the tool's result. A delegate sees only the task the lead wrote.
 
-- **Native**: when the lead's harness has native sub-agents and a local delegate runs on the same harness and uses no MCP servers or skills, the delegate runs as one of the harness's own sub-agents (Deep Agents' `task` tool, the Claude Agent SDK's `agents`). The harness's delegation is still reported under the delegate's name and still passes through the coordinator, so the lead's tool guards, the crew's message guards and the delegate's own turn events run exactly as on the coordinated path.
+- **Native**: when the lead's harness has native sub-agents and a local delegate runs on the same harness, uses no MCP servers or skills, and has no `read: auto`/`write: auto` memory or `search: auto` knowledge source, the delegate runs as one of the harness's own sub-agents (Deep Agents' `task` tool, the Claude Agent SDK's `agents`). The harness's delegation is still reported under the delegate's name and still passes through the coordinator, so the lead's tool guards, the crew's message guards and the delegate's own turn events run exactly as on the coordinated path. A native sub-agent runs the harness's own model turn by turn, with no hook into it before or after the call to recall or extract through; a delegate whose memory or knowledge reads or writes automatically is never delegated to natively, so that recall and extraction never silently stop happening.
 - **Coordinated**: every other delegate, including every remote member, is a tool the coordinator gives the lead.
 
 `mode: auto` is native wherever it can be. `mode: native` requires it: a local delegate that cannot run natively makes the crew fail at load time. `mode: coordinated` never uses native sub-agents. A local delegate with its own limits (`agent/v1` §7.5, including its own or an override's `budget_usd`) cannot run natively on a harness that does not report a native sub-agent's own usage separately (`delegate_usage_reporting`, §12): `mode: auto` falls back to coordinated for it, `mode: native` fails the crew at load time instead, naming the delegate and telling the author to use `mode: coordinated`.
@@ -352,6 +353,12 @@ Crew limits bound the whole run; a member agent's own limits (`agent/v1` §7.5),
 
 A native sub-agent's own spend is already part of the lead's own reported turn cost, which the lead's own message already counts against `budget_usd`: a native delegation's answer never adds its cost a second time. When the lead's harness can attribute a native delegate's own usage separately (`delegate_usage_reporting`, §12), that usage is reported informationally on the delegation, never added to the run's cost on top of the lead's own.
 
+### 10.1 Sessions and memory
+
+`session` takes the keys of an agent's `session` block (`agent/v1` §6.9): `durable: true` requires the runtime to keep every local member's session in a durable session store, and a runtime MUST refuse to run the crew on one that is not. A member whose own agent file asks for durable sessions is held to the same rule. A crew instance links its members' sessions: in the reference runtime a member's session id is `<run id>:<member>`. A member's stored session records the crew's `session.retention` when the member's agent file sets none; a member's own `session.retention` takes precedence. A delegate run as a native sub-agent is persisted like a coordinated member: its session is created in the same SessionStore, each delegation is stored as a turn whose input is the task, and its `on_session_start`/`on_session_end` carry `resumed: false`.
+
+A member's `crew`-scoped memory (`agent/v1` §6.7.1) is bound to the crew run, so the members of one run share it, and no run sees another's. It gives members shared notes without free peer messaging: messages stay coordinated by the pattern (§8), and every read and write still passes the member's own `before_memory_write` and `after_recall` guards.
+
 ## 11. Hooks and guards
 
 Crew hooks and guards work like `agent/v1` §7: hooks observe, guards return `allow`, `deny` or `ask`; guards run in written order, the first `deny` is final, one `ask` is resolved for all asking guards, a guard that fails denies, and hooks see the final verdict. Their entries are handler entries (`handler`, `with`, `match`); handler names are checked against the runtime's catalogue like any other.
@@ -427,7 +434,7 @@ A conforming validator MUST check, for one crew file:
 8. Event names against the crew events plus the events of the pattern and every nested pattern (§11).
 9. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas.
 10. Secrets, and declared secrets and environment (§13).
-11. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 10 and 11).
+11. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 11 and 12).
 
 The reference validator reports the codes of `agent/v1` §12.1 and these:
 

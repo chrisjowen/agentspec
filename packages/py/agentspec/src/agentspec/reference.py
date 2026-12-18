@@ -11,7 +11,8 @@ from typing import Literal, TypeAlias, get_args
 from ._jsregex import JS_WHITESPACE_CLASS
 
 RegistryKind: TypeAlias = Literal[
-    "skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "schemas", "ui-lib", "agent", "pattern", "evals"
+    "skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "knowledge", "schemas", "ui-lib", "agent", "pattern",
+    "evals",
 ]
 
 #: Registry reference kinds: those of agent/v1 (including `evals`, for eval suites; `schemas` for output schemas;

@@ -17,11 +17,19 @@ export interface LockEntry {
 /** The specs a lock file can belong to. `evals/v1` is the eval lock (`<base>.evals.lock`) of a file's `evals` suites. */
 export type LockSpec = 'agent/v1' | 'crew/v1' | 'crew/v2' | 'evals/v1';
 
+/** A live knowledge store: searched through a provider, so nothing about it can be locked. */
+export interface LiveEntry {
+  kind: 'knowledge';
+  provider: string;
+}
+
 /** The contents of a lock file (config.lock for config.yaml, crew.lock for crew.yaml), keyed by each reference exactly as written. */
 export interface Lock {
   lockVersion: 1;
   spec: LockSpec;
   references: Record<string, LockEntry>;
+  /** Knowledge sources that are live stores, by name: recorded so a reader sees they are not locked. Absent when there are none. */
+  live?: Record<string, LiveEntry>;
 }
 
 export interface PinOptions {
@@ -106,7 +114,20 @@ export async function createLock(doc: unknown, options: CreateLockOptions): Prom
     }
   }
   const spec: LockSpec = options.evals ? 'evals/v1' : isObject(doc) && (doc.spec === 'crew/v1' || doc.spec === 'crew/v2') ? doc.spec : 'agent/v1';
-  return { lock: { lockVersion: 1, spec, references }, diagnostics };
+  const lock: Lock = { lockVersion: 1, spec, references };
+  const live = liveSources(doc);
+  if (Object.keys(live).length > 0) lock.live = live;
+  return { lock, diagnostics };
+}
+
+/** An agent's knowledge sources that are live stores (`provider:`), which the lock records as live. */
+function liveSources(doc: unknown): Record<string, LiveEntry> {
+  const live: Record<string, LiveEntry> = {};
+  if (!isObject(doc) || doc.spec !== 'agent/v1' || !isObject(doc.knowledge)) return live;
+  for (const [name, source] of Object.entries(doc.knowledge)) {
+    if (isObject(source) && typeof source.provider === 'string') live[name] = { kind: 'knowledge', provider: source.provider };
+  }
+  return live;
 }
 
 function canonical(value: unknown): unknown {
@@ -144,6 +165,12 @@ export function parseLock(text: string): Lock {
       (entry.version !== undefined && typeof entry.version !== 'string')
     ) {
       throw new Error(`lock entry for ${ref} is malformed`);
+    }
+  }
+  if (value.live !== undefined) {
+    if (!isObject(value.live)) throw new Error('lock live entries are malformed');
+    for (const [name, entry] of Object.entries(value.live)) {
+      if (!isObject(entry) || entry.kind !== 'knowledge' || typeof entry.provider !== 'string') throw new Error(`lock live entry for ${name} is malformed`);
     }
   }
   return value as unknown as Lock;

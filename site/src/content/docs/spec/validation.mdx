@@ -23,9 +23,10 @@ For one agent file, a validator checks:
 10. Media: each `io` media type pattern belongs to its modality, a file param has a media type pattern and only `base64` as its encoding, and no template hole names a file param itself.
 11. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params`. See [Catalogue metadata](/spec/metadata/).
 12. The eval suites named in `evals`, when they resolve. See [Evals](/evals/overview/#validation).
-13. `output`: one schema for `kind: json` that compiles, `ui@1` declared for `kind: ui`, and a `ui.library` that is a valid component library (see [Output](/spec/output/) and [Generative UI](/spec/generative-ui/)).
-14. Declared [secrets and environment](/spec/secrets/#declaring-secrets), including the secrets catalogued handlers need.
-15. The [workspace](/spec/workspace/): `cwd` containment, path globs, and remote endpoints against `network.allow`.
+13. Memory and knowledge: generated tool names against the agent's tools and, with a catalogue, provider names, kinds and `with:` schemas; provider settings never name an endpoint or a literal credential. See [Memory and knowledge](/spec/memory-and-knowledge/).
+14. `output`: one schema for `kind: json` that compiles, `ui@1` declared for `kind: ui`, and a `ui.library` that is a valid component library (see [Output](/spec/output/) and [Generative UI](/spec/generative-ui/)).
+15. Declared [secrets and environment](/spec/secrets/#declaring-secrets), including the secrets catalogued handlers need.
+16. The [workspace](/spec/workspace/): `cwd` containment, path globs, and remote endpoints against `network.allow`.
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 

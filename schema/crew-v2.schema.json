@@ -93,6 +93,9 @@
     "state": {
       "$ref": "#/$defs/state"
     },
+    "session": {
+      "$ref": "#/$defs/session"
+    },
     "limits": {
       "$ref": "#/$defs/limits"
     },
@@ -1152,6 +1155,20 @@
         },
         "output": {
           "description": "The instance's result, as a template (a string, or an object of templates)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "session": {
+      "description": "What the crew asks of its members' and templates' session persistence: durable: true makes the runtime keep their sessions in a durable SessionStore, or refuse to run the crew.",
+      "type": "object",
+      "properties": {
+        "durable": {
+          "type": "boolean"
+        },
+        "retention": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(h|d)$"
         }
       },
       "additionalProperties": false

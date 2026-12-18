@@ -1,0 +1,17 @@
+{
+  "live": {
+    "handbook": {
+      "kind": "knowledge",
+      "provider": "docket"
+    }
+  },
+  "lockVersion": 1,
+  "references": {
+    "file:./policies": {
+      "integrity": "sha256-14df02263294162e99547483b671a2b49c1256a7d34a9f3d38181c24cf4081c5",
+      "kind": "file",
+      "url": "file:policies"
+    }
+  },
+  "spec": "agent/v1"
+}

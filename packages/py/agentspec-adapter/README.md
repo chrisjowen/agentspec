@@ -64,6 +64,14 @@ whenever an OTLP endpoint is configured and [`agentspec-mlops`](../agentspec-mlo
 file has an `mlops` block; `instrumentation=False` turns both off. A harness that knows the
 model and tokens of a turn returns them as `HarnessTurn(text, usage=TokenUsage(...))`.
 
+Memory, knowledge and sessions (SPEC.md §6.7–§6.9) run in the core, as in TypeScript:
+register providers with `HandlerRegistry.memory(name, provider)` and
+`.knowledge(name, provider)` (`InMemoryMemoryProvider`, `FileMemoryProvider` and
+`InMemoryKnowledgeProvider` ship here), start sessions with an `identity`, and pass
+`sessions=FileSessionStore(dir)` to keep them durably. `agent.resume_session(id)`
+replays a stored session on any harness; `agent.memories(owner)` and
+`agent.forget(owner)` inspect and delete what a user's memories hold.
+
 ## Media
 
 An agent that declares `io` (agent/v1 §5.5) takes and gives more than text. A turn is

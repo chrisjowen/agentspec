@@ -141,6 +141,8 @@ class Match:
     tool: list[str] | None = None
     mcp: list[str] | None = None
     skill: list[str] | None = None
+    memory: list[str] | None = None
+    knowledge: list[str] | None = None
     from_: list[str] | None = None
     to: list[str] | None = None
     component: list[str] | None = None
@@ -199,6 +201,79 @@ class ExtensionSpec:
     #: The blocks this extension owns, by key, with the agent's values for those that are present.
     blocks: dict[str, Any]
     events: list[str]
+
+
+#: Whose memory a memory is: the identity the runtime binds it to.
+MemoryScope: TypeAlias = Literal["user", "agent", "crew", "tenant", "session"]
+
+
+@dataclass(slots=True)
+class MemorySpec:
+    """A `memory:` entry, with defaults applied."""
+
+    name: str
+    #: The memory provider the runtime registers under this name.
+    provider: str
+    scope: MemoryScope
+    read: Literal["auto", "tool"] = "tool"
+    write: Literal["tool", "auto", "none"] = "none"
+    #: At most this many memories per recall (default 5).
+    top_k: int = 5
+    with_: dict[str, Any] = field(default_factory=dict)
+    description: str | None = None
+    #: As written, e.g. `180d`.
+    retention: str | None = None
+    #: `retention` in milliseconds.
+    retention_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class KnowledgeDocument:
+    """One document of a knowledge part."""
+
+    #: POSIX path inside the part.
+    path: str
+    text: str
+
+
+@dataclass(slots=True)
+class KnowledgePartSpec:
+    """A knowledge source that is a part: its documents are hashed and locked."""
+
+    name: str
+    ref: str
+    integrity: str
+    documents: list[KnowledgeDocument]
+    search: Literal["tool", "auto"] = "tool"
+    #: At most this many results per search (default 5).
+    top_k: int = 5
+    description: str | None = None
+    kind: Literal["part"] = "part"
+
+
+@dataclass(slots=True)
+class KnowledgeLiveSpec:
+    """A knowledge source that is a live store, searched through a provider; not locked."""
+
+    name: str
+    provider: str
+    with_: dict[str, Any] = field(default_factory=dict)
+    search: Literal["tool", "auto"] = "tool"
+    #: At most this many results per search (default 5).
+    top_k: int = 5
+    description: str | None = None
+    kind: Literal["live"] = "live"
+
+
+KnowledgeSpec: TypeAlias = KnowledgePartSpec | KnowledgeLiveSpec
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPolicy:
+    """The `session:` block: what the agent (or crew) asks of session persistence."""
+
+    durable: bool = False
+    retention: str | None = None
 
 
 @dataclass(slots=True)
@@ -307,6 +382,11 @@ class ResolvedAgent:
     lock: Lock | None = None
     #: The `prompt_ref` the prompt was read from, when the file gives one.
     prompt_ref: str | None = None
+    memory: list[MemorySpec] = field(default_factory=list)
+    knowledge: list[KnowledgeSpec] = field(default_factory=list)
+    session: SessionPolicy | None = None
+    #: The content hash of the agent file (or of the document's canonical JSON), recorded with each stored session.
+    hash: str | None = None
     #: Catalogue metadata, for galleries and A2A cards. A runtime never lets it change behaviour.
     metadata: Metadata | None = None
     #: Where the agent works and what it may touch, when it declares a workspace.

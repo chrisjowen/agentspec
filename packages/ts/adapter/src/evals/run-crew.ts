@@ -24,6 +24,8 @@ function stubAgent(name: string): ResolvedAgent {
     hooks: {},
     guards: {},
     extensions: [],
+    memory: [],
+    knowledge: [],
     events: [],
     secretsDeclared: false,
     secrets: {},

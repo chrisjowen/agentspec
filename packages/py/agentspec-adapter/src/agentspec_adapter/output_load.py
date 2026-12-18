@@ -9,7 +9,7 @@ from agentspec import Diagnostic, Reference, Resolved, read_output_schema, read_
 
 from .types import ExtensionSpec, JsonOutputSpec, JsonSchema, OutputSpec, UiLibrarySpec, UiOutputSpec
 
-#: Resolves one reference held to the lock, reporting a failure as a diagnostic (load.py's `_fetch`).
+#: Resolves one reference held to the lock, reporting a failure as a diagnostic (load_parts.py's `fetch_part`).
 FetchPart: TypeAlias = Callable[[str, str, Literal["schemas", "ui-lib"]], "tuple[Reference, Resolved] | None"]
 
 

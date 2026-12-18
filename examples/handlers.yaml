@@ -28,6 +28,22 @@ handlers:
   redact-pii:
     description: Removes personal data. As a guard it can deny a response it cannot clean.
     kinds: [hook, guard]
+  mem0:
+    description: A memory provider backed by mem0. Settings name a collection; credentials stay in the runtime.
+    kinds: [memory]
+    schema:
+      type: object
+      properties:
+        collection: { type: string }
+      additionalProperties: false
+  docket:
+    description: A memory and live knowledge provider backed by Docket spaces.
+    kinds: [memory, knowledge]
+    schema:
+      type: object
+      properties:
+        space: { type: string }
+      additionalProperties: false
   model-allowlist:
     description: On on_model_switch, allows a switch only to families matching one of the globs.
     kinds: [guard]

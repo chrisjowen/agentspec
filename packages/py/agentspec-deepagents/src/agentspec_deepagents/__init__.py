@@ -88,6 +88,9 @@ CAPABILITIES: CapabilityMatrix = {
     "limits.steps": Capability("unsupported", "Not mapped yet: LangGraph's recursion limit is not driven by `max_steps`, so a declared one is refused."),
     "limits.tokens": Capability("unsupported", "Not mapped yet: token usage is not reported to the runtime, so declared token limits are refused."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
+    "memory": Capability("emulated", "Recall and remember tools and automatic recall into the turn input, run by the core."),
+    "knowledge": Capability("emulated", "Search tools and automatic recall into the turn input, run by the core."),
+    "sessions.resume": Capability("emulated", "The core puts the stored turns in the system prompt."),
     "workspace.fs": Capability(
         "emulated",
         "The core's workspace guard checks every tool call's path arguments in the middleware; the deepagents file tools work on an in-memory filesystem, not the host's.",

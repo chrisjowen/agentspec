@@ -179,7 +179,8 @@ describe('starter prompts', () => {
       const first = await api.turn(session.id, { starter: 'hello' });
       assert.equal(first.status, 200, first.body);
       const start = first.events.find((e) => e.type === 'event' && e.name === 'on_session_start');
-      assert.deepEqual(start && start.type === 'event' && start.data, { params: { store: 'Corner Shop' } });
+      // A new session: on_session_start says it was not resumed (SPEC.md §7.1).
+      assert.deepEqual(start && start.type === 'event' && start.data, { params: { store: 'Corner Shop' }, resumed: false });
       // before_turn (and so every guard on it) sees the starter's prompt like any input.
       const turn = first.events.find((e) => e.type === 'event' && e.name === 'before_turn');
       assert.deepEqual(turn && turn.type === 'event' && turn.data, { input: 'Hello there' });

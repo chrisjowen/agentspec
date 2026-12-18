@@ -181,6 +181,7 @@ class CrewContext:
         session = await self._run.agents[name].start_session(
             spec.params,
             f"{self.run_id}:{name}{self._scope}",
+            identity={"crew": self.run_id},
             prompt_append=spec.overrides.prompt_append,
             tools=tools,
             subagents=subagents,
@@ -337,7 +338,8 @@ class CrewContext:
 
     def native_subagent(self, from_: str, to: str, guard: Callable[[], str | None] | None = None) -> SubAgentPlan:
         """A local delegate for `from_`'s harness to run as a native sub-agent. The returned plan's
-        delegation gate runs the same crew guards and delegate events as the coordinated path.
+        delegation gate runs the same crew guards and delegate events as the coordinated path, and
+        stores the delegate's session and each delegation as a turn, as a coordinated member's are.
 
         The delegate always produces its declared output through the emulated `respond` tool, even
         when its own adapter declares `output.json`/`output.ui` native: the delegation gate's
@@ -349,9 +351,10 @@ class CrewContext:
             raise ValueError(f'member "{to}" is remote and cannot be a native sub-agent')
         agent = self._run.agents[to]
         output = agent.session_output(support="emulated")
-        plan = agent.plan(
+        native = agent.delegate(
             spec.params,
             f"{self.run_id}:{to}{self._scope}",
+            identity={"crew": self.run_id},
             prompt_append=spec.overrides.prompt_append,
             parent=SessionParent(self.run_id),
             limits=spec.overrides.limits,
@@ -360,9 +363,9 @@ class CrewContext:
             output=output,
         )
         reports_usage = self._run.agents[from_].adapter.crew.get("delegate_usage_reporting", False)
-        delegate = NativeDelegate(to, plan.policy, plan.params, plan.limits, reports_usage, output)
+        delegate = NativeDelegate(to, native, reports_usage, output)
         self._native[to] = delegate
-        return SubAgentPlan(to, member.description, plan, Delegation(self, from_, to, delegate, guard))
+        return SubAgentPlan(to, member.description, native.plan, Delegation(self, from_, to, delegate, guard))
 
     async def finish(self, outcome: PatternOutcome) -> CrewResult:
         """Turn the pattern's outcome into the crew's result, asking a judge or a reporter when the crew says so."""

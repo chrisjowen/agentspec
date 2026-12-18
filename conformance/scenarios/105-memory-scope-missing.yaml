@@ -1,0 +1,9 @@
+description: A user-scoped memory in a session with no user identity is refused before the session starts.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user }
+expect:
+  error: { at: session, type: MemoryScopeError, message_contains: needs the session's user identity }

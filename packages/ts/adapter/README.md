@@ -94,6 +94,24 @@ Each session then runs the agent/v1 events around the harness:
   harness that knows the model and tokens of a turn returns them as `usage` with its
   text, and they reach `after_turn` (and the telemetry) with `costUsd`.
 
+Memory, knowledge and sessions (SPEC.md §6.7–§6.9) run in the core, so every harness
+carries them:
+
+- `memory` and `knowledge` providers are registered on the `HandlerRegistry`
+  (`.memory(name, provider)`, `.knowledge(name, provider)`). `InMemoryMemoryProvider`,
+  `FileMemoryProvider` and `InMemoryKnowledgeProvider` ship here; knowledge parts are
+  indexed by `lexicalIndexer` unless you pass `knowledgeIndexer`.
+- The core generates `recall_<name>`, `remember_<name>` and `search_<name>` as bound
+  tools, recalls `read: auto` and `search: auto` sources into the turn's input, and runs
+  `before_memory_write` and `after_recall` around every write and recall. Each memory is
+  bound to the session's `identity` (`startSession({ identity: { user } })`);
+  `agent.memories(owner)` and `agent.forget(owner)` inspect and delete what it holds.
+- Each session is created in `sessions` (a `SessionStore`; default `MemorySessionStore`,
+  or `FileSessionStore` for durable ones) and every finished turn is appended, with filled
+  secrets replaced by their placeholders. `agent.resumeSession(id)` replays the stored
+  turns into a new harness session: as `plan.history` for adapters that declare
+  `sessions.resume` native, otherwise in the prompt.
+
 Params are validated with JSON Schema when the session starts, and defaults are
 applied. A param without a `default` is required. Params reach tool
 implementations and handlers through their context. When a session is set up,

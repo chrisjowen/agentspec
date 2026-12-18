@@ -1,4 +1,4 @@
-"""The named hook, guard, gate and judge handlers a host registers."""
+"""The named hook, guard, gate and judge handlers and memory and knowledge providers a host registers."""
 
 from __future__ import annotations
 
@@ -58,6 +58,10 @@ class PolicyEvent:
     mcp: str | None = None
     #: For events caused by a skill.
     skill: str | None = None
+    #: For memory events (`before_memory_write`, `after_recall`, `on_memory_forget`): the memory's name.
+    memory: str | None = None
+    #: For `after_recall` on a knowledge search: the knowledge source's name.
+    knowledge: str | None = None
     #: For hooks: the final verdict of the event's guards.
     verdict: Literal["allow", "deny"] | None = None
     #: For crew message events: the sender (`from`) and the recipient.
@@ -109,6 +113,7 @@ JudgeHandler: TypeAlias = Callable[[JudgeRequest, dict[str, Any]], "JudgeResult 
 
 if TYPE_CHECKING:
     from .human import GateHandler
+    from .memory.types import KnowledgeProvider, MemoryProvider
 
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
@@ -118,6 +123,8 @@ class _Registered:
     guard: GuardHandler | None = None
     hook: HookHandler | None = None
     gate: GateHandler | None = None
+    memory: MemoryProvider | None = None
+    knowledge: KnowledgeProvider | None = None
     judge: JudgeHandler | None = None
     description: str | None = None
     schema: dict[str, Any] | None = None
@@ -125,7 +132,7 @@ class _Registered:
 
 @dataclass
 class HandlerRegistry:
-    """Binds the handler names agent, crew and eval files use to code, and publishes the matching handlers/v1 catalogue."""
+    """Binds the handler and provider names agent, crew and eval files use to code, and publishes the matching handlers/v1 catalogue."""
 
     _handlers: dict[str, _Registered] = field(default_factory=dict)
 
@@ -147,6 +154,24 @@ class HandlerRegistry:
         """Register a gate decider (human@1's `handler:<name>`)."""
         self._entry(name, description, schema).gate = handler
         return self
+
+    def memory(self, name: str, provider: MemoryProvider, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+        """Register a memory provider, named by `memory.<name>.provider` (its `schema` checks the memory's `with:`)."""
+        self._entry(name, description, schema).memory = provider
+        return self
+
+    def knowledge(self, name: str, provider: KnowledgeProvider, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+        """Register a knowledge provider (a live store), named by `knowledge.<name>.provider`."""
+        self._entry(name, description, schema).knowledge = provider
+        return self
+
+    def get_memory(self, name: str) -> MemoryProvider | None:
+        entry = self._handlers.get(name)
+        return entry.memory if entry else None
+
+    def get_knowledge(self, name: str) -> KnowledgeProvider | None:
+        entry = self._handlers.get(name)
+        return entry.knowledge if entry else None
 
     def judge(self, name: str, handler: JudgeHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
         """Register an eval judge (EVALS_SPEC.md §6.4)."""
@@ -181,6 +206,8 @@ class HandlerRegistry:
                         ("guard", entry.guard),
                         ("gate", entry.gate),
                         ("judge", entry.judge),
+                        ("memory", entry.memory),
+                        ("knowledge", entry.knowledge),
                     )
                     if fn is not None
                 ]

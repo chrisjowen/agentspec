@@ -10,7 +10,7 @@ from agentspec import EnvironmentNeed, LimitCap, Lock, OutcomeKind, PatternInfo,
 
 from ..adapter import UNSET
 from ..fallback import ModelSwitch
-from ..types import HandlerEntry, RemoteSpec, ResolvedAgent, WorkspaceSpec
+from ..types import HandlerEntry, RemoteSpec, ResolvedAgent, SessionPolicy, WorkspaceSpec
 from ..ui import UiEvent
 
 
@@ -221,6 +221,8 @@ class ResolvedCrew:
     version: str | None = None
     description: str | None = None
     lock: Lock | None = None
+    #: The crew's `session:` block: whether its members' sessions must be kept in a durable store.
+    session: SessionPolicy | None = None
     #: True when the crew file declares its secrets.
     secrets_declared: bool = False
     #: The secrets and environment values the crew file itself uses (crew/v1 §13).

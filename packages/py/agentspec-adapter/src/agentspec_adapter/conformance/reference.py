@@ -26,9 +26,16 @@ _NOTES = {
 }
 
 _respond = Capability("emulated", "The core's `respond` tool, called in the loop.")
+_own = {
+    "memory": Capability("native", "Recall and remember tools and automatic recall, run by the core."),
+    "knowledge": Capability("native", "Search tools and automatic recall, run by the core."),
+    "sessions.resume": Capability("native", "Seeded with the stored turns: the model is given them as prior messages."),
+}
 
 
 def _capability(part: str) -> Capability:
+    if part in _own:
+        return _own[part]
     if part.startswith("mcp."):
         return _none
     if part.startswith("output."):
@@ -243,4 +250,11 @@ class ReferenceAdapter:
         first = next((family for family in prefer if self._serves(ModelCandidate(family, False))), None)
         if first is not None:
             plan.fallback.current = first
-        return ReferenceSession(self.model, plan, self._serves)
+        session = ReferenceSession(self.model, plan, self._serves)
+        # Native resume: the stored turns become the model's prior messages, and the history the context policy sees.
+        convo = session._convo
+        for turn in plan.history:
+            self.model.saw_history(turn.input, turn.output)
+            convo.turn += 1
+            convo.history.extend([TranscriptItem("user", turn.input, convo.turn), TranscriptItem("assistant", turn.output, convo.turn)])
+        return session

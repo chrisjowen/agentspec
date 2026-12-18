@@ -6,7 +6,9 @@ import { ScriptedModel, startFakeRemote, type FakeRemote } from '../src/conforma
 import { attachmentToPart, partToAttachment } from '../src/crew/attachments.ts';
 import { LocalMemberSession } from '../src/crew/sessions.ts';
 import { MediaError, ParamsError, UnsupportedFeatureError } from '../src/errors.ts';
-import { decodeBase64, isParts, mediaMatches, modalityOf, normaliseInput, parseBytes, partsFromJson, partsToJson, resolveIo, type FilePart } from '../src/media.ts';
+import { HandlerRegistry } from '../src/handlers.ts';
+import { decodeBase64, isParts, mediaMatches, modalityOf, normaliseInput, parseBytes, partsFromJson, partsToJson, resolveIo, type FilePart, type Part } from '../src/media.ts';
+import { InMemoryMemoryProvider } from '../src/memory/providers.ts';
 import { connectRemote, mcpFiles } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
 import { referenceAdapter } from './reference-adapter.ts';
@@ -107,6 +109,35 @@ describe('media in sessions', () => {
     assert.deepEqual(rendered, { type: 'file', media_type: 'application/pdf', size: 4 });
     assert.deepEqual(plan.policy.session.params.doc, { type: 'file', media_type: 'application/pdf', size: 4 });
     assert.throws(() => agent.plan({ params: { doc: png() } }), ParamsError);
+  });
+
+  it('puts automatic recall ahead of a media turn, keeps its file parts in order, and stores its text', async () => {
+    const yaml = 'io: { input: { image: true } }\nmemory:\n  customer: { provider: mem, scope: user, read: auto }\n';
+    const dir = tempDir({ 'config.yaml': `spec: agent/v1\nname: media\nprompt: Be helpful.\n${yaml}` });
+    const memory = new InMemoryMemoryProvider();
+    memory.seed('customer', { text: 'Prefers metric units.', scope: { scope: 'user', id: 'u1' } });
+    const model = new ScriptedModel();
+    const base = referenceAdapter(model);
+    const sent: Part[][] = [];
+    const adapter: HarnessAdapter = {
+      ...base,
+      async createSession(plan) {
+        const session = await base.createSession(plan);
+        return { ...session, sendParts: (parts: Part[]) => (sent.push(parts), session.sendParts!(parts)) };
+      },
+    };
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter, handlers: new HandlerRegistry().memory('mem', memory) });
+    const session = await agent.startSession({ identity: { user: 'u1' } });
+    model.push([{ text: 'done' }]);
+    assert.equal((await session.turn([{ type: 'text', text: 'Which units?' }, png('chart.png')])).status, 'ok');
+    await session.close();
+    assert.equal(sent.length, 1);
+    const [recalled, ...rest] = sent[0]!;
+    assert.ok(recalled?.type === 'text' && recalled.text.includes('Prefers metric units.'));
+    assert.deepEqual(rest, [{ type: 'text', text: 'Which units?' }, png('chart.png')]);
+    assert.deepEqual(model.media, ['image/png']);
+    const stored = await agent.sessions.load(session.id);
+    assert.equal(stored?.turns[0]?.input, 'Which units?');
   });
 });
 

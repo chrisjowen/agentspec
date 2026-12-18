@@ -112,6 +112,17 @@ export class SessionMeter implements LimitGate {
     };
   }
 
+  /**
+   * Continue from a stored session's counters (turns, tool calls, tokens and spend), so resuming
+   * does not reset a budget (§7.5). Wall-clock time starts again with the resumed session.
+   */
+  restore(counters: Usage): void {
+    this.#turns = counters.turns;
+    this.#toolCalls = counters.toolCalls;
+    this.#tokens = { input: counters.tokens.input, output: counters.tokens.output };
+    this.#cost = counters.costUsd;
+  }
+
   /** Whether the adapter must report costs: the agent declares `budget_usd`. */
   get needsCost(): boolean {
     return this.#caps.budget_usd !== undefined;

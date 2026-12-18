@@ -9,10 +9,13 @@ export interface PolicySource {
 }
 
 /** The event fields `match:` can narrow on. */
-export type Subject = Pick<PolicyEvent, 'tool' | 'mcp' | 'skill' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'component' | 'media' | 'paths' | 'hosts'>;
+export type Subject = Pick<
+  PolicyEvent,
+  'tool' | 'mcp' | 'skill' | 'memory' | 'knowledge' | 'from' | 'to' | 'command' | 'workflow' | 'stage' | 'gate' | 'trigger' | 'component' | 'media' | 'paths' | 'hosts'
+>;
 
 /** Every field of {@link Subject}. */
-export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger', 'component', 'media'] as const;
+export const SUBJECT_KEYS = ['tool', 'mcp', 'skill', 'memory', 'knowledge', 'from', 'to', 'command', 'workflow', 'stage', 'gate', 'trigger', 'component', 'media'] as const;
 
 /** Whether `name` matches a glob: `*` is any run of characters, `?` exactly one, everything else itself. */
 export function globMatch(glob: string, name: string): boolean {

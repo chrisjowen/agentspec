@@ -14,6 +14,32 @@ from typing import Any, Literal, TypeAlias
 from .errors import MediaError
 from .types import IoDirection, IoSpec, ModalitySpec
 
+__all__ = [
+    "MODALITIES",
+    "FilePart",
+    "MediaFetcher",
+    "Modality",
+    "Part",
+    "PartInfo",
+    "TextPart",
+    "TurnInput",
+    "check_parts",
+    "decode_base64",
+    "fetch_parts",
+    "file_parts",
+    "is_parts",
+    "media_matches",
+    "media_of",
+    "modality_of",
+    "normalise_input",
+    "parse_bytes",
+    "part_info",
+    "parts_from_json",
+    "parts_to_json",
+    "resolve_io",
+    "text_of",
+]
+
 
 @dataclass(frozen=True, slots=True)
 class TextPart:

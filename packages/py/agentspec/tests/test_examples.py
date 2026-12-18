@@ -29,6 +29,7 @@ EXAMPLES = [
     "tiered-support",
     "coder",
     "telemetry",
+    "memory-desk",
     "long-researcher",
     "pr-reviewer",
     "trip-planner",
@@ -56,6 +57,7 @@ def test_example_is_valid(name: str) -> None:
 def test_examples_with_locks() -> None:
     assert sorted(LOCKED) == [
         "mcp-heavy",
+        "memory-desk",
         "persona",
         "pr-reviewer",
         "remote-tool",

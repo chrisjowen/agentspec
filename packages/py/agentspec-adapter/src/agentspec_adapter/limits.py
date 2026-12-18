@@ -45,6 +45,12 @@ class Usage:
     elapsed_ms: float
 
 
+def usage_record(usage: Usage) -> dict[str, Any]:
+    """A session's counters as a stored turn records them (the TypeScript adapter's `Usage` shape)."""
+    tokens = {"input": usage.tokens.input, "output": usage.tokens.output, "total": usage.tokens.total}
+    return {"turns": usage.turns, "steps": usage.steps, "toolCalls": usage.tool_calls, "tokens": tokens, "costUsd": usage.cost_usd, "elapsedMs": usage.elapsed_ms}
+
+
 @dataclass(frozen=True, slots=True)
 class ReportedUsage:
     """Tokens and cost one model call (or a whole turn) reported."""
@@ -166,6 +172,16 @@ class SessionMeter:
             cost_usd=self._cost,
             elapsed_ms=_now() - self._started,
         )
+
+    def restore(self, counters: dict[str, Any]) -> None:
+        """Continue from a stored session's counters (`usage_record`'s form): turns, tool calls, tokens and spend,
+        so resuming does not reset a budget (§7.5). Wall-clock time starts again with the resumed session."""
+        tokens = counters.get("tokens") or {}
+        self._turns = int(counters.get("turns", 0))
+        self._tool_calls = int(counters.get("toolCalls", 0))
+        self._input = int(tokens.get("input", 0))
+        self._output = int(tokens.get("output", 0))
+        self._cost = float(counters.get("costUsd", 0.0))
 
     @property
     def needs_cost(self) -> bool:

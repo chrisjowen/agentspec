@@ -11,6 +11,7 @@ import { Policy, type Approver, type HookFailure, type PolicyObserver } from '..
 import { connectRemote, type RemoteConnection, type RemoteOptions } from '../remote.ts';
 import { assertCrewPreflight, type EnvironmentResolver } from '../preflight.ts';
 import { Agent, envSecrets, fillRemoteSecrets, type SecretResolver } from '../runtime.ts';
+import type { SessionStore } from '../sessions/types.ts';
 import type { UiEvent } from '../ui.ts';
 import { crewViews } from './compose.ts';
 import { CrewContext } from './context.ts';
@@ -57,6 +58,8 @@ export interface CrewOptions {
   registry?: RegistryResolver | undefined;
   /** For loading by path: the lock (default: `crew.lock` next to the crew file). */
   lock?: Lock | false | undefined;
+  /** Where local members' sessions are kept. A crew with `session.durable: true` needs a durable store. Default: each member's own memory store. */
+  sessions?: SessionStore | undefined;
 }
 
 /** What a run streams to `onEvent`: each delivered message, and text as streaming members produce it. */
@@ -105,6 +108,7 @@ export interface CrewMember {
 export async function createCrew(source: string | ResolvedCrew, options: CrewOptions): Promise<Crew> {
   const handlers = options.handlers ?? new HandlerRegistry();
   const crew = typeof source === 'string' ? await loadCrew(source, { registry: options.registry, handlers: handlers.catalog(), lock: options.lock }) : source;
+  if (crew.session?.durable && !options.sessions?.durable) throw new BindingError(`crew "${crew.name}" asks for durable member sessions (session.durable: true), and no durable session store is given`);
   const patterns = options.patterns ?? standardPatterns();
   // The strategy for the crew's pattern and for every pattern nested in its block.
   const strategies = new Map<string, PatternStrategy>();
@@ -148,6 +152,9 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           observe: options.observe,
           instrumentation,
           remote: options.remote,
+          sessions: options.sessions,
+          // A member whose own file sets no session retention takes the crew's.
+          sessionRetention: crew.session?.retention,
         });
         notices.push(...agent.notices.map((notice) => ({ ...notice, pointer: `/members/${spec.name}${notice.pointer}` })));
         if (spec.overrides.workspace) {
