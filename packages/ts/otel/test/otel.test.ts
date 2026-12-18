@@ -293,4 +293,10 @@ describe('the default instrumentation', () => {
     const target: InstrumentedTarget = { kind: 'agent', name: 'a', blocks: { otel: { endpoint: '${secret:EMPTY}' } }, secrets: () => '' };
     assert.equal(otelSettings(target, {}).endpoint, undefined, 'a secret that resolves to "" is not a configured endpoint');
   });
+
+  it('builds no pipeline and exports nothing when an endpoint secret resolves to an empty string and the environment has none', () => {
+    const instrumentation = otel({ env: {} });
+    const target: InstrumentedTarget = { kind: 'agent', name: 'a', blocks: { otel: { endpoint: '${secret:EMPTY}' } }, secrets: () => '' };
+    assert.equal(instrumentation.bind(target), undefined, 'no observer, so no pipeline is built or used');
+  });
 });

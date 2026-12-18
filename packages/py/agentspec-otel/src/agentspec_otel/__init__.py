@@ -29,6 +29,14 @@ from .settings import OtelSettings, otel_settings
 _SCOPE = "agentspec-otel"
 _VERSION = "0.1.0"
 
+#: Environment variables that configure an OTLP endpoint (the OpenTelemetry SDK's own).
+_OTLP_ENDPOINT_VARS = (
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+)
+
 
 class OtelInstrumentation:
     """The otel@1 instrumentation. Pass it in `instrumentation` to `create_agent` or `create_crew`.
@@ -57,6 +65,10 @@ class OtelInstrumentation:
 
     def bind(self, target: InstrumentedTarget) -> PolicyObserver | None:
         settings = otel_settings(target, self._env)
+        if self._providers is None and settings.endpoint is None:
+            env = os.environ if self._env is None else self._env
+            if not any(env.get(name) for name in _OTLP_ENDPOINT_VARS):
+                return None
         providers = self._resolve(settings)
         tracer = (providers.tracer_provider or NoOpTracerProvider()).get_tracer(_SCOPE, _VERSION)
         meter = (providers.meter_provider or NoOpMeterProvider()).get_meter(_SCOPE, _VERSION)

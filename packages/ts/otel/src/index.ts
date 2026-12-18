@@ -13,6 +13,14 @@ export { otelSettings, type OtelSettings, type OtlpProtocol } from './settings.t
 const SCOPE = '@agentspec/otel';
 const VERSION = '0.1.0';
 
+/** Environment variables that configure an OTLP endpoint (the OpenTelemetry SDK's own). */
+const OTLP_ENDPOINT_VARS = [
+  'OTEL_EXPORTER_OTLP_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
+] as const;
+
 export interface OtelOptions {
   /**
    * Where telemetry goes. Default: an OTLP pipeline per distinct configuration, built from each
@@ -46,6 +54,7 @@ export class OtelInstrumentation implements Instrumentation {
   bind(target: InstrumentedTarget): PolicyObserver | undefined {
     const env = this.#options.env ?? process.env;
     const settings = otelSettings(target, env);
+    if (this.#options.providers === undefined && settings.endpoint === undefined && !OTLP_ENDPOINT_VARS.some((name) => (env[name] ?? '') !== '')) return undefined;
     const providers = this.#providers(settings);
     const tracer = (providers.tracerProvider ?? new ProxyTracerProvider()).getTracer(SCOPE, VERSION);
     const meter = providers.meterProvider?.getMeter(SCOPE, VERSION) ?? createNoopMeter();

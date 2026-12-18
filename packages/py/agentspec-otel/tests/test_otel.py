@@ -260,3 +260,9 @@ def test_an_empty_endpoint_is_not_configured_not_a_relative_url() -> None:
     assert otel_wanted([{"otel": {"endpoint": ""}}], {}) is False, "a literal empty endpoint does not turn telemetry on"
     target = InstrumentedTarget("agent", "a", lambda name: "", blocks={"otel": {"endpoint": "${secret:EMPTY}"}})
     assert otel_settings(target, {}).endpoint is None, 'a secret that resolves to "" is not a configured endpoint'
+
+
+def test_builds_no_pipeline_and_exports_nothing_when_an_endpoint_secret_resolves_to_empty() -> None:
+    instrumentation = otel(env={})
+    target = InstrumentedTarget("agent", "a", lambda name: "", blocks={"otel": {"endpoint": "${secret:EMPTY}"}})
+    assert instrumentation.bind(target) is None, "no observer, so no pipeline is built or used"
