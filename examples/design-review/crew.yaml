@@ -40,3 +40,17 @@ hooks:
 guards:
   before_message:
     - handler: redact-pii
+
+metadata:
+  title: Design Review
+  owner: { name: agentspec examples, url: https://github.com/chrisjowen/agentspec }
+  license: Apache-2.0
+  tags: [review, committee, design]
+  maturity: experimental
+  starter_prompts:
+    - id: plaintext-passwords
+      label: A risky design
+      prompt: Ship the new sign-up flow, which stores passwords in plaintext?
+
+# Example runs and the outcome expected of them; runtimes ignore this. Run: agentspec eval
+evals: [file:./evals/decisions.yaml]

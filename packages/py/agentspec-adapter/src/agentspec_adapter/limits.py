@@ -74,10 +74,10 @@ def tighten_limits(own: AgentLimits | None, overrides: dict[LimitCap, float] | N
 class LimitExceededError(Exception):
     """A limit tripped: the turn (or session) ends with the status `limit-exceeded`."""
 
-    def __init__(self, limit: LimitCap, usage: Usage) -> None:
+    def __init__(self, limit: LimitCap, counters: Usage) -> None:
         super().__init__(f"limit-exceeded: {limit}")
         self.limit = limit
-        self.usage = usage
+        self.counters = counters
 
 
 class LimitGate(Protocol):
@@ -328,7 +328,7 @@ class SessionMeter:
         raise error
 
     async def _extend(self, limit: LimitCap, cap: float, used: float) -> bool:
-        decision = await self._policy.evaluate("on_limit", {"limit": limit, "cap": cap, "used": used, "usage": self.counters})
+        decision = await self._policy.evaluate("on_limit", {"limit": limit, "cap": cap, "used": used, "counters": self.counters})
         if not self._policy.guarded("on_limit") or decision.verdict != "allow":
             return False
         declared = self.spec.caps.get(limit, cap) if self.spec is not None else cap

@@ -32,6 +32,7 @@ import type {
   JsonSchema,
   Match,
   McpServerSpec,
+  Metadata,
   ModelPreferences,
   Reasoning,
   RemoteSpec,
@@ -140,7 +141,7 @@ async function resolveDocument(
   baseDir: string | undefined,
   stack: string[],
 ): Promise<ResolvedAgent> {
-  const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock });
+  const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock, ignoreEvals: true });
   if (!validation.valid) throw new AgentLoadError(file, validation.diagnostics);
   const agent = doc as Json;
   const state: ResolveState = {
@@ -170,6 +171,7 @@ async function resolveDocument(
   const resolved: ResolvedAgent = {
     name: String(agent.name),
     prompt: prompt ?? '',
+    ...(typeof agent.prompt_ref === 'string' ? { promptRef: agent.prompt_ref } : {}),
     params: (isObject(agent.params) ? agent.params : {}) as Record<string, JsonSchema>,
     tools,
     mcp,
@@ -183,6 +185,7 @@ async function resolveDocument(
   if (typeof agent.version === 'string') resolved.version = agent.version;
   if (typeof agent.description === 'string') resolved.description = agent.description;
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
+  if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
   const limits = parseLimits(agent.limits);
   if (limits) resolved.limits = limits;
   if (options.lock !== undefined) resolved.lock = options.lock;

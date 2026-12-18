@@ -13,7 +13,17 @@ const registry = new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry
 const parsedCatalog = parseHandlerCatalog(parse(readFileSync(join(ROOT, 'examples/handlers.yaml'), 'utf8')));
 const handlers = parsedCatalog.catalog;
 
-const examples = ['minimal', 'reviewer', 'persona', 'mcp-heavy', 'support-desk', 'remote-tool', 'tiered-support', 'long-researcher'];
+const examples = [
+  'minimal',
+  'reviewer',
+  'persona',
+  'mcp-heavy',
+  'support-desk',
+  'remote-tool',
+  'tiered-support',
+  'telemetry',
+  'long-researcher',
+];
 
 describe('examples', () => {
   it('ships a valid handler catalogue', () => {

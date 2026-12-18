@@ -1,6 +1,6 @@
 ---
 title: References and the lock file
-description: How agent/v1 pulls in prompts, skills, extensions, tool sets, guard sets, MCP servers and sub-agents by reference, how versions and hashes are matched, how file references are contained, and what config.lock records.
+description: How agent/v1 pulls in prompts, skills, extensions, tool sets, guard sets, MCP servers, sub-agents, icons and eval suites by reference, how versions and hashes are matched, how file references are contained, and what config.lock records.
 ---
 
 import SpecTable from '../../../components/SpecTable.astro';
@@ -15,7 +15,8 @@ registry-ref  = kind "://" registry "/" name [ "@" version ] [ "#" integrity ]
 bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
 file-ref      = "file:" relative-path
 
-kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp"
+kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp" / "evals"
+              / "agent" / "pattern"                         ; crew/v1 only
 registry      = lower-digit *( lower-digit / "." / "-" )
 name          = lower-digit *( lower-digit / "." / "_" / "-" )
 version       = 1*DIGIT [ "." 1*DIGIT [ "." 1*DIGIT [ "-" prerelease ] ] ]
@@ -117,8 +118,11 @@ When a lock file exists:
 
 A sub-agent file is locked by its content hash in the parent's lock; its own references are locked by its own lock file.
 
+A `file:` [icon](/spec/metadata/#icons) is locked like any reference, so changing the icon changes the lock. [Eval suites](/evals/overview/) are not: `config.lock` never lists `evals` entries, so cases can change without changing the agent's lock. `agentspec lock --evals` writes their own lock, `config.evals.lock`, in the same format with `"spec": "evals/v1"`.
+
 ```sh
 npx agentspec lock config.yaml --registry registry            # write or refresh config.lock
 npx agentspec lock config.yaml --registry registry --check    # fail if missing or stale
 npx agentspec lock config.yaml --registry registry --update   # move to the newest matching versions
+npx agentspec lock config.yaml --registry registry --evals    # write config.evals.lock for the eval suites
 ```

@@ -10,11 +10,12 @@ import { DirectoryRegistry, type RegistryResolver } from './resolver.ts';
 import { validateDocument, validateFile, type ValidationResult } from './validate.ts';
 import { parseYaml } from './yaml.ts';
 
-const USAGE = `agentspec - validate agent/v1 and crew/v1 files and resolve their references
+const USAGE = `agentspec - validate agent/v1, crew/v1, crew/v2 and evals/v1 files, resolve their references and run their evals
 
 Usage:
-  agentspec validate <config.yaml | crew.yaml>... [options]
-  agentspec lock <config.yaml | crew.yaml> [options] [--check | --update]
+  agentspec validate <config.yaml | crew.yaml | evals.yaml>... [options]
+  agentspec lock <config.yaml | crew.yaml> [options] [--check | --update] [--evals]
+  agentspec eval <config.yaml | crew.yaml> [eval options]   (needs @agentspec/adapter; see agentspec eval --help)
 
 Options:
   --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
@@ -25,6 +26,7 @@ Options:
   --json                    print results as JSON (validate)
   --check                   fail if the lock file is missing or out of date (lock)
   --update                  re-resolve registry references to the newest matching versions (lock)
+  --evals                   lock the file's eval suites into <base>.evals.lock instead of its parts (lock)
   -h, --help                show this help
 
 Exit status: 0 valid, 1 invalid, 2 usage or input error.
@@ -40,6 +42,7 @@ interface Options {
   json?: boolean | undefined;
   check?: boolean | undefined;
   update?: boolean | undefined;
+  evals?: boolean | undefined;
   help?: boolean | undefined;
 }
 
@@ -83,14 +86,17 @@ function readText(path: string): string {
   }
 }
 
-/** The lock file sits next to its file and shares its name: config.yaml locks into config.lock, crew.yaml into crew.lock. */
-function lockPathFor(configPath: string): string {
+/**
+ * The lock file sits next to its file and shares its name: config.yaml locks into config.lock, crew.yaml into crew.lock.
+ * The eval lock of its `evals` suites is config.evals.lock.
+ */
+function lockPathFor(configPath: string, evals = false): string {
   const absolute = resolve(configPath);
-  return join(dirname(absolute), `${basename(absolute, extname(absolute))}.lock`);
+  return join(dirname(absolute), `${basename(absolute, extname(absolute))}${evals ? '.evals' : ''}.lock`);
 }
 
-function readLock(configPath: string): Lock | undefined {
-  const path = lockPathFor(configPath);
+function readLock(configPath: string, evals = false): Lock | undefined {
+  const path = lockPathFor(configPath, evals);
   if (!existsSync(path)) return undefined;
   try {
     return parseLock(readFileSync(path, 'utf8'));
@@ -111,7 +117,7 @@ async function runValidate(files: string[], options: Options): Promise<number> {
   const results: { file: string; result: ValidationResult }[] = [];
   for (const file of files) {
     readText(file);
-    results.push({ file, result: await validateFile(file, { registry, handlers, lock: readLock(file) }) });
+    results.push({ file, result: await validateFile(file, { registry, handlers, lock: readLock(file), evalsLock: readLock(file, true) }) });
   }
 
   if (options.json) {
@@ -131,7 +137,8 @@ async function runLock(files: string[], options: Options): Promise<number> {
   if (options.check && options.update) throw new UsageError('--check and --update cannot be combined');
   const file = files[0]!;
   const registry = registryFrom(options);
-  const previous = readLock(file);
+  const evals = options.evals ?? false;
+  const previous = readLock(file, evals);
 
   const parsed = parseYaml(readText(file));
   if (parsed.diagnostics.length > 0) {
@@ -140,7 +147,7 @@ async function runLock(files: string[], options: Options): Promise<number> {
   }
   const baseDir = dirname(resolve(file));
   const validation = await validateDocument(parsed.value, { baseDir, registry, handlers: handlersFrom(options) });
-  const { lock, diagnostics } = await createLock(parsed.value, { baseDir, registry, previous, update: options.update ?? false });
+  const { lock, diagnostics } = await createLock(parsed.value, { baseDir, registry, previous, update: options.update ?? false, evals });
   const problems = [...validation.diagnostics, ...diagnostics].map((d) => {
     const pos = parsed.locate(d.pointer);
     return pos ? { ...d, line: pos.line, column: pos.column } : d;
@@ -151,7 +158,7 @@ async function runLock(files: string[], options: Options): Promise<number> {
   }
 
   const text = serializeLock(lock);
-  const lockPath = lockPathFor(file);
+  const lockPath = lockPathFor(file, evals);
   if (options.check) {
     const current = existsSync(lockPath) ? readFileSync(lockPath, 'utf8') : undefined;
     if (current !== text) {
@@ -166,7 +173,24 @@ async function runLock(files: string[], options: Options): Promise<number> {
   return 0;
 }
 
+/**
+ * `agentspec eval` runs a file's eval suites (EVALS_SPEC.md §8). Running agents needs the harness
+ * adapter core, so the validator only loads it when asked, keeping its own dependencies light.
+ */
+async function runEval(argv: string[]): Promise<number> {
+  const module = '@agentspec/adapter/evals';
+  let evals: { evalMain(argv: string[]): Promise<number> };
+  try {
+    evals = (await import(module)) as typeof evals;
+  } catch (error) {
+    process.stderr.write(`agentspec: eval needs the @agentspec/adapter package (${(error as Error).message})\n`);
+    return 2;
+  }
+  return evals.evalMain(argv);
+}
+
 async function main(argv: string[]): Promise<number> {
+  if (argv[0] === 'eval') return runEval(argv.slice(1));
   let parsed;
   try {
     parsed = parseArgs({
@@ -180,6 +204,7 @@ async function main(argv: string[]): Promise<number> {
         json: { type: 'boolean' },
         check: { type: 'boolean' },
         update: { type: 'boolean' },
+        evals: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
     });

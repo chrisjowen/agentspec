@@ -4,7 +4,7 @@ import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { BoundTool } from '../adapter.ts';
 import { BindingError, SessionDeniedError } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
-import { globMatch, Policy, type Subject } from '../policy.ts';
+import { globMatch, Policy, type PolicyObserver, type Subject } from '../policy.ts';
 import { envSecrets, type Agent } from '../runtime.ts';
 import { bindAgent, Slots, type LiveSession } from './agents.ts';
 import { runCommand, type CommandResult } from './command.ts';
@@ -48,6 +48,7 @@ export class WorkflowCrew {
     store: StateStore,
     runner: CrewPatternRunner,
     agents: Map<string, Agent>,
+    crewObserve: PolicyObserver | undefined = options.observe,
   ) {
     this.definition = definition;
     this.#options = options;
@@ -59,7 +60,7 @@ export class WorkflowCrew {
       handlers: options.handlers,
       approve: options.approve,
       onHookError: options.onHookError,
-      observe: options.observe,
+      observe: crewObserve,
     });
     for (const template of definition.templates) if (template.max !== undefined) this.#slots.set(template.name, new Slots(template.max));
     for (const [name, schema] of Object.entries(definition.params)) {
@@ -299,7 +300,7 @@ export class WorkflowCrew {
   async #runLooseStep(step: StepSpec, scope: Scope): Promise<unknown> {
     if (step.kind === 'command') {
       const command = this.definition.commands[step.target]!;
-      const result = await runCommand(command, {
+      const result = await (this.#options.runCommand ?? runCommand)(command, {
         scope,
         args: (render(step.with ?? {}, scope) as Record<string, unknown>) ?? {},
         baseDir: this.#baseDir(),
@@ -337,7 +338,7 @@ export class WorkflowCrew {
         }
         let result: CommandResult;
         try {
-          result = await runCommand(command, {
+          result = await (this.#options.runCommand ?? runCommand)(command, {
             scope,
             args,
             cwd: step.cwd !== undefined ? renderText(step.cwd, scope) : undefined,
@@ -423,6 +424,7 @@ export class WorkflowCrew {
       const session = await agent.startSession({
         ...(limits !== undefined ? { limits } : {}),
         params: (member?.kind === 'local' ? member.params : template?.params) ?? {},
+        parent: { id: this.#policy.session.id },
         ...(promptAppend !== undefined ? { promptAppend } : {}),
         tools: commands.map((command) => this.#commandTool(command, record)),
       });
@@ -445,7 +447,7 @@ export class WorkflowCrew {
       parameters: { type: 'object', properties: command.params, required: Object.keys(command.params), additionalProperties: false },
       kind: 'function',
       invoke: async (args, signal) => {
-        const result = await runCommand(command, {
+        const result = await (this.#options.runCommand ?? runCommand)(command, {
           scope: instanceScope(record, this.#params),
           args,
           baseDir: this.#baseDir(),

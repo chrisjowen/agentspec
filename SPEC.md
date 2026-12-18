@@ -53,6 +53,8 @@ mcp: {}
 skills: []
 hooks: {}
 guards: {}
+metadata: { title: Reviewer }  # catalogue metadata (§3.1)
+evals: [file:./evals/review.yaml]   # eval suites (§3.2)
 limits: { max_steps: 40, budget_usd: 5 }
 persona: { name: Aunty Chan }  # owned by the persona extension
 ```
@@ -73,11 +75,81 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `skills` | sequence of skill references | no | §6.5 |
 | `hooks` | mapping | no | §7 |
 | `guards` | mapping | no | §7 |
+| `metadata` | mapping | no | §3.1 |
+| `evals` | sequence of eval suite references | no | §3.2 |
 | `limits` | mapping | no | §7.5 |
 
 `name` is the agent's stable identifier. `version` versions the agent definition itself and is independent of `spec`.
 
 **Unknown keys are errors.** A top-level key that is not in the table above MUST be rejected unless a declared extension owns it (§8). A key that is not in a nested mapping's definition MUST be rejected wherever the schema closes that mapping, which is everywhere except `params` values, tool `parameters`, `with:` values and extension blocks, whose contents are defined by their own schemas.
+
+### 3.1 Catalogue metadata
+
+`metadata` lets registries, galleries, IDEs and chat UIs list, search and present an agent without running it. **Metadata never changes behaviour:** a runtime MUST NOT let it change what the agent does, and validators check its shape.
+
+```yaml
+metadata:
+  title: Support Desk
+  owner: { name: Acme Support Tools, url: https://acme.example/support, email: agents@acme.example }
+  license: Apache-2.0                     # SPDX expression
+  tags: [support, e-commerce, refunds]
+  icon: file:./icon.svg                   # contained, hashed, locked; or https://…
+  links:
+    repository: https://github.com/acme/agents
+    docs: https://acme.example/agents/support-desk
+  maturity: beta                          # experimental | beta | stable | deprecated
+  starter_prompts:
+    - id: where-is-my-order
+      label: Where is my order?
+      prompt: Where is order 123?
+    - label: Damaged delivery
+      prompt: My order arrived damaged. What can you do?
+      params: { store: Acme Outfitters }  # validated against `params`
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `title` | localised string, 1–80 characters | The display name. `name` stays the stable id and `description` the one-line summary. |
+| `owner` | `{ name, url?, email? }` | Who maintains it. `name` is REQUIRED (1–100 characters), `url` is an `http(s)://` URL. |
+| `license` | SPDX license expression | For example `MIT`, `Apache-2.0 OR MIT`, `GPL-2.0-only WITH Classpath-exception-2.0`, `LicenseRef-Acme-Proprietary` (`metadata-license`). |
+| `tags` | unique strings `^[a-z0-9][a-z0-9-]{0,31}$`, at most 20 | For search and grouping. |
+| `icon` | `file:` reference or `https://` URL | §3.1.1. |
+| `links` | mapping of `homepage`, `repository`, `docs`, `support` | `http(s)://` URLs; `support` may also be a `mailto:` URL. |
+| `maturity` | `experimental` \| `beta` \| `stable` \| `deprecated` | How settled the agent is. |
+| `starter_prompts` | sequence of at most 10 | §3.1.2. |
+| `default_locale` | BCP 47 language tag, default `en` | The locale of plain strings, and the one every localised string MUST have (`metadata-locale`). |
+
+A **localised string** is a string, or a mapping from BCP 47 language tags (`en`, `fr`, `pt-BR`) to strings, which MUST include `default_locale`. Only catalogue strings are localised (`title`, a starter prompt's `label` and `prompt`); the agent's prompt is not, and an agent that should answer in the user's language says so in its prompt. A UI picks the user's locale when the map has it, and otherwise `default_locale`.
+
+`maturity: deprecated` is information for people: a runtime MUST NOT refuse a deprecated agent and MAY tell the operator; a validator does not flag it (`agent/v1` has no warnings).
+
+Unknown keys in `metadata` are errors, as everywhere.
+
+#### 3.1.1 Icons
+
+`icon` is either:
+
+- a `file:` reference (§9.5) to a PNG (`.png`, starting with the PNG signature) or an SVG (`.svg`) of at most 256 KiB. It is a reference like any other: contained, hashed and locked (§12.3), so changing the icon changes the lock. An SVG MUST be safe to render: no `<script>`, `<foreignObject>`, `<!DOCTYPE>` or `<!ENTITY>`, no `on…` event attributes, no `javascript:` anywhere, no `@import`, and no reference outside the document (`href`, `xlink:href` and `url(…)` may only point at `#fragments`). A validator reports a bad type, size or unsafe SVG as `metadata-icon`.
+- an `https://` URL, for presentation only. Validators and runtimes MUST NOT fetch it; the `file:` form is the reproducible one.
+
+#### 3.1.2 Starter prompts
+
+A starter prompt is an example request a UI can offer as a one-click start: `label` (localised, 1–60 characters), `prompt` (localised, 1–2000 characters), an optional `id` (`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`, unique in the list) so UIs and eval cases (`EVALS_SPEC.md` §4) can refer to it, and optional `params`.
+
+- `params` MUST name only the agent's `params` and each value MUST validate against its schema (`metadata-params`). A UI still validates the full set when it starts the agent.
+- A UI sends a starter prompt as an **ordinary user turn**: `before_turn` guards and every other guard see it like any input. It never bypasses params validation or guards.
+
+#### 3.1.3 Registries and A2A
+
+A registry MAY copy a part's `metadata` into its index (§9.6.1) so a gallery lists parts without downloading each one. The copy is informative: a client MUST NOT trust it over the part's own content.
+
+A runtime that publishes an agent over A2A maps `metadata` onto the A2A agent card: `title` (default locale, else `name`) → `name`, `description` → `description`, `owner` → `provider` (`organization` from `name`, `url`), `icon` → `iconUrl` (an `https://` icon as is; a `file:` icon at a URL the runtime serves), `links.docs` → `documentationUrl`, `version` → `version`, and one skill named after the agent whose `tags` are `metadata.tags` and whose `examples` are the starter prompts' `prompt`s.
+
+`otel` and `mlops` integrations SHOULD use `owner`, `version` and `tags` as resource attributes.
+
+### 3.2 Evals
+
+`evals` is a non-empty sequence of unique references, each `file:` or of kind `evals`, to eval suites: `evals/v1` documents of example inputs and expected behaviour that `agentspec eval` runs ([`EVALS_SPEC.md`](EVALS_SPEC.md)). **Runtimes MUST ignore `evals`.** Validators check each reference like any part and the documents it resolves (`evals-invalid`). Eval suites are not part of the agent's lock file (§12.3); they are locked separately in `<base>.evals.lock`.
 
 ## 4. Prompt
 
@@ -516,7 +588,7 @@ limits:
 
 Limits are enforced by the runtime, before the agent's guards (as a runtime layer, §7.4), so no guard can allow past a limit. Where a harness has a native knob for a limit the adapter maps it; otherwise the runtime emulates it by counting events. An adapter declares how it counts model steps (`limits.steps`) and tokens (`limits.tokens`), and `budget_usd` needs the adapter's `cost_reporting` (`crew/v1` §12). **A declared limit that cannot be counted is refused at load time** (code `limit-unsupported`), never ignored.
 
-**Tripping.** A limit trips when a counter would pass its cap: the turn past `max_turns`, the step past `max_steps`, the tool call past `max_tool_calls`, the deadline of `timeout` or `turn_timeout`, or reported tokens or spend that reach their cap. Before a trip takes effect the runtime fires `on_limit` with `{ limit, cap, used, usage }`. When at least one guard is attached to `on_limit` and none denies (an `ask` that is approved counts as allowing), the limit is extended once by its declared value (a `max_steps: 20` becomes 40 for that turn) and the session goes on; the next trip fires `on_limit` again. Otherwise the limit applies:
+**Tripping.** A limit trips when a counter would pass its cap: the turn past `max_turns`, the step past `max_steps`, the tool call past `max_tool_calls`, the deadline of `timeout` or `turn_timeout`, or reported tokens or spend that reach their cap. Before a trip takes effect the runtime fires `on_limit` with `{ limit, cap, used, counters }`. When at least one guard is attached to `on_limit` and none denies (an `ask` that is approved counts as allowing), the limit is extended once by its declared value (a `max_steps: 20` becomes 40 for that turn) and the session goes on; the next trip fires `on_limit` again. Otherwise the limit applies:
 
 - `max_tool_calls` refuses the call: it does not run, and the model is told why, as for a denied call (`Tool call denied: limit-exceeded: max_tool_calls`). The turn goes on.
 - Every other limit ends the turn: in-flight model and tool calls are cancelled, and the turn's result has the status `limit-exceeded`, the limit's name, the reason `limit-exceeded: <limit>` and the session's counters. `before_response` and `after_turn` do not run for it.
@@ -581,8 +653,18 @@ Rules:
 - Two declared extensions MUST NOT own the same key, and the same extension `id` MUST NOT be declared twice.
 - Each block's `schema` MUST be a valid JSON Schema. An extension SHOULD close its objects (`additionalProperties: false`) so typos in its block are caught.
 - Event names MUST match `^[a-z][a-z0-9_]*$`. An extension that adds an event documents when it fires and what a `deny` means.
+- A manifest MAY carry `metadata` (§3.1) for registries and galleries (owner, licence, tags). An icon there is presentation only: an `https://` URL.
 
-This repository ships two sample extensions, [`persona@1`](registry/ext/agentspec/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/agentspec/emoji/1.0.0/extension.yaml).
+This repository ships two sample extensions, [`persona@1`](registry/ext/agentspec/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/agentspec/emoji/1.0.0/extension.yaml), and the bundled extensions of §8.3.
+
+### 8.3 Bundled extensions (informative)
+
+Two extensions describe what most runtimes want to know about every agent, and this repository's runtimes act on them by default:
+
+- [`otel@1`](registry/ext/agentspec/otel/1.0.0/extension.yaml): OpenTelemetry traces, metrics and logs for every session, turn, model call, tool call, guard check and crew step, named and attributed by the OpenTelemetry semantic conventions for generative AI (`invoke_agent`, `chat`, `execute_tool`, `gen_ai.usage.input_tokens` and so on), so any collector or dashboard reads them. Telemetry is on whenever an OTLP endpoint is configured, by the OpenTelemetry environment variables or by the block's `endpoint`, and is a no-op otherwise; the `otel:` block only tunes it (service name, protocol, signals, sampling, resource attributes, and whether prompt and response content is recorded, off by default).
+- [`mlops@1`](registry/ext/agentspec/mlops/1.0.0/extension.yaml): each run (a session) is recorded as an experiment run, with its params, token use, cost and outcome, its evaluation scores, and which prompt and model version produced it: the prompt's content hash and its locked integrity (§12.3), the lock file's hash, the preferred models and the model the harness reported. The `mlops:` block names an exporter (`mlflow`, `langfuse`, `wandb` or one the runtime registers) and the evaluators to score each run with; it never carries a tracking server's address or credentials, which the runtime holds.
+
+Endpoints and headers in an `otel:` block are `${secret:NAME}` placeholders only (§10). A runtime that cannot honour a declared `mlops:` block (no such exporter, an evaluator it does not have, a missing credential) refuses to bind the agent rather than run it untracked.
 
 ## 9. References
 
@@ -596,7 +678,7 @@ registry-ref  = kind "://" registry "/" name [ "@" version ] [ "#" integrity ]
 bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
 file-ref      = "file:" relative-path
 
-kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp"
+kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp" / "evals"
               / "agent" / "pattern"                         ; crew/v1 only
 registry      = lower-digit *( lower-digit / "." / "-" )
 name          = lower-digit *( lower-digit / "." / "_" / "-" )
@@ -619,6 +701,8 @@ Examples: `skills://skillhub/xyz`, `skills://skillhub/code-review@1.4`, `prompts
 | `tools.<name>.ref` (agent tool) | `file:` |
 | `mcp.<name>.ref` | `mcp://`, `file:` |
 | `guards.<event>[].use` | `guardsets://`, `file:` |
+| `metadata.icon` | `file:` (or an `https://` URL, which is not a reference) |
+| `evals[]` | `evals://`, `file:` |
 
 The kinds `agent://` and `pattern://` are used by crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §13); no field of an agent file accepts them.
 
@@ -672,7 +756,7 @@ Given a base URL `<base>` (ending in `/`), a part `<kind>://<registry>/<name>` l
   }
   ```
 
-  `type` is `tree` for a directory or `file` for a single file (then `files` has exactly one entry). `integrity` is the version's content hash (§9.7). Each entry of `files` is a `/`-separated relative path with no empty, `.` or `..` segments.
+  `type` is `tree` for a directory or `file` for a single file (then `files` has exactly one entry). A version entry MAY also carry `metadata`, a copy of the part's catalogue metadata (§3.1) made at publish time, with a `file:` icon written as the path of the icon file inside the version (`"icon": "icon.svg"`); it is informative, and a client MUST NOT trust it over the part's content. `integrity` is the version's content hash (§9.7). Each entry of `files` is a `/`-separated relative path with no empty, `.` or `..` segments.
 - `GET …/<version>/<path>` returns the bytes of one file of one version.
 
 A client:
@@ -730,7 +814,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); and `limits` (§7.5), `model.fallback` (§5.4), `model.context` (§5.5) and the events `on_limit`, `on_model_switch`, `before_compaction` and `after_compaction` (§7.1). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. A file without limits, fallback or a context policy keeps its meaning: no limits, no fallback and the harness's own context handling. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); catalogue `metadata` (§3.1); `evals` with the `evals` reference kind and the `judge` handler kind (§3.2, [`EVALS_SPEC.md`](EVALS_SPEC.md)); and `limits` (§7.5), `model.fallback` (§5.4), `model.context` (§5.5) and the events `on_limit`, `on_model_switch`, `before_compaction` and `after_compaction` (§7.1). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. A file without limits, fallback or a context policy keeps its meaning: no limits, no fallback and the harness's own context handling. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -747,6 +831,8 @@ A conforming validator MUST check, for one agent file:
 7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2). A `with:` that holds a template is checked when a session fills it instead (§5.2).
 8. Secrets (§10).
 9. Templates and conditions (§5.2, §5.3): each `{{params...}}` hole is a dotted path naming a declared param; each `when:` is a well-formed condition whose paths name declared params; and each guard with `when:` is marked `optional: true`. The text a `prompt_ref` resolves to is checked when it is resolved.
+10. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params` (§3.1).
+11. Eval suites named in `evals`, when they resolve (§3.2).
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -778,6 +864,11 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `unknown-param` | A template or condition reads a param the agent does not declare, or a condition reads something other than `params`. |
 | `condition` | A `when:` string is not one comparison of the allowed forms. |
 | `required-guard` | A guard has `when:` but is not marked `optional: true`. |
+| `metadata-license` | `metadata.license` is not a valid SPDX license expression. |
+| `metadata-icon` | `metadata.icon` has the wrong type or size, or is an unsafe SVG. |
+| `metadata-locale` | A localised string lacks `metadata.default_locale`. |
+| `metadata-params` | A starter prompt's `params` names an unknown param or fails its schema. |
+| `evals-invalid` | An eval suite named in `evals` is not a valid `evals/v1` document. |
 
 `crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15), among them `limit-widened`.
 
@@ -791,7 +882,7 @@ A runtime publishes the handlers it registers as a `handlers/v1` document ([`sch
 spec: handlers/v1
 handlers:
   cost-budget:
-    kinds: [guard]               # hook, guard or both (default both)
+    kinds: [guard]               # hook, guard, gate (crew/v2) or judge (evals); default hook and guard
     schema:                      # JSON Schema for `with:`
       type: object
       required: [max_usd]
@@ -838,6 +929,8 @@ When a lock file exists:
 - A reference with no entry (because it was added or edited) resolves normally; the lock file is then out of date and SHOULD be regenerated.
 
 A sub-agent file is locked by its content hash in the parent's lock file; its own references are locked by its own lock file.
+
+A `file:` icon (§3.1.1) is locked like any reference. Eval suites (§3.2) are not: `references` never lists `evals` entries, so cases can change without changing the agent's lock. `agentspec lock --evals` writes their lock, `<base>.evals.lock`, in the same format with `"spec": "evals/v1"`.
 
 ## 13. Security considerations
 

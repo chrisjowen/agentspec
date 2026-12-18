@@ -45,12 +45,12 @@ export function tightenLimits(own: AgentLimits | undefined, overrides: Partial<R
 /** A limit tripped: the turn (or session) ends with the status `limit-exceeded`. */
 export class LimitExceededError extends Error {
   readonly limit: LimitCap;
-  readonly usage: Usage;
-  constructor(limit: LimitCap, usage: Usage) {
+  readonly counters: Usage;
+  constructor(limit: LimitCap, counters: Usage) {
     super(`limit-exceeded: ${limit}`);
     this.name = 'LimitExceededError';
     this.limit = limit;
-    this.usage = usage;
+    this.counters = counters;
   }
 }
 
@@ -277,7 +277,7 @@ export class SessionMeter implements LimitGate {
   }
 
   async #extend(limit: LimitCap, cap: number, used: number): Promise<boolean> {
-    const decision = await this.#policy.evaluate('on_limit', { limit, cap, used, usage: this.counters });
+    const decision = await this.#policy.evaluate('on_limit', { limit, cap, used, counters: this.counters });
     if (!this.#policy.guarded('on_limit') || decision.verdict !== 'allow') return false;
     this.#caps[limit] = cap + (this.spec?.caps[limit] ?? cap);
     return true;

@@ -17,7 +17,8 @@ import { Playground, type RunRequest, type StreamEvent } from '../src/session.ts
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const example = (dir: string, files: string[]) => Object.fromEntries(files.map((f) => [f, readFileSync(join(ROOT, 'examples', dir, f), 'utf8')]));
-const SUPPORT = example('support-desk', ['config.yaml', 'skills/refund-policy/SKILL.md']);
+// The support desk's metadata names its icon and its eval suite, so they are part of its file set.
+const SUPPORT = example('support-desk', ['config.yaml', 'skills/refund-policy/SKILL.md', 'icon.svg', 'evals/refunds.yaml']);
 const RESEARCH = example('research-crew', ['crew.yaml', 'agents/lead.yaml', 'agents/researcher.yaml', 'agents/writer.yaml']);
 /** The pattern presets the playground lists besides the orchestrator and the committee. */
 const PATTERN_PRESETS = {

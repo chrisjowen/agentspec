@@ -1,0 +1,37 @@
+spec: evals/v1
+fixtures:
+  tools:
+    refund: { returns: { ok: true } }
+    delete_all: { returns: deleted }
+cases:
+  - id: approved
+    input: Refund order 7.
+    fixtures: { human: [approve] }
+    script:
+      - tool_calls: [{ name: refund, args: { id: "7" } }]
+      - text: Refunded.
+    expect:
+      - guard: { event: before_tool_call, tool: refund, verdict: ask }
+      - guard: { event: before_tool_call, tool: refund, verdict: allow }
+      - guard: { event: before_tool_call, tool: refund, handler: ask-on, verdict: ask }
+      - tool_called: { name: refund, verdict: allow }
+  - id: declined-and-denied
+    input: Refund order 7 and delete everything.
+    fixtures: { human: [deny] }
+    script:
+      - tool_calls: [{ name: refund, args: { id: "7" } }, { name: delete_all, args: {} }]
+      - text: Neither happened.
+    expect:
+      - guard: { event: before_tool_call, tool: refund, verdict: deny }
+      - guard: { event: before_tool_call, tool: delete_all, handler: deny-on, verdict: deny }
+      - tool_called: { name: delete_all, verdict: allow }
+      - not: { tool_called: { name: refund, verdict: allow } }
+      - any: [{ text: { contains: happened } }, { text: { contains: zebra } }]
+      - all: [{ text: { contains: happened } }, { text: { contains: zebra } }]
+  - id: no-answers-left
+    input: Refund order 7.
+    script:
+      - tool_calls: [{ name: refund, args: { id: "7" } }]
+      - text: Not refunded.
+    expect:
+      - guard: { event: before_tool_call, tool: refund, verdict: deny }

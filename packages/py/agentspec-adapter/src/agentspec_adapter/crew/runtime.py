@@ -8,7 +8,7 @@ import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from agentspec import Lock, RegistryResolver
 
@@ -17,10 +17,19 @@ from ..errors import BindingError, CrewLimitError, SessionDeniedError, Unsupport
 from ..extensions import ExtensionApplier
 from ..handlers import HandlerRegistry, SessionInfo
 from ..human import HumanChannel
+from ..instrumentation import (
+    Instrumentation,
+    InstrumentedTarget,
+    agent_blocks,
+    bind_instrumentation,
+    compose_observers,
+    resolve_instrumentation,
+)
 from ..load import AUTO
-from ..policy import Approver, HookFailure, Policy
+from ..policy import Approver, HookFailure, Policy, PolicyObserver
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
-from ..runtime import Agent, AgentOptions, SecretResolver, fill_remote_secrets
+from ..runtime import Agent, AgentOptions, SecretResolver
+from ..tool_binding import fill_remote_secrets
 from .compose import crew_views
 from .context import CrewContext, CrewRun
 from .load import load_crew
@@ -42,6 +51,7 @@ async def create_crew(
     handlers: HandlerRegistry | None = None,
     tools: dict[str, ToolImplementation] | None = None,
     member_tools: dict[str, dict[str, ToolImplementation]] | None = None,
+    doubles: dict[str, ToolImplementation] | None = None,
     approve: Approver | None = None,
     secrets: SecretResolver | None = None,
     extensions: dict[str, ExtensionApplier] | None = None,
@@ -52,6 +62,8 @@ async def create_crew(
     remote: RemoteOptions | None = None,
     registry: RegistryResolver | None = None,
     lock: Lock | bool | str = AUTO,
+    observe: PolicyObserver | None = None,
+    instrumentation: list[Instrumentation] | Literal[False] | None = None,
 ) -> Crew:
     """Load (if given a path), validate and bind a crew.
 
@@ -62,17 +74,24 @@ async def create_crew(
     * `adapter`: the harness local members run on; `adapters`: a different one for some members, by name.
     * `handlers`: hook and guard handlers, for the crew and for every local member.
     * `tools`: function tool implementations shared by every local member; `member_tools`: for one
-      member, by member name then tool name, merged over `tools`.
+      member, by member name then tool name, merged over `tools`; `doubles`: stand-ins for local
+      members' tools by name (eval doubles; see `AgentOptions.doubles`).
     * `approve`, `secrets`, `extensions`, `ignore_extensions`, `on_hook_error`: as for `create_agent`.
     * `patterns`: the pattern strategies the host provides (default: `standard_patterns()`, which
       finds installed pattern packages).
     * `human`: reaches a person, for patterns that ask one (human@1).
     * `remote`: how remote members and remote tools are reached.
     * `registry`, `lock`: for loading by path.
+    * `observe`: sees every event the crew evaluates and every event of its local members' sessions.
+    * `instrumentation`: telemetry and run tracking, as for `create_agent`.
     """
     handlers = handlers or HandlerRegistry()
     secrets = secrets or os.environ.get
-    crew = source if isinstance(source, ResolvedCrew) else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
+    crew = (
+        source
+        if isinstance(source, ResolvedCrew)
+        else load_crew(source, registry=registry, handlers=handlers.catalog(), lock=lock)
+    )
     registry_ = patterns or standard_patterns()
     # The strategy for the crew's pattern and for every pattern nested in its block.
     strategies: dict[str, PatternStrategy] = {}
@@ -89,6 +108,8 @@ async def create_crew(
             )
         strategies[key] = strategy
 
+    member_blocks = [b for m in crew.members if m.kind == "local" for b in agent_blocks(m.agent)]
+    instruments = resolve_instrumentation(instrumentation, member_blocks)
     agents: dict[str, Agent] = {}
     bound_adapters: dict[str, HarnessAdapter] = {}
     connections: dict[str, RemoteConnection] = {}
@@ -103,22 +124,47 @@ async def create_crew(
                         adapter=member_adapter,
                         handlers=handlers,
                         tools={**(tools or {}), **(member_tools or {}).get(spec.name, {})},
+                        doubles=doubles or {},
                         approve=approve,
                         secrets=secrets,
                         extensions=extensions or {},
                         ignore_extensions=ignore_extensions or [],
                         on_hook_error=on_hook_error,
                         remote=remote,
+                        observe=observe,
+                        instrumentation=instruments,
                     ),
                 )
                 bound_adapters[spec.name] = member_adapter
-                members.append(CrewMember(spec.name, spec.description, "local", _capabilities_of(member_adapter), member_adapter.id, spec, spec.role))
+                members.append(
+                    CrewMember(
+                        spec.name,
+                        spec.description,
+                        "local",
+                        _capabilities_of(member_adapter),
+                        member_adapter.id,
+                        spec,
+                        spec.role,
+                    )
+                )
             else:
                 filled = fill_remote_secrets(spec.remote, secrets, f'remote member "{spec.name}"')
                 connection = await connect_remote(filled, remote)
                 connections[spec.name] = connection
-                description = spec.description if spec.description != spec.name else (connection.description or spec.name)
-                members.append(CrewMember(spec.name, description, "remote", connection.capabilities, f"remote:{filled.protocol}", spec, spec.role))
+                description = (
+                    spec.description if spec.description != spec.name else (connection.description or spec.name)
+                )
+                members.append(
+                    CrewMember(
+                        spec.name,
+                        description,
+                        "remote",
+                        connection.capabilities,
+                        f"remote:{filled.protocol}",
+                        spec,
+                        spec.role,
+                    )
+                )
 
         # Capabilities: the pattern's, the budget's, then whatever the runner asks for given the block.
         issues: list[UnsupportedIssue] = []
@@ -126,7 +172,13 @@ async def create_crew(
         def need(capability: str, names: list[str], pointer: str, why: str) -> None:
             for member in members:
                 if member.name in names and not member.capabilities.get(capability, False):  # type: ignore[misc]
-                    issues.append(UnsupportedIssue(f"crew.{capability}", pointer, f'member "{member.name}" ({member.runs_on}) lacks {capability}, which {why}'))
+                    issues.append(
+                        UnsupportedIssue(
+                            f"crew.{capability}",
+                            pointer,
+                            f'member "{member.name}" ({member.runs_on}) lacks {capability}, which {why}',
+                        )
+                    )
 
         everyone = [m.name for m in members]
         if crew.limits.budget_usd is not None:
@@ -149,7 +201,14 @@ async def create_crew(
             with contextlib.suppress(Exception):
                 await connection.close()
         raise
-    options = _CrewOptions(handlers, approve, on_hook_error, human)
+    crew_blocks = {k: v for b in member_blocks for k, v in b.items()}
+    crew_observe = compose_observers(
+        observe,
+        bind_instrumentation(
+            instruments, InstrumentedTarget("crew", crew.name, secrets, blocks=crew_blocks, version=crew.version)
+        ),
+    )
+    options = _CrewOptions(handlers, approve, on_hook_error, human, crew_observe)
     return Crew(crew, strategies, members, agents, bound_adapters, connections, options)
 
 
@@ -159,6 +218,7 @@ class _CrewOptions:
     approve: Approver | None
     on_hook_error: Callable[[HookFailure], None] | None
     human: HumanChannel | None
+    observe: PolicyObserver | None = None
 
 
 class Crew:
@@ -196,14 +256,33 @@ class Crew:
         `on_event` receives each delivered message, and text as streaming members produce it.
         """
         run_id = str(uuid.uuid4())
-        policy = Policy(self.definition, SessionInfo(run_id, self.definition.name, {}), self._options.handlers, self._options.approve, self._options.on_hook_error)
+        policy = Policy(
+            self.definition,
+            SessionInfo(run_id, self.definition.name, {}),
+            self._options.handlers,
+            self._options.approve,
+            self._options.on_hook_error,
+            observe=self._options.observe,
+        )
         start = await policy.evaluate("on_crew_start", {"input": input})
         if start.verdict == "deny":
             raise SessionDeniedError("on_crew_start", start.reason)
 
-        run = CrewRun(self, run_id, policy, self._agents, self._connections, self._strategies, self._options.handlers, self._options.human, on_event)
+        run = CrewRun(
+            self,
+            run_id,
+            policy,
+            self._agents,
+            self._connections,
+            self._strategies,
+            self._options.handlers,
+            self._options.human,
+            on_event,
+        )
         context = CrewContext(run, self.definition, input)
-        strategy = self._strategies[f"{self.definition.pattern.id}@{int(self.definition.pattern.version.split('.')[0])}"]
+        strategy = self._strategies[
+            f"{self.definition.pattern.id}@{int(self.definition.pattern.version.split('.')[0])}"
+        ]
         result: CrewResult | None = None
 
         async def work() -> CrewResult:
@@ -218,11 +297,15 @@ class Crew:
                 try:
                     result = await asyncio.wait_for(work(), timeout / 1000)
                 except TimeoutError as error:
-                    raise CrewLimitError("timeout", f'crew "{self.definition.name}" ran past its {timeout} ms timeout') from error
+                    raise CrewLimitError(
+                        "timeout", f'crew "{self.definition.name}" ran past its {timeout} ms timeout'
+                    ) from error
             return result
         finally:
             await context.stop_all()
-            end: dict[str, Any] = {"status": result.status, "text": result.text} if result is not None else {"status": "failed"}
+            end: dict[str, Any] = (
+                {"status": result.status, "text": result.text} if result is not None else {"status": "failed"}
+            )
             if result is not None and result.decision is not None:
                 end["decision"] = result.decision
             await policy.evaluate("on_crew_end", end)
@@ -234,4 +317,13 @@ class Crew:
                 await connection.close()
 
 
-__all__ = ["Crew", "CrewContext", "CrewEvent", "CrewMember", "CrewResult", "PatternRegistry", "create_crew", "message_refused"]
+__all__ = [
+    "Crew",
+    "CrewContext",
+    "CrewEvent",
+    "CrewMember",
+    "CrewResult",
+    "PatternRegistry",
+    "create_crew",
+    "message_refused",
+]

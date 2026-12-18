@@ -1,11 +1,12 @@
 ---
 title: Examples
-description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee, a crew for every other pattern, a mixed local and remote crew and a crew guarded by Kest, each validated and locked in CI.
+description: The complete agents and crews in the repository's examples directory, from a three-line minimal agent to an orchestrator crew, a committee, a crew for every other pattern, a mixed local and remote crew and a crew guarded by Kest, each validated and locked in CI, and the eval suites beside them.
 ---
 
 import { Code } from '@astrojs/starlight/components';
 import minimal from '../../../../../examples/minimal/config.yaml?raw';
 import supportDesk from '../../../../../examples/support-desk/config.yaml?raw';
+import supportDeskEvals from '../../../../../examples/support-desk/evals/refunds.yaml?raw';
 import reviewer from '../../../../../examples/reviewer/config.yaml?raw';
 import testRunner from '../../../../../examples/reviewer/agents/test-runner.yaml?raw';
 import persona from '../../../../../examples/persona/config.yaml?raw';
@@ -13,9 +14,11 @@ import mcpHeavy from '../../../../../examples/mcp-heavy/config.yaml?raw';
 import handlers from '../../../../../examples/handlers.yaml?raw';
 import remoteTool from '../../../../../examples/remote-tool/config.yaml?raw';
 import tieredSupport from '../../../../../examples/tiered-support/config.yaml?raw';
+import telemetry from '../../../../../examples/telemetry/config.yaml?raw';
 import longResearcher from '../../../../../examples/long-researcher/config.yaml?raw';
 import researchCrew from '../../../../../examples/research-crew/crew.yaml?raw';
 import designReview from '../../../../../examples/design-review/crew.yaml?raw';
+import designReviewEvals from '../../../../../examples/design-review/evals/decisions.yaml?raw';
 import mixedCrew from '../../../../../examples/mixed-crew/crew.yaml?raw';
 import parallelReview from '../../../../../examples/parallel-review/crew.yaml?raw';
 import hierarchyLaunch from '../../../../../examples/hierarchy-launch/crew.yaml?raw';
@@ -25,7 +28,7 @@ import approvalCrew from '../../../../../examples/approval-crew/crew.yaml?raw';
 import kestCrew from '../../../../../examples/kest-crew/crew.yaml?raw';
 import kestOperator from '../../../../../examples/kest-crew/agents/operator.yaml?raw';
 
-These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run agentspec:validate-examples` and `agentspec:lock-check`), and runs every adapter's crew conformance scenarios against the same patterns offline.
+These are the files in the repository's `examples/` directory, included here when the site builds. CI validates every one of them and checks their lock files (`moon run agentspec:validate-examples` and `agentspec:lock-check`), runs their eval suites on the reference adapter (`adapter:eval-examples`), and runs every adapter's crew conformance scenarios against the same patterns offline.
 
 ## minimal
 
@@ -35,13 +38,17 @@ The smallest valid agent: a spec, a name and a prompt.
 
 ## support-desk
 
-The agent every harness adapter runs as its example: params, two function tools, a skill, an audit hook, an `ask` guard on refunds and a persona.
+The agent every harness adapter runs as its example: params, two function tools, a skill, an audit hook, an `ask` guard on refunds, a persona, [catalogue metadata](/spec/metadata/) with a `file:` icon and starter prompts, and an [eval suite](/evals/overview/).
 
 <Code code={supportDesk} lang="yaml" title="examples/support-desk/config.yaml" />
 
+Its eval suite, which `agentspec eval examples/support-desk/config.yaml` runs offline:
+
+<Code code={supportDeskEvals} lang="yaml" title="examples/support-desk/evals/refunds.yaml" />
+
 ## reviewer
 
-A pull-request reviewer that uses most of the spec: a prompt from a file, model preferences with a minimum context, params, a function tool, a sub-agent, a tool set, registry and local skills, hooks, and guards including a guard set.
+A pull-request reviewer that uses most of the spec: a prompt from a file, model preferences with a minimum context, params, a function tool, a sub-agent, a tool set, registry and local skills, hooks, guards including a guard set, and catalogue metadata with [localised strings](/spec/metadata/#localised-strings).
 
 <Code code={reviewer} lang="yaml" title="examples/reviewer/config.yaml" />
 
@@ -73,6 +80,12 @@ One agent file for every plan. Its [params](/spec/params/) fill the prompt, a to
 
 <Code code={tieredSupport} lang="yaml" title="examples/tiered-support/config.yaml" />
 
+## telemetry
+
+An issue triager that declares the bundled [`otel@1`](/integrations/otel/) and [`mlops@1`](/integrations/mlops/) extensions: OpenTelemetry traces, metrics and logs whenever an OTLP endpoint is configured, and each session tracked as an MLflow run scored by a `labelled` evaluator. `run.ts` and `run.py` next to it run it on a scripted model.
+
+<Code code={telemetry} lang="yaml" title="examples/telemetry/config.yaml" />
+
 ## long-researcher
 
 A long-running agent with every session bounded by [limits](/spec/limits/) (turns, steps, tool calls, tokens, time and spend), a person asked before any limit is extended, [model fallback](/spec/model/#fallback) on outages and context overflow, and a [context policy](/spec/model/#context-policy) that compacts old turns while keeping the task statement and fetched sources verbatim. Switches and compactions are logged and guarded.
@@ -87,9 +100,13 @@ An [orchestrator crew](/crews/patterns/#orchestrator1): the lead delegates to a 
 
 ## design-review
 
-A [committee](/crews/patterns/#committee1) of three reviewers, one from the registry by `agent://`, who discuss over two blind rounds and vote; the chair breaks ties and writes the decision.
+A [committee](/crews/patterns/#committee1) of three reviewers, one from the registry by `agent://`, who discuss over two blind rounds and vote; the chair breaks ties and writes the decision. It carries catalogue metadata with a starter prompt, and an eval suite.
 
 <Code code={designReview} lang="yaml" title="examples/design-review/crew.yaml" />
+
+Its eval suite doubles every member, so the committee's real pattern and guards run offline:
+
+<Code code={designReviewEvals} lang="yaml" title="examples/design-review/evals/decisions.yaml" />
 
 ## parallel-review
 

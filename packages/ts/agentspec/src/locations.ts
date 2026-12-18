@@ -16,6 +16,8 @@ export const CORE_KEYS = [
   'skills',
   'hooks',
   'guards',
+  'metadata',
+  'evals',
   'limits',
 ] as const;
 
@@ -35,7 +37,7 @@ export const CORE_EVENTS = [
 ] as const;
 
 /** The fixed top-level keys of crew/v1. */
-export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'hooks', 'guards'] as const;
+export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'hooks', 'guards', 'metadata', 'evals'] as const;
 
 /** Hook and guard events defined by crew/v1. Patterns may add more. */
 export const CREW_EVENTS = ['on_crew_start', 'before_message', 'after_message', 'on_round_end', 'before_vote', 'on_crew_end'] as const;
@@ -57,6 +59,8 @@ export const CREW_V2_KEYS = [
   'limits',
   'hooks',
   'guards',
+  'metadata',
+  'evals',
 ] as const;
 
 /** Hook and guard events defined by crew/v2: crew/v1's, plus triggers, workflows, stages, commands and gates. Patterns may add more. */
@@ -143,7 +147,20 @@ export function referenceSites(doc: unknown): ReferenceSite[] {
       });
     }
   }
+  sites.push(...iconSites(doc));
   return sites;
+}
+
+/** A `file:` icon in `metadata` (agent/v1 §3.1.1): a reference like any other, so it is contained, hashed and locked. An `https://` icon is not a reference. */
+function iconSites(doc: JsonObject): ReferenceSite[] {
+  const icon = isObject(doc.metadata) ? doc.metadata.icon : undefined;
+  return typeof icon === 'string' && icon.startsWith('file:') ? [{ pointer: '/metadata/icon', raw: icon, options: { fileOnly: true } }] : [];
+}
+
+/** The eval suites a file names in `evals` (EVALS_SPEC.md §1). Not reference sites of the file: runtimes ignore them and its lock does not list them. */
+export function evalsSites(doc: unknown): ReferenceSite[] {
+  if (!isObject(doc) || !Array.isArray(doc.evals)) return [];
+  return doc.evals.map((raw, i) => ({ pointer: pointer(['evals', i]), raw, options: { kind: 'evals' } }));
 }
 
 /** Every reference site in a crew document: its pattern and its members' agent files. */
@@ -156,6 +173,7 @@ export function crewReferenceSites(doc: unknown): ReferenceSite[] {
       if (isObject(member) && 'agent' in member) sites.push({ pointer: pointer(['members', name, 'agent']), raw: member.agent, options: { kind: 'agent' } });
     }
   }
+  sites.push(...iconSites(doc));
   return sites;
 }
 

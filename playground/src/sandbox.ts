@@ -19,7 +19,8 @@ export const LIMITS = {
 } as const;
 
 const PATH = /^[A-Za-z0-9_-][A-Za-z0-9._-]*(\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$/;
-const EXTENSIONS = /\.(ya?ml|md|txt|json|rego|cedar)$/;
+// `.svg` for a `file:` icon (agent/v1 §3.1.1); the validator refuses an SVG that is not safe to render.
+const EXTENSIONS = /\.(ya?ml|md|txt|json|rego|cedar|svg)$/;
 
 /** A problem with the request itself, before any file is read: answered with 400. */
 export class RequestError extends Error {
@@ -41,7 +42,7 @@ export function checkFiles(files: unknown, entry: unknown): { files: Record<stri
   const out: Record<string, string> = {};
   for (const [path, text] of entries) {
     if (!PATH.test(path) || path.split('/').some((part) => part === '..' || part === '.')) throw new RequestError(`bad file path "${path}"`);
-    if (!EXTENSIONS.test(path)) throw new RequestError(`"${path}": only .yaml, .yml, .md, .txt, .json, .rego and .cedar files`);
+    if (!EXTENSIONS.test(path)) throw new RequestError(`"${path}": only .yaml, .yml, .md, .txt, .json, .rego, .cedar and .svg files`);
     if (typeof text !== 'string') throw new RequestError(`"${path}" must be text`);
     const bytes = Buffer.byteLength(text);
     if (bytes > LIMITS.fileBytes) throw new RequestError(`"${path}" is over ${LIMITS.fileBytes / 1024} KB`);

@@ -142,7 +142,9 @@ def _resolve_document(
     base_dir: str | None,
     stack: list[str],
 ) -> ResolvedAgent:
-    validation = validate_agent(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
+    validation = validate_agent(
+        doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock, ignore_evals=True
+    )
     if not validation.valid:
         raise AgentLoadError(file, validation.diagnostics)
     state = _State(registry, handlers, lock, base_dir, file, stack)
@@ -175,6 +177,7 @@ def _resolve_document(
     return ResolvedAgent(
         name=str(doc["name"]),
         prompt=prompt or "",
+        prompt_ref=doc["prompt_ref"] if isinstance(doc.get("prompt_ref"), str) else None,
         params=dict(doc.get("params") or {}),
         tools=tools,
         mcp=mcp,
@@ -189,6 +192,7 @@ def _resolve_document(
         model=model_preferences(model) if isinstance(model, dict) else None,
         limits=parse_limits(doc.get("limits")),
         lock=lock,
+        metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,
     )
 
 

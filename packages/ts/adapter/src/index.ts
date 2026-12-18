@@ -1,6 +1,7 @@
 export type {
   BoundTool,
   DelegationGate,
+  TokenUsage,
   HarnessAdapter,
   HarnessSession,
   HarnessTurn,
@@ -33,10 +34,24 @@ export {
   UnsupportedFeatureError,
   type UnsupportedIssue,
 } from './errors.ts';
-export { defaultExtensionAppliers, emojiApplier, personaApplier, type ExtensionApplier, type ExtensionEffect } from './extensions.ts';
+export { defaultExtensionAppliers, emojiApplier, instrumentationApplier, personaApplier, type ExtensionApplier, type ExtensionEffect } from './extensions.ts';
+export {
+  agentBlocks,
+  bindInstrumentation,
+  composeObservers,
+  defaultInstrumentation,
+  INSTRUMENTATION_PACKAGES,
+  otelWanted,
+  resolveInstrumentation,
+  type Instrumentation,
+  type InstrumentedTarget,
+} from './instrumentation.ts';
 export {
   HandlerRegistry,
   type GateDecision,
+  type JudgeHandler,
+  type JudgeRequest,
+  type JudgeResult,
   type GateHandler,
   type GateRequest,
   type GateVerdict,
@@ -46,6 +61,7 @@ export {
   type HookHandler,
   type PolicyEvent,
   type SessionInfo,
+  type SessionParent,
   type Verdict,
 } from './handlers.ts';
 export { agentForSession } from './session-agent.ts';
@@ -99,6 +115,7 @@ export {
   type TurnResult,
 } from './runtime.ts';
 export { materializeSkills } from './skills.ts';
+export { agentCard, localize, type AgentCard, type AgentCardOptions } from './a2a-card.ts';
 export type * from './types.ts';
 export { Crew, createCrew, type CrewEvent, type CrewMember, type CrewOptions, type CrewResult, type CrewRunOptions } from './crew/runtime.ts';
 export { CrewContext, type CrewRun, type Outgoing } from './crew/context.ts';

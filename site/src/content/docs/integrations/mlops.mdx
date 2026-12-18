@@ -1,0 +1,87 @@
+---
+title: Run tracking (MLflow, Langfuse, W&B)
+description: The bundled mlops@1 extension records each agent run, its evaluation scores and the prompt and model versions that produced it, in MLflow, Langfuse or Weights & Biases through a named exporter. Agent files name the exporter, never credentials.
+---
+
+The `mlops@1` extension turns every session of an agent into a tracked run: what went in, what it used, how it scored and exactly which prompt and model produced it. Runs go to [MLflow](https://mlflow.org/), [Langfuse](https://langfuse.com/) or [Weights & Biases](https://wandb.ai/) through an exporter the agent file names. The file never holds a tracking server's address or credentials; the runtime does.
+
+## Declare it
+
+```yaml base=examples/telemetry
+spec: agent/v1
+name: triage
+prompt_ref: file:./prompts/triage.md
+extensions: [mlops@1]
+model: { prefer: [claude-sonnet] }
+mlops:
+  exporter: mlflow                      # mlflow, langfuse, wandb, or one the host registers
+  experiment: issue-triage              # MLflow experiment, W&B project or Langfuse tag; default the agent's name
+  tags: { team: support }
+  params: true                          # record the session's params (default)
+  capture_content: false                # record the input and final output (default off)
+  evaluators: [labelled, brief]         # score each run with these when it ends
+```
+
+```sh
+npm install @agentspec/mlops            # TypeScript
+pip install agentspec-mlops             # Python
+```
+
+An agent whose file has an `mlops:` block gets run tracking without further code: `createAgent` and `createCrew` (and `create_agent`, `create_crew`) load the package and attach it. If the package is not installed, the exporter is unknown, an evaluator is not registered or a credential is missing, the agent fails to bind rather than run untracked.
+
+## Exporters and their credentials
+
+Each exporter reads its endpoint and credentials from the runtime's secrets (the environment by default):
+
+| Exporter | Reads | Records |
+| --- | --- | --- |
+| `mlflow` | `MLFLOW_TRACKING_URI`; `MLFLOW_TRACKING_TOKEN`, or `MLFLOW_TRACKING_USERNAME` and `MLFLOW_TRACKING_PASSWORD` | An MLflow run in the experiment (created if missing): params, metrics (`score.<name>` for scores), tags, and its status (`FINISHED`, `FAILED`, `KILLED` for a denied run). |
+| `langfuse` | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` (default `https://cloud.langfuse.com`) | A trace (params, versions and metrics as metadata; the prompt hash as its release; a crew run as its session), a generation with the tokens and cost, and a score per evaluation score. |
+| `wandb` | `WANDB_API_KEY`; `WANDB_ENTITY` and `WANDB_BASE_URL` when set | A W&B run in the project: params and versions as its config, metrics and scores as its summary, a crew run as its group. |
+
+## What a run records
+
+| Field | From |
+| --- | --- |
+| `param.<name>` | The session's params. |
+| `agent.version` | The agent file's `version`. |
+| `prompt.sha256` | The content hash of the prompt template. |
+| `prompt.ref`, `prompt.integrity` | The file's `prompt_ref` and its integrity in the lock file. |
+| `lock.sha256` | The hash of the lock file the agent was held to, which pins every other part. |
+| `model.prefer`, `model.reasoning` | What the file asked for. |
+| `model.used` | The models the harness reported answering. |
+| `turns`, `tool_calls`, `input_tokens`, `output_tokens`, `cost_usd`, `guard_denials`, `duration_s` | Counted over the session. |
+| `score.<name>` | Each evaluator's score, and scores added later. |
+
+Two runs with the same `prompt.sha256` and `lock.sha256` used the same prompt and parts, so you can compare their scores across model or param changes.
+
+## Evaluators and late scores
+
+Evaluators are host code, registered by the names files use. Each gets the finished run and returns a number or named scores:
+
+```ts
+import { registerEvaluator, scoreRun } from '@agentspec/mlops';
+
+registerEvaluator('labelled', (run) => (/^(bug|feature|question):/.test(run.output ?? '') ? 1 : 0));
+
+// A score computed after the run ended (a human review, an offline eval):
+await scoreRun(session.id, { name: 'human', value: 0.8, comment: 'right label, thin reason' });
+```
+
+```python
+from agentspec_mlops import Score, register_evaluator, score_run
+
+register_evaluator("labelled", lambda run: 1.0 if run.output and run.output.startswith("bug:") else 0.0)
+await score_run(session.id, Score("human", 0.8))
+```
+
+A failed export or evaluator never fails the run; it is reported (a warning by default, or your `onError`). For a backend we do not ship, register an exporter: an object with `export(run)` and `score(run, exported, scores)`, built from the runtime's secrets:
+
+```ts
+import { mlops } from '@agentspec/mlops';
+
+const tracking = mlops({ exporters: { warehouse: ({ secrets }) => new WarehouseExporter(secrets('WAREHOUSE_URL')) } });
+const agent = await createAgent('config.yaml', { adapter, instrumentation: [tracking] });
+```
+
+Pair it with [`otel@1`](/integrations/otel/) for traces of the same runs; [`examples/telemetry`](https://github.com/chrisjowen/agentspec/tree/main/examples/telemetry) declares both.

@@ -1,0 +1,17 @@
+spec: agent/v1
+name: researcher
+prompt: You research with your tools.
+tools:
+  helper:
+    type: agent
+    description: A helper that takes notes.
+    ref: file:./helper.yaml
+mcp:
+  files:
+    command: node
+    args: [files-mcp.mjs]
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { mcp: files }
+evals: [file:./evals.yaml]

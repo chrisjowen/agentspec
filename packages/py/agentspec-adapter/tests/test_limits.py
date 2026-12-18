@@ -67,8 +67,8 @@ class TestLimitsInTheRuntime:
         )
         result = await session.turn("Go.")
         assert (result.status, result.limit) == ("limit-exceeded", "tokens.input")
-        assert session.usage.tokens == Tokens(160, 20, 180)
-        assert session.usage.cost_usd == 0.5
+        assert session.counters.tokens == Tokens(160, 20, 180)
+        assert session.counters.cost_usd == 0.5
         assert model.pending == 1
         await session.close()
 
@@ -91,7 +91,7 @@ class TestLimitsInTheRuntime:
         assert (second.status, second.ended) == ("limit-exceeded", True)
         await session.close()
         assert seen[0].data["reason"] == "limit-exceeded"
-        assert seen[0].data["usage"].turns == 1
+        assert seen[0].data["counters"].turns == 1
 
     async def test_reports_the_counters_on_every_ok_turn(self, tmp_path: Path) -> None:
         config = write(
@@ -107,8 +107,8 @@ class TestLimitsInTheRuntime:
         )
         result = await agent.run("go")
         assert result.status == "ok"
-        assert result.usage is not None
-        usage = result.usage
+        assert result.counters is not None
+        usage = result.counters
         assert (usage.turns, usage.steps, usage.tool_calls, usage.tokens, usage.cost_usd) == (1, 2, 1, Tokens(12, 3, 15), 0)
 
     async def test_refuses_a_budget_on_a_harness_that_does_not_report_cost(self, tmp_path: Path) -> None:
@@ -157,7 +157,7 @@ class TestLimitsInTheRuntime:
         result = await session.turn("Go.")
         assert result.status == "ok"
         # The sub-agent's own answer was withheld, but what it cost still rolled into the parent.
-        assert session.usage.cost_usd == 0.2
+        assert session.counters.cost_usd == 0.2
         await session.close()
 
     async def test_a_wall_clock_limit_cancels_an_in_flight_sub_agents_own_tool_call_too(self, tmp_path: Path) -> None:

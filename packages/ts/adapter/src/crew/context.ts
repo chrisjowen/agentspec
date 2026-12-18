@@ -177,6 +177,7 @@ export class CrewContext {
     const session = await this.#run.agents.get(name)!.startSession({
       params: spec.params,
       sessionId: `${this.runId}:${name}${this.#scope}`,
+      parent: { id: this.runId },
       promptAppend: spec.overrides.promptAppend,
       limits: spec.overrides.limits,
       ...extra,
@@ -283,7 +284,7 @@ export class CrewContext {
     const member = this.member(to);
     if (member.spec.kind !== 'local') throw new Error(`member "${to}" is remote and cannot be a native sub-agent`);
     const spec: LocalMemberSpec = member.spec;
-    const plan = this.#run.agents.get(to)!.plan({ params: spec.params, sessionId: `${this.runId}:${to}${this.#scope}`, promptAppend: spec.overrides.promptAppend, limits: spec.overrides.limits });
+    const plan = this.#run.agents.get(to)!.plan({ params: spec.params, sessionId: `${this.runId}:${to}${this.#scope}`, parent: { id: this.runId }, promptAppend: spec.overrides.promptAppend, limits: spec.overrides.limits });
     const reportsUsage = this.#run.agents.get(from)!.adapter.crew.delegate_usage_reporting === true;
     const delegate = new NativeDelegate(to, plan.policy, plan.params, plan.limits, reportsUsage);
     this.#native.set(to, delegate);

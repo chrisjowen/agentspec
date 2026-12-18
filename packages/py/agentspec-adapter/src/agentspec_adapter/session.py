@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from agentspec import LimitCap
 
-from .adapter import HarnessSession, HarnessTurn
+from .adapter import HarnessSession, HarnessTurn, TokenUsage
 from .errors import SessionDeniedError
 from .fallback import ModelError, ModelErrorClass, ModelFallback, ModelSwitch
 from .limits import LimitExceededError, ReportedUsage, SessionMeter, Usage
@@ -33,8 +33,10 @@ class TurnResult:
     ended: bool = False
     #: What the turn cost, when the harness reports it (`ok` turns only).
     cost_usd: float | None = None
+    #: The model and tokens the turn used, when the harness reports them (`ok` turns only). Telemetry and run tracking read it.
+    usage: TokenUsage | None = None
     #: The session's counters after the turn (§7.5); not on `denied` turns, which never reach the harness.
-    usage: Usage | None = None
+    counters: Usage | None = None
     #: The model family that answered (§5.4), when the adapter reports it (`ok` turns only).
     model: str | None = None
     #: Model switches made during the turn, when there were any (`ok` and `failed` turns).
@@ -73,7 +75,7 @@ class AgentSession:
         return self._ended is not None
 
     @property
-    def usage(self) -> Usage:
+    def counters(self) -> Usage:
         """The session's counters (§7.5)."""
         return self._meter.counters
 
@@ -108,13 +110,18 @@ class AgentSession:
         if self._meter.tripped is not None:
             return self._limited(self._meter.tripped)
         turn = sent if isinstance(sent, HarnessTurn) else HarnessTurn(sent)
-        reported = turn.usage or ReportedUsage()
-        self._meter.settle_turn(ReportedUsage(reported.input_tokens, reported.output_tokens, turn.cost_usd))
+        used = turn.usage or TokenUsage()
+        self._meter.settle_turn(ReportedUsage(used.input_tokens, used.output_tokens, turn.cost_usd))
 
         response = turn.text
         decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
+        spent: dict[str, Any] = {}
+        if turn.cost_usd is not None:
+            spent["cost_usd"] = turn.cost_usd
+        if turn.usage is not None:
+            spent["usage"] = turn.usage
         after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None}
+            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
         )
         if after.verdict == "deny":
             self._ended = "denied"
@@ -124,7 +131,7 @@ class AgentSession:
                 event="before_response",
                 reason=decision.reason or "withheld",
                 ended=self.ended,
-                usage=self._meter.counters,
+                counters=self._meter.counters,
                 cost_usd=turn.cost_usd,
             )
         switches = self._fallback.turn_switches
@@ -133,7 +140,8 @@ class AgentSession:
             text=response,
             ended=self.ended,
             cost_usd=turn.cost_usd,
-            usage=self._meter.counters,
+            usage=turn.usage,
+            counters=self._meter.counters,
             model=self._fallback.current,
             switches=switches or None,
         )
@@ -141,7 +149,7 @@ class AgentSession:
     def _limited(self, error: LimitExceededError) -> TurnResult:
         if self._meter.session_ended:
             self._ended = "limit-exceeded"
-        return TurnResult("limit-exceeded", reason=str(error), ended=self.ended, usage=self._meter.counters, limit=error.limit)
+        return TurnResult("limit-exceeded", reason=str(error), ended=self.ended, counters=self._meter.counters, limit=error.limit)
 
     def _failed(self, error: ModelError) -> TurnResult:
         switches = self._fallback.turn_switches
@@ -149,7 +157,7 @@ class AgentSession:
             "failed",
             reason=str(error),
             ended=self.ended,
-            usage=self._meter.counters,
+            counters=self._meter.counters,
             switches=switches or None,
             error=error.error_class,
         )
@@ -172,4 +180,4 @@ class AgentSession:
             return
         self._closed = True
         await self._harness.close()
-        await self.policy.evaluate("on_session_end", {"reason": self._ended or "closed", "usage": self._meter.counters})
+        await self.policy.evaluate("on_session_end", {"reason": self._ended or "closed", "counters": self._meter.counters})

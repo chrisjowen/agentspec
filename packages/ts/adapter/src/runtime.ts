@@ -7,7 +7,8 @@ import { ContextManager, type Summarizer } from './context.ts';
 import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { ModelFallback } from './fallback.ts';
-import { HandlerRegistry } from './handlers.ts';
+import { HandlerRegistry, type SessionParent } from './handlers.ts';
+import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { SessionMeter, tightenLimits, type LimitCap } from './limits.ts';
 import { loadAgent } from './load.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
@@ -28,6 +29,8 @@ export interface AgentOptions {
   handlers?: HandlerRegistry | undefined;
   /** Implementations of the agent's function tools (including tool-set tools), by name. */
   tools?: Record<string, ToolImplementation> | undefined;
+  /** Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation, sub-agent or remote agent (eval doubles). */
+  doubles?: Record<string, ToolImplementation> | undefined;
   /** Decides guard `ask` verdicts. Without one, `ask` denies. */
   approve?: Approver | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
@@ -41,6 +44,12 @@ export interface AgentOptions {
   onHookError?: ((failure: HookFailure) => void) | undefined;
   /** Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run. */
   observe?: PolicyObserver | undefined;
+  /**
+   * Telemetry and run tracking for every session. Default: `@agentspec/otel` when an OTLP endpoint
+   * is configured and `@agentspec/mlops` when the file has an `mlops` block (see defaultInstrumentation).
+   * `false` turns both off.
+   */
+  instrumentation?: Instrumentation[] | false | undefined;
   /** For loading by path: the registry for registry references. */
   registry?: RegistryResolver | undefined;
   /** For loading by path: the lock to hold references to (default: the sibling .lock file). */
@@ -54,6 +63,8 @@ export interface AgentOptions {
 export interface SessionOptions {
   params?: Record<string, unknown>;
   sessionId?: string;
+  /** The session or crew run this one is started from, for telemetry. */
+  parent?: SessionParent | undefined;
   /** Aborts the turn, e.g. a calling session's own wall-clock limit, for a sub-agent run. */
   signal?: AbortSignal;
 }
@@ -81,10 +92,16 @@ export async function createAgent(source: string | ResolvedAgent, options: Agent
     typeof source === 'string'
       ? await loadAgent(source, { registry: options.registry, handlers: handlers.catalog(), lock: options.lock })
       : source;
-  return Agent.bind(resolved, { ...options, handlers });
+  const instrumentation = await resolveInstrumentation(options.instrumentation, agentBlocks(resolved));
+  return Agent.bind(resolved, { ...options, handlers, instrumentation });
 }
 
 type BoundOptions = AgentOptions & { handlers: HandlerRegistry };
+
+/** The extension blocks an agent file carries, by key. */
+function blocksOf(definition: ResolvedAgent): Record<string, unknown> {
+  return Object.assign({}, ...definition.extensions.map((e) => e.blocks));
+}
 
 export class Agent {
   readonly definition: ResolvedAgent;
@@ -92,13 +109,21 @@ export class Agent {
   readonly #options: BoundOptions;
   readonly #subAgents: Map<string, Agent>;
   readonly #appliers: Record<string, ExtensionApplier>;
+  readonly #observe: PolicyObserver | undefined;
 
-  private constructor(definition: ResolvedAgent, options: BoundOptions, subAgents: Map<string, Agent>, appliers: Record<string, ExtensionApplier>) {
+  private constructor(
+    definition: ResolvedAgent,
+    options: BoundOptions,
+    subAgents: Map<string, Agent>,
+    appliers: Record<string, ExtensionApplier>,
+    observe: PolicyObserver | undefined,
+  ) {
     this.definition = definition;
     this.adapter = options.adapter;
     this.#options = options;
     this.#subAgents = subAgents;
     this.#appliers = appliers;
+    this.#observe = observe;
   }
 
   static async bind(definition: ResolvedAgent, options: BoundOptions): Promise<Agent> {
@@ -119,19 +144,30 @@ export class Agent {
     if (summarizer && 'handler' in summarizer && !options.summarizers?.[summarizer.handler]) {
       throw new BindingError(`no summariser "${summarizer.handler}" (model.context.summarizer.handler) is registered`);
     }
-    const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name]).map((t) => t.name);
+    const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
 
     // Check every secret is available now; sessions fill their own copies, so the definition keeps its placeholders.
     for (const server of definition.mcp) fillSecrets(structuredClone(server), options.secrets ?? envSecrets);
-    for (const tool of definition.tools) if (tool.kind === 'remote') fillRemoteSecrets(tool.remote, options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
+    for (const tool of definition.tools) {
+      if (tool.kind === 'remote' && !options.doubles?.[tool.name]) fillRemoteSecrets(structuredClone(tool.remote), options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
+    }
     await options.adapter.prepare(definition);
+    const instrumented = bindInstrumentation(options.instrumentation || [], {
+      kind: 'agent',
+      name: definition.name,
+      ...(definition.version !== undefined ? { version: definition.version } : {}),
+      blocks: blocksOf(definition),
+      agent: definition,
+      ...(definition.lock ? { lock: definition.lock } : {}),
+      secrets: options.secrets ?? envSecrets,
+    });
 
     const subAgents = new Map<string, Agent>();
     for (const tool of definition.tools) {
-      if (tool.kind === 'agent') subAgents.set(tool.name, await Agent.bind(tool.agent, options));
+      if (tool.kind === 'agent' && !options.doubles?.[tool.name]) subAgents.set(tool.name, await Agent.bind(tool.agent, options));
     }
-    return new Agent(definition, options, subAgents, appliers);
+    return new Agent(definition, options, subAgents, appliers, composeObservers(options.observe, instrumented));
   }
 
   /** Start a session: validate params, run `on_session_start`, then open the harness session. */
@@ -153,11 +189,12 @@ export class Agent {
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
-    const policy = new Policy(definition, { id: sessionId, agent: definition.name, params }, {
+    const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
+    const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
-      observe: this.#options.observe,
+      observe: this.#observe,
     });
     const prompt = this.#prompt(definition, params);
     const limits = tightenLimits(definition.limits, options.limits);
@@ -209,13 +246,15 @@ export class Agent {
 
   #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, meter: SessionMeter): BoundTool[] {
     return definition.tools.map((tool): BoundTool => {
-      if (tool.kind === 'function') {
-        const impl = this.#options.tools![tool.name]!;
+      const double = this.#options.doubles?.[tool.name];
+      if (tool.kind === 'function' || double) {
+        const impl = double ?? this.#options.tools![tool.name]!;
         return {
           name: tool.name,
           description: tool.description,
-          parameters: tool.parameters,
-          kind: 'function',
+          parameters: tool.kind === 'function' ? tool.parameters : { type: 'object', properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] },
+          kind: tool.kind === 'function' ? 'function' : 'agent',
+          ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
           // A wall-clock limit cancels the call as well as the harness's own signal.
           invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: definition.name, params, signal: signal ? AbortSignal.any([signal, meter.signal]) : meter.signal })),
         };
@@ -255,11 +294,12 @@ export class Agent {
           required: ['prompt'],
         },
         invoke: async (args, signal) => {
+          const params = (args.params as Record<string, unknown> | undefined) ?? {};
           // A wall-clock limit cancels the sub-agent's run too, as well as the harness's own signal.
           const combined = signal ? AbortSignal.any([signal, meter.signal]) : meter.signal;
-          const result = await sub.run(String(args.prompt ?? ''), { params: (args.params as Record<string, unknown> | undefined) ?? {}, signal: combined });
+          const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name }, signal: combined });
           // What a sub-agent spends counts against the calling session too (§7.5).
-          if ('usage' in result) meter.addSpend(result.usage);
+          if ('counters' in result) meter.addSpend(result.counters);
           return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
         },
       };

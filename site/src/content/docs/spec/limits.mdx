@@ -44,7 +44,7 @@ Limits are a runtime layer: they are enforced before the agent's guards, so no g
 
 ### Extending a limit with `on_limit`
 
-Before a trip takes effect the runtime fires `on_limit` with `{ limit, cap, used, usage }`. When at least one guard is attached and none denies, the limit grows by its declared value once and the session goes on; the next trip asks again. An `ask` puts the decision in front of a person:
+Before a trip takes effect the runtime fires `on_limit` with `{ limit, cap, used, counters }`. When at least one guard is attached and none denies, the limit grows by its declared value once and the session goes on; the next trip asks again. An `ask` puts the decision in front of a person:
 
 ```yaml
 limits: { max_steps: 20, budget_usd: 2 }
@@ -57,7 +57,7 @@ Without a guard on `on_limit`, a limit always applies.
 
 ## Reporting
 
-A session exposes its counters (`turns`, `steps`, `tool_calls`, `tokens`, `cost_usd`, elapsed time). Every turn result carries them, and `on_limit` and `on_session_end` see them, so a host, an evaluation or a trace can show "used 3.20 of 5.00 USD". In the TypeScript runtime they are `session.usage` and `result.usage`.
+A session exposes its counters (`turns`, `steps`, `tool_calls`, `tokens`, `cost_usd`, elapsed time). Every turn result carries them, and `on_limit` and `on_session_end` see them, so a host, an evaluation or a trace can show "used 3.20 of 5.00 USD". In the TypeScript runtime they are `session.counters` and `result.counters` (a turn's own model and tokens stay in `result.usage`).
 
 ## Harnesses
 

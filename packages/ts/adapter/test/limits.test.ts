@@ -32,8 +32,8 @@ describe('limits in the runtime', () => {
     const result = await session.turn('Go.');
     assert.equal(result.status, 'limit-exceeded');
     assert.equal(result.status === 'limit-exceeded' ? result.limit : undefined, 'tokens.input');
-    assert.deepEqual(session.usage.tokens, { input: 160, output: 20, total: 180 });
-    assert.equal(session.usage.costUsd, 0.5);
+    assert.deepEqual(session.counters.tokens, { input: 160, output: 20, total: 180 });
+    assert.equal(session.counters.costUsd, 0.5);
     assert.equal(model.pending, 1);
     await session.close();
   });
@@ -53,7 +53,7 @@ describe('limits in the runtime', () => {
     assert.deepEqual([second.status, second.ended], ['limit-exceeded', true]);
     await session.close();
     assert.equal(seen[0]?.data.reason, 'limit-exceeded');
-    assert.equal((seen[0]?.data.usage as { turns: number }).turns, 1);
+    assert.equal((seen[0]?.data.counters as { turns: number }).turns, 1);
   });
 
   it('reports the counters on every ok turn', async () => {
@@ -64,7 +64,7 @@ describe('limits in the runtime', () => {
     const result = await agent.run('go');
     assert.equal(result.status, 'ok');
     if (result.status !== 'ok') return;
-    assert.deepEqual({ ...result.usage, elapsedMs: 0 }, { turns: 1, steps: 2, toolCalls: 1, tokens: { input: 12, output: 3, total: 15 }, costUsd: 0, elapsedMs: 0 });
+    assert.deepEqual({ ...result.counters, elapsedMs: 0 }, { turns: 1, steps: 2, toolCalls: 1, tokens: { input: 12, output: 3, total: 15 }, costUsd: 0, elapsedMs: 0 });
   });
 
   it('refuses a budget on a harness that does not report cost (limit-unsupported)', async () => {
@@ -103,7 +103,7 @@ describe('limits in the runtime', () => {
     const result = await session.turn('Go.');
     assert.equal(result.status, 'ok');
     // The sub-agent's own answer was withheld, but what it cost still rolled into the parent.
-    assert.equal(session.usage.costUsd, 0.2);
+    assert.equal(session.counters.costUsd, 0.2);
     await session.close();
   });
 

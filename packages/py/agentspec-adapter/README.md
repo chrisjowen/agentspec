@@ -57,6 +57,13 @@ harness's own interception point. Guards follow §7.4:
 Tool implementations, guards, hooks and the approver may each be plain or async
 functions.
 
+`observe` sees every evaluated event as a `PolicyTrace` (each guard's verdict, the
+decision, each hook run). `instrumentation` attaches telemetry and run tracking to every
+agent, sub-agent, crew member and crew bound: by default [`agentspec-otel`](../agentspec-otel)
+whenever an OTLP endpoint is configured and [`agentspec-mlops`](../agentspec-mlops) whenever a
+file has an `mlops` block; `instrumentation=False` turns both off. A harness that knows the
+model and tokens of a turn returns them as `HarnessTurn(text, usage=TokenUsage(...))`.
+
 ## Crews
 
 `create_crew` loads a `crew/v1` file (its pattern from the registry, every local member's
@@ -68,7 +75,12 @@ silently: a member that lacks one fails the load with `UnsupportedFeatureError`.
 from agentspec import DirectoryRegistry
 from agentspec_adapter import create_crew
 
-crew = await create_crew("crew.yaml", DeepAgentsAdapter(), registry=DirectoryRegistry("registry", default_registry="agentspec"), handlers=handlers)
+crew = await create_crew(
+    "crew.yaml",
+    DeepAgentsAdapter(),
+    registry=DirectoryRegistry("registry", default_registry="agentspec"),
+    handlers=handlers,
+)
 result = await crew.run("Brief me on widgets.")
 print(result.status, result.text, [f"{m.from_}->{m.to}" for m in result.transcript])
 await crew.close()
@@ -88,6 +100,20 @@ plain HTTP; pass `RemoteOptions` to supply the HTTP or MCP client.
 
 An adapter declares its crew capabilities as `crew` and can return a `HarnessTurn` with
 `cost_usd` from `send` to support `limits.budget_usd`.
+
+## Evals and catalogue metadata
+
+`agentspec_adapter.evals` runs the eval suites an agent or crew/v1 file names in `evals`
+([`EVALS_SPEC.md`](../../../EVALS_SPEC.md)); `agentspec-py eval` is its command line, with the
+options, report and exit codes of the TypeScript `agentspec eval`. Every tool, MCP tool and crew
+member is answered by its double unless a case opts in with `live: true`; guards run for real
+with the host's handlers, and judges are handlers of kind `judge`
+(`HandlerRegistry().judge(name, fn)`). crew/v2 cases run on the TypeScript runner only, like the
+rest of crew/v2. Runtimes never read `evals`: `load_agent` and `load_crew` leave the suites
+unread.
+
+`ResolvedAgent.metadata` carries the agent's catalogue metadata (`SPEC.md` §3.1), which nothing
+in the runtime reads for behaviour; `agent_card(agent, url=...)` maps it onto an A2A agent card.
 
 ## Conformance
 

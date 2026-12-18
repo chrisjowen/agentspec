@@ -54,6 +54,8 @@
     },
     "hooks": { "$ref": "#/$defs/hooks" },
     "guards": { "$ref": "#/$defs/guards" },
+    "metadata": { "$ref": "#/$defs/metadata" },
+    "evals": { "$ref": "#/$defs/evals" },
     "limits": { "$ref": "#/$defs/limits" }
   },
   "patternProperties": {
@@ -589,6 +591,96 @@
     "guardList": {
       "type": "array",
       "items": { "$ref": "#/$defs/guardEntry" }
+    },
+    "metadata": {
+      "description": "Catalogue metadata (SPEC.md §3.1): how registries, galleries and UIs present this file. Never changes behaviour.",
+      "type": "object",
+      "properties": {
+        "title": { "description": "Display name.", "$ref": "#/$defs/localizedTitle" },
+        "owner": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "url": { "$ref": "#/$defs/httpUrl" },
+            "email": { "type": "string", "pattern": "^[^\\s@]+@[^\\s@]+$", "maxLength": 254 }
+          },
+          "additionalProperties": false
+        },
+        "license": { "description": "SPDX license expression.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }
+        },
+        "icon": {
+          "description": "A file: reference to a PNG or SVG (contained, hashed, locked), or an https:// URL that is never fetched.",
+          "anyOf": [{ "$ref": "#/$defs/fileRef" }, { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 2048 }]
+        },
+        "links": {
+          "type": "object",
+          "properties": {
+            "homepage": { "$ref": "#/$defs/httpUrl" },
+            "repository": { "$ref": "#/$defs/httpUrl" },
+            "docs": { "$ref": "#/$defs/httpUrl" },
+            "support": { "anyOf": [{ "$ref": "#/$defs/httpUrl" }, { "type": "string", "pattern": "^mailto:[^\\s]+$", "maxLength": 2048 }] }
+          },
+          "additionalProperties": false
+        },
+        "maturity": { "enum": ["experimental", "beta", "stable", "deprecated"] },
+        "starter_prompts": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/starterPrompt" }
+        },
+        "default_locale": { "description": "BCP 47 tag of plain strings; every localised string must have it. Default en.", "$ref": "#/$defs/locale" }
+      },
+      "additionalProperties": false
+    },
+    "starterPrompt": {
+      "type": "object",
+      "required": ["label", "prompt"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
+        "label": { "$ref": "#/$defs/localizedLabel" },
+        "prompt": { "$ref": "#/$defs/localizedPrompt" },
+        "params": { "description": "Values for the file's params, validated against their schemas.", "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "locale": { "type": "string", "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$" },
+    "localizedTitle": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 80 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 80 } }
+      ]
+    },
+    "localizedLabel": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 60 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 60 } }
+      ]
+    },
+    "localizedPrompt": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 2000 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 2000 } }
+      ]
+    },
+    "httpUrl": { "type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 2048 },
+    "evals": {
+      "description": "Eval suites (EVALS_SPEC.md): evals://<registry>/<name>[@<version>][#sha256-<hex>] or file:<path>. Runtimes ignore this field, and the lock file does not list it.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "anyOf": [
+          { "$ref": "#/$defs/fileRef" },
+          { "pattern": "^evals://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" }
+        ]
+      }
     }
   }
 }

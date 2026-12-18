@@ -19,7 +19,17 @@ registry = DirectoryRegistry(ROOT / "registry", default_registry="agentspec")
 parsed_catalog = parse_handler_catalog(parse_yaml((ROOT / "examples/handlers.yaml").read_text("utf-8")).value)
 handlers = parsed_catalog.catalog
 
-EXAMPLES = ["minimal", "reviewer", "persona", "mcp-heavy", "support-desk", "remote-tool", "tiered-support", "long-researcher"]
+EXAMPLES = [
+    "minimal",
+    "reviewer",
+    "persona",
+    "mcp-heavy",
+    "support-desk",
+    "remote-tool",
+    "tiered-support",
+    "telemetry",
+    "long-researcher",
+]
 LOCKED = [name for name in EXAMPLES if (ROOT / "examples" / name / "config.lock").exists()]
 
 
@@ -40,7 +50,15 @@ def test_example_is_valid(name: str) -> None:
 
 
 def test_six_examples_have_locks() -> None:
-    assert sorted(LOCKED) == ["mcp-heavy", "persona", "remote-tool", "reviewer", "support-desk", "tiered-support"]
+    assert sorted(LOCKED) == [
+        "mcp-heavy",
+        "persona",
+        "remote-tool",
+        "reviewer",
+        "support-desk",
+        "telemetry",
+        "tiered-support",
+    ]
 
 
 @pytest.mark.parametrize("name", LOCKED)

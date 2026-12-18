@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 from .capabilities import CapabilityMatrix
 from .context import ContextManager
 from .fallback import ModelFallback
-from .limits import ReportedUsage, SessionMeter
+from .limits import SessionMeter
 from .policy import Policy
 from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec
 
@@ -40,6 +40,8 @@ class BoundTool:
     #: `function`, or `agent` for sub-agents, remote agents and a crew lead's delegates.
     kind: str
     invoke: Callable[[dict[str, Any]], Awaitable[str]]
+    #: For an MCP server's tool bound as a function (an eval double): the server's key, which the gate reports as the call's `mcp`.
+    mcp: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,15 +145,24 @@ class SubAgentPlan:
 
 
 @dataclass(frozen=True, slots=True)
+class TokenUsage:
+    """The tokens a turn used, as the harness reports them."""
+
+    #: The model that answered, as the provider names it.
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessTurn:
     """What a harness returns for one user turn, when it has more to say than the text."""
 
     text: str
     #: What the turn cost, for adapters that declare `crew["cost_reporting"]`.
     cost_usd: float | None = None
-    #: Tokens the turn's model calls used, when the harness reports them (counted against
-    #: `limits.tokens`); its `cost_usd` is ignored in favour of the turn's own.
-    usage: ReportedUsage | None = None
+    #: The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it.
+    usage: TokenUsage | None = None
 
 
 class HarnessSession(Protocol):

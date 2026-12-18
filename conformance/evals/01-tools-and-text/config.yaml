@@ -1,0 +1,13 @@
+spec: agent/v1
+name: calculator
+prompt: You add numbers and answer in JSON when asked.
+tools:
+  add:
+    type: function
+    description: Add two numbers.
+    parameters: { type: object, properties: { a: { type: number }, b: { type: number } }, required: [a, b] }
+  lookup:
+    type: function
+    description: Look a thing up.
+    parameters: { type: object, properties: { key: { type: string } } }
+evals: [file:./evals.yaml]

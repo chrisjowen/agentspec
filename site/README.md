@@ -16,13 +16,16 @@ npx moon run site:check      # typecheck scripts, test, build, validate every YA
 | --- | --- |
 | `src/content/docs/reference/fields.md` | `schema/*.schema.json` |
 | `src/content/docs/reference/specification.md` | `SPEC.md` |
-| `src/generated/data.json` | The capability matrices in each adapter README, and tables in `SPEC.md` (events, diagnostic codes, reference kinds, versions, model, match, MCP forms, top-level keys) |
+| `src/content/docs/reference/crew-specification.md` | `CREW_SPEC.md` |
+| `src/content/docs/reference/workflow-specification.md` | `WORKFLOW_SPEC.md` |
+| `src/content/docs/reference/evals-specification.md` | `EVALS_SPEC.md` |
+| `src/generated/data.json` | The capability matrices in each adapter README, tables in `SPEC.md` (events, diagnostic codes, reference kinds, versions, model, match, MCP forms, top-level keys, catalogue metadata), `CREW_SPEC.md` and `EVALS_SPEC.md` (fixtures, expectations, result objects) |
 
 Edit the source, not the output. The sync fails if an adapter README loses its `<!-- capabilities:start -->` block, if adapters disagree on the parts they list, or if SPEC.md's event table and the schema's events differ. The examples page includes `examples/*` directly.
 
 ## Checked examples
 
-`moon run site:check-examples` runs every ```` ```yaml ```` block in `src/content/docs`, and every file in `src/examples`, through the reference validator, with `registry/` as the registry (default `agentspec`) and `examples/handlers.yaml` as the handler catalogue. Fragments made only of core keys are checked inside a minimal agent. Code-fence meta controls a block:
+`moon run site:check-examples` runs every ```` ```yaml ```` block in `src/content/docs`, and every file in `src/examples`, through the reference validator, with `registry/` as the registry (default `agentspec`) and `examples/handlers.yaml` as the handler catalogue. Fragments made only of core keys are checked inside a minimal agent, and `spec: evals/v1` suites are checked on their own, without a subject. Code-fence meta controls a block:
 
 | Meta | Effect |
 | --- | --- |

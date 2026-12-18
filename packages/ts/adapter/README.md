@@ -70,6 +70,13 @@ Each session then runs the agent/v1 events around the harness:
   `PolicyTrace`: the event and its data, each guard's verdict, the approver's answer,
   the final decision and each hook run. Events nobody watches are reported too, so a
   host can trace a whole session (or crew run) without adding handlers to the file.
+- `instrumentation` attaches telemetry and run tracking to every agent, sub-agent,
+  crew member and crew bound. By default the core loads
+  [`@agentspec/otel`](../otel) whenever an OTLP endpoint is configured and
+  [`@agentspec/mlops`](../mlops) whenever a file has an `mlops` block (the bundled
+  `otel@1` and `mlops@1` extensions); `instrumentation: false` turns both off. A
+  harness that knows the model and tokens of a turn returns them as `usage` with its
+  text, and they reach `after_turn` (and the telemetry) with `costUsd`.
 
 Params are validated with JSON Schema when the session starts, and defaults are
 applied. A param without a `default` is required. Params reach tool
@@ -139,6 +146,33 @@ What the core does for workflows:
 - **State.** `StateStore` is the seam for durability; `FileStateStore` (JSON checkpoints and JSON Lines event logs) and `MemoryStateStore` ship here.
 
 The Python adapter does not run crew/v2 yet.
+
+## Evals and catalogue metadata
+
+`@agentspec/adapter/evals` runs the eval suites an agent or crew file names in `evals`
+([`EVALS_SPEC.md`](../../../EVALS_SPEC.md)); `agentspec eval` is its command line. Each case
+runs in a fresh session (or crew run, or workflow instance) on the host's harness, with every
+tool, MCP tool, crew member and crew/v2 command answered by its double unless the case opts in
+with `live: true`. Guards and hooks run for real with the host's handlers, a guard's `ask` is
+answered from the case's `human` script, and each expectation is checked against the run's
+result and transcript (built from the policy traces). Judges are handlers of kind `judge`:
+
+```ts
+import { referenceHost, runEvals } from '@agentspec/adapter/evals';
+const host = referenceHost();               // the reference adapter on a scripted model
+host.handlers!.judge('llm-judge', async (request, config) => ({ pass: true, score: 0.9 }));
+const report = await runEvals('config.yaml', { host, repeat: 3 });   // eval-report/v1
+```
+
+A host for another harness is `{ adapter, handlers, tools }`; `agentspec eval --adapter
+./host.mjs` loads one from a module's default export. The core helps in two small ways:
+`AgentOptions.doubles` replaces tools by name (a doubled sub-agent is never bound), and a
+harness that knows the model that answered and the tokens it used reports them on its
+`HarnessTurn` (`model`, `usage`), so the report shows any substitution.
+
+`ResolvedAgent.metadata` carries the agent's catalogue metadata (`SPEC.md` §3.1). Nothing in
+the runtime reads it for behaviour. `agentCard(agent, { url, iconUrl })` maps it onto an A2A
+agent card for a runtime that publishes the agent over A2A.
 
 ## Writing an adapter
 

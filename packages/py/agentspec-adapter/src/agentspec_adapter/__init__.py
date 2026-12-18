@@ -2,10 +2,11 @@
 
 Load, validate and resolve an agent file, bind its tools, handlers, secrets and params, and run it
 on any harness through a HarnessAdapter strategy. Crews (crew/v1) run their members through an
-interaction pattern; remote agents are reached over A2A, MCP or HTTP. See
-packages/py/agentspec-adapter/README.md.
+interaction pattern; remote agents are reached over A2A, MCP or HTTP. Eval suites (evals/v1) run
+through `agentspec_adapter.evals`. See packages/py/agentspec-adapter/README.md.
 """
 
+from .a2a_card import agent_card, localize
 from .adapter import (
     BoundTool,
     DelegationGate,
@@ -16,6 +17,7 @@ from .adapter import (
     HarnessTurn,
     SessionPlan,
     SubAgentPlan,
+    TokenUsage,
     ToolCallGate,
     ToolCallInfo,
     ToolContext,
@@ -33,6 +35,7 @@ from .capabilities import (
     parts_used,
     unsupported_issues,
 )
+from .conditions import MISSING, Condition, holds, json_equal, lookup
 from .context import (
     ContextKeep,
     ContextManager,
@@ -94,7 +97,14 @@ from .errors import (
     UnsupportedFeatureError,
     UnsupportedIssue,
 )
-from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier, ExtensionEffect, emoji_applier, persona_applier
+from .extensions import (
+    DEFAULT_EXTENSION_APPLIERS,
+    ExtensionApplier,
+    ExtensionEffect,
+    emoji_applier,
+    instrumentation_applier,
+    persona_applier,
+)
 from .fallback import (
     MODEL_ERROR_CLASSES,
     FallbackDecision,
@@ -114,11 +124,26 @@ from .handlers import (
     GuardResult,
     HandlerRegistry,
     HookHandler,
+    JudgeHandler,
+    JudgeRequest,
+    JudgeResult,
     PolicyEvent,
     SessionInfo,
+    SessionParent,
     Verdict,
 )
 from .human import GateHandler, GateVerdict, HumanChannel, HumanDecision, HumanRequest, gate_decision
+from .instrumentation import (
+    INSTRUMENTATION_PACKAGES,
+    Instrumentation,
+    InstrumentedTarget,
+    agent_blocks,
+    bind_instrumentation,
+    compose_observers,
+    default_instrumentation,
+    otel_wanted,
+    resolve_instrumentation,
+)
 from .limits import (
     AgentLimits,
     LimitExceededError,
@@ -132,7 +157,20 @@ from .limits import (
 )
 from .load import load_agent, load_agent_document, lock_path_for
 from .models import ModelChoice, ModelOption, select_model
-from .policy import ApprovalRequest, Approver, Decision, HookFailure, Policy, PolicySource, glob_match, matches
+from .policy import (
+    ApprovalRequest,
+    Approver,
+    Decision,
+    GuardTrace,
+    HookFailure,
+    HookTrace,
+    Policy,
+    PolicyObserver,
+    PolicySource,
+    PolicyTrace,
+    glob_match,
+    matches,
+)
 from .remote import (
     TASK_ARGUMENTS,
     McpCallResult,
@@ -152,21 +190,22 @@ from .runtime import (
     SecretResolver,
     create_agent,
     denied_message,
-    fill_remote_secrets,
-    to_text,
     validate_params,
 )
 from .session import AgentSession, SessionModel, TurnResult
 from .session_agent import agent_for_session
 from .skills import materialize_skills
 from .specs import handler_entry, parse_context, parse_duration, remote_spec, skill_front_matter
+from .tool_binding import fill_remote_secrets, to_text
 from .types import (
     AgentToolSpec,
     ExtensionSpec,
     FunctionToolSpec,
     HandlerEntry,
+    LocalizedString,
     Match,
     McpServerSpec,
+    Metadata,
     ModelPreferences,
     Reasoning,
     RemoteAgentToolSpec,
@@ -180,6 +219,8 @@ __all__ = [
     "CAPABILITY_PARTS",
     "DEFAULT_EXTENSION_APPLIERS",
     "ENTRY_POINT_GROUP",
+    "INSTRUMENTATION_PACKAGES",
+    "MISSING",
     "MODEL_ERROR_CLASSES",
     "NO_CREW_CAPABILITIES",
     "TASK_ARGUMENTS",
@@ -196,6 +237,7 @@ __all__ = [
     "Capability",
     "CapabilityMatrix",
     "CapabilityRequirement",
+    "Condition",
     "ContextKeep",
     "ContextManager",
     "ContextPolicy",
@@ -224,6 +266,7 @@ __all__ = [
     "GuardDecision",
     "GuardHandler",
     "GuardResult",
+    "GuardTrace",
     "HandlerEntry",
     "HandlerRegistry",
     "HandlerSummarizer",
@@ -232,13 +275,20 @@ __all__ = [
     "HarnessTurn",
     "HookFailure",
     "HookHandler",
+    "HookTrace",
     "HumanChannel",
     "HumanDecision",
     "HumanRequest",
+    "Instrumentation",
+    "InstrumentedTarget",
+    "JudgeHandler",
+    "JudgeRequest",
+    "JudgeResult",
     "LimitExceededError",
     "LimitGate",
     "LimitsSpec",
     "LocalMemberSpec",
+    "LocalizedString",
     "Match",
     "McpCallResult",
     "McpConnector",
@@ -249,6 +299,7 @@ __all__ = [
     "MemberReply",
     "MemberSession",
     "MemberSpec",
+    "Metadata",
     "ModelCandidate",
     "ModelChoice",
     "ModelError",
@@ -269,7 +320,9 @@ __all__ = [
     "PatternStrategy",
     "Policy",
     "PolicyEvent",
+    "PolicyObserver",
     "PolicySource",
+    "PolicyTrace",
     "Reasoning",
     "RemoteAgentError",
     "RemoteAgentToolSpec",
@@ -289,11 +342,13 @@ __all__ = [
     "SessionInfo",
     "SessionMeter",
     "SessionModel",
+    "SessionParent",
     "SessionPlan",
     "SkillSpec",
     "SubAgentPlan",
     "Summarizer",
     "Support",
+    "TokenUsage",
     "Tokens",
     "ToolCallGate",
     "ToolCallInfo",
@@ -307,31 +362,42 @@ __all__ = [
     "UnsupportedIssue",
     "Usage",
     "Verdict",
+    "agent_blocks",
+    "agent_card",
     "agent_for_session",
     "assert_supported",
+    "bind_instrumentation",
     "block_of",
     "budget_issues",
     "capability_table",
     "check_fallback",
+    "compose_observers",
     "connect_remote",
     "create_agent",
     "create_crew",
     "crew_capability_table",
     "crew_views",
+    "default_instrumentation",
     "denied_message",
     "emoji_applier",
     "fill_remote_secrets",
     "gate_decision",
     "glob_match",
     "handler_entry",
+    "holds",
     "installed_pattern",
+    "instrumentation_applier",
+    "json_equal",
     "load_agent",
     "load_agent_document",
     "load_crew",
+    "localize",
     "lock_path_for",
+    "lookup",
     "matches",
     "materialize_skills",
     "message_refused",
+    "otel_wanted",
     "parse_choice",
     "parse_context",
     "parse_context_policy",
@@ -343,6 +409,7 @@ __all__ = [
     "persona_applier",
     "register_pattern",
     "remote_spec",
+    "resolve_instrumentation",
     "select_model",
     "skill_front_matter",
     "standard_patterns",

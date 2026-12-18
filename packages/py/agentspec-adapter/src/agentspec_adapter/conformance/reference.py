@@ -118,9 +118,11 @@ async def _loop(
         if not step.tool_calls:
             return step.text or ""
         for call in step.tool_calls:
-            info = ToolCallInfo(call.name, call.name, call.args)
             sub = next((s for s in plan.subagents if s.name == call.name), None)
-            tool = next((t for t in tools if t.name == call.name), None)
+            tool = next((t for t in tools if t.name == call.name and (call.mcp is None or t.mcp == call.mcp)), None)
+            info = ToolCallInfo(
+                call.name, call.name, call.args, tool.mcp if tool is not None and tool.mcp is not None else call.mcp
+            )
             if sub is None and tool is None:
                 model.saw_tool_result(f"unknown tool {call.name}")
                 continue
@@ -167,14 +169,15 @@ class ReferenceSession:
         self._serves = serves
         self._convo = _Conversation()
 
-    async def send(self, text: str) -> HarnessTurn:
+    async def send(self, text: str) -> str | HarnessTurn:
         convo = self._convo
         convo.turn += 1
         convo.cost_usd = 0.0
         convo.history.append(TranscriptItem("user", text, convo.turn))
         answer = await _loop(self.model, self.plan, self.plan.tools, self.plan.gate, convo, self._serves)
         convo.history.append(TranscriptItem("assistant", answer, convo.turn))
-        return HarnessTurn(answer, convo.cost_usd if convo.cost_usd > 0 else None)
+        # Plain text unless the turn reported a cost, as a harness without cost reporting answers.
+        return HarnessTurn(answer, convo.cost_usd) if convo.cost_usd > 0 else answer
 
     async def close(self) -> None:
         pass

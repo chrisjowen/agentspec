@@ -55,3 +55,15 @@ guards:
     - use: guardsets://agentspec/safe-shell@1
   before_response:
     - handler: redact-pii
+
+metadata:
+  title: { en: Pull Request Reviewer, fr: Relecteur de pull requests }
+  owner: { name: agentspec examples, url: https://github.com/chrisjowen/agentspec }
+  license: Apache-2.0
+  tags: [code-review, github]
+  links: { repository: https://github.com/chrisjowen/agentspec }
+  maturity: stable
+  starter_prompts:
+    - label: { en: Review a pull request, fr: Relire une pull request }
+      prompt: Review the open pull request and list anything that blocks merging.
+      params: { repo: acme/widgets }

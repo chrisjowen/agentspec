@@ -6,6 +6,8 @@
 
 `crew/v2` adds **workflows**, for crews that run for a long time: triggers that wake them (a schedule, a message), templates (one agent instance per task), CLI commands run as real processes (never shell strings), stage graphs with polling, retries and gates a handler, an agent or a person decides, and durable state that survives a restart. [`examples/firstmate`](examples/firstmate) is an always-on supervisor in one crew file, driving `tasks-axi`, `treehouse`, `no-mistakes` and `gh`.
 
+`evals/v1` puts **evals beside the agent**: an agent or crew file names eval suites in `evals`, each a file of example inputs, doubles for its tools, members and commands, and the behaviour expected (tools called, guard verdicts, output fields, text, and named judges). `agentspec eval` runs them on any harness adapter, offline on the reference adapter in CI, and writes a JSON report and JUnit XML. Runtimes ignore `evals`, and suites are not in the agent's lock. Agent and crew files can also carry catalogue **`metadata`** (title, owner, SPDX licence, tags, icon, links, maturity and localised starter prompts) for registries, galleries and UIs; it never changes behaviour, and maps onto an A2A agent card.
+
 The specification itself is not a runtime: it has no gateway and no session model. This repository defines the formats and checks files against them. It also ships harness adapters that run an `agent/v1` agent, or a `crew/v1` crew, on an existing agent harness: LangChain Deep Agents (TypeScript and Python), the Claude Agent SDK (TypeScript and Python) and the Pi coding agent.
 
 ```yaml
@@ -33,7 +35,8 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 | [`SPEC.md`](SPEC.md) | The normative `agent/v1` specification, with what we borrowed from Omnigent (and why) in Appendix A. |
 | [`CREW_SPEC.md`](CREW_SPEC.md) | The normative `crew/v1` specification: members, remote agents, patterns, messages, outcomes, limits and crew capabilities. |
 | [`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) | The normative `crew/v2` specification: triggers, templates, commands, workflows, gates, the `supervisor@1` pattern and durable state. |
-| [`schema/`](schema) | JSON Schemas for `agent/v1` (the source of truth for the document's shape), `crew/v1`, `crew/v2`, pattern manifests (`pattern/v1`), extension manifests (`extension/v1`) and handler catalogues (`handlers/v1`). The validator packages ship byte-identical copies; their tests fail if the copies drift. |
+| [`EVALS_SPEC.md`](EVALS_SPEC.md) | The normative `evals/v1` specification: eval suites beside an agent or crew, fixtures and doubles, expectations, judges, repeats, the `eval-report/v1` report and `agentspec eval`. |
+| [`schema/`](schema) | JSON Schemas for `agent/v1` (the source of truth for the document's shape), `crew/v1`, `crew/v2`, pattern manifests (`pattern/v1`), extension manifests (`extension/v1`), handler catalogues (`handlers/v1`), eval suites (`evals/v1`) and eval reports (`eval-report/v1`). The validator packages ship byte-identical copies; their tests fail if the copies drift. |
 | [`packages/ts/agentspec`](packages/ts/agentspec) | The reference validator and lock-file resolver: a TypeScript library and the `agentspec` CLI. |
 | [`packages/py/agentspec`](packages/py/agentspec) | The same validator and resolver in Python, with the same diagnostics and byte-identical lock files (`agent/v1` and `crew/v1`; `crew/v2` is TypeScript only for now). |
 | [`packages/ts/adapter`](packages/ts/adapter), [`packages/py/agentspec-adapter`](packages/py/agentspec-adapter) | The harness adapter core: load, validate and resolve an agent, bind tools, handlers, secrets and params, and run it through a `HarnessAdapter` strategy. It also runs crews: the coordinator, the pattern strategy interface and registry, composition, and the remote adapter (A2A, MCP, HTTP); and, in TypeScript, `crew/v2` workflows (`createWorkflowCrew`). |
@@ -41,12 +44,14 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 | [`packages/ts/adapter-deepagents`](packages/ts/adapter-deepagents), [`packages/py/agentspec-deepagents`](packages/py/agentspec-deepagents) | Adapters for LangChain Deep Agents. |
 | [`packages/ts/adapter-claude-agent-sdk`](packages/ts/adapter-claude-agent-sdk), [`packages/py/agentspec-claude-agent-sdk`](packages/py/agentspec-claude-agent-sdk) | Adapters for the Claude Agent SDK. |
 | [`packages/ts/adapter-pi`](packages/ts/adapter-pi) | The adapter for the Pi coding agent. |
+| [`packages/ts/otel`](packages/ts/otel), [`packages/py/agentspec-otel`](packages/py/agentspec-otel) | The `otel@1` extension's handlers: OpenTelemetry traces, metrics and logs for every session, turn, model call, tool call, guard check and crew step, by the GenAI semantic conventions. The adapters load them by themselves whenever an OTLP endpoint is configured. |
+| [`packages/ts/mlops`](packages/ts/mlops), [`packages/py/agentspec-mlops`](packages/py/agentspec-mlops) | The `mlops@1` extension's handlers: each run, its evaluation scores and the prompt and model versions that produced it, sent to MLflow, Langfuse or Weights & Biases through a named exporter. |
 | [`packages/py/agentspec-kest`](packages/py/agentspec-kest), [`packages/ts/kest`](packages/ts/kest) | Optional [Kest](https://github.com/eterna2/kest) integration: a `kest` guard (Rego or Cedar policies), hook (a signed lineage) and crew/v2 gate decider, in Python and, through a local sidecar, TypeScript. Kest itself is not bundled. |
-| [`conformance/`](conformance) | The adapter conformance scenarios, for agents and for crews, that every adapter in both languages runs against a fake model, plus the stdio MCP server and the fake A2A agent they use. |
-| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1`, `emoji@1` and `kest@1` extensions, the standard patterns (`orchestrator@1`, `committee@1`, `parallel@1`, `hierarchy@1`, `review@1`, `loop@1`, `human@1` and `supervisor@1`), and the parts the examples use. |
-| [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification page and capability matrices are generated from `schema/`, `SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
+| [`conformance/`](conformance) | The adapter conformance scenarios, for agents and for crews, that every adapter in both languages runs against a fake model, the eval runner's scenarios (`conformance/evals/`), plus the stdio MCP server and the fake A2A agent they use. |
+| [`registry/`](registry) | A sample registry in the stub directory layout, holding the `persona@1`, `emoji@1`, `kest@1`, `otel@1` and `mlops@1` extensions, the standard patterns (`orchestrator@1`, `committee@1`, `parallel@1`, `hierarchy@1`, `review@1`, `loop@1`, `human@1` and `supervisor@1`), and the parts the examples use. |
+| [`site/`](site) | The docs and marketing site (Astro Starlight). Its field reference, specification pages and capability matrices are generated from `schema/`, `SPEC.md`, `CREW_SPEC.md`, `WORKFLOW_SPEC.md`, `EVALS_SPEC.md` and the adapter READMEs, and CI validates every YAML example on it. |
 | [`playground/`](playground) | The runner behind the site's [playground](https://agentspec.chrisjowen.net/playground/): it runs visitors' agent and crew files on the Claude Agent SDK, Pi and Deep Agents through a metering proxy to OpenRouter. |
-| [`examples/`](examples) | Seven agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs, `remote-tool`, which calls a remote agent as a tool, and `tiered-support`, whose params fill templates and pick its tools, skills, MCP servers and guards with `when:`), nine crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members; `kest-crew`, guarded by Kest; `parallel-review`, `hierarchy-launch`, `review-crew`, `refine-crew` (a loop around a review) and `approval-crew` (a person approves), one per newer pattern), `firstmate` (a `crew/v2` supervisor with its host program) and a sample handler catalogue. |
+| [`examples/`](examples) | Eight agents (`minimal`, `reviewer` with guards, `persona`, `mcp-heavy`, `support-desk`, which every adapter's example runs and which carries catalogue metadata and an eval suite, `remote-tool`, which calls a remote agent as a tool, `tiered-support`, whose params fill templates and pick its tools, skills, MCP servers and guards with `when:`, and `telemetry`, with OpenTelemetry and MLflow run tracking), nine crews (`research-crew`, an orchestrator; `design-review`, a committee; `mixed-crew`, local and remote members; `kest-crew`, guarded by Kest; `parallel-review`, `hierarchy-launch`, `review-crew`, `refine-crew` (a loop around a review) and `approval-crew` (a person approves), one per newer pattern), `firstmate` (a `crew/v2` supervisor with its host program) and a sample handler catalogue. |
 
 ## The rules in brief
 
@@ -56,6 +61,7 @@ This is a [moon](https://moonrepo.dev) monorepo. The TypeScript packages are npm
 - **Model preferences only.** No providers, endpoints or credentials.
 - **Secrets by name.** `${secret:NAME}` placeholders only; literal credentials are rejected.
 - **Reproducible.** `config.lock` records the exact version and content hash of every reference.
+- **Evals beside, not inside.** Eval suites sit next to the agent and run with `agentspec eval`; runtimes never read them, and every tool is doubled unless a case opts in.
 
 ## A crew of agents
 
@@ -164,6 +170,10 @@ npx agentspec lock examples/reviewer/config.yaml --registry registry
 
 # Fail if config.lock is missing or stale (for CI)
 npx agentspec lock examples/reviewer/config.yaml --registry registry --check
+
+# Run an agent's eval suites (offline, on the reference adapter) and lock registry suites
+npx agentspec eval examples/support-desk/config.yaml --registry registry --default-registry agentspec --junit evals.xml
+npx agentspec lock examples/support-desk/config.yaml --registry registry --default-registry agentspec --evals
 ```
 
 | Option | Meaning |
@@ -174,8 +184,9 @@ npx agentspec lock examples/reviewer/config.yaml --registry registry --check
 | `--handlers <file>` | The runtime's `handlers/v1` catalogue. Without it, handler names are not checked, and the output says so. |
 | `--json` | Machine-readable output (`validate`). |
 | `--check` / `--update` | Check the lock is current, or re-resolve to the newest matching versions (`lock`). |
+| `--evals` | Lock the file's eval suites into `config.evals.lock` instead of its parts (`lock`). |
 
-Exit status is 0 when valid, 1 when invalid and 2 for usage or input errors. Problems are reported as `file:line:column: error [code] /json/pointer: message`; SPEC.md §12.1 and CREW_SPEC.md §15 list the codes.
+Exit status is 0 when valid, 1 when invalid and 2 for usage or input errors (for `eval`: 0 every case passed, 1 a case failed, 2 nothing ran). `agentspec eval --help` lists its own options (`--adapter`, `--case`, `--repeat`, `--model`, `--report`, `--junit`); see EVALS_SPEC.md §8. Problems are reported as `file:line:column: error [code] /json/pointer: message`; SPEC.md §12.1 and CREW_SPEC.md §15 list the codes.
 
 ### As a library
 

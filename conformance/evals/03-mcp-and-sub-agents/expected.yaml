@@ -1,0 +1,7 @@
+description: >-
+  An MCP server's tools are doubled by server and name (guards still match on mcp), an agent tool is doubled
+  by its returned text, a live sub-agent runs with its own tools doubled, and a case's caps fail the attempt.
+subject: config.yaml
+cases:
+  doubled-mcp-and-agent-tool: { passed: false, expectations: [true, true, true, false], exceeded: [max_tool_calls] }
+  live-sub-agent: { passed: true, expectations: [true, true, true] }

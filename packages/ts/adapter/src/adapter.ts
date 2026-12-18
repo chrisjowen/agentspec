@@ -24,6 +24,8 @@ export interface BoundTool {
   parameters: JsonSchema;
   /** `agent` for sub-agents, remote agents and a crew lead's delegates. */
   kind: 'function' | 'agent';
+  /** For an MCP server's tool bound as a function (an eval double): the server's key, which the gate reports as the call's `mcp`. */
+  mcp?: string;
   invoke(args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
 }
 
@@ -109,13 +111,21 @@ export interface SessionPlan {
   context: ContextManager | undefined;
 }
 
+/** The tokens a turn used, as the harness reports them. */
+export interface TokenUsage {
+  /** The model that answered, as the provider names it, e.g. `claude-opus-4-1`. */
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
 /** What a harness returns for one user turn. */
 export interface HarnessTurn {
   text: string;
   /** What the turn cost, for adapters that declare `crew.cost_reporting`. */
   costUsd?: number;
-  /** Tokens the turn's model calls used, when the harness reports them (counted against `limits.tokens`). */
-  usage?: Omit<ReportedUsage, 'costUsd'>;
+  /** The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it. */
+  usage?: TokenUsage;
 }
 
 /** One running harness session. */

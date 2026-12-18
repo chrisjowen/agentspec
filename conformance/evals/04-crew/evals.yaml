@@ -1,0 +1,20 @@
+spec: evals/v1
+cases:
+  - id: majority-rejects
+    input: Ship the design with plaintext passwords?
+    fixtures:
+      members:
+        b:
+          - when: { path: message.content, equals: never-matches }
+            returns: approve
+          - returns: "reject\nPlaintext passwords are unsafe."
+    script:
+      - text: A thinks it is risky.
+      - text: "reject\nToo risky."
+      - text: 'Report: rejected.'
+    expect:
+      - outcome: { status: ok, decision: reject }
+      - votes: { path: b, equals: reject }
+      - votes: { path: a, equals: approve }
+      - message_denied: { to: c }
+      - result: { path: rounds, equals: 1 }

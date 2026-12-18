@@ -11,6 +11,7 @@ model backend that answers from the scenario's script and records what the model
 
 from .agents import LiveSmokeResult, conformance_test, live_smoke, run_scenario
 from .crews import REGISTRY_DIR, crew_conformance_test, crew_scenario_files, run_crew_scenario
+from .evals import eval_conformance_host, eval_conformance_test, eval_scenario_dirs, run_eval_scenario
 from .reference import ReferenceAdapter
 from .scripted import (
     CONFORMANCE_DIR,
@@ -36,8 +37,12 @@ __all__ = [
     "conformance_test",
     "crew_conformance_test",
     "crew_scenario_files",
+    "eval_conformance_host",
+    "eval_conformance_test",
+    "eval_scenario_dirs",
     "live_smoke",
     "run_crew_scenario",
+    "run_eval_scenario",
     "run_scenario",
     "scenario_files",
     "start_fake_remote",

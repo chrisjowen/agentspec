@@ -4,6 +4,7 @@ import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
 import { BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from '../errors.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import { HandlerRegistry } from '../handlers.ts';
+import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from '../instrumentation.ts';
 import type { HumanChannel } from '../human.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from '../policy.ts';
 import { connectRemote, type RemoteConnection, type RemoteOptions } from '../remote.ts';
@@ -26,6 +27,8 @@ export interface CrewOptions {
   tools?: Record<string, ToolImplementation> | undefined;
   /** Function tool implementations for one member, by member name then tool name; merged over `tools`. */
   memberTools?: Record<string, Record<string, ToolImplementation>> | undefined;
+  /** Stand-ins for local members' tools by name (eval doubles); see AgentOptions.doubles. */
+  doubles?: Record<string, ToolImplementation> | undefined;
   /** Decides guard `ask` verdicts, for the crew and its members. */
   approve?: Approver | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
@@ -35,6 +38,8 @@ export interface CrewOptions {
   onHookError?: ((failure: HookFailure) => void) | undefined;
   /** Sees every event the crew evaluates (messages, rounds, votes) and every event of its local members' sessions. */
   observe?: PolicyObserver | undefined;
+  /** Telemetry and run tracking for the crew and its local members (see AgentOptions.instrumentation). */
+  instrumentation?: Instrumentation[] | false | undefined;
   /** The pattern strategies the host provides. Default: {@link standardPatterns}, which finds installed pattern packages. */
   patterns?: PatternRegistry | undefined;
   /** Reaches a person, for patterns that ask one (human@1). */
@@ -100,6 +105,8 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
     strategies.set(key, strategy);
   }
 
+  const memberBlocks = crew.members.flatMap((m) => (m.kind === 'local' ? agentBlocks(m.agent) : []));
+  const instrumentation = await resolveInstrumentation(options.instrumentation, memberBlocks);
   const agents = new Map<string, Agent>();
   const adapters = new Map<string, HarnessAdapter>();
   const connections = new Map<string, RemoteConnection>();
@@ -112,12 +119,14 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           adapter,
           handlers,
           tools: { ...options.tools, ...options.memberTools?.[spec.name] },
+          doubles: options.doubles,
           approve: options.approve,
           secrets: options.secrets,
           extensions: options.extensions,
           ignoreExtensions: options.ignoreExtensions,
           onHookError: options.onHookError,
           observe: options.observe,
+          instrumentation,
           remote: options.remote,
         });
         agents.set(spec.name, agent);
@@ -155,7 +164,11 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
     await Promise.allSettled([...connections.values()].map((c) => c.close()));
     throw error;
   }
-  return new Crew(crew, strategies, members, agents, adapters, connections, handlers, options);
+  const observe = composeObservers(
+    options.observe,
+    bindInstrumentation(instrumentation, { kind: 'crew', name: crew.name, blocks: Object.assign({}, ...memberBlocks), ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets }),
+  );
+  return new Crew(crew, strategies, members, agents, adapters, connections, handlers, { ...options, observe });
 }
 
 /** A crew bound to its members' harnesses and remote agents. Run it with `run`. */

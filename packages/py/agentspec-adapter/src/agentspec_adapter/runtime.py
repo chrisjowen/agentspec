@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import inspect
-import json
 import os
-import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
@@ -24,7 +21,6 @@ from .adapter import (
     SessionPlan,
     SubAgentPlan,
     ToolCallInfo,
-    ToolContext,
     ToolImplementation,
 )
 from .capabilities import budget_issues
@@ -32,72 +28,32 @@ from .context import ContextManager, HandlerSummarizer, Summarizer
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .fallback import ModelFallback
-from .handlers import HandlerRegistry, SessionInfo
+from .handlers import HandlerRegistry, SessionInfo, SessionParent
+from .instrumentation import (
+    Instrumentation,
+    InstrumentedTarget,
+    agent_blocks,
+    bind_instrumentation,
+    compose_observers,
+    resolve_instrumentation,
+)
 from .limits import SessionMeter, tighten_limits
 from .load import AUTO, load_agent
-from .policy import Approver, HookFailure, Policy
-from .remote import RemoteOptions, connect_remote
+from .policy import Approver, HookFailure, Policy, PolicyObserver
+from .remote import RemoteOptions
 from .session import AgentSession, TurnResult
 from .session_agent import agent_for_session
-from .types import McpServerSpec, RemoteSpec, ResolvedAgent
+from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
+from .types import ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
-
-
-def to_text(value: Any) -> str:
-    """Text a tool result is sent to the model as."""
-    if isinstance(value, str):
-        return value
-    if value is None:
-        return ""
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
     """The message a model receives in place of a denied call or withheld result."""
     reason = reason or "denied by policy"
     return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
-
-
-_PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
-
-
-def _fill(value: str, secrets: SecretResolver, where: str) -> str:
-    def sub(match: re.Match[str]) -> str:
-        secret = secrets(match.group(1))
-        if secret is None:
-            raise BindingError(f"secret {match.group(1)} (used by {where}) is not available")
-        return secret
-
-    return _PLACEHOLDER.sub(sub, value)
-
-
-def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
-    where = f'mcp server "{server.name}"'
-    if server.transport == "http":
-        return replace(
-            server,
-            url=_fill(server.url or "", secrets, where),
-            headers={k: _fill(v, secrets, where) for k, v in server.headers.items()},
-        )
-    return replace(
-        server,
-        command=_fill(server.command or "", secrets, where),
-        args=[_fill(a, secrets, where) for a in server.args],
-        env={k: _fill(v, secrets, where) for k, v in server.env.items()},
-    )
-
-
-def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
-    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
-    return replace(
-        remote,
-        card=_fill(remote.card, secrets, where) if remote.card is not None else None,
-        url=_fill(remote.url, secrets, where) if remote.url is not None else None,
-        bearer=_fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
-        headers={k: _fill(v, secrets, where) for k, v in remote.headers.items()},
-    )
 
 
 def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:
@@ -118,10 +74,6 @@ def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str,
     if problems:
         raise ParamsError(problems)
     return params
-
-
-async def _maybe_await(value: Any) -> Any:
-    return await value if inspect.isawaitable(value) else value
 
 
 @dataclass(slots=True)
@@ -152,6 +104,9 @@ class AgentOptions:
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
     #: Implementations of the agent's function tools (including tool-set tools), by name.
     tools: dict[str, ToolImplementation] = field(default_factory=dict)
+    #: Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation,
+    #: sub-agent or remote agent (eval doubles). A doubled sub-agent is not bound.
+    doubles: dict[str, ToolImplementation] = field(default_factory=dict)
     #: Decides guard `ask` verdicts. Without one, `ask` denies.
     approve: Approver | None = None
     #: Fills `${secret:NAME}` placeholders. Defaults to environment variables.
@@ -165,6 +120,10 @@ class AgentOptions:
     on_hook_error: Callable[[HookFailure], None] | None = None
     #: How remote agents (`type: agent` tools with `remote:`) are reached: an HTTP client, an MCP client.
     remote: RemoteOptions | None = None
+    #: Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run.
+    observe: PolicyObserver | None = None
+    #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
+    instrumentation: list[Instrumentation] = field(default_factory=list)
     #: Summarisers by name, for `model.context.summarizer.handler` (§5.5). Every one the agent names must be registered.
     summarizers: dict[str, Summarizer] = field(default_factory=dict)
 
@@ -175,6 +134,7 @@ async def create_agent(
     *,
     handlers: HandlerRegistry | None = None,
     tools: dict[str, ToolImplementation] | None = None,
+    doubles: dict[str, ToolImplementation] | None = None,
     approve: Approver | None = None,
     secrets: SecretResolver | None = None,
     extensions: dict[str, ExtensionApplier] | None = None,
@@ -184,17 +144,24 @@ async def create_agent(
     registry: RegistryResolver | None = None,
     lock: Lock | bool | str = AUTO,
     remote: RemoteOptions | None = None,
+    observe: PolicyObserver | None = None,
+    instrumentation: list[Instrumentation] | Literal[False] | None = None,
     summarizers: dict[str, Summarizer] | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
     Fails before any session starts if the file is invalid, a handler, tool implementation or secret
     is missing, or the harness cannot carry a part the agent uses.
+
+    `instrumentation` is telemetry and run tracking for every session. By default `agentspec_otel`
+    is attached when an OTLP endpoint is configured and `agentspec_mlops` when the file has an
+    `mlops` block (see `default_instrumentation`); `False` turns both off.
     """
     options = AgentOptions(
         adapter=adapter,
         handlers=handlers or HandlerRegistry(),
         tools=tools or {},
+        doubles=doubles or {},
         approve=approve,
         secrets=secrets or os.environ.get,
         extensions=extensions or {},
@@ -202,6 +169,7 @@ async def create_agent(
         render_prompt=render_prompt,
         on_hook_error=on_hook_error,
         remote=remote,
+        observe=observe,
         summarizers=summarizers or {},
     )
     definition = (
@@ -209,6 +177,7 @@ async def create_agent(
         if isinstance(source, ResolvedAgent)
         else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
     )
+    options.instrumentation = resolve_instrumentation(instrumentation, agent_blocks(definition))
     return Agent.bind(definition, options)
 
 
@@ -221,12 +190,14 @@ class Agent:
         options: AgentOptions,
         sub_agents: dict[str, Agent],
         appliers: dict[str, ExtensionApplier],
+        observe: PolicyObserver | None = None,
     ) -> None:
         self.definition = definition
         self.adapter = options.adapter
         self._options = options
         self._sub_agents = sub_agents
         self._appliers = appliers
+        self._observe = observe
 
     @classmethod
     def bind(cls, definition: ResolvedAgent, options: AgentOptions) -> Agent:
@@ -247,19 +218,37 @@ class Agent:
         summarizer = definition.model.context.summarizer if definition.model and definition.model.context else None
         if isinstance(summarizer, HandlerSummarizer) and summarizer.handler not in options.summarizers:
             raise BindingError(f'no summariser "{summarizer.handler}" (model.context.summarizer.handler) is registered')
-        missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
+        missing = [
+            t.name
+            for t in definition.tools
+            if t.kind == "function" and t.name not in options.tools and t.name not in options.doubles
+        ]
         if missing:
             raise BindingError(
                 f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
             )
         for server in definition.mcp:
-            _fill_secrets(server, options.secrets)
+            fill_secrets(server, options.secrets)
         for tool in definition.tools:
-            if tool.kind == "remote":
+            if tool.kind == "remote" and tool.name not in options.doubles:
                 fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
         options.adapter.prepare(definition)
-        sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
-        return cls(definition, options, sub_agents, appliers)
+        target = InstrumentedTarget(
+            kind="agent",
+            name=definition.name,
+            secrets=options.secrets,
+            blocks={k: v for ext in definition.extensions for k, v in ext.blocks.items()},
+            version=definition.version,
+            agent=definition,
+            lock=definition.lock,
+        )
+        instrumented = bind_instrumentation(options.instrumentation, target)
+        sub_agents = {
+            t.name: cls.bind(t.agent, options)
+            for t in definition.tools
+            if t.kind == "agent" and t.name not in options.doubles
+        }
+        return cls(definition, options, sub_agents, appliers, compose_observers(options.observe, instrumented))
 
     async def start_session(
         self,
@@ -269,13 +258,16 @@ class Agent:
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
+        parent: SessionParent | None = None,
         limits: dict[LimitCap, float] | None = None,
     ) -> AgentSession:
         """Validate params, run `on_session_start`, then open the harness session.
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, limits=limits)
+        plan = self.plan(
+            params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent, limits=limits
+        )
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
@@ -290,6 +282,7 @@ class Agent:
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
+        parent: SessionParent | None = None,
         limits: dict[LimitCap, float] | None = None,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
@@ -298,8 +291,9 @@ class Agent:
         then owns the plan's policy events. `prompt_append` is appended to the prompt (a member's
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
-        harness to run as native sub-agents; `limits` are tighter caps (a member's
-        `overrides.limits`), each applied as the smaller of it and the agent's own.
+        harness to run as native sub-agents; `parent` is the session or crew run this one is
+        started from, for telemetry; `limits` are tighter caps (a member's `overrides.limits`),
+        each applied as the smaller of it and the agent's own.
         """
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
@@ -307,10 +301,11 @@ class Agent:
         session_id = session_id or str(uuid.uuid4())
         policy = Policy(
             definition,
-            SessionInfo(session_id, definition.name, params),
+            SessionInfo(session_id, definition.name, params, parent),
             self._options.handlers,
             self._options.approve,
             self._options.on_hook_error,
+            observe=self._observe,
         )
         prompt = self._prompt(definition, params)
         tightened = tighten_limits(definition.limits, limits)
@@ -327,7 +322,7 @@ class Agent:
             model=model,
             params=params,
             tools=bound,
-            mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
+            mcp=[fill_secrets(server, self._options.secrets) for server in definition.mcp],
             skills=definition.skills,
             gate=_Gate(policy, meter),
             policy=policy,
@@ -337,9 +332,16 @@ class Agent:
             context=ContextManager(model.context, policy, self._options.summarizers) if model and model.context else None,
         )
 
-    async def run(self, text: str, params: dict[str, Any] | None = None, *, cancelled: asyncio.Event | None = None) -> TurnResult:
+    async def run(
+        self,
+        text: str,
+        params: dict[str, Any] | None = None,
+        *,
+        parent: SessionParent | None = None,
+        cancelled: asyncio.Event | None = None,
+    ) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
-        session = await self.start_session(params)
+        session = await self.start_session(params, parent=parent)
         try:
             return await session.turn(text, cancelled=cancelled)
         finally:
@@ -361,58 +363,12 @@ class Agent:
     def _tools(
         self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], meter: SessionMeter
     ) -> list[BoundTool]:
-        bound: list[BoundTool] = []
-        for tool in definition.tools:
-            if tool.kind == "function":
-                impl = self._options.tools[tool.name]
-
-                async def invoke(args: dict[str, Any], impl: ToolImplementation = impl) -> str:
-                    # A wall-clock limit cancels the call, wherever the harness runs it.
-                    return to_text(
-                        await meter.cancellable(_maybe_await(impl(args, ToolContext(session_id, definition.name, params))))
-                    )
-
-                bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
-                continue
-            if tool.kind == "remote":
-                spec = fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
-
-                async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> str:
-                    # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-                    connection = await connect_remote(spec, self._options.remote)
-                    try:
-                        # A wall-clock limit cancels the call, wherever the harness runs it.
-                        return (await meter.cancellable(connection.send(str(args.get("prompt", ""))))).text
-                    finally:
-                        await connection.close()
-
-                parameters = {
-                    "type": "object",
-                    "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}},
-                    "required": ["prompt"],
-                }
-                bound.append(BoundTool(tool.name, tool.description, parameters, "agent", call_remote))
-                continue
-            sub = self._sub_agents[tool.name]
-            properties: dict[str, Any] = {"prompt": {"type": "string", "description": "The task for the sub-agent."}}
-            if tool.agent.params:
-                properties["params"] = {"type": "object", "properties": tool.agent.params}
-
-            async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
-                # A wall-clock limit cancels the sub-agent's run too.
-                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {}, cancelled=meter.cancelled)
-                # What a sub-agent spends counts against the calling session too (§7.5).
-                if result.usage is not None:
-                    meter.add_spend(result.usage)
-                return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
-
-            bound.append(
-                BoundTool(
-                    tool.name,
-                    tool.description,
-                    {"type": "object", "properties": properties, "required": ["prompt"]},
-                    "agent",
-                    run_sub,
-                )
-            )
-        return bound
+        return bind_tools(
+            definition,
+            session_id,
+            params,
+            agent_name=self.definition.name,
+            options=self._options,
+            sub_agents=self._sub_agents,
+            meter=meter,
+        )

@@ -9,6 +9,8 @@ projects:
     adapter-claude-agent-sdk: packages/ts/adapter-claude-agent-sdk
     adapter-pi: packages/ts/adapter-pi
     kest: packages/ts/kest
+    otel: packages/ts/otel
+    mlops: packages/ts/mlops
     pattern-orchestrator: packages/ts/pattern-orchestrator
     pattern-committee: packages/ts/pattern-committee
     pattern-parallel: packages/ts/pattern-parallel
@@ -22,6 +24,8 @@ projects:
     py-adapter-deepagents: packages/py/agentspec-deepagents
     py-adapter-claude-agent-sdk: packages/py/agentspec-claude-agent-sdk
     py-kest: packages/py/agentspec-kest
+    py-otel: packages/py/agentspec-otel
+    py-mlops: packages/py/agentspec-mlops
     py-pattern-orchestrator: packages/py/agentspec-pattern-orchestrator
     py-pattern-committee: packages/py/agentspec-pattern-committee
     py-pattern-parallel: packages/py/agentspec-pattern-parallel

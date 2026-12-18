@@ -1,0 +1,3 @@
+description: An invalid eval suite (a duplicate id, a crew-only expectation on an agent, a double for a tool the agent lacks) stops the run before anything runs.
+subject: config.yaml
+error: input

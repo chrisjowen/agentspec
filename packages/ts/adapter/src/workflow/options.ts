@@ -3,12 +3,14 @@ import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import type { HandlerRegistry } from '../handlers.ts';
 import type { HumanChannel } from '../human.ts';
+import type { Instrumentation } from '../instrumentation.ts';
 import type { Approver, HookFailure, PolicyObserver } from '../policy.ts';
 import type { SecretResolver } from '../runtime.ts';
 import type { ResolvedAgent } from '../types.ts';
 import type { StateStore } from './state.ts';
 import type { Scope } from './template.ts';
-import type { InstanceRecord, ResolvedCrewV2, StepSpec, WorkflowEvent } from './types.ts';
+import type { CommandResult, CommandRunOptions } from './command.ts';
+import type { CommandSpec, InstanceRecord, ResolvedCrewV2, StepSpec, WorkflowEvent } from './types.ts';
 
 /** Which agent a harness is wanted for: a member, or a template's instance for a key. */
 export interface AgentContext {
@@ -40,6 +42,8 @@ export interface WorkflowCrewOptions {
   handlers?: HandlerRegistry | undefined;
   /** Function tool implementations for the agents' own function tools, by tool name. */
   tools?: Record<string, ToolImplementation> | undefined;
+  /** Stand-ins for the agents' tools by name (eval doubles); see AgentOptions.doubles. */
+  doubles?: Record<string, ToolImplementation> | undefined;
   /** Decides guard `ask` verdicts (for example a `before_command` guard that asks). */
   approve?: Approver | undefined;
   /** Reaches a person for `human` gate deciders. Required when any gate names `human`. */
@@ -54,11 +58,15 @@ export interface WorkflowCrewOptions {
   baseDir?: string | undefined;
   /** The environment commands start from. Default the runtime's own. */
   env?: NodeJS.ProcessEnv | undefined;
+  /** Runs a command in place of starting its program (eval doubles). Default: run the program. */
+  runCommand?: ((command: CommandSpec, options: CommandRunOptions) => Promise<CommandResult>) | undefined;
   extensions?: Record<string, ExtensionApplier> | undefined;
   ignoreExtensions?: string[] | undefined;
   onHookError?: ((failure: HookFailure) => void) | undefined;
   /** Sees every event the crew and its agents evaluate. */
   observe?: PolicyObserver | undefined;
+  /** Telemetry and run tracking for the crew and its agents (see AgentOptions.instrumentation). */
+  instrumentation?: Instrumentation[] | false | undefined;
   /** Sees every entry written to an instance's event log, and the crew's own activity. */
   onEvent?: ((event: CrewActivity) => void) | undefined;
   /** Crew pattern runners, by `<id>@<major>`. Default: the installed pattern packages (`@agentspec/pattern-<id>`, its `workflowPattern` export). */

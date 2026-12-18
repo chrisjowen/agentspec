@@ -9,12 +9,14 @@ export async function bindAgent(agent: ResolvedAgent, context: AgentContext, opt
     adapter: typeof options.adapter === 'function' ? options.adapter(context) : options.adapter,
     handlers: options.handlers,
     tools: options.tools,
+    doubles: options.doubles,
     approve: options.approve,
     secrets: options.secrets,
     extensions: options.extensions,
     ignoreExtensions: options.ignoreExtensions,
     onHookError: options.onHookError,
     observe: options.observe,
+    instrumentation: options.instrumentation,
   });
 }
 
