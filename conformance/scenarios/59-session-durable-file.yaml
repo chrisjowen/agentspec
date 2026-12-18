@@ -1,0 +1,14 @@
+description: An agent that asks for durable sessions runs on a durable store, and each turn is stored.
+store: file
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  session: { durable: true, retention: 30d }
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+expect:
+  stored_turns: 1

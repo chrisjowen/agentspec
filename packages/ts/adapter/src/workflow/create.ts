@@ -27,6 +27,7 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
   const crew = typeof source === 'string' ? await loadCrewV2(source, { registry: options.registry, handlers: handlers.catalog(), lock: options.lock }) : source;
   const store = options.store ?? new MemoryStateStore();
   if (crew.durable && !store.durable) throw new BindingError(`crew "${crew.name}" asks for durable state, and the store given is not durable`);
+  if (crew.session?.durable && !options.sessions?.durable) throw new BindingError(`crew "${crew.name}" asks for durable agent sessions (session.durable: true), and no durable session store is given`);
   const major = Number(crew.pattern.version.split('.')[0]);
   const runner = options.patterns?.[`${crew.pattern.id}@${major}`] ?? (await installedWorkflowPattern(crew.pattern.id, major));
   if (!runner) throw new BindingError(`no runner is registered for crew pattern ${crew.pattern.ref}; install ${patternPackage(crew.pattern.id)} or register one in patterns`);

@@ -1,0 +1,21 @@
+description: Memories older than the memory's retention are never recalled.
+memory_seed:
+  - { memory: customer, scope: user, id: u1, text: Old plan is Basic., age: 400d }
+  - { memory: customer, scope: user, id: u1, text: Current plan is Pro. }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user, retention: 180d }
+session:
+  identity: { user: u1 }
+turns:
+  - input: Which plan am I on?
+    model:
+      - tool_calls: [{ name: recall_customer, args: { query: plan } }]
+      - text: Pro.
+    expect: { status: ok, text: Pro. }
+expect:
+  model_saw: [Current plan is Pro.]
+  model_did_not_see: [Old plan is Basic.]

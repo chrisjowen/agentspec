@@ -30,6 +30,9 @@ export const referenceCapabilities: CapabilityMatrix = {
   'events.extension': native('Dispatched by the host.'),
   'guards.ask': native('Resolved by the approver.'),
   extensions: native('Applied by the core.'),
+  memory: native('Recall and remember tools and automatic recall, run by the core.'),
+  knowledge: native('Search tools and automatic recall, run by the core.'),
+  'sessions.resume': native('Seeded with the stored turns.'),
 };
 
 /** The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too. */
@@ -107,6 +110,7 @@ export function referenceAdapter(model: ScriptedModel): HarnessAdapter {
     async createSession(plan) {
       model.sawSystemPrompt(plan.prompt);
       for (const skill of plan.skills) model.sawSkill(skill.name);
+
       return {
         send: async () => ({ text: await loop(model, plan, plan.tools, plan.gate) }),
         async close() {},

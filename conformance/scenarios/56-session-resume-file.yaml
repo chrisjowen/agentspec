@@ -1,0 +1,24 @@
+description: A session kept in a file store is resumed after a restart; its turns are replayed and new turns follow.
+store: file
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  hooks:
+    on_session_start: [{ handler: record }]
+    before_turn: [{ handler: record }]
+turns:
+  - input: My name is Ada.
+    model:
+      - text: Hello Ada.
+    expect: { status: ok, text: Hello Ada. }
+  - restart: {}
+    expect: {}
+  - input: What is my name?
+    model:
+      - text: Ada.
+    expect: { status: ok, text: Ada. }
+expect:
+  records: [on_session_start=allow, before_turn=allow, on_session_start=allow, before_turn=allow]
+  history_seen: [My name is Ada., Hello Ada.]
+  stored_turns: 2

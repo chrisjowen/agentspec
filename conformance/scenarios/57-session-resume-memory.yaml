@@ -1,0 +1,24 @@
+description: The same resume works against the memory store, and guards and hooks run on the resumed session.
+store: memory
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  hooks:
+    on_session_end: [{ handler: record }]
+    before_response: [{ handler: record }]
+turns:
+  - input: My name is Ada.
+    model:
+      - text: Hello Ada.
+    expect: { status: ok }
+  - restart: {}
+    expect: {}
+  - input: And now?
+    model:
+      - text: Still Ada.
+    expect: { status: ok, text: Still Ada. }
+expect:
+  records: [before_response=allow, on_session_end=allow, before_response=allow, on_session_end=allow]
+  history_seen: [My name is Ada., Hello Ada.]
+  stored_turns: 2

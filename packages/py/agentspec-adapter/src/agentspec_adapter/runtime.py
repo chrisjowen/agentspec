@@ -2,26 +2,22 @@
 
 from __future__ import annotations
 
-import copy
+import hashlib
 import inspect
 import json
 import os
-import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from jsonschema import Draft202012Validator
-
-from agentspec import Lock, RegistryResolver
+from agentspec import Lock, RegistryResolver, serialize_lock
 
 from .adapter import (
     BoundTool,
     GateDecision,
     HarnessAdapter,
     HarnessSession,
-    HarnessTurn,
     SessionPlan,
     SubAgentPlan,
     TokenUsage,
@@ -29,7 +25,16 @@ from .adapter import (
     ToolContext,
     ToolImplementation,
 )
-from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
+from .bindings import (
+    SecretResolver,
+    env_secrets,
+    fill_deep,
+    fill_remote_secrets,
+    fill_secrets,
+    track_secrets,
+    validate_params,
+)
+from .errors import BindingError, SessionDeniedError, SessionResumeError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
 from .instrumentation import (
@@ -41,28 +46,30 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
+from .memory.sources import SessionSources, check_providers, index_knowledge
+from .memory.types import (
+    Identity,
+    KnowledgeIndex,
+    KnowledgeIndexer,
+    MemoryItem,
+    MemoryProvider,
+    MemoryRequest,
+    ScopeKey,
+)
 from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions, connect_remote
+from .session import AgentSession, Redactor, SessionRuntime, TurnResult
 from .session_agent import agent_for_session
-from .types import McpServerSpec, RemoteSpec, ResolvedAgent
+from .sessions.memory import MemorySessionStore
+from .sessions.recorder import HistoryTurn, TurnRecorder, history_of, transcript
+from .sessions.types import NewSession, SessionStore, SessionStoreError
+from .types import RemoteSpec, ResolvedAgent
 
-#: Looks up a secret by name; None when the secret is not available.
-SecretResolver = Callable[[str], "str | None"]
 
+class MemoryOwner(Identity, total=False):
+    """The identities `memories` and `forget` act on: a user, a tenant, a crew run or one session."""
 
-@dataclass(frozen=True, slots=True)
-class TurnResult:
-    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld the response.
-    status: Literal["ok", "denied", "withheld"]
-    text: str | None = None
-    event: str | None = None
-    reason: str | None = None
-    #: True once an after_turn guard has denied: no further turns run.
-    ended: bool = False
-    #: What the turn cost, when the harness reports it (`ok` turns only).
-    cost_usd: float | None = None
-    #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
-    usage: TokenUsage | None = None
+    session: str
 
 
 def to_text(value: Any) -> str:
@@ -80,68 +87,17 @@ def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason
     return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
 
 
-_PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
-
-
-def _fill(value: str, secrets: SecretResolver, where: str) -> str:
-    def sub(match: re.Match[str]) -> str:
-        secret = secrets(match.group(1))
-        if secret is None:
-            raise BindingError(f"secret {match.group(1)} (used by {where}) is not available")
-        return secret
-
-    return _PLACEHOLDER.sub(sub, value)
-
-
-def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
-    where = f'mcp server "{server.name}"'
-    if server.transport == "http":
-        return replace(
-            server,
-            url=_fill(server.url or "", secrets, where),
-            headers={k: _fill(v, secrets, where) for k, v in server.headers.items()},
-        )
-    return replace(
-        server,
-        command=_fill(server.command or "", secrets, where),
-        args=[_fill(a, secrets, where) for a in server.args],
-        env={k: _fill(v, secrets, where) for k, v in server.env.items()},
-    )
-
-
-def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
-    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
-    return replace(
-        remote,
-        card=_fill(remote.card, secrets, where) if remote.card is not None else None,
-        url=_fill(remote.url, secrets, where) if remote.url is not None else None,
-        bearer=_fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
-        headers={k: _fill(v, secrets, where) for k, v in remote.headers.items()},
-    )
-
-
-def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:
-    """Validate supplied params, applying defaults. A param without a `default` is required; undeclared params are rejected."""
-    problems = [f'unknown param "{key}"' for key in supplied if key not in agent.params]
-    params: dict[str, Any] = {}
-    for key, schema in agent.params.items():
-        if key in supplied:
-            params[key] = supplied[key]
-        elif "default" in schema:
-            params[key] = copy.deepcopy(schema["default"])
-        else:
-            problems.append(f'param "{key}" is required')
-            continue
-        for error in Draft202012Validator(schema).iter_errors(params[key]):
-            where = "".join(f"/{p}" for p in error.absolute_path)
-            problems.append(f'param "{key}"{where}: {error.message}')
-    if problems:
-        raise ParamsError(problems)
-    return params
-
-
 async def _maybe_await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
+
+
+def _lock_hash(lock: Lock) -> str:
+    """The hash a session records of the lock its agent was held to."""
+    return f"sha256-{hashlib.sha256(serialize_lock(lock).encode('utf-8')).hexdigest()}"
+
+
+def _identity(identity: Identity | None) -> dict[str, str]:
+    return {k: v for k, v in sorted((identity or {}).items()) if v is not None}
 
 
 @dataclass(slots=True)
@@ -163,14 +119,14 @@ class _Gate:
 class AgentOptions:
     #: The harness to run on.
     adapter: HarnessAdapter
-    #: Hook and guard handlers. Every handler the agent names must be registered.
+    #: Hook and guard handlers and memory and knowledge providers. Every one the agent names must be registered.
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
     #: Implementations of the agent's function tools (including tool-set tools), by name.
     tools: dict[str, ToolImplementation] = field(default_factory=dict)
     #: Decides guard `ask` verdicts. Without one, `ask` denies.
     approve: Approver | None = None
     #: Fills `${secret:NAME}` placeholders. Defaults to environment variables.
-    secrets: SecretResolver = os.environ.get
+    secrets: SecretResolver = env_secrets
     #: Extension block appliers by block key, merged over the built-in `persona` and `emoji` ones.
     extensions: dict[str, ExtensionApplier] = field(default_factory=dict)
     #: Extension blocks the host deliberately ignores. Any other block without an applier is an error.
@@ -184,6 +140,12 @@ class AgentOptions:
     observe: PolicyObserver | None = None
     #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
     instrumentation: list[Instrumentation] = field(default_factory=list)
+    #: Where sessions are kept. Default: a MemorySessionStore of this agent's own, which is not durable.
+    sessions: SessionStore | None = None
+    #: Builds each knowledge part's search index. Default: `lexical_indexer`.
+    knowledge_indexer: KnowledgeIndexer | None = None
+    #: Redacts a turn before it is stored, after filled secrets have been replaced by their placeholders.
+    redact: Redactor | None = None
 
 
 async def create_agent(
@@ -203,11 +165,14 @@ async def create_agent(
     remote: RemoteOptions | None = None,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    sessions: SessionStore | None = None,
+    knowledge_indexer: KnowledgeIndexer | None = None,
+    redact: Redactor | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
-    Fails before any session starts if the file is invalid, a handler, tool implementation or secret
-    is missing, or the harness cannot carry a part the agent uses.
+    Fails before any session starts if the file is invalid, a handler, provider, tool
+    implementation or secret is missing, or the harness cannot carry a part the agent uses.
 
     `instrumentation` is telemetry and run tracking for every session. By default `agentspec_otel`
     is attached when an OTLP endpoint is configured and `agentspec_mlops` when the file has an
@@ -218,13 +183,16 @@ async def create_agent(
         handlers=handlers or HandlerRegistry(),
         tools=tools or {},
         approve=approve,
-        secrets=secrets or os.environ.get,
+        secrets=secrets or env_secrets,
         extensions=extensions or {},
         ignore_extensions=ignore_extensions or [],
         render_prompt=render_prompt,
         on_hook_error=on_hook_error,
         remote=remote,
         observe=observe,
+        sessions=sessions,
+        knowledge_indexer=knowledge_indexer,
+        redact=redact,
     )
     definition = (
         source
@@ -235,8 +203,18 @@ async def create_agent(
     return Agent.bind(definition, options)
 
 
+@dataclass(slots=True)
+class _Prepared:
+    """What a session plan comes with that only the runtime sees."""
+
+    plan: SessionPlan
+    sources: SessionSources
+    recorder: TurnRecorder
+    filled: dict[str, str]
+
+
 class Agent:
-    """An agent bound to a harness. Start sessions with `start_session`."""
+    """An agent bound to a harness. Start sessions with `start_session`, or resume a stored one with `resume_session`."""
 
     def __init__(
         self,
@@ -244,13 +222,18 @@ class Agent:
         options: AgentOptions,
         sub_agents: dict[str, Agent],
         appliers: dict[str, ExtensionApplier],
+        sessions: SessionStore,
+        indexes: dict[str, KnowledgeIndex],
         observe: PolicyObserver | None = None,
     ) -> None:
         self.definition = definition
         self.adapter = options.adapter
+        #: Where this agent's sessions are kept.
+        self.sessions = sessions
         self._options = options
         self._sub_agents = sub_agents
         self._appliers = appliers
+        self._indexes = indexes
         self._observe = observe
 
     @classmethod
@@ -270,11 +253,14 @@ class Agent:
             raise UnsupportedFeatureError(options.adapter.id, issues)
         missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
         if missing:
-            raise BindingError(
-                f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
-            )
+            raise BindingError(f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}")
+        check_providers(definition, options.handlers)
+        sessions = options.sessions if options.sessions is not None else MemorySessionStore()
+        if definition.session is not None and definition.session.durable and not sessions.durable:
+            raise BindingError(f'agent "{definition.name}" asks for durable sessions (session.durable: true), but the session store is not durable')
+        # Check every secret is available now; sessions fill their own copies, so the definition keeps its placeholders.
         for server in definition.mcp:
-            _fill_secrets(server, options.secrets)
+            fill_secrets(server, options.secrets)
         for tool in definition.tools:
             if tool.kind == "remote":
                 fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
@@ -290,34 +276,123 @@ class Agent:
         )
         instrumented = bind_instrumentation(options.instrumentation, target)
         sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
-        return cls(definition, options, sub_agents, appliers, compose_observers(options.observe, instrumented))
+        return cls(
+            definition,
+            options,
+            sub_agents,
+            appliers,
+            sessions,
+            index_knowledge(definition, options.knowledge_indexer),
+            compose_observers(options.observe, instrumented),
+        )
 
     async def start_session(
         self,
         params: dict[str, Any] | None = None,
         session_id: str | None = None,
         *,
+        identity: Identity | None = None,
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
     ) -> AgentSession:
-        """Validate params, run `on_session_start`, then open the harness session.
+        """Validate params, run `on_session_start`, store the session, then open the harness session.
 
-        The keyword arguments are what a crew adds to a member's session (see `plan`).
+        `identity` is who the session is for: the ids `user`, `tenant` and `crew` memories are
+        bound to. The other keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent)
-        start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
+        prepared = self._prepare(params, session_id, identity, prompt_append, tools, subagents, [])
+        plan = prepared.plan
+        start = await plan.policy.evaluate("on_session_start", {"params": plan.params, "resumed": False})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
+        record: NewSession = {"id": plan.session_id, "agent": self.definition.name, "params": plan.params}
+        if self.definition.hash is not None:
+            record["agentHash"] = self.definition.hash
+        if self.definition.lock is not None:
+            record["lockHash"] = _lock_hash(self.definition.lock)
+        if identity is not None:
+            record["identity"] = identity
+        if self.definition.session is not None and self.definition.session.retention is not None:
+            record["retention"] = self.definition.session.retention
+        await self.sessions.create(record)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness)
+        return self._session(prepared, 0, False, harness)
+
+    async def resume_session(self, session_id: str, *, identity: Identity | None = None, allow_changed: bool = False) -> AgentSession:
+        """Resume a stored session on this agent's harness.
+
+        Its turns are replayed into a new harness session (or, for a harness that cannot be seeded,
+        into the prompt) and new turns continue after them. Refused when the session ended, belongs
+        to another agent, or the agent file or lock changed since it started (unless `allow_changed`).
+        """
+        stored = await self.sessions.load(session_id)
+        if stored is None:
+            raise SessionStoreError("not-found", f"no session {session_id}")
+        session, turns = stored.session, stored.turns
+        if session["agent"] != self.definition.name:
+            raise SessionResumeError(session_id, f'it belongs to agent "{session["agent"]}"')
+        if session["status"] == "ended":
+            raise SessionResumeError(session_id, "it has ended (an after_turn guard denied)")
+        if not allow_changed:
+            stored_hash = session.get("agentHash")
+            if stored_hash is not None and self.definition.hash is not None and stored_hash != self.definition.hash:
+                raise SessionResumeError(session_id, "the agent file changed since it started; pass allow_changed to resume it anyway")
+            lock = _lock_hash(self.definition.lock) if self.definition.lock is not None else None
+            if session.get("lockHash") != lock:
+                raise SessionResumeError(session_id, "the lock changed since it started; pass allow_changed to resume it anyway")
+        if identity is not None and _identity(identity) != _identity(session.get("identity")):
+            raise SessionResumeError(session_id, "the identity differs from the one it started with")
+        support = self.adapter.capabilities["sessions.resume"]
+        if support.support == "unsupported":
+            raise UnsupportedFeatureError(self.adapter.id, [UnsupportedIssue("sessions.resume", "", support.note)])
+        prepared = self._prepare(session["params"], session_id, session.get("identity"), None, None, None, history_of(turns))
+        start = await prepared.plan.policy.evaluate("on_session_start", {"params": prepared.plan.params, "resumed": True})
+        if start.verdict == "deny":
+            raise SessionDeniedError("on_session_start", start.reason)
+        harness = await self.adapter.create_session(prepared.plan)
+        return self._session(prepared, len(turns), True, harness)
+
+    async def memories(self, owner: MemoryOwner) -> dict[str, list[MemoryItem]]:
+        """Every item the agent's memories hold for an owner, by memory: how a user sees what the agent remembers about them."""
+        out: dict[str, list[MemoryItem]] = {}
+        for name, provider, request in self._owned(owner):
+            out[name] = await provider.list(request)
+        return out
+
+    async def forget(self, owner: MemoryOwner, memory: str | None = None) -> dict[str, int]:
+        """Delete everything the agent's memories hold for an owner ("forget me"), or one memory's. Returns the count deleted, by memory."""
+        out: dict[str, int] = {}
+        for name, provider, request in self._owned(owner):
+            if memory is None or memory == name:
+                out[name] = await provider.forget(request)
+        return out
+
+    def _owned(self, owner: MemoryOwner) -> list[tuple[str, MemoryProvider, MemoryRequest]]:
+        """The memories whose scope the owner names (user, tenant, crew or session), with their provider and the request that reaches them."""
+        out: list[tuple[str, MemoryProvider, MemoryRequest]] = []
+        for memory in self.definition.memory:
+            id = None if memory.scope == "agent" else owner.get(memory.scope)
+            if id is None or id == "":
+                continue
+            config = fill_deep(memory.with_, self._options.secrets, f'memory "{memory.name}"')
+            request = MemoryRequest(memory.name, self.definition.name, ScopeKey(memory.scope, id), config, memory.retention_ms)
+            provider = self._options.handlers.get_memory(memory.provider)
+            assert provider is not None  # checked when the agent was bound
+            out.append((memory.name, provider, request))
+        return out
+
+    def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession) -> AgentSession:
+        runtime = SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, self._options.redact, turns, resumed)
+        return AgentSession(prepared.plan.session_id, prepared.plan.policy, harness, runtime)
 
     def plan(
         self,
         params: dict[str, Any] | None = None,
         session_id: str | None = None,
         *,
+        identity: Identity | None = None,
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
@@ -332,36 +407,68 @@ class Agent:
         harness to run as native sub-agents; `parent` is the session or crew run this one is
         started from, for telemetry.
         """
+        return self._prepare(params, session_id, identity, prompt_append, tools, subagents, []).plan
+
+    def _prepare(
+        self,
+        params: dict[str, Any] | None,
+        session_id: str | None,
+        identity: Identity | None,
+        prompt_append: str | None,
+        tools: list[BoundTool] | None,
+        subagents: list[SubAgentPlan] | None,
+        history: list[HistoryTurn],
+    ) -> _Prepared:
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
         definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
+        recorder = TurnRecorder()
         policy = Policy(
             definition,
             SessionInfo(session_id, definition.name, params, parent),
             self._options.handlers,
             self._options.approve,
             self._options.on_hook_error,
-            observe=self._observe,
+            observe=compose_observers(self._observe, recorder.observe),
         )
+        resolver, filled = track_secrets(self._options.secrets)
+        sources = SessionSources(definition, self._options.handlers, self._indexes, identity or {}, session_id, policy, resolver)
         prompt = self._prompt(definition, params)
-        return SessionPlan(
+        if prompt_append:
+            prompt = f"{prompt}\n\n{prompt_append}"
+        # A harness that cannot be seeded with prior messages gets them as a prompt section.
+        seed = history
+        if history and self.adapter.capabilities["sessions.resume"].support != "native":
+            prompt = f"{prompt}\n\n{transcript(history)}"
+            seed = []
+        bound = [*self._tools(definition, session_id, params, resolver), *sources.tools(), *(tools or [])]
+        names: set[str] = set()
+        for tool in bound:
+            if tool.name in names:
+                raise BindingError(f'tool "{tool.name}" is defined twice (a memory or knowledge source generates it too)')
+            names.add(tool.name)
+        plan = SessionPlan(
             agent=definition,
             session_id=session_id,
-            prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
+            prompt=prompt,
             model=definition.model,
             params=params,
-            tools=[*self._tools(definition, session_id, params), *(tools or [])],
-            mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
+            tools=bound,
+            mcp=[fill_secrets(server, resolver) for server in definition.mcp],
             skills=definition.skills,
             gate=_Gate(policy),
             policy=policy,
             subagents=list(subagents or []),
+            history=seed,
         )
+        return _Prepared(plan, sources, recorder, filled)
 
-    async def run(self, text: str, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None) -> TurnResult:
+    async def run(
+        self, text: str, params: dict[str, Any] | None = None, *, identity: Identity | None = None, parent: SessionParent | None = None
+    ) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
-        session = await self.start_session(params, parent=parent)
+        session = await self.start_session(params, identity=identity, parent=parent)
         try:
             return await session.turn(text)
         finally:
@@ -380,7 +487,7 @@ class Agent:
                     parts.append(effect.prompt)
         return "\n\n".join(parts)
 
-    def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
+    def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], secrets: SecretResolver) -> list[BoundTool]:
         bound: list[BoundTool] = []
         for tool in definition.tools:
             if tool.kind == "function":
@@ -394,7 +501,7 @@ class Agent:
                 bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
                 continue
             if tool.kind == "remote":
-                spec = fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
+                spec = fill_remote_secrets(tool.remote, secrets, f'remote agent tool "{tool.name}"')
 
                 async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> str:
                     # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
@@ -430,64 +537,3 @@ class Agent:
                 )
             )
         return bound
-
-
-class AgentSession:
-    """One session: turns pass through before_turn, the harness, before_response and after_turn."""
-
-    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession) -> None:
-        self.id = session_id
-        self.policy = policy
-        self._harness = harness
-        self._ended = False
-        self._closed = False
-
-    @property
-    def ended(self) -> bool:
-        """True once an after_turn guard has denied: no further turns run."""
-        return self._ended
-
-    async def turn(self, text: str) -> TurnResult:
-        if self._ended or self._closed:
-            raise SessionDeniedError("after_turn", "the session has ended")
-        before = await self.policy.evaluate("before_turn", {"input": text})
-        if before.verdict == "deny":
-            return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
-        sent = await self._harness.send(text)
-        response, cost, usage = (sent.text, sent.cost_usd, sent.usage) if isinstance(sent, HarnessTurn) else (sent, None, None)
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
-        spent: dict[str, Any] = {}
-        if cost is not None:
-            spent["cost_usd"] = cost
-        if usage is not None:
-            spent["usage"] = usage
-        after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
-        )
-        if after.verdict == "deny":
-            self._ended = True
-        if decision.verdict == "deny":
-            return TurnResult(
-                "withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended
-            )
-        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost, usage=usage)
-
-    async def dispatch(
-        self,
-        event: str,
-        data: dict[str, Any] | None = None,
-        *,
-        tool: str | None = None,
-        mcp: str | None = None,
-        skill: str | None = None,
-    ) -> Decision:
-        """Fire an extension-defined event. Returns the guards' decision."""
-        return await self.policy.evaluate(event, data or {}, tool=tool, mcp=mcp, skill=skill)
-
-    async def close(self) -> None:
-        """Close the harness session and run `on_session_end`."""
-        if self._closed:
-            return
-        self._closed = True
-        await self._harness.close()
-        await self.policy.evaluate("on_session_end", {"reason": "denied" if self._ended else "closed"})

@@ -15,7 +15,17 @@ from .locations import (
     crew_reference_sites,
     reference_sites,
 )
-from .lock import Lock, LockEntry, LockResult, LockSpec, create_lock, parse_lock, resolve_pinned, serialize_lock
+from .lock import (
+    LiveEntry,
+    Lock,
+    LockEntry,
+    LockResult,
+    LockSpec,
+    create_lock,
+    parse_lock,
+    resolve_pinned,
+    serialize_lock,
+)
 from .reference import (
     REGISTRY_KINDS,
     FileReference,
@@ -51,9 +61,14 @@ from .schemas import (
     crew_schema,
     extension_schema,
     handlers_schema,
+    knowledge_schema,
+    knowledge_validator,
     pattern_schema,
+    schema_issues,
+    validate_issues,
 )
 from .secrets import SecretFinding, find_secrets
+from .sources import GeneratedTool, check_sources, generated_tools
 from .template import (
     Condition,
     ConditionError,
@@ -90,10 +105,12 @@ __all__ = [
     "FileContent",
     "FileReference",
     "FileResolver",
+    "GeneratedTool",
     "HandlerCatalog",
     "HandlerInfo",
     "HandlerKind",
     "HttpRegistry",
+    "LiveEntry",
     "Lock",
     "LockEntry",
     "LockResult",
@@ -127,6 +144,7 @@ __all__ = [
     "canonical_reference",
     "check_agent_templates",
     "check_param_templates",
+    "check_sources",
     "compare_versions",
     "condition_paths",
     "create_lock",
@@ -136,11 +154,14 @@ __all__ = [
     "env_secrets",
     "extension_schema",
     "find_secrets",
+    "generated_tools",
     "handlers_schema",
     "has_param_template",
     "holds",
     "integrity_of",
     "is_exact_version",
+    "knowledge_schema",
+    "knowledge_validator",
     "normalise_condition",
     "parse_condition",
     "parse_handler_catalog",
@@ -156,10 +177,12 @@ __all__ = [
     "resolve_pinned",
     "resolve_reference",
     "satisfies",
+    "schema_issues",
     "select_version",
     "serialize_lock",
     "validate_agent",
     "validate_crew",
     "validate_document",
     "validate_file",
+    "validate_issues",
 ]

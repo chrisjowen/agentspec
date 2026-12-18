@@ -84,6 +84,9 @@ CAPABILITIES: CapabilityMatrix = {
     "events.extension": Capability("emulated", "Fired by the host with `session.dispatch`."),
     "guards.ask": Capability("emulated", "Resolved by the host approver inside the PreToolUse callback."),
     "extensions": Capability("emulated", "Applied by the core (prompt appliers)."),
+    "memory": Capability("emulated", "Recall and remember tools and automatic recall into the turn input, run by the core."),
+    "knowledge": Capability("emulated", "Search tools and automatic recall into the turn input, run by the core."),
+    "sessions.resume": Capability("emulated", "The core puts the stored turns in the system prompt."),
 }
 
 

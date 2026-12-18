@@ -1,0 +1,144 @@
+---
+title: Memory and knowledge
+description: Declare what an agent remembers across sessions and what it may search. Scope, read and write modes, retention, knowledge parts that are locked and live stores that are not, and the guard events that see every write and every recall.
+---
+
+An agent that helps the same person over weeks needs **memory** ("prefers metric units"), and an agent that answers from documents needs **knowledge**. Both live in the agent file as intent and policy: what is kept, for whom, for how long, and what may be searched. The stores themselves are runtime bindings, named like [handlers](/spec/hooks-and-guards/), so the file never carries an endpoint or a credential.
+
+```yaml base=examples/memory-desk
+memory:
+  customer:
+    provider: mem0                  # a memory provider the runtime registers, by name
+    description: Facts about this customer, such as their preferences.
+    scope: user                     # bound to the session's user; never read for anyone else
+    read: auto                      # recalled into each turn
+    write: tool                     # the model calls remember_customer(text)
+    retention: 180d
+    with: { collection: memory-desk }
+
+knowledge:
+  policies:
+    use: file:./policies            # a part: hashed and held to the lock
+  handbook:
+    provider: docket                # a live store: searched, not locked
+    with: { space: support-handbook }
+    search: auto
+    top_k: 3
+```
+
+The full example is [`examples/memory-desk`](https://github.com/chrisjowen/agentspec/tree/main/examples/memory-desk).
+
+## Memory
+
+Each entry under `memory` names one memory (`^[a-z][a-z0-9_]{0,47}$`), bound to a provider by name.
+
+| Key | Meaning |
+| --- | --- |
+| `provider` | Required. A memory provider the runtime registers. An unknown provider is a load error. |
+| `scope` | Required. `user`, `tenant`, `crew`, `agent` or `session`: whose memory it is. |
+| `read` | `auto` recalls relevant items into each turn; `tool` (the default) gives the model `recall_<name>(query, limit)`; `none` never reads. |
+| `write` | `tool` gives the model `remember_<name>(text)`; `auto` asks the provider to extract facts after each turn; `none` (the default) never writes. |
+| `retention` | How long an item is kept, e.g. `12h` or `180d`. Enforced: older items are never recalled. |
+| `top_k` | At most this many items per recall (1–50, default 5). |
+| `description` | Shown to the model in the generated tools. |
+| `with` | Provider settings, checked against the provider's published schema. Credentials only as `${secret:NAME}`. |
+
+### Scopes
+
+The runtime supplies the identity each scope binds to when a session starts; it never comes from the file or its params.
+
+| Scope | Shared by |
+| --- | --- |
+| `user` | Every session for one user. |
+| `tenant` | Every session for one organisation or account. |
+| `crew` | The members of one crew run, or the agents of one `crew/v2` workflow instance. |
+| `agent` | Every session of the agent. |
+| `session` | One session only. |
+
+A memory is never read outside its scope. A session whose memories need an identity the runtime was not given (a `user` memory with no user) does not start, and an item a provider returns from another scope is refused.
+
+### Recall into the turn
+
+`read: auto` memories and `search: auto` knowledge sources are recalled with the user's input as the query, after `before_turn` allows the turn. What they recall is delivered **with the input**, never in the system prompt, one section per source:
+
+```text
+<recalled source="memory:customer">
+- Prefers metric units.
+</recalled>
+<recalled source="knowledge:handbook">
+- [returns.md] Returns need a receipt.
+</recalled>
+
+Which size should I order?
+```
+
+Recalled text never gains the authority of the prompt, and the prompt and skills stay the same from turn to turn.
+
+### Automatic writes
+
+`write: auto` asks the provider which facts from a finished turn are worth keeping. Each fact is still written on its own through `before_memory_write`, so nothing is stored that the guards did not see. A provider that cannot extract facts cannot back `write: auto`.
+
+## Knowledge
+
+Each entry under `knowledge` is exactly one of:
+
+- **a part** (`use: knowledge://…` or `use: file:…`): a document bundle, hashed and locked like any other part. A changed document is an `integrity-mismatch` until the lock is regenerated.
+- **a live store** (`provider:` with `with:`): searched through a provider, never locked. The lock file lists it under `live` so a reader can see which answers are not reproducible.
+
+`search: tool` (the default) gives the model `search_<name>(query, limit)`; `search: auto` recalls the top results into each turn. A directory part carries a manifest naming its documents:
+
+```yaml title="examples/memory-desk/policies/knowledge.yaml"
+spec: knowledge/v1
+description: Refund and shipping policies.
+documents: ["*.md"]
+```
+
+In `documents`, `**` matches any run of directories and `*` and `?` stay within one path segment. A single-file part is one document. How the runtime indexes documents is its own choice: the reference adapters rank paragraphs by the words they share with the query, and a host can plug in embeddings.
+
+## Guards see every write and every recall
+
+| Event | When | A `deny` means |
+| --- | --- | --- |
+| `before_memory_write` | A fact is about to be written. | It is not stored; the model is told. |
+| `after_recall` | A memory recalled items, or a knowledge source found results. | Nothing recalled is delivered; a tool's caller is told it was withheld. |
+
+Narrow them with `match: { memory: … }` or `match: { knowledge: … }`:
+
+```yaml
+guards:
+  before_memory_write:
+    - { handler: redact-pii, match: { memory: customer } }
+  after_recall:
+    - { handler: deny-on, match: { knowledge: handbook } }
+```
+
+The generated tools are tools too, so `before_tool_call` and `after_tool_call` apply to `recall_customer` like any other.
+
+## Providers
+
+Providers are published in the runtime's [handler catalogue](/spec/validation/) with kind `memory` or `knowledge`, so a validator checks provider names and `with:` settings without the runtime:
+
+```yaml
+spec: handlers/v1
+handlers:
+  mem0:
+    kinds: [memory]
+    schema: { type: object, properties: { collection: { type: string } }, additionalProperties: false }
+```
+
+In the reference adapters a host registers them on the same registry as its handlers. `InMemoryMemoryProvider`, `FileMemoryProvider` and `InMemoryKnowledgeProvider` ship in the core packages; a provider over mem0, Docket, pgvector or an MCP server implements the small `MemoryProvider` or `KnowledgeProvider` interface:
+
+```ts
+const handlers = new HandlerRegistry()
+  .memory('mem0', myMem0Provider, { schema: { type: 'object', properties: { collection: { type: 'string' } } } })
+  .knowledge('docket', myDocketSearch);
+const agent = await createAgent('examples/memory-desk/config.yaml', { adapter, handlers, sessions: new FileSessionStore('.sessions') });
+
+const session = await agent.startSession({ identity: { user: 'u-123', tenant: 'acme' } });
+await agent.memories({ user: 'u-123' });   // what the agent remembers about this user
+await agent.forget({ user: 'u-123' });     // "forget me"
+```
+
+## In the adapters
+
+The core runs memory and knowledge for every harness: the generated tools are ordinary bound tools, and automatic recall is added to the turn's input before the harness sees it. Every adapter therefore carries `memory` and `knowledge`, and the [conformance scenarios](https://github.com/chrisjowen/agentspec/tree/main/conformance/scenarios) check recall, denied writes, scope violations and a changed knowledge part against a fake provider on each of them.

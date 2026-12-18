@@ -48,6 +48,8 @@ export default defineConfig({
             'spec/tools',
             'spec/mcp',
             'spec/skills',
+            'spec/memory-and-knowledge',
+            'spec/sessions',
             'spec/hooks-and-guards',
             'spec/extensions',
             'spec/references',

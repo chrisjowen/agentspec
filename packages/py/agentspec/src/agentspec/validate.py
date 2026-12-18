@@ -25,6 +25,7 @@ from .schemas import (
     validate_issues,
 )
 from .secrets import find_secrets
+from .sources import check_sources
 from .yaml_load import parse_yaml
 
 if TYPE_CHECKING:
@@ -260,6 +261,9 @@ def validate_agent(
 
     # Templates and when: conditions.
     check_agent_templates(doc, add)
+
+    # Memory and knowledge: generated tool names and providers.
+    check_sources(doc, handlers, add)
 
     # Secrets.
     for finding in find_secrets(doc):

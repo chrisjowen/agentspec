@@ -178,6 +178,7 @@ export class CrewContext {
       params: spec.params,
       sessionId: `${this.runId}:${name}${this.#scope}`,
       parent: { id: this.runId },
+      identity: { crew: this.runId },
       promptAppend: spec.overrides.promptAppend,
       ...extra,
     });
@@ -278,7 +279,13 @@ export class CrewContext {
     const member = this.member(to);
     if (member.spec.kind !== 'local') throw new Error(`member "${to}" is remote and cannot be a native sub-agent`);
     const spec: LocalMemberSpec = member.spec;
-    const plan = this.#run.agents.get(to)!.plan({ params: spec.params, sessionId: `${this.runId}:${to}${this.#scope}`, parent: { id: this.runId }, promptAppend: spec.overrides.promptAppend });
+    const plan = this.#run.agents.get(to)!.plan({
+      params: spec.params,
+      sessionId: `${this.runId}:${to}${this.#scope}`,
+      parent: { id: this.runId },
+      identity: { crew: this.runId },
+      promptAppend: spec.overrides.promptAppend,
+    });
     const delegate = new NativeDelegate(to, plan.policy, plan.params);
     this.#native.set(to, delegate);
     let pending: Envelope | undefined;

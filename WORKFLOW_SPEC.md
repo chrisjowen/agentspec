@@ -52,6 +52,7 @@ guards: { before_command: [{ handler: allow-commands, with: { allow: [treehouse]
 | `commands` | mapping of command name to command | no | §6 |
 | `workflows` | mapping of workflow name to workflow, at least one | yes | §7 |
 | `state` | mapping | no | §11 |
+| `session` | mapping | no | §11 |
 | `limits` | mapping | no | §13 |
 | `hooks`, `guards` | mappings of event to handler entries | no | §12 |
 
@@ -254,6 +255,8 @@ On every wake (and when an instance ends, which frees a slot) the runner runs `i
 - on start, resumes every instance that was `running` or `waiting`, from its last checkpoint.
 
 A stage that was running when the runtime stopped runs again on resume: stages are **at least once**. A command with an `idempotency` key that already succeeded in the instance is not run again, which makes the steps that must happen once (leasing a worktree, opening a pull request) exactly once. A gate waiting on a person is asked again with the same request id (§8); a gate whose decision was already checkpointed is not decided again on resume, and its `then` is not run again once it is recorded done — but, like a stage, a `then` interrupted mid-run is at least once, not exactly once (§8). Harness sessions are not durable: a resumed `template:` or `agent:` step starts a fresh session.
+
+`session` takes the keys of an agent's `session` block (`agent/v1` §6.8): `durable: true` requires the runtime to keep its members' and templates' sessions in a durable session store, or refuse to start the crew. Workflow instance state stays instance state, not memory: a `crew`-scoped memory (`agent/v1` §6.6.1) is bound to one workflow instance (`<crew>/<workflow>/<key>`), so the agents working on one task share it, and the instance's event log records each session's id.
 
 The reference runtime ships a file store (`FileStateStore`: a JSON checkpoint per instance, replaced atomically, and a JSON Lines event log beside it) behind a `StateStore` interface, so a database or a durable-execution engine can take its place.
 

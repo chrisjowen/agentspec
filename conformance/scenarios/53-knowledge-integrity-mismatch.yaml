@@ -1,0 +1,26 @@
+description: A knowledge part that changed since it was locked is an integrity-mismatch; nothing loads.
+files:
+  kb/knowledge.yaml: |
+    spec: knowledge/v1
+    documents: ["*.md"]
+  kb/a.md: Changed after locking.
+  config.lock: |
+    {
+      "lockVersion": 1,
+      "references": {
+        "file:./kb": {
+          "integrity": "sha256-0000000000000000000000000000000000000000000000000000000000000000",
+          "kind": "file",
+          "url": "file:kb"
+        }
+      },
+      "spec": "agent/v1"
+    }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Answer from the knowledge base.
+  knowledge:
+    kb: { use: file:./kb }
+expect:
+  error: { at: create, type: AgentLoadError, message_contains: integrity-mismatch }

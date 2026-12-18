@@ -109,6 +109,8 @@ export interface Match {
   tool?: string[];
   mcp?: string[];
   skill?: string[];
+  memory?: string[];
+  knowledge?: string[];
   from?: string[];
   to?: string[];
   command?: string[];
@@ -140,6 +142,65 @@ export interface ExtensionSpec {
   events: string[];
 }
 
+/** Whose memory a memory is: the identity the runtime binds it to. */
+export type MemoryScope = 'user' | 'agent' | 'crew' | 'tenant' | 'session';
+
+/** A `memory:` entry, with defaults applied. */
+export interface MemorySpec {
+  name: string;
+  /** The memory provider the runtime registers under this name. */
+  provider: string;
+  description?: string;
+  scope: MemoryScope;
+  read: 'auto' | 'tool' | 'none';
+  write: 'tool' | 'auto' | 'none';
+  /** As written, e.g. `180d`. */
+  retention?: string;
+  /** `retention` in milliseconds. */
+  retentionMs?: number;
+  /** At most this many memories per recall (default 5). */
+  topK: number;
+  with: Record<string, unknown>;
+}
+
+/** One document of a knowledge part. */
+export interface KnowledgeDocument {
+  /** POSIX path inside the part. */
+  path: string;
+  text: string;
+}
+
+interface KnowledgeBase {
+  name: string;
+  description?: string;
+  search: 'tool' | 'auto';
+  /** At most this many results per search (default 5). */
+  topK: number;
+}
+
+/** A knowledge source that is a part: its documents are hashed and locked. */
+export interface KnowledgePartSpec extends KnowledgeBase {
+  kind: 'part';
+  ref: string;
+  integrity: string;
+  documents: KnowledgeDocument[];
+}
+
+/** A knowledge source that is a live store, searched through a provider; not locked. */
+export interface KnowledgeLiveSpec extends KnowledgeBase {
+  kind: 'live';
+  provider: string;
+  with: Record<string, unknown>;
+}
+
+export type KnowledgeSpec = KnowledgePartSpec | KnowledgeLiveSpec;
+
+/** The `session:` block: what the agent asks of session persistence. */
+export interface SessionPolicy {
+  durable: boolean;
+  retention?: string;
+}
+
 /**
  * An agent/v1 file after validation and resolution: every reference has been read and held to
  * the lock. It still holds `{{params...}}` templates and every `when:` entry; a session's view of
@@ -162,6 +223,11 @@ export interface ResolvedAgent {
   hooks: Record<string, HandlerEntry[]>;
   guards: Record<string, HandlerEntry[]>;
   extensions: ExtensionSpec[];
+  memory: MemorySpec[];
+  knowledge: KnowledgeSpec[];
+  session?: SessionPolicy;
+  /** The content hash of the agent file (or of the document's canonical JSON), recorded with each stored session. */
+  hash?: string;
   /** Every event hooks and guards may use: the core events plus those of declared extensions. */
   events: string[];
   /** The lock the references were held to, if there was one. */

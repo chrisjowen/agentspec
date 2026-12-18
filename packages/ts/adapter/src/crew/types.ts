@@ -1,5 +1,5 @@
 import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
-import type { HandlerEntry, RemoteSpec, ResolvedAgent } from '../types.ts';
+import type { HandlerEntry, RemoteSpec, ResolvedAgent, SessionPolicy } from '../types.ts';
 
 /**
  * What a member's harness (or remote agent) can do for a crew. Patterns read these to
@@ -124,6 +124,8 @@ export interface ResolvedCrew {
   members: MemberSpec[];
   outcome: OutcomeSpec;
   limits: LimitsSpec;
+  /** The crew's `session:` block: whether its members' sessions must be kept in a durable store. */
+  session?: SessionPolicy;
   hooks: Record<string, HandlerEntry[]>;
   guards: Record<string, HandlerEntry[]>;
   /** The patterns nested in the pattern's block (composition), by reference as written. */

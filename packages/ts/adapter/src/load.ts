@@ -3,24 +3,19 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
   checkParamTemplates,
+  CORE_EVENTS,
   contentFile,
   normaliseCondition,
   parseLock,
-  parseReference,
   parseYaml,
-  resolvePinned,
-  ResolveError,
   validateAgent,
-  type Content,
-  type Diagnostic,
-  type DiagnosticCode,
   type HandlerCatalog,
   type Lock,
-  type Reference,
   type RegistryResolver,
-  type Resolved,
 } from 'agentspec';
 import { AgentLoadError } from './errors.ts';
+import { checkFragment, decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
+import { agentHash, resolveKnowledge, resolveMemory, sessionPolicy } from './load-sources.ts';
 import { SUBJECT_KEYS } from './policy.ts';
 import type {
   ExtensionSpec,
@@ -51,8 +46,6 @@ export interface LoadOptions {
 type Json = Record<string, unknown>;
 type Conditional = Pick<HandlerEntry, 'when' | 'optional'>;
 
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
-const decode = (data: Uint8Array) => new TextDecoder().decode(data);
 /** An entry's `when:` (validated already) in structured form, and a guard's `optional:`. */
 const conditional = (entry: Json): Conditional => ({
   ...(entry.when !== undefined ? { when: normaliseCondition(entry.when) } : {}),
@@ -120,15 +113,6 @@ async function load(path: string, options: LoadOptions, stack: string[]): Promis
   }
 }
 
-interface ResolveState {
-  registry: RegistryResolver | undefined;
-  handlers: HandlerCatalog | undefined;
-  lock: Lock | undefined;
-  baseDir: string | undefined;
-  file: string | undefined;
-  diagnostics: Diagnostic[];
-}
-
 async function resolveDocument(
   doc: unknown,
   options: { registry?: RegistryResolver | undefined; handlers?: HandlerCatalog | undefined; lock?: Lock | undefined },
@@ -161,6 +145,8 @@ async function resolveDocument(
   const skills = await resolveSkills(state, agent.skills);
   const guards = await resolveHandlers(state, agent.guards, 'guards');
   const hooks = await resolveHandlers(state, agent.hooks, 'hooks');
+  const memory = resolveMemory(agent.memory);
+  const knowledge = await resolveKnowledge(state, agent.knowledge);
   if (state.diagnostics.length > 0) throw new AgentLoadError(file, state.diagnostics);
 
   const resolved: ResolvedAgent = {
@@ -174,22 +160,17 @@ async function resolveDocument(
     hooks,
     guards,
     extensions,
-    events: [
-      'on_session_start',
-      'before_turn',
-      'after_turn',
-      'before_tool_call',
-      'after_tool_call',
-      'before_response',
-      'on_session_end',
-      ...extensions.flatMap((e) => e.events),
-    ],
+    memory,
+    knowledge,
+    events: [...CORE_EVENTS, ...extensions.flatMap((e) => e.events)],
   };
   if (file !== undefined) resolved.path = file;
   if (typeof agent.version === 'string') resolved.version = agent.version;
   if (typeof agent.description === 'string') resolved.description = agent.description;
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
+  if (isObject(agent.session)) resolved.session = sessionPolicy(agent.session);
   if (options.lock !== undefined) resolved.lock = options.lock;
+  resolved.hash = await agentHash(file, doc);
   return resolved;
 }
 
@@ -207,53 +188,6 @@ export function parseContext(value: number | string): number {
   if (!match) return Number.NaN;
   const unit = match[2]!.toLowerCase();
   return Number(match[1]) * (unit === 'k' ? 1_000 : unit === 'm' ? 1_000_000 : 1);
-}
-
-/** Resolve a reference held to the lock, reporting failures as diagnostics. */
-async function fetchPart(state: ResolveState, raw: string, pointer: string, kind: Parameters<typeof parseReference>[1]): Promise<{ ref: Reference; resolved: Resolved } | undefined> {
-  const parsed = parseReference(raw, kind);
-  if (!parsed.ok) {
-    state.diagnostics.push({ code: parsed.code, pointer, message: parsed.message });
-    return undefined;
-  }
-  try {
-    const resolved = await resolvePinned(parsed.ref, { baseDir: state.baseDir, registry: state.registry }, state.lock, { pinFiles: true });
-    return { ref: parsed.ref, resolved };
-  } catch (error) {
-    if (!(error instanceof ResolveError)) throw error;
-    const code: DiagnosticCode =
-      error.code === 'integrity-mismatch' ? 'integrity-mismatch' : error.code === 'file-escape' ? 'file-escape' : 'reference-unresolved';
-    state.diagnostics.push({ code, pointer, message: error.message });
-    return undefined;
-  }
-}
-
-/** Read and parse a YAML part document (`toolset.yaml`, `guardset.yaml`, `server.yaml`), checking its `spec`. */
-function partDocument(state: ResolveState, content: Content, fileName: string, spec: string, raw: string, pointer: string): Json | undefined {
-  const data = contentFile(content, fileName);
-  if (!data) {
-    state.diagnostics.push({ code: 'reference-unresolved', pointer, message: `${raw} has no ${fileName}` });
-    return undefined;
-  }
-  const parsed = parseYaml(decode(data));
-  if (parsed.diagnostics.length > 0 || !isObject(parsed.value)) {
-    state.diagnostics.push({ code: 'yaml', pointer, message: `${raw}: ${parsed.diagnostics[0]?.message ?? 'not a mapping'}` });
-    return undefined;
-  }
-  if (parsed.value.spec !== spec) {
-    state.diagnostics.push({ code: 'schema', pointer, message: `${raw}: expected spec: ${spec}` });
-    return undefined;
-  }
-  return parsed.value;
-}
-
-/** Check a fragment of a part against the agent/v1 rules by validating it inside a minimal agent document. */
-async function checkFragment(state: ResolveState, fragment: Json, raw: string, pointer: string): Promise<boolean> {
-  const result = await validateAgent({ spec: 'agent/v1', name: 'part', prompt: 'part', ...fragment }, { handlers: state.handlers });
-  for (const d of result.diagnostics) {
-    state.diagnostics.push({ code: d.code, pointer, message: `${raw}${d.pointer}: ${d.message}` });
-  }
-  return result.valid;
 }
 
 async function resolvePrompt(state: ResolveState, raw: string, params: string[]): Promise<string | undefined> {

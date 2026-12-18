@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# Long-term memory, knowledge sources and durable sessions (SPEC.md §6.6–§6.8).
+spec: agent/v1
+name: memory-desk
+version: 1.0.0
+description: Remembers each customer across sessions, and answers from locked policy documents and a live handbook.
+
+prompt: |
+  You help customers of an online shop.
+  Use what you remember about the customer, and remember new preferences they tell you.
+  Answer policy questions from the policies, and say so when they do not cover a question.
+
+memory:
+  customer:
+    provider: mem0
+    description: Facts about this customer, such as their preferences.
+    scope: user                     # bound to the session's user; never read for anyone else
+    read: auto                      # recalled into each turn
+    write: tool                     # remember_customer(text)
+    retention: 180d
+    with: { collection: memory-desk }
+  team_notes:
+    provider: docket
+    description: Notes the support team keeps for the whole account.
+    scope: tenant
+    read: tool                      # recall_team_notes(query); never written by the agent
+
+knowledge:
+  policies:
+    use: file:./policies            # a part: hashed and held to config.lock
+    description: The shop's refund and shipping policies.
+  handbook:
+    provider: docket                # a live store: searched, not locked
+    with: { space: support-handbook }
+    search: auto
+    top_k: 3
+
+session:
+  durable: true
+  retention: 30d
+
+guards:
+  before_memory_write:
+    - handler: redact-pii
+      match: { memory: customer }
+
+hooks:
+  after_recall:
+    - handler: audit-log
+      with: { level: info }

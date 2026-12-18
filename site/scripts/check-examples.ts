@@ -13,7 +13,7 @@
  *   page can declare `ext://docs/<id>@1` and validate an agent that uses it.
  * - `spec: pattern/v1` manifests are served the same way as `pattern://docs/<id>`, and
  *   checked by validating a minimal crew that uses them.
- * - `spec: handlers/v1` catalogues must parse.
+ * - `spec: handlers/v1` catalogues must parse, and `spec: knowledge/v1` manifests must match their schema.
  * - Tool set, guard set and MCP server parts are checked as the `tools`, `guards` or
  *   `mcp` entry they expand into.
  *
@@ -35,6 +35,7 @@ import {
   parseYaml,
   validateAgent,
   validateDocument,
+  validateKnowledgeSchema,
   type HandlerCatalog,
   type RegistryResolver,
 } from 'agentspec';
@@ -177,6 +178,9 @@ for (const pageBlocks of pages) {
       agent = { spec: 'agent/v1', name: 'docs-example', prompt: 'x' };
       if (doc.spec === 'mcp/v1') agent.mcp = { part: body.server };
       else Object.assign(agent, body);
+    } else if (doc.spec === 'knowledge/v1') {
+      if (!validateKnowledgeSchema(doc)) failures.push(`${where(block)}: knowledge manifest: ${JSON.stringify(validateKnowledgeSchema.errors)}`);
+      continue;
     } else if (doc.spec === 'agent/v1' || doc.spec === undefined) {
       const unknown = Object.keys(doc).filter((k) => !CORE.has(k));
       if (doc.spec === undefined && unknown.length > 0 && !('extensions' in doc)) {

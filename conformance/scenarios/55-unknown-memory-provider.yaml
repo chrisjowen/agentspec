@@ -1,0 +1,9 @@
+description: A memory provider the runtime has not registered is a load error.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help.
+  memory:
+    customer: { provider: mem-nope, scope: user }
+expect:
+  error: { at: create, type: AgentLoadError, message_contains: unknown-provider }

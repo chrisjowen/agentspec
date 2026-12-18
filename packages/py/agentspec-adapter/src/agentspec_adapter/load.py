@@ -4,31 +4,27 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from agentspec import (
-    Content,
+    CORE_EVENTS,
     Diagnostic,
     FileContent,
     HandlerCatalog,
     Lock,
-    Reference,
-    ReferenceParseError,
     RegistryResolver,
-    Resolved,
-    ResolveError,
     check_param_templates,
     parse_lock,
-    parse_reference,
     parse_yaml,
-    resolve_pinned,
     validate_agent,
 )
 from agentspec.content import content_file
 
 from .errors import AgentLoadError
+from .load_parts import ResolveState, check_fragment, fetch_part, part_document
+from .load_sources import agent_hash, resolve_knowledge, resolve_memory, session_policy
 from .specs import conditional, handler_entry, model_preferences, remote_spec, server_spec, skill_front_matter
 from .types import (
     AgentToolSpec,
@@ -41,16 +37,6 @@ from .types import (
     SkillSpec,
     ToolSpec,
 )
-
-CORE_EVENTS = [
-    "on_session_start",
-    "before_turn",
-    "after_turn",
-    "before_tool_call",
-    "after_tool_call",
-    "before_response",
-    "on_session_end",
-]
 
 #: Use the lock file next to the agent file when it exists.
 AUTO = "auto"
@@ -130,17 +116,6 @@ def _load(
         raise AgentLoadError(file, located) from None
 
 
-@dataclass
-class _State:
-    registry: RegistryResolver | None
-    handlers: HandlerCatalog | None
-    lock: Lock | None
-    base_dir: str | None
-    file: str | None
-    stack: list[str]
-    diagnostics: list[Diagnostic] = field(default_factory=list)
-
-
 def _resolve_document(
     doc: Any,
     registry: RegistryResolver | None,
@@ -153,7 +128,7 @@ def _resolve_document(
     validation = validate_agent(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
     if not validation.valid:
         raise AgentLoadError(file, validation.diagnostics)
-    state = _State(registry, handlers, lock, base_dir, file, stack)
+    state = ResolveState(registry, handlers, lock, base_dir, file, stack)
 
     declared = list(doc["params"]) if isinstance(doc.get("params"), dict) else []
     prompt = (
@@ -176,6 +151,8 @@ def _resolve_document(
     skills = _resolve_skills(state, doc.get("skills"))
     guards = _resolve_handlers(state, doc.get("guards"), "guards")
     hooks = _resolve_handlers(state, doc.get("hooks"), "hooks")
+    memory = resolve_memory(doc.get("memory"))
+    knowledge = resolve_knowledge(state, doc.get("knowledge"))
     if state.diagnostics:
         raise AgentLoadError(file, state.diagnostics)
 
@@ -191,6 +168,10 @@ def _resolve_document(
         hooks=hooks,
         guards=guards,
         extensions=extensions,
+        memory=memory,
+        knowledge=knowledge,
+        session=session_policy(doc["session"]) if isinstance(doc.get("session"), dict) else None,
+        hash=agent_hash(file, doc),
         events=[*CORE_EVENTS, *(event for ext in extensions for event in ext.events)],
         path=file,
         version=doc.get("version") if isinstance(doc.get("version"), str) else None,
@@ -200,51 +181,8 @@ def _resolve_document(
     )
 
 
-def _fetch(state: _State, raw: str, pointer: str, **kind: Any) -> tuple[Reference, Resolved] | None:
-    try:
-        ref = parse_reference(raw, **kind)
-    except ReferenceParseError as error:
-        state.diagnostics.append(Diagnostic(error.code, pointer, str(error)))
-        return None
-    try:
-        resolved = resolve_pinned(
-            ref, base_dir=state.base_dir, registry=state.registry, lock=state.lock, pin_files=True
-        )
-    except ResolveError as error:
-        code = error.code if error.code in ("integrity-mismatch", "file-escape") else "reference-unresolved"
-        state.diagnostics.append(Diagnostic(code, pointer, str(error)))
-        return None
-    return ref, resolved
-
-
-def _part_document(
-    state: _State, content: Content, file_name: str, spec: str, raw: str, pointer: str
-) -> dict[str, Any] | None:
-    data = content_file(content, file_name)
-    if data is None:
-        state.diagnostics.append(Diagnostic("reference-unresolved", pointer, f"{raw} has no {file_name}"))
-        return None
-    parsed = parse_yaml(data.decode("utf-8"))
-    if parsed.diagnostics or not isinstance(parsed.value, dict):
-        message = parsed.diagnostics[0].message if parsed.diagnostics else "not a mapping"
-        state.diagnostics.append(Diagnostic("yaml", pointer, f"{raw}: {message}"))
-        return None
-    if parsed.value.get("spec") != spec:
-        state.diagnostics.append(Diagnostic("schema", pointer, f"{raw}: expected spec: {spec}"))
-        return None
-    return parsed.value
-
-
-def _check_fragment(state: _State, fragment: dict[str, Any], raw: str, pointer: str) -> bool:
-    """Check a fragment of a part against the agent/v1 rules by validating it inside a minimal agent document."""
-    result = validate_agent({"spec": "agent/v1", "name": "part", "prompt": "part", **fragment}, handlers=state.handlers)
-    for d in result.diagnostics:
-        state.diagnostics.append(Diagnostic(d.code, pointer, f"{raw}{d.pointer}: {d.message}"))
-    return result.valid
-
-
-def _resolve_prompt(state: _State, raw: str, params: list[str]) -> str | None:
-    part = _fetch(state, raw, "/prompt_ref", kind="prompts")
+def _resolve_prompt(state: ResolveState, raw: str, params: list[str]) -> str | None:
+    part = fetch_part(state, raw, "/prompt_ref", kind="prompts")
     if part is None:
         return None
     data = content_file(part[1].content, "prompt.md")
@@ -273,7 +211,7 @@ def _function_tool(name: str, entry: dict[str, Any], source: str, declared: dict
     )
 
 
-def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
+def _resolve_tools(state: ResolveState, tools: Any) -> list[ToolSpec]:
     if not isinstance(tools, dict):
         return []
     out: list[ToolSpec] = []
@@ -296,11 +234,11 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
         pointer = f"/tools/{name}"
         if isinstance(entry.get("use"), str):
             raw = entry["use"]
-            part = _fetch(state, raw, f"{pointer}/use", kind="toolsets")
+            part = fetch_part(state, raw, f"{pointer}/use", kind="toolsets")
             if part is None:
                 continue
-            tool_set = _part_document(state, part[1].content, "toolset.yaml", "toolset/v1", raw, f"{pointer}/use")
-            if tool_set is None or not _check_fragment(state, {"tools": tool_set.get("tools")}, raw, f"{pointer}/use"):
+            tool_set = part_document(state, part[1].content, "toolset.yaml", "toolset/v1", raw, f"{pointer}/use")
+            if tool_set is None or not check_fragment(state, {"tools": tool_set.get("tools")}, raw, f"{pointer}/use"):
                 continue
             for set_name, set_tool in (tool_set.get("tools") or {}).items():
                 if not isinstance(set_tool, dict) or set_tool.get("type") != "function":
@@ -327,7 +265,7 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
                 pointer,
             )
         elif entry.get("type") == "agent" and isinstance(entry.get("ref"), str):
-            part = _fetch(state, entry["ref"], f"{pointer}/ref", file_only=True)
+            part = fetch_part(state, entry["ref"], f"{pointer}/ref", file_only=True)
             if part is None or part[0].scheme != "file" or state.base_dir is None:
                 continue
             sub_path = Path(state.base_dir, part[0].path).resolve()
@@ -349,7 +287,7 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
     return out
 
 
-def _resolve_mcp(state: _State, mcp: Any) -> list[McpServerSpec]:
+def _resolve_mcp(state: ResolveState, mcp: Any) -> list[McpServerSpec]:
     if not isinstance(mcp, dict):
         return []
     out: list[McpServerSpec] = []
@@ -359,10 +297,10 @@ def _resolve_mcp(state: _State, mcp: Any) -> list[McpServerSpec]:
         if isinstance(entry.get("ref"), str):
             raw = entry["ref"]
             pointer = f"/mcp/{name}/ref"
-            part = _fetch(state, raw, pointer, kind="mcp")
+            part = fetch_part(state, raw, pointer, kind="mcp")
             if part is None:
                 continue
-            doc = _part_document(state, part[1].content, "server.yaml", "mcp/v1", raw, pointer)
+            doc = part_document(state, part[1].content, "server.yaml", "mcp/v1", raw, pointer)
             if doc is None:
                 continue
             server = doc.get("server")
@@ -373,7 +311,7 @@ def _resolve_mcp(state: _State, mcp: Any) -> list[McpServerSpec]:
                     )
                 )
                 continue
-            if not _check_fragment(state, {"mcp": {name: server}}, raw, pointer):
+            if not check_fragment(state, {"mcp": {name: server}}, raw, pointer):
                 continue
             spec = server_spec(name, server)
             spec.ref = raw
@@ -386,7 +324,7 @@ def _resolve_mcp(state: _State, mcp: Any) -> list[McpServerSpec]:
     return out
 
 
-def _resolve_skills(state: _State, skills: Any) -> list[SkillSpec]:
+def _resolve_skills(state: ResolveState, skills: Any) -> list[SkillSpec]:
     if not isinstance(skills, list):
         return []
     out: list[SkillSpec] = []
@@ -395,7 +333,7 @@ def _resolve_skills(state: _State, skills: Any) -> list[SkillSpec]:
         raw = item.get("ref") if isinstance(item, dict) else item
         if not isinstance(raw, str):
             continue
-        part = _fetch(state, raw, f"/skills/{i}/ref" if isinstance(item, dict) else f"/skills/{i}", kind="skills")
+        part = fetch_part(state, raw, f"/skills/{i}/ref" if isinstance(item, dict) else f"/skills/{i}", kind="skills")
         if part is None:
             continue
         ref, resolved = part
@@ -418,7 +356,7 @@ def _resolve_skills(state: _State, skills: Any) -> list[SkillSpec]:
     return out
 
 
-def _resolve_handlers(state: _State, section: Any, kind: str) -> dict[str, list[HandlerEntry]]:
+def _resolve_handlers(state: ResolveState, section: Any, kind: str) -> dict[str, list[HandlerEntry]]:
     if not isinstance(section, dict):
         return {}
     out: dict[str, list[HandlerEntry]] = {}
@@ -434,10 +372,10 @@ def _resolve_handlers(state: _State, section: Any, kind: str) -> dict[str, list[
                 items.append(handler_entry(entry, pointer))
                 continue
             raw = entry["use"]
-            part = _fetch(state, raw, f"{pointer}/use", kind="guardsets")
+            part = fetch_part(state, raw, f"{pointer}/use", kind="guardsets")
             if part is None:
                 continue
-            guard_set = _part_document(state, part[1].content, "guardset.yaml", "guardset/v1", raw, f"{pointer}/use")
+            guard_set = part_document(state, part[1].content, "guardset.yaml", "guardset/v1", raw, f"{pointer}/use")
             if guard_set is None:
                 continue
             set_entries = (
@@ -452,7 +390,7 @@ def _resolve_handlers(state: _State, section: Any, kind: str) -> dict[str, list[
                 )
                 continue
             # Checked under a core event so extension events validate too; only entry shape and handlers matter here.
-            if not _check_fragment(state, {"guards": {"before_turn": set_entries}}, raw, f"{pointer}/use"):
+            if not check_fragment(state, {"guards": {"before_turn": set_entries}}, raw, f"{pointer}/use"):
                 continue
             # The use entry's when: and optional: apply to each guard the set adds.
             items.extend(replace(handler_entry(e, raw), **conditional(entry)) for e in set_entries)

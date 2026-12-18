@@ -11,7 +11,12 @@ from .scripted import ScriptedModel
 _native = Capability("native", "Handled by the reference loop or the core.")
 _none = Capability("unsupported", "The reference harness has no MCP client.")
 
-CAPABILITIES = {part: (_none if part.startswith("mcp.") else _native) for part in CAPABILITY_PARTS}
+CAPABILITIES = {
+    **{part: (_none if part.startswith("mcp.") else _native) for part in CAPABILITY_PARTS},
+    "memory": Capability("native", "Recall and remember tools and automatic recall, run by the core."),
+    "knowledge": Capability("native", "Search tools and automatic recall, run by the core."),
+    "sessions.resume": Capability("native", "Seeded with the stored turns."),
+}
 
 #: The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too.
 CREW: CrewCapabilities = {

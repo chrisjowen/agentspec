@@ -10,4 +10,5 @@
 export { liveSmoke, runConformance, runScenario, scenarioFiles, type LiveSmokeResult } from './agents.ts';
 export { crewScenarioFiles, liveCrewSmoke, runCrewConformance, runCrewScenario, type CrewConformanceTarget, type LiveCrewSmokeResult } from './crews.ts';
 export { referenceAdapter, referenceCapabilities, referenceCrew } from './reference.ts';
+export { runSessionStoreConformance, turnRecord, type SessionStoreTarget } from './stores.ts';
 export { CONFORMANCE_DIR, ScriptedModel, startFakeRemote, type ConformanceTarget, type FakeRemote, type ScriptedToolCall, type ScriptStep } from './scripted.ts';

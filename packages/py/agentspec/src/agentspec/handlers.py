@@ -1,4 +1,4 @@
-"""Handler catalogues (handlers/v1): the hook and guard handler names a runtime registers."""
+"""Handler catalogues (handlers/v1): the hook, guard and gate handler and memory and knowledge provider names a runtime registers."""
 
 from __future__ import annotations
 
@@ -10,14 +10,15 @@ from jsonschema.protocols import Validator
 from .locations import is_object
 from .schemas import SchemaIssue, compile_foreign_schema, handlers_validator, validate_issues
 
-HandlerKind: TypeAlias = Literal["hook", "guard"]
+#: Where a handler may be used: hooks, guards, (crew/v2) gate deciders, and memory and knowledge providers.
+HandlerKind: TypeAlias = Literal["hook", "guard", "gate", "memory", "knowledge"]
 
 
 class HandlerInfo(TypedDict, total=False):
     """What a runtime publishes about one registered handler."""
 
     description: str
-    #: Where the handler may be used; both when omitted.
+    #: Where the handler may be used; hooks and guards when omitted.
     kinds: list[HandlerKind]
     #: JSON Schema for the entry's `with:` value.
     schema: Any

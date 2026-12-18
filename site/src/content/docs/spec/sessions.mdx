@@ -1,0 +1,69 @@
+---
+title: Sessions
+description: Ask for durable sessions in the agent file, and keep, list, resume and delete conversations through one pluggable SessionStore in the TypeScript and Python adapters.
+---
+
+An agent file can say what it needs from session persistence; the runtime picks the store. The file never names a backend, a connection string or a credential.
+
+```yaml
+session:
+  durable: true        # keep sessions in a store that survives a restart, or refuse to load
+  retention: 30d       # advisory: how long a runtime keeps a session
+```
+
+A runtime whose store is not durable refuses an agent with `durable: true` at load time, rather than silently keeping its conversations in memory. Crew files carry the same block for their members.
+
+Sessions are not [memory](/spec/memory-and-knowledge/): a session replays one conversation's turns, while memory keeps distilled facts across conversations.
+
+## The SessionStore
+
+The adapters define one small interface in TypeScript and Python, shaped like the `StateStore` that `crew/v2` workflows use:
+
+```ts
+interface SessionStore {
+  readonly durable: boolean;
+  create(session: NewSession): Promise<SessionRecord>;
+  appendTurn(id: string, turn: TurnRecord): Promise<void>;   // atomic, in order, idempotent by index
+  load(id: string): Promise<{ session: SessionRecord; turns: TurnRecord[] } | undefined>;
+  list(filter?: { agent?: string; before?: string; limit?: number }): Promise<SessionRecord[]>;
+  delete(id: string): Promise<void>;
+}
+```
+
+| Store | Durable | Notes |
+| --- | --- | --- |
+| `MemorySessionStore` | no | The default. Keeps at most 1,000 sessions, dropping the least recently updated. |
+| `FileSessionStore` | yes | One JSON Lines file per session, `<dir>/<agent>/<id>.jsonl`: the session record, then one line per turn. Appends take a lock file, so concurrent processes keep turns in order, and a line cut short by a crash is ignored. |
+
+Other backends (SQLite, Postgres, Redis, a durable-execution engine) are separate packages implementing the interface. `runSessionStoreConformance` from `@agentspec/adapter/conformance`, and `session_store_conformance_test` from `agentspec_adapter.conformance` in Python, run the same cases against any store.
+
+## What is stored
+
+- **The session**: the agent's name, the hashes of the agent file and its lock, the params, the identity it runs for, and its times.
+- **Each finished turn**: the input as the user gave it, the response or why it was denied or withheld, every tool call with its arguments, result and verdicts, every guard decision, the ids of memories written, and the cost. Streamed deltas are not stored.
+- **Never**: filled `${secret:NAME}` values. They are written as their placeholders, and a host can pass `redact` to remove more before each write.
+
+## Resuming
+
+```ts
+const agent = await createAgent('config.yaml', { adapter, sessions: new FileSessionStore('.sessions') });
+const session = await agent.startSession({ identity: { user: 'u-123' } });
+await session.turn('My name is Ada.');
+await session.close();
+
+// Later, in another process, on any harness (Python: await agent.resume_session(id)):
+const again = await agent.resumeSession(session.id);
+await again.turn('What is my name?');
+```
+
+The runtime replays the stored turns into a new harness session and new turns continue after them. A harness that can be seeded with earlier messages gets them as history; one that cannot gets them as a section of the prompt. Guards and hooks run as usual, and `on_session_start` and `on_session_end` carry `resumed: true`.
+
+A session is refused when:
+
+- an `after_turn` guard ended it;
+- it belongs to another agent, or the identity given differs from the one it started with;
+- the agent file or its lock changed since it started. This is the safe default; pass `allowChanged` to resume on the new definition anyway.
+
+## Crews
+
+A crew passes its store to its members, so their sessions persist the same way. A `crew/v1` member's session id is `<run id>:<member>`, and a `crew/v2` workflow instance records each session's id in its event log.

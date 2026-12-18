@@ -66,7 +66,10 @@ def _remote_agents(doc: Any) -> list[tuple[list[str | int], dict[str, Any]]]:
 
 
 def _credential_maps(doc: Any) -> list[tuple[list[str | int], str, dict[str, Any]]]:
-    """The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, and remote agents' `headers`."""
+    """The string maps whose values must keep credentials in placeholders.
+
+    MCP `headers` and `env`, remote agents' `headers`, and memory and knowledge `with`.
+    """
     out: list[tuple[list[str | int], str, dict[str, Any]]] = []
     if not is_object(doc):
         return out
@@ -81,6 +84,14 @@ def _credential_maps(doc: Any) -> list[tuple[list[str | int], str, dict[str, Any
     for path, remote in _remote_agents(doc):
         if is_object(remote.get("headers")):
             out.append((path, "headers", remote["headers"]))
+    if doc.get("spec") != "crew/v1":
+        for block in ("memory", "knowledge"):
+            sources = doc.get(block)
+            if not is_object(sources):
+                continue
+            for name, source in sources.items():
+                if is_object(source) and is_object(source.get("with")):
+                    out.append(([block, name], "with", source["with"]))
     return out
 
 

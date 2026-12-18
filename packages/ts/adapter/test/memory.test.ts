@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { referenceAdapter } from '../src/conformance/reference.ts';
+import { ScriptedModel } from '../src/conformance/scripted.ts';
+import { HandlerRegistry } from '../src/handlers.ts';
+import { documentGlob } from '../src/load-sources.ts';
+import { lexicalIndexer, passages, rank, words } from '../src/memory/lexical.ts';
+import { FileMemoryProvider, InMemoryMemoryProvider } from '../src/memory/providers.ts';
+import type { MemoryRequest } from '../src/memory/types.ts';
+import { createAgent } from '../src/runtime.ts';
+import { tempDir } from './helpers.ts';
+
+const request = (id = 'u1'): MemoryRequest => ({ memory: 'customer', agent: 'desk', scope: { scope: 'user', id }, config: {} });
+
+describe('lexical search', () => {
+  it('matches lower-cased ASCII words and ranks by shared words, ties in order', () => {
+    assert.deepEqual(words('Refunds take 5 DAYS, maybe.'), ['refunds', 'take', '5', 'days', 'maybe']);
+    const ranked = rank('refunds days', ['refunds', 'days and refunds', 'nothing', 'refunds again'], (t) => t, 5);
+    assert.deepEqual(ranked.map((r) => r.item), ['days and refunds', 'refunds', 'refunds again']);
+    assert.deepEqual(rank('', ['a', 'b'], (t) => t, 1).map((r) => r.item), ['a']);
+  });
+
+  it('splits documents into paragraph passages', async () => {
+    assert.deepEqual(passages({ path: 'a.md', text: '# Title\n\nFirst para\nstill first.\n\n  \nSecond.' }).map((p) => p.id), ['a.md#1', 'a.md#2', 'a.md#3']);
+    const index = await lexicalIndexer({ name: 'kb', ref: 'file:./kb', integrity: 'sha256-x', documents: [{ path: 'a.md', text: 'Cats purr.\n\nDogs bark.' }] });
+    assert.deepEqual((await index.search('do dogs bark', 5)).map((h) => h.text), ['Dogs bark.']);
+  });
+
+  it('reads documents globs: ** spans directories, * does not', () => {
+    assert.ok(documentGlob('policies/**/*.md').test('policies/a.md'));
+    assert.ok(documentGlob('policies/**/*.md').test('policies/x/y/a.md'));
+    assert.ok(!documentGlob('*.md').test('x/a.md'));
+    assert.ok(documentGlob('doc?.txt').test('doc1.txt'));
+  });
+});
+
+for (const [name, make] of [
+  ['InMemoryMemoryProvider', () => new InMemoryMemoryProvider()],
+  ['FileMemoryProvider', () => new FileMemoryProvider(tempDir({}))],
+] as const) {
+  describe(name, () => {
+    it('remembers, recalls, lists and forgets within one scope', async () => {
+      const provider = make();
+      await provider.remember({ ...request(), text: 'Prefers metric units.' });
+      await provider.remember({ ...request(), text: 'Lives in Perth.' });
+      await provider.remember({ ...request('u2'), text: 'Prefers imperial units.' });
+      assert.deepEqual((await provider.recall({ ...request(), query: 'which units', limit: 5 })).map((i) => i.text), ['Prefers metric units.']);
+      assert.deepEqual((await provider.list(request())).map((i) => i.text), ['Prefers metric units.', 'Lives in Perth.']);
+      const [first] = await provider.list(request());
+      assert.equal(await provider.forget({ ...request(), ids: [first!.id] }), 1);
+      assert.deepEqual((await provider.list(request())).map((i) => i.text), ['Lives in Perth.']);
+      assert.equal(await provider.forget(request()), 1);
+      assert.deepEqual(await provider.list(request()), []);
+      assert.equal((await provider.list(request('u2'))).length, 1);
+    });
+
+    it('does not recall items past the retention', async () => {
+      const provider = make();
+      await provider.remember({ ...request(), text: 'Plan is Basic.' });
+      const later = { ...request(), retentionMs: -1 };
+      assert.deepEqual(await provider.recall({ ...later, query: 'plan', limit: 5 }), []);
+    });
+  });
+}
+
+describe('memories and forget', () => {
+  it('shows a user what the agent remembers about them, and forgets it on request', async () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: desk',
+        'prompt: Help.',
+        'memory:',
+        '  customer: { provider: mem, scope: user, write: tool }',
+        '  notes: { provider: mem, scope: agent, write: tool }',
+      ].join('\n'),
+    });
+    const memory = new InMemoryMemoryProvider();
+    memory.seed('customer', { text: 'Prefers metric units.', scope: { scope: 'user', id: 'u1' } });
+    memory.seed('customer', { text: 'Prefers imperial units.', scope: { scope: 'user', id: 'u2' } });
+    memory.seed('notes', { text: 'Team note.', scope: { scope: 'agent', id: 'desk' } });
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers: new HandlerRegistry().memory('mem', memory) });
+    const mine = await agent.memories({ user: 'u1' });
+    assert.deepEqual(Object.keys(mine), ['customer']);
+    assert.deepEqual(mine.customer!.map((i) => i.text), ['Prefers metric units.']);
+    assert.deepEqual(await agent.forget({ user: 'u1' }), { customer: 1 });
+    assert.deepEqual(memory.all().map((i) => i.text), ['Prefers imperial units.', 'Team note.']);
+  });
+
+  it('refuses write: auto on a provider that cannot extract, and an unregistered provider', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  notes: { provider: mem, scope: agent, write: auto }\n' });
+    const handlers = new HandlerRegistry().memory('mem', new InMemoryMemoryProvider());
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers }), { name: 'BindingError', message: /cannot extract/ });
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()) }), { name: 'AgentLoadError', message: /unknown-provider/ });
+  });
+});

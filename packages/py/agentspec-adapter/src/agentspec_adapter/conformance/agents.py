@@ -13,8 +13,9 @@ from ..adapter import HarnessAdapter, HarnessSession, SessionPlan, ToolContext
 from ..capabilities import unsupported_issues
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..load import load_agent
-from ..runtime import create_agent
+from ..runtime import Agent, create_agent
 from .scripted import CONFORMANCE_DIR, AdapterFactory, ScriptedModel, _check, _parse, scenario_files, start_fake_remote
+from .sources import check_source_expectations, register_fake_sources, watch_harness
 
 
 class _RecordingAdapter:
@@ -33,7 +34,8 @@ class _RecordingAdapter:
 
 
 def _record_of(event: PolicyEvent) -> str:
-    subject = f":{f'{event.mcp}/' if event.mcp is not None else ''}{event.tool}" if event.tool is not None else ""
+    name = event.tool if event.tool is not None else event.memory if event.memory is not None else event.knowledge
+    subject = f":{f'{event.mcp}/' if event.mcp is not None else ''}{name}" if name is not None else ""
     error = ":is_error" if event.data.get("is_error") is True else ""
     return f"{event.name}{subject}={event.verdict}{error}"
 
@@ -107,8 +109,9 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         approvals += 1
         return bool(approve_answer)
 
+    sources = register_fake_sources(handlers, scenario)
     model = ScriptedModel()
-    adapter = _RecordingAdapter(factory(model))
+    adapter = _RecordingAdapter(watch_harness(factory(model), sources))
     expected: dict[str, Any] = dict(scenario.get("expect") or {})
     want_error: dict[str, Any] | None = expected.get("error")
     # A part the adapter declares unsupported must be refused up front, never dropped.
@@ -142,17 +145,21 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             )
         return True
 
-    try:
-        agent = await create_agent(
+    async def create() -> Agent:
+        return await create_agent(
             config,
             adapter,
             handlers=handlers,
+            sessions=sources.store(),
             tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail},
             approve=approve if approve_answer is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],
             on_hook_error=lambda failure: hook_failures.append(failure.handler),
         )
+
+    try:
+        agent = await create()
         create_error = None
     except Exception as error:
         agent, create_error = None, error
@@ -160,8 +167,9 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         return
     assert agent is not None
 
+    setup = scenario.get("session") or {}
     try:
-        session = await agent.start_session(params=(scenario.get("session") or {}).get("params") or {})
+        session = await agent.start_session(setup.get("params") or {}, identity=setup.get("identity"))
         session_error = None
     except Exception as error:
         session, session_error = None, error
@@ -174,6 +182,22 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             where = f"turn {i + 1}"
             want = turn.get("expect") or {}
             model.push(turn.get("model") or [])
+            if "restart" in turn:
+                # Close the session and resume it by id on a newly created agent: a restart.
+                restart = turn["restart"] or {}
+                await session.close()
+                if "prompt" in restart:
+                    config.write_text(json.dumps({**scenario["agent"], "prompt": restart["prompt"]}), encoding="utf-8")
+                agent = await create()
+                try:
+                    session = await agent.resume_session(session.id, allow_changed=bool(restart.get("allow_changed")))
+                except Exception as error:
+                    if not want.get("error"):
+                        raise
+                    _check(type(error).__name__ == want["error"], f"{where}: expected {want['error']}, got {type(error).__name__}: {error}")
+                    return
+                _check(not want.get("error"), f"{where}: expected {want.get('error')}")
+                continue
             if "dispatch" in turn:
                 decision = await session.dispatch(turn["dispatch"]["event"], turn["dispatch"].get("data") or {})
                 if "verdict" in want:
@@ -214,6 +238,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     finally:
         await session.close()
 
+    await check_source_expectations(expected, sources, agent, session.id, model.system_prompts)
     if "tool_runs" in expected:
         _check(runs == expected["tool_runs"], f"tool runs {runs}, expected {expected['tool_runs']}")
     if "records" in expected:

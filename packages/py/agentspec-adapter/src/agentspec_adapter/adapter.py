@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeAlias
 
 from .capabilities import CapabilityMatrix
 from .policy import Policy
+from .sessions.recorder import HistoryTurn
 from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec
 
 if TYPE_CHECKING:
@@ -115,6 +116,9 @@ class SessionPlan:
     #: Crew delegates to run as native sub-agents. Empty unless the adapter declares
     #: `crew["native_subagents"]` and a crew's pattern asked for them.
     subagents: list[SubAgentPlan] = field(default_factory=list)
+    #: A resumed session's earlier exchanges, oldest first, to seed the harness conversation with.
+    #: Empty unless the adapter declares `sessions.resume` native; otherwise the core puts them in the prompt instead.
+    history: list[HistoryTurn] = field(default_factory=list)
 
 
 @dataclass(slots=True)

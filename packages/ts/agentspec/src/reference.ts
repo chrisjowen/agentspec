@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 
 /** Registry reference kinds: those of agent/v1, plus `agent` and `pattern`, which crew/v1 uses. */
-export const REGISTRY_KINDS = ['skills', 'prompts', 'ext', 'guardsets', 'toolsets', 'mcp', 'agent', 'pattern'] as const;
+export const REGISTRY_KINDS = ['skills', 'prompts', 'ext', 'guardsets', 'toolsets', 'mcp', 'knowledge', 'agent', 'pattern'] as const;
 export type RegistryKind = (typeof REGISTRY_KINDS)[number];
 
 export interface FileReference {

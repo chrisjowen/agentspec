@@ -1,0 +1,20 @@
+description: An after_recall guard matched on a knowledge source withholds its search results.
+files:
+  handbook.md: Refunds take five working days.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Answer from the handbook.
+  knowledge:
+    handbook: { use: file:./handbook.md }
+  guards:
+    after_recall: [{ handler: deny-on, with: { reason: untrusted source }, match: { knowledge: hand* } }]
+turns:
+  - input: Refunds?
+    model:
+      - tool_calls: [{ name: search_handbook, args: { query: refunds } }]
+      - text: Unknown.
+    expect: { status: ok }
+expect:
+  model_saw: ['Search results withheld: untrusted source']
+  model_did_not_see: [five working days]

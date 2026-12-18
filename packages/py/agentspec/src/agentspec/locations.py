@@ -24,6 +24,9 @@ CORE_KEYS: tuple[str, ...] = (
     "skills",
     "hooks",
     "guards",
+    "memory",
+    "knowledge",
+    "session",
 )
 
 #: Hook and guard events defined by agent/v1. Extensions may add more.
@@ -35,6 +38,8 @@ CORE_EVENTS: tuple[str, ...] = (
     "after_tool_call",
     "before_response",
     "on_session_end",
+    "before_memory_write",
+    "after_recall",
 )
 
 #: The fixed top-level keys of crew/v1.
@@ -47,6 +52,7 @@ CREW_KEYS: tuple[str, ...] = (
     "members",
     "outcome",
     "limits",
+    "session",
     "hooks",
     "guards",
 )
@@ -131,6 +137,10 @@ def reference_sites(doc: Any) -> list[ReferenceSite]:
         for name, server in doc["mcp"].items():
             if is_object(server) and "ref" in server:
                 add(["mcp", name, "ref"], server["ref"], ParseReferenceOptions(kind="mcp"))
+    if is_object(doc.get("knowledge")):
+        for name, source in doc["knowledge"].items():
+            if is_object(source) and "use" in source:
+                add(["knowledge", name, "use"], source["use"], ParseReferenceOptions(kind="knowledge"))
     if is_object(doc.get("guards")):
         for event, entries in doc["guards"].items():
             if not isinstance(entries, list):

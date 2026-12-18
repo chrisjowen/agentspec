@@ -1,0 +1,156 @@
+"""Port of test/sessions.test.ts."""
+
+import json
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agentspec_adapter import (
+    Capability,
+    FileSessionStore,
+    MemorySessionStore,
+    SessionPlan,
+    SessionResumeError,
+    SessionStoreError,
+    UnsupportedFeatureError,
+    create_agent,
+)
+from agentspec_adapter.conformance import ScriptedModel, session_store_conformance_test, turn_record
+from reference_adapter import CAPABILITIES, ReferenceAdapter
+
+test_memory_store_conformance = session_store_conformance_test(MemorySessionStore)
+
+_file_dir = {"current": ""}
+
+
+def _open_file_store() -> FileSessionStore:
+    _file_dir["current"] = tempfile.mkdtemp(prefix="agentspec-sessions-")
+    return FileSessionStore(_file_dir["current"])
+
+
+test_file_store_conformance = session_store_conformance_test(_open_file_store, reopen=lambda: FileSessionStore(_file_dir["current"]))
+
+
+async def test_lays_sessions_out_one_line_per_turn(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    created = await store.create({"id": "s1", "agent": "desk", "params": {}})
+    await store.append_turn(created["id"], turn_record(0))
+    lines = (tmp_path / "desk" / "s1.jsonl").read_text("utf-8").rstrip().split("\n")
+    assert len(lines) == 2
+    assert json.loads(lines[0])["id"] == "s1"
+    assert json.loads(lines[1])["index"] == 0
+
+
+async def test_ignores_a_torn_last_line_and_the_next_turn_replaces_it(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    created = await store.create({"id": "s1", "agent": "desk", "params": {}})
+    await store.append_turn(created["id"], turn_record(0))
+    with (tmp_path / "desk" / "s1.jsonl").open("a", encoding="utf-8") as out:
+        out.write('{"version":1,"index":1,"inp')
+    loaded = await store.load("s1")
+    assert loaded is not None and len(loaded.turns) == 1
+    await store.append_turn("s1", turn_record(1))
+    loaded = await store.load("s1")
+    assert loaded is not None and loaded.turns == [turn_record(0), turn_record(1)]
+
+
+async def test_reports_a_damaged_line_in_the_middle_as_corrupt(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    await store.create({"id": "s1", "agent": "desk", "params": {}})
+    file = tmp_path / "desk" / "s1.jsonl"
+    file.write_text(file.read_text("utf-8") + "not json\n", encoding="utf-8")
+    with pytest.raises(SessionStoreError) as caught:
+        await store.load("s1")
+    assert caught.value.code == "corrupt"
+
+
+async def test_drops_the_least_recently_updated_session_past_max_sessions() -> None:
+    store = MemorySessionStore(max_sessions=2)
+    await store.create({"id": "a", "agent": "x", "params": {}})
+    await store.create({"id": "b", "agent": "x", "params": {}})
+    await store.append_turn("a", turn_record(0))
+    await store.create({"id": "c", "agent": "x", "params": {}})
+    assert sorted(s["id"] for s in await store.list()) == ["a", "c"]
+
+
+CONFIG = "spec: agent/v1\nname: desk\nprompt: Be helpful.\n"
+
+
+class _Watching(ReferenceAdapter):
+    """The reference harness with its own capabilities, recording each plan's prompt and history."""
+
+    def __init__(self, model: ScriptedModel, resume: Capability, plans: list[dict[str, Any]] | None = None) -> None:
+        super().__init__(model)
+        self.capabilities = {**CAPABILITIES, "sessions.resume": resume}
+        self.plans = plans if plans is not None else []
+
+    async def create_session(self, plan: SessionPlan) -> Any:
+        self.plans.append({"prompt": plan.prompt, "history": len(plan.history)})
+        return await super().create_session(plan)
+
+
+async def test_puts_the_transcript_in_the_prompt_for_a_harness_that_cannot_be_seeded(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    model = ScriptedModel()
+    adapter = _Watching(model, Capability("emulated", "In the prompt."))
+    first = await create_agent(tmp_path / "config.yaml", adapter, sessions=FileSessionStore(tmp_path / "sessions"))
+    model.push([{"text": "Hello Ada."}])
+    session = await first.start_session()
+    await session.turn("My name is Ada.")
+    await session.close()
+
+    second = await create_agent(tmp_path / "config.yaml", adapter, sessions=FileSessionStore(tmp_path / "sessions"))
+    resumed = await second.resume_session(session.id)
+    assert resumed.resumed is True
+    assert adapter.plans[1]["history"] == 0
+    assert "## Conversation so far" in adapter.plans[1]["prompt"]
+    assert "User: My name is Ada.\n\nAssistant: Hello Ada." in adapter.plans[1]["prompt"]
+
+
+async def test_refuses_a_harness_that_cannot_resume_another_agents_session_and_a_different_identity(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(CONFIG, encoding="utf-8")
+    (tmp_path / "other.yaml").write_text(CONFIG.replace("desk", "other"), encoding="utf-8")
+    sessions = MemorySessionStore()
+    model = ScriptedModel()
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model), sessions=sessions)
+    session = await agent.start_session(identity={"user": "u1"})
+    await session.close()
+    with pytest.raises(SessionResumeError):
+        await agent.resume_session(session.id, identity={"user": "u2"})
+    other = await create_agent(tmp_path / "other.yaml", ReferenceAdapter(model), sessions=sessions)
+    with pytest.raises(SessionResumeError, match='belongs to agent "desk"'):
+        await other.resume_session(session.id)
+    stuck = await create_agent(tmp_path / "config.yaml", _Watching(model, Capability("unsupported", "No.")), sessions=sessions)
+    with pytest.raises(UnsupportedFeatureError):
+        await stuck.resume_session(session.id)
+    with pytest.raises(SessionStoreError) as caught:
+        await agent.resume_session("missing")
+    assert caught.value.code == "not-found"
+
+
+async def test_records_tool_calls_guard_verdicts_and_the_host_redaction_in_each_turn(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        CONFIG + "tools:\n  echo: { type: function, description: Echo., parameters: { type: object, properties: { text: { type: string } } } }\n",
+        encoding="utf-8",
+    )
+    sessions = MemorySessionStore()
+    model = ScriptedModel()
+    agent = await create_agent(
+        tmp_path / "config.yaml",
+        ReferenceAdapter(model),
+        sessions=sessions,
+        tools={"echo": lambda args, _ctx: f"echo: {args['text']}"},
+        redact=lambda turn: {**turn, "input": turn["input"].replace("Ada", "[name]")},
+    )
+    model.push([{"tool_calls": [{"name": "echo", "args": {"text": "hi"}}]}, {"text": "Done."}])
+    session = await agent.start_session()
+    await session.turn("I am Ada.")
+    stored = await sessions.load(session.id)
+    assert stored is not None
+    turn = stored.turns[0]
+    assert turn["input"] == "I am [name]."
+    assert turn["toolCalls"] == [{"tool": "echo", "args": {"text": "hi"}, "verdict": "allow", "result": "echo: hi", "resultVerdict": "allow"}]
+    assert turn["output"] == "Done."
+

@@ -94,6 +94,9 @@ export const capabilities: CapabilityMatrix = {
   'events.extension': { support: 'emulated', note: 'Fired by the host with `session.dispatch`.' },
   'guards.ask': { support: 'emulated', note: 'Resolved by the host approver inside the middleware (no checkpoint interrupt).' },
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
+  memory: { support: 'emulated', note: 'Recall and remember tools and automatic recall into the turn input, run by the core.' },
+  knowledge: { support: 'emulated', note: 'Search tools and automatic recall into the turn input, run by the core.' },
+  'sessions.resume': { support: 'emulated', note: 'The core puts the stored turns in the system prompt.' },
 };
 
 /** What Deep Agents does for a crew: delegates run as `task` sub-agents of the lead. */

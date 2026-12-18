@@ -65,6 +65,22 @@ class SessionDeniedError(Exception):
         self.reason = reason
 
 
+class MemoryScopeError(Exception):
+    """A memory was asked for outside its scope: the identity it needs is missing, or a provider answered from another scope."""
+
+    def __init__(self, memory: str, message: str) -> None:
+        super().__init__(f'memory "{memory}": {message}')
+        self.memory = memory
+
+
+class SessionResumeError(Exception):
+    """A stored session cannot be resumed: it ended, it belongs to another agent, or the agent file or lock changed since."""
+
+    def __init__(self, session_id: str, message: str) -> None:
+        super().__init__(f"cannot resume session {session_id}: {message}")
+        self.session_id = session_id
+
+
 class CrewLimitError(Exception):
     """A crew run hit one of its `limits`: the timeout. (Message and budget limits deny messages instead.)"""
 

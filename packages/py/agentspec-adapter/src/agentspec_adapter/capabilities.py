@@ -46,6 +46,9 @@ CAPABILITY_PARTS = (
     "events.extension",
     "guards.ask",
     "extensions",
+    "memory",
+    "knowledge",
+    "sessions.resume",
 )
 
 CapabilityMatrix: TypeAlias = dict[str, Capability]
@@ -72,6 +75,9 @@ _LABELS = {
     "events.extension": "extension-defined events",
     "guards.ask": "guard verdict `ask`",
     "extensions": "extension blocks",
+    "memory": "`memory` (recall and remember)",
+    "knowledge": "`knowledge` (search)",
+    "sessions.resume": "resuming a stored session",
 }
 
 
@@ -99,6 +105,7 @@ def crew_capability_table(crew: CrewCapabilities) -> str:
 _SESSION = {"on_session_start", "on_session_end"}
 _TURN = {"before_turn", "after_turn"}
 _TOOL = {"before_tool_call", "after_tool_call"}
+_MEMORY = {"before_memory_write", "after_recall"}
 
 
 def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
@@ -144,10 +151,14 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
                 used.append(("events.tool", pointer))
             elif event == "before_response":
                 used.append(("events.response", pointer))
+            elif event in _MEMORY:
+                used.append(("memory", pointer))
             else:
                 used.append(("events.extension", pointer))
     for ext in agent.extensions:
         used.extend(("extensions", f"/{key}") for key in ext.blocks)
+    used.extend(("memory", f"/memory/{memory.name}") for memory in agent.memory)
+    used.extend(("knowledge", f"/knowledge/{source.name}") for source in agent.knowledge)
     return used
 
 

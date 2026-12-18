@@ -1,0 +1,22 @@
+description: An after_recall deny withholds what was recalled; the model is told and never sees it.
+memory_seed:
+  - { memory: customer, scope: user, id: u1, text: Prefers metric units. }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user }
+  guards:
+    after_recall: [{ handler: deny-on, with: { reason: recall is off } }]
+session:
+  identity: { user: u1 }
+turns:
+  - input: What do I like?
+    model:
+      - tool_calls: [{ name: recall_customer, args: { query: like units } }]
+      - text: I cannot say.
+    expect: { status: ok }
+expect:
+  model_saw: ['Recall withheld: recall is off']
+  model_did_not_see: [Prefers metric units.]

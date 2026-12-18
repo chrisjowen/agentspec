@@ -22,6 +22,7 @@ const examples = [
   'remote-tool',
   'tiered-support',
   'telemetry',
+  'memory-desk',
 ];
 
 describe('examples', () => {

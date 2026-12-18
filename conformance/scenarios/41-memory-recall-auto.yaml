@@ -1,0 +1,23 @@
+description: A read-auto memory is recalled into the turn's input, in a section naming its source, before the model runs.
+memory_seed:
+  - { memory: customer, scope: user, id: u1, text: Prefers metric units. }
+  - { memory: customer, scope: user, id: u1, text: Lives in Perth. }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user, read: auto }
+  hooks:
+    after_recall: [{ handler: record }]
+session:
+  identity: { user: u1 }
+turns:
+  - input: Which units should you use?
+    model:
+      - text: Metric.
+    expect: { status: ok, text: Metric. }
+expect:
+  records: [after_recall:customer=allow]
+  harness_inputs_contain: ['<recalled source="memory:customer">', '- Prefers metric units.', 'Which units should you use?']
+  harness_inputs_do_not_contain: [Lives in Perth.]

@@ -36,6 +36,7 @@
     },
     "outcome": { "$ref": "#/$defs/outcome" },
     "limits": { "$ref": "#/$defs/limits" },
+    "session": { "$ref": "#/$defs/session" },
     "hooks": { "$ref": "#/$defs/hooks" },
     "guards": { "$ref": "#/$defs/guards" }
   },
@@ -280,6 +281,15 @@
     "handlerList": {
       "type": "array",
       "items": { "$ref": "#/$defs/handlerEntry" }
+    },
+    "session": {
+      "description": "What the crew asks of its members' session persistence: durable: true makes the runtime keep every local member's session in a durable SessionStore, or refuse to run the crew.",
+      "type": "object",
+      "properties": {
+        "durable": { "type": "boolean" },
+        "retention": { "type": "string", "pattern": "^[1-9][0-9]*(h|d)$" }
+      },
+      "additionalProperties": false
     }
   }
 }

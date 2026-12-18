@@ -28,8 +28,10 @@ export {
   AgentLoadError,
   BindingError,
   CrewLimitError,
+  MemoryScopeError,
   ParamsError,
   SessionDeniedError,
+  SessionResumeError,
   UnsupportedFeatureError,
   type UnsupportedIssue,
 } from './errors.ts';
@@ -62,6 +64,26 @@ export {
 } from './handlers.ts';
 export { agentForSession } from './session-agent.ts';
 export { loadAgent, loadAgentDocument, lockPathFor, parseContext, parseDuration, remoteSpec, skillFrontMatter, type LoadOptions } from './load.ts';
+export { documentGlob, parseRetention } from './load-sources.ts';
+export { lexicalIndexer, passages, rank, words } from './memory/lexical.ts';
+export { FileMemoryProvider, InMemoryKnowledgeProvider, InMemoryMemoryProvider, type MemoryProviderOptions } from './memory/providers.ts';
+export { scopeKey, SessionSources } from './memory/sources.ts';
+export type { Identity, KnowledgeHit, KnowledgeIndex, KnowledgeIndexer, KnowledgeProvider, MemoryItem, MemoryProvider, MemoryRequest, ScopeKey } from './memory/types.ts';
+export { FileSessionStore } from './sessions/file.ts';
+export { MemorySessionStore } from './sessions/memory.ts';
+export { historyOf, redactSecrets, transcript, type HistoryTurn } from './sessions/recorder.ts';
+export {
+  SessionStoreError,
+  type EventRecord,
+  type NewSession,
+  type SessionFilter,
+  type SessionRecord,
+  type SessionStore,
+  type SessionStoreErrorCode,
+  type StoredSession,
+  type ToolCallRecord,
+  type TurnRecord,
+} from './sessions/types.ts';
 export { selectModel, type ModelChoice, type ModelOption, type SelectModelOptions } from './models.ts';
 export {
   globMatch,
@@ -91,6 +113,8 @@ export {
   validateParams,
   type AgentOptions,
   type CrewSessionOptions,
+  type MemoryOwner,
+  type ResumeOptions,
   type SecretResolver,
   type SessionOptions,
   type TurnResult,

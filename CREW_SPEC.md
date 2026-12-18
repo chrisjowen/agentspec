@@ -62,6 +62,7 @@ guards: { before_message: [{ handler: redact-pii }] }
 | `members` | mapping of member name to member, at least one | yes | §4 |
 | `outcome` | mapping | no | §9 |
 | `limits` | mapping | no | §10 |
+| `session` | mapping | no | §10.1 |
 | `hooks` | mapping | no | §11 |
 | `guards` | mapping | no | §11 |
 
@@ -333,6 +334,12 @@ A run's result has a status (`ok`, or `no-decision` when a vote decided nothing 
 | `max_messages` | Messages allowed in one run. Further messages are refused. |
 | `timeout` | A duration for one run. A run past it stops, every session it started is ended, and the run fails. |
 | `budget_usd` | Spend allowed in one run. Further messages are refused once the members' reported cost reaches it. Every member MUST have `cost_reporting` (§12). |
+
+### 10.1 Sessions and memory
+
+`session` takes the keys of an agent's `session` block (`agent/v1` §6.8): `durable: true` requires the runtime to keep every local member's session in a durable session store, and a runtime MUST refuse to run the crew on one that is not. A member whose own agent file asks for durable sessions is held to the same rule. A crew instance links its members' sessions: in the reference runtime a member's session id is `<run id>:<member>`.
+
+A member's `crew`-scoped memory (`agent/v1` §6.6.1) is bound to the crew run, so the members of one run share it, and no run sees another's. It gives members shared notes without free peer messaging: messages stay coordinated by the pattern (§8), and every read and write still passes the member's own `before_memory_write` and `after_recall` guards.
 
 ## 11. Hooks and guards
 

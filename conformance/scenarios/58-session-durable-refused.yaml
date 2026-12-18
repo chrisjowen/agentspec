@@ -1,0 +1,9 @@
+description: An agent that asks for durable sessions refuses a store that is not durable, before any session starts.
+store: memory
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  session: { durable: true, retention: 30d }
+expect:
+  error: { at: create, type: BindingError, message_contains: durable }

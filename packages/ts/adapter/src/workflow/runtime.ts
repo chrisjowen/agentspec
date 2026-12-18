@@ -423,12 +423,14 @@ export class WorkflowCrew {
       const session = await agent.startSession({
         params: (member?.kind === 'local' ? member.params : template?.params) ?? {},
         parent: { id: this.#policy.session.id },
+        // A crew-scoped memory is shared by every agent working on this workflow instance.
+        identity: { crew: `${this.definition.name}/${record.workflow}/${record.key}` },
         ...(promptAppend !== undefined ? { promptAppend } : {}),
         tools: commands.map((command) => this.#commandTool(command, record)),
       });
       const live: LiveSession = { session, instance: `${record.workflow}\0${record.key}`, ...(slot ? { slot } : {}) };
       this.#sessions.set(id, live);
-      await this.#log(record, 'session_start', { [kind === 'agent' ? 'member' : 'template']: name, key, ...(cwd !== undefined ? { cwd } : {}) });
+      await this.#log(record, 'session_start', { [kind === 'agent' ? 'member' : 'template']: name, key, session: session.id, ...(cwd !== undefined ? { cwd } : {}) });
       return live;
     } catch (error) {
       slot?.release();

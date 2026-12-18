@@ -47,7 +47,7 @@ function remoteAgents(doc: unknown): { path: string[]; remote: Record<string, un
   return out;
 }
 
-/** The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, remote agents' `headers` and crew/v2 commands' `env`. */
+/** The string maps whose values must keep credentials in placeholders: MCP `headers` and `env`, remote agents' `headers`, memory and knowledge `with` and crew/v2 commands' `env`. */
 function credentialMaps(doc: unknown): { path: string[]; field: string; map: Record<string, unknown> }[] {
   const out: { path: string[]; field: string; map: Record<string, unknown> }[] = [];
   if (!isObject(doc)) return out;
@@ -67,6 +67,15 @@ function credentialMaps(doc: unknown): { path: string[]; field: string; map: Rec
   }
   for (const { path, remote } of remoteAgents(doc)) {
     if (isObject(remote.headers)) out.push({ path, field: 'headers', map: remote.headers });
+  }
+  if (!isCrew(doc)) {
+    for (const block of ['memory', 'knowledge']) {
+      const sources = doc[block];
+      if (!isObject(sources)) continue;
+      for (const [name, source] of Object.entries(sources)) {
+        if (isObject(source) && isObject(source.with)) out.push({ path: [block, name], field: 'with', map: source.with });
+      }
+    }
   }
   return out;
 }

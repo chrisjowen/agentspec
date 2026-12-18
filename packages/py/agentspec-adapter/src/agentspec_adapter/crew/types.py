@@ -8,7 +8,7 @@ from typing import Any, Literal, Protocol, TypedDict
 
 from agentspec import Lock, OutcomeKind, PatternInfo
 
-from ..types import HandlerEntry, RemoteSpec, ResolvedAgent
+from ..types import HandlerEntry, RemoteSpec, ResolvedAgent, SessionPolicy
 
 
 class CrewCapabilities(TypedDict):
@@ -184,6 +184,8 @@ class ResolvedCrew:
     version: str | None = None
     description: str | None = None
     lock: Lock | None = None
+    #: The crew's `session:` block: whether its members' sessions must be kept in a durable store.
+    session: SessionPolicy | None = None
 
 
 @dataclass(frozen=True, slots=True)

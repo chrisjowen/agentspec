@@ -16,6 +16,7 @@ export async function bindAgent(agent: ResolvedAgent, context: AgentContext, opt
     onHookError: options.onHookError,
     observe: options.observe,
     instrumentation: options.instrumentation,
+    sessions: options.sessions,
   });
 }
 

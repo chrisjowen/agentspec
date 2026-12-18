@@ -1,19 +1,25 @@
-import { randomUUID } from 'node:crypto';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, SubAgentPlan, TokenUsage, ToolCallGate, ToolImplementation } from './adapter.ts';
-import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import { createHash, randomUUID } from 'node:crypto';
+import { serializeLock, type Lock, type RegistryResolver } from 'agentspec';
+import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
+import { envSecrets, fillDeep, fillRemoteSecrets, fillSecrets, trackSecrets, validateParams, type SecretResolver } from './bindings.ts';
+import { BindingError, SessionDeniedError, SessionResumeError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
+import { checkProviders, indexKnowledge, SessionSources } from './memory/sources.ts';
+import type { Identity, KnowledgeIndex, KnowledgeIndexer, MemoryItem, MemoryRequest } from './memory/types.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
-import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+import { AgentSession, type TurnResult } from './session.ts';
+import { MemorySessionStore } from './sessions/memory.ts';
+import { historyOf, transcript, TurnRecorder, type HistoryTurn } from './sessions/recorder.ts';
+import { SessionStoreError, type SessionStore, type TurnRecord } from './sessions/types.ts';
+import type { ResolvedAgent } from './types.ts';
 
-/** Looks up a secret by name. Returns undefined when the secret is not available. */
-export type SecretResolver = (name: string) => string | undefined;
+export { envSecrets, fillRemoteSecrets, validateParams, type SecretResolver } from './bindings.ts';
+export { AgentSession, type TurnResult } from './session.ts';
 
 export interface AgentOptions {
   /** The harness to run on. */
@@ -47,6 +53,12 @@ export interface AgentOptions {
   lock?: Lock | false | undefined;
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
+  /** Where sessions are kept. Default: a {@link MemorySessionStore} of this agent's own, which is not durable. */
+  sessions?: SessionStore | undefined;
+  /** Builds each knowledge part's search index. Default: {@link lexicalIndexer}. */
+  knowledgeIndexer?: KnowledgeIndexer | undefined;
+  /** Redacts a turn before it is stored, after filled secrets have been replaced by their placeholders. */
+  redact?: ((turn: TurnRecord) => TurnRecord | Promise<TurnRecord>) | undefined;
 }
 
 export interface SessionOptions {
@@ -54,7 +66,19 @@ export interface SessionOptions {
   sessionId?: string;
   /** The session or crew run this one is started from, for telemetry. */
   parent?: SessionParent | undefined;
+  /** Who the session is for: the ids `user`, `tenant` and `crew` memories are bound to. */
+  identity?: Identity | undefined;
 }
+
+export interface ResumeOptions {
+  /** Must match the identity the session started with, when given. */
+  identity?: Identity | undefined;
+  /** Resume even though the agent file or its lock changed since the session started. Off by default: such a session is refused. */
+  allowChanged?: boolean | undefined;
+}
+
+/** The identities `memories` and `forget` act on: a user, a tenant, a crew run or one session. */
+export type MemoryOwner = Identity & { session?: string };
 
 /** What a crew adds to a member's session. */
 export interface CrewSessionOptions extends SessionOptions {
@@ -65,13 +89,6 @@ export interface CrewSessionOptions extends SessionOptions {
   /** Delegates for the harness to run as native sub-agents. */
   subagents?: SubAgentPlan[] | undefined;
 }
-
-export type TurnResult =
-  | { status: 'ok'; text: string; ended: boolean; costUsd?: number; usage?: TokenUsage }
-  /** A `before_turn` guard denied the input; the harness never saw it. */
-  | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
-  /** A `before_response` guard withheld the response. */
-  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean };
 
 /**
  * Load (if given a path), validate and bind an agent to a harness. Fails before any
@@ -95,12 +112,23 @@ function blocksOf(definition: ResolvedAgent): Record<string, unknown> {
   return Object.assign({}, ...definition.extensions.map((e) => e.blocks));
 }
 
+/** What a session plan comes with that only the runtime sees. */
+interface Prepared {
+  plan: SessionPlan;
+  sources: SessionSources;
+  recorder: TurnRecorder;
+  filled: ReadonlyMap<string, string>;
+}
+
 export class Agent {
   readonly definition: ResolvedAgent;
   readonly adapter: HarnessAdapter;
+  /** Where this agent's sessions are kept. */
+  readonly sessions: SessionStore;
   readonly #options: BoundOptions;
   readonly #subAgents: Map<string, Agent>;
   readonly #appliers: Record<string, ExtensionApplier>;
+  readonly #indexes: Map<string, KnowledgeIndex>;
   readonly #observe: PolicyObserver | undefined;
 
   private constructor(
@@ -108,13 +136,17 @@ export class Agent {
     options: BoundOptions,
     subAgents: Map<string, Agent>,
     appliers: Record<string, ExtensionApplier>,
+    sessions: SessionStore,
+    indexes: Map<string, KnowledgeIndex>,
     observe: PolicyObserver | undefined,
   ) {
     this.definition = definition;
     this.adapter = options.adapter;
+    this.sessions = sessions;
     this.#options = options;
     this.#subAgents = subAgents;
     this.#appliers = appliers;
+    this.#indexes = indexes;
     this.#observe = observe;
   }
 
@@ -133,6 +165,11 @@ export class Agent {
 
     const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
+    checkProviders(definition, options.handlers);
+    const sessions = options.sessions ?? new MemorySessionStore();
+    if (definition.session?.durable && !sessions.durable) {
+      throw new BindingError(`agent "${definition.name}" asks for durable sessions (session.durable: true), but the session store is not durable`);
+    }
 
     // Check every secret is available now; sessions fill their own copies, so the definition keeps its placeholders.
     for (const server of definition.mcp) fillSecrets(structuredClone(server), options.secrets ?? envSecrets);
@@ -152,16 +189,98 @@ export class Agent {
     for (const tool of definition.tools) {
       if (tool.kind === 'agent') subAgents.set(tool.name, await Agent.bind(tool.agent, options));
     }
-    return new Agent(definition, options, subAgents, appliers, composeObservers(options.observe, instrumented));
+    const indexes = await indexKnowledge(definition, options.knowledgeIndexer);
+    return new Agent(definition, options, subAgents, appliers, sessions, indexes, composeObservers(options.observe, instrumented));
   }
 
-  /** Start a session: validate params, run `on_session_start`, then open the harness session. */
+  /** Start a session: validate params, run `on_session_start`, store the session, then open the harness session. */
   async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
-    const plan = this.plan(options);
-    const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
+    const prepared = this.#prepare(options, []);
+    const { plan } = prepared;
+    const start = await plan.policy.evaluate('on_session_start', { params: plan.params, resumed: false });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
+    await this.sessions.create({
+      id: plan.sessionId,
+      agent: this.definition.name,
+      params: plan.params,
+      ...(this.definition.hash !== undefined ? { agentHash: this.definition.hash } : {}),
+      ...(this.definition.lock !== undefined ? { lockHash: lockHash(this.definition.lock) } : {}),
+      ...(options.identity !== undefined ? { identity: options.identity } : {}),
+      ...(this.definition.session?.retention !== undefined ? { retention: this.definition.session.retention } : {}),
+    });
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness);
+    return this.#session(prepared, 0, false, harness);
+  }
+
+  /**
+   * Resume a stored session on this agent's harness: its turns are replayed into a new harness
+   * session (or, for a harness that cannot be seeded, into the prompt) and new turns continue
+   * after them. Refused when the session ended, belongs to another agent, or the agent file or
+   * lock changed since it started (unless `allowChanged`).
+   */
+  async resumeSession(id: string, options: ResumeOptions = {}): Promise<AgentSession> {
+    const stored = await this.sessions.load(id);
+    if (!stored) throw new SessionStoreError('not-found', `no session ${id}`);
+    const { session, turns } = stored;
+    if (session.agent !== this.definition.name) throw new SessionResumeError(id, `it belongs to agent "${session.agent}"`);
+    if (session.status === 'ended') throw new SessionResumeError(id, 'it has ended (an after_turn guard denied)');
+    if (!options.allowChanged) {
+      if (session.agentHash !== undefined && this.definition.hash !== undefined && session.agentHash !== this.definition.hash) {
+        throw new SessionResumeError(id, 'the agent file changed since it started; pass allowChanged to resume it anyway');
+      }
+      const lock = this.definition.lock !== undefined ? lockHash(this.definition.lock) : undefined;
+      if (session.lockHash !== lock) throw new SessionResumeError(id, 'the lock changed since it started; pass allowChanged to resume it anyway');
+    }
+    if (options.identity !== undefined && JSON.stringify(sorted(options.identity)) !== JSON.stringify(sorted(session.identity ?? {}))) {
+      throw new SessionResumeError(id, 'the identity differs from the one it started with');
+    }
+    const support = this.adapter.capabilities['sessions.resume'];
+    if (support.support === 'unsupported') throw new UnsupportedFeatureError(this.adapter.id, [{ part: 'sessions.resume', pointer: '', message: support.note }]);
+    const prepared = this.#prepare({ params: session.params, sessionId: id, identity: session.identity }, historyOf(turns));
+    const start = await prepared.plan.policy.evaluate('on_session_start', { params: prepared.plan.params, resumed: true });
+    if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
+    const harness = await this.adapter.createSession(prepared.plan);
+    return this.#session(prepared, turns.length, true, harness);
+  }
+
+  /** Every item the agent's memories hold for an owner, by memory: how a user sees what the agent remembers about them. */
+  async memories(owner: MemoryOwner): Promise<Record<string, MemoryItem[]>> {
+    const out: Record<string, MemoryItem[]> = {};
+    for (const [name, request] of this.#owned(owner)) out[name] = await this.#options.handlers.getMemory(request.provider)!.list(request.request);
+    return out;
+  }
+
+  /** Delete everything the agent's memories hold for an owner ("forget me"), or one memory's. Returns the count deleted, by memory. */
+  async forget(owner: MemoryOwner, options: { memory?: string } = {}): Promise<Record<string, number>> {
+    const out: Record<string, number> = {};
+    for (const [name, request] of this.#owned(owner)) {
+      if (options.memory === undefined || options.memory === name) out[name] = await this.#options.handlers.getMemory(request.provider)!.forget(request.request);
+    }
+    return out;
+  }
+
+  /** The memories whose scope the owner names (user, tenant, crew or session), with the request that reaches them. */
+  #owned(owner: MemoryOwner): [string, { provider: string; request: MemoryRequest }][] {
+    const secrets = this.#options.secrets ?? envSecrets;
+    return this.definition.memory.flatMap((memory) => {
+      const id = memory.scope === 'agent' ? undefined : owner[memory.scope];
+      if (id === undefined || id === '') return [];
+      const request: MemoryRequest = { memory: memory.name, agent: this.definition.name, scope: { scope: memory.scope, id }, config: fillDeep(memory.with, secrets, `memory "${memory.name}"`) };
+      if (memory.retentionMs !== undefined) request.retentionMs = memory.retentionMs;
+      return [[memory.name, { provider: memory.provider, request }]];
+    });
+  }
+
+  #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>): AgentSession {
+    return new AgentSession(prepared.plan.sessionId, prepared.plan.policy, harness, {
+      store: this.sessions,
+      sources: prepared.sources,
+      recorder: prepared.recorder,
+      filled: prepared.filled,
+      redact: this.#options.redact,
+      turns,
+      resumed,
+    });
   }
 
   /**
@@ -170,31 +289,61 @@ export class Agent {
    * the caller then owns the plan's policy events.
    */
   plan(options: CrewSessionOptions = {}): SessionPlan {
+    return this.#prepare(options, []).plan;
+  }
+
+  #prepare(options: CrewSessionOptions, history: HistoryTurn[]): Prepared {
     const params = validateParams(this.definition, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
+    const recorder = new TurnRecorder();
     const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
-      observe: this.#observe,
+      observe: composeObservers(recorder.observe.bind(recorder), this.#observe),
     });
-    const prompt = this.#prompt(definition, params);
-    return {
+    const { resolver, filled } = trackSecrets(this.#options.secrets ?? envSecrets);
+    const sources = new SessionSources({
+      agent: definition,
+      handlers: this.#options.handlers,
+      indexes: this.#indexes,
+      identity: options.identity ?? {},
+      sessionId,
+      policy,
+      secrets: resolver,
+    });
+    let prompt = this.#prompt(definition, params);
+    if (options.promptAppend) prompt = `${prompt}\n\n${options.promptAppend}`;
+    // A harness that cannot be seeded with prior messages gets them as a prompt section.
+    let seed = history;
+    if (history.length > 0 && this.adapter.capabilities['sessions.resume'].support !== 'native') {
+      prompt = `${prompt}\n\n${transcript(history)}`;
+      seed = [];
+    }
+    const tools = [...this.#tools(definition, sessionId, params, resolver), ...sources.tools(), ...(options.tools ?? [])];
+    const names = new Set<string>();
+    for (const tool of tools) {
+      if (names.has(tool.name)) throw new BindingError(`tool "${tool.name}" is defined twice (a memory or knowledge source generates it too)`);
+      names.add(tool.name);
+    }
+    const plan: SessionPlan = {
       agent: definition,
       sessionId,
-      prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
+      prompt,
       model: definition.model,
       params,
-      tools: [...this.#tools(definition, sessionId, params), ...(options.tools ?? [])],
-      mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
+      tools,
+      mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), resolver)),
       skills: definition.skills,
       gate: gate(policy),
       policy,
       subagents: options.subagents ?? [],
+      history: seed,
     };
+    return { plan, sources, recorder, filled };
   }
 
   /** Run one prompt in a fresh session and close it. */
@@ -220,7 +369,7 @@ export class Agent {
     return parts.join('\n\n');
   }
 
-  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>): BoundTool[] {
+  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, secrets: SecretResolver): BoundTool[] {
     return definition.tools.map((tool): BoundTool => {
       if (tool.kind === 'function') {
         const impl = this.#options.tools![tool.name]!;
@@ -233,7 +382,7 @@ export class Agent {
         };
       }
       if (tool.kind === 'remote') {
-        const spec = fillRemoteSecrets(structuredClone(tool.remote), this.#options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
+        const spec = fillRemoteSecrets(structuredClone(tool.remote), secrets, `remote agent tool "${tool.name}"`);
         const remoteOptions = this.#options.remote;
         return {
           name: tool.name,
@@ -275,55 +424,6 @@ export class Agent {
   }
 }
 
-export class AgentSession {
-  readonly id: string;
-  readonly policy: Policy;
-  readonly #harness: HarnessSession;
-  #ended = false;
-  #closed = false;
-
-  constructor(id: string, policy: Policy, harness: HarnessSession) {
-    this.id = id;
-    this.policy = policy;
-    this.#harness = harness;
-  }
-
-  /** True once an `after_turn` guard has denied: no further turns run. */
-  get ended(): boolean {
-    return this.#ended;
-  }
-
-  /** Process one user turn through `before_turn`, the harness, `before_response` and `after_turn`. */
-  async turn(input: string): Promise<TurnResult> {
-    if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
-    const before = await this.policy.evaluate('before_turn', { input });
-    if (before.verdict === 'deny') return { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false };
-
-    const { text, costUsd, usage } = await this.#harness.send(input);
-    const response = await this.policy.evaluate('before_response', { input, response: text });
-    const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
-    const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined, ...spent });
-    if (after.verdict === 'deny') this.#ended = true;
-    if (response.verdict === 'deny') {
-      return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
-    }
-    return { status: 'ok', text, ended: this.#ended, ...spent };
-  }
-
-  /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */
-  async dispatch(event: string, data: Record<string, unknown> = {}, subject: { tool?: string; mcp?: string; skill?: string } = {}) {
-    return this.policy.evaluate(event, data, subject);
-  }
-
-  /** Close the harness session and run `on_session_end`. */
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    this.#closed = true;
-    await this.#harness.close();
-    await this.policy.evaluate('on_session_end', { reason: this.#ended ? 'denied' : 'closed' });
-  }
-}
-
 function gate(policy: Policy): ToolCallGate {
   const subject = (call: { tool: string; mcp?: string }) => (call.mcp !== undefined ? { tool: call.tool, mcp: call.mcp } : { tool: call.tool });
   return {
@@ -352,63 +452,11 @@ export function deniedMessage(event: 'before_tool_call' | 'after_tool_call', rea
     : `Tool result withheld: ${reason ?? 'denied by policy'}`;
 }
 
-export const envSecrets: SecretResolver = (name) => process.env[name];
-const PLACEHOLDER = /\$\{secret:([A-Z][A-Z0-9_]*)\}/g;
-
-function fill(value: string, secrets: SecretResolver, where: string): string {
-  return value.replace(PLACEHOLDER, (_, name: string) => {
-    const secret = secrets(name);
-    if (secret === undefined) throw new BindingError(`secret ${name} (used by ${where}) is not available`);
-    return secret;
-  });
+/** The hash a session records of the lock its agent was held to. */
+function lockHash(lock: Lock): string {
+  return `sha256-${createHash('sha256').update(serializeLock(lock)).digest('hex')}`;
 }
 
-/** Fill a remote agent's `${secret:NAME}` placeholders in place. */
-export function fillRemoteSecrets(remote: RemoteSpec, secrets: SecretResolver, where: string): RemoteSpec {
-  for (const key of ['card', 'url', 'bearer'] as const) {
-    const value = remote[key];
-    if (value !== undefined) remote[key] = fill(value, secrets, where);
-  }
-  for (const key of Object.keys(remote.headers)) remote.headers[key] = fill(remote.headers[key]!, secrets, where);
-  return remote;
-}
-
-function fillSecrets(server: McpServerSpec, secrets: SecretResolver): McpServerSpec {
-  const where = `mcp server "${server.name}"`;
-  if (server.transport === 'http') {
-    server.url = fill(server.url, secrets, where);
-    for (const key of Object.keys(server.headers)) server.headers[key] = fill(server.headers[key]!, secrets, where);
-  } else {
-    server.command = fill(server.command, secrets, where);
-    server.args = server.args.map((a) => fill(a, secrets, where));
-    for (const key of Object.keys(server.env)) server.env[key] = fill(server.env[key]!, secrets, where);
-  }
-  return server;
-}
-
-const ajv = new Ajv2020({ allErrors: true, strict: false, useDefaults: true, validateFormats: false });
-
-/**
- * Validate supplied params against the agent's `params` schemas, applying defaults.
- * A param without a `default` is required; params the agent does not declare are rejected.
- */
-export function validateParams(agent: ResolvedAgent, supplied: Record<string, unknown>): Record<string, unknown> {
-  const declared = agent.params;
-  const problems: string[] = [];
-  const params: Record<string, unknown> = {};
-  for (const key of Object.keys(supplied)) if (!Object.hasOwn(declared, key)) problems.push(`unknown param "${key}"`);
-  for (const [key, schema] of Object.entries(declared)) {
-    if (Object.hasOwn(supplied, key)) params[key] = supplied[key];
-    else if (Object.hasOwn(schema, 'default')) params[key] = structuredClone(schema.default);
-    else {
-      problems.push(`param "${key}" is required`);
-      continue;
-    }
-    const validate = ajv.compile(schema);
-    if (!validate(params[key])) {
-      for (const e of validate.errors ?? []) problems.push(`param "${key}"${e.instancePath}: ${e.message ?? 'is invalid'}`);
-    }
-  }
-  if (problems.length > 0) throw new ParamsError(problems);
-  return params;
+function sorted(identity: Identity): Record<string, string> {
+  return Object.fromEntries(Object.entries(identity).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)));
 }

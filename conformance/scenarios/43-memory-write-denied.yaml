@@ -1,0 +1,24 @@
+description: A before_memory_write deny means the fact is not stored and the model is told.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: fake, scope: user, write: tool }
+  guards:
+    before_memory_write:
+      - { handler: deny-on, with: { reason: never remember card numbers }, match: { memory: customer } }
+  hooks:
+    before_memory_write: [{ handler: record }]
+session:
+  identity: { user: u1 }
+turns:
+  - input: My card is 4111 1111 1111 1111.
+    model:
+      - tool_calls: [{ name: remember_customer, args: { text: Card 4111 1111 1111 1111. } }]
+      - text: I will not keep that.
+    expect: { status: ok }
+expect:
+  records: [before_memory_write:customer=deny]
+  memory_stored: []
+  model_saw: ['Memory write denied: never remember card numbers']

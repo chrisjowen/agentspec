@@ -180,6 +180,7 @@ class CrewContext:
         session = await self._run.agents[name].start_session(
             spec.params,
             f"{self.run_id}:{name}{self._scope}",
+            identity={"crew": self.run_id},
             prompt_append=spec.overrides.prompt_append,
             tools=tools,
             subagents=subagents,
@@ -328,6 +329,7 @@ class CrewContext:
         plan = self._run.agents[to].plan(
             spec.params,
             f"{self.run_id}:{to}{self._scope}",
+            identity={"crew": self.run_id},
             prompt_append=spec.overrides.prompt_append,
             parent=SessionParent(self.run_id),
         )

@@ -1,0 +1,20 @@
+description: A search-auto knowledge source recalls its top results into the turn's input.
+files:
+  handbook.md: |
+    Refunds take five working days.
+
+    Our office opens at nine.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Answer from the handbook.
+  knowledge:
+    handbook: { use: file:./handbook.md, search: auto, top_k: 1 }
+turns:
+  - input: When do refunds arrive?
+    model:
+      - text: In five working days.
+    expect: { status: ok }
+expect:
+  harness_inputs_contain: ['<recalled source="knowledge:handbook">', '- [handbook.md] Refunds take five working days.']
+  harness_inputs_do_not_contain: [Our office opens at nine.]

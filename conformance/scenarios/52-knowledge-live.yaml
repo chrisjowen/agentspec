@@ -1,0 +1,18 @@
+description: A live knowledge store is searched through its provider.
+knowledge_seed:
+  handbook:
+    - { path: support/returns.md, text: Returns need a receipt. }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Answer from the handbook.
+  knowledge:
+    handbook: { provider: fake, with: { space: support } }
+turns:
+  - input: Do I need a receipt?
+    model:
+      - tool_calls: [{ name: search_handbook, args: { query: receipt returns } }]
+      - text: Yes.
+    expect: { status: ok, text: Yes. }
+expect:
+  model_saw: ['- [support/returns.md] Returns need a receipt.']

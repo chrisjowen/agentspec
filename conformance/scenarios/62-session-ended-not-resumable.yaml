@@ -1,0 +1,15 @@
+description: A session an after_turn guard ended cannot be resumed.
+store: file
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  guards:
+    after_turn: [{ handler: deny-on }]
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok, ended: true }
+  - restart: {}
+    expect: { error: SessionResumeError }

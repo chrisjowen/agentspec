@@ -18,9 +18,16 @@ agent:                       # the agent file, written as config.yaml
   ...
 approve: false               # the approver's answer; omit for no approver
 ignore_extensions: [mood]    # optional
-session: { params: {} }      # params for start_session
+session: { params: {}, identity: { user: u1 } }   # params and identity for start_session
+store: file                  # optional: the session store, memory (default) or file
+memory_seed:                 # optional: items in the `fake` memory provider; `age: 400d` back-dates one
+  - { memory: customer, scope: user, id: u1, text: Prefers metric units. }
+knowledge_seed:              # optional: documents in the `fake` knowledge provider, by source name
+  handbook: [{ path: returns.md, text: Returns need a receipt. }]
 turns:
-  - input: echo hi           # a user turn, or `dispatch: { event, data }` for an extension event
+  - input: echo hi           # a user turn, or `dispatch: { event, data }` for an extension event,
+                             # or `restart: { prompt?, allow_changed? }` to close the session and
+                             # resume it by id on a newly created agent (a process restart)
     model:                   # the fake model's responses for this turn, in order
       - tool_calls: [{ name: echo, args: { text: hi } }]   # `mcp: <server>` for MCP tools
       - text: It was denied.
@@ -41,6 +48,12 @@ expect:
     mcp: []
     skills: [house-style]
     tool_descriptions: { echo: Echo text for Acme. }
+  memory_stored: ['customer:user/u1: Prefers metric units.']   # every item in the `fake` provider, in order
+  harness_inputs_contain: ['<recalled source="memory:customer">']  # what the harness was sent
+  harness_inputs_do_not_contain: [...]
+  history_seen: [My name is Ada.]             # a resumed session's history, seeded or in the prompt
+  stored_turns: 2                             # turns in the store for the session
+  stored_does_not_contain: [conformance-secret]
 ```
 
 Every runner provides the same host:
@@ -51,6 +64,13 @@ Every runner provides the same host:
 - **Handlers:** `record` (hook), `boom-hook` (hook that throws), `allow`, `ask-on`,
   `deny-on` (takes `with.reason`) and `boom` (a guard that throws).
 - **Secrets:** `TEST_TOKEN` is `conformance-secret`.
+- **Providers:** the memory provider `fake` (in memory; its `write: auto` keeps each input
+  line that starts with `remember:`), the memory provider `leaky` (a faulty one that
+  answers from another user's scope) and the knowledge provider `fake` (in memory).
+- **Session stores:** `store: memory` shares one `MemorySessionStore` across a restart;
+  `store: file` reopens a `FileSessionStore` on the same directory. Stores themselves are
+  checked by the session store suite (`runSessionStoreConformance` /
+  `session_store_conformance_test`), which any optional backend package can run.
 - **Fixtures:** `@@FIXTURES@@` in a scenario becomes the path of
   [`fixtures/`](fixtures). That directory holds `mcp-server.mjs`, a dependency-free
   stdio MCP server with the tools `echo`, `shout` and `whoami`, and `a2a-server.mjs`, a

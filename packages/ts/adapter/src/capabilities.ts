@@ -35,6 +35,9 @@ export const CAPABILITY_PARTS = [
   'events.extension',
   'guards.ask',
   'extensions',
+  'memory',
+  'knowledge',
+  'sessions.resume',
 ] as const;
 
 export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
@@ -63,6 +66,9 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'events.extension': 'extension-defined events',
   'guards.ask': 'guard verdict `ask`',
   extensions: 'extension blocks',
+  memory: '`memory` (recall and remember)',
+  knowledge: '`knowledge` (search)',
+  'sessions.resume': 'resuming a stored session',
 };
 
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
@@ -88,6 +94,7 @@ export function crewCapabilityTable(crew: CrewCapabilities): string {
 const SESSION_EVENTS = new Set(['on_session_start', 'on_session_end']);
 const TURN_EVENTS = new Set(['before_turn', 'after_turn']);
 const TOOL_EVENTS = new Set(['before_tool_call', 'after_tool_call']);
+const MEMORY_EVENTS = new Set(['before_memory_write', 'after_recall']);
 
 /** The capability parts an agent uses, each with where it uses it. */
 export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer: string }[] {
@@ -119,12 +126,15 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
       else if (TURN_EVENTS.has(event)) used.push({ part: 'events.turn', pointer });
       else if (TOOL_EVENTS.has(event)) used.push({ part: 'events.tool', pointer });
       else if (event === 'before_response') used.push({ part: 'events.response', pointer });
+      else if (MEMORY_EVENTS.has(event)) used.push({ part: 'memory', pointer });
       else used.push({ part: 'events.extension', pointer });
     }
   }
   for (const ext of agent.extensions) {
     for (const key of Object.keys(ext.blocks)) used.push({ part: 'extensions', pointer: `/${key}` });
   }
+  for (const memory of agent.memory) used.push({ part: 'memory', pointer: `/memory/${memory.name}` });
+  for (const source of agent.knowledge) used.push({ part: 'knowledge', pointer: `/knowledge/${source.name}` });
   return used;
 }
 

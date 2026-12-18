@@ -6,6 +6,7 @@ import { handlerSection, loadMemberAgent, type LoadCrewOptions } from '../crew/l
 import type { MemberSpec } from '../crew/types.ts';
 import { AgentLoadError } from '../errors.ts';
 import { lockPathFor, parseDuration, remoteSpec } from '../load.ts';
+import { sessionPolicy } from '../load-sources.ts';
 import type { JsonSchema } from '../types.ts';
 import type { Condition } from './template.ts';
 import type {
@@ -151,6 +152,7 @@ export async function loadCrewV2(path: string, options: LoadCrewOptions = {}): P
     commands,
     workflows,
     durable: isObject(doc.state) && doc.state.durable === true,
+    ...(isObject(doc.session) ? { session: sessionPolicy(doc.session) } : {}),
     limits: {
       maxStageRuns: typeof limits.max_stage_runs === 'number' ? limits.max_stage_runs : 50,
       ...(typeof limits.max_in_flight === 'number' ? { maxInFlight: limits.max_in_flight } : {}),

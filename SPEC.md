@@ -4,7 +4,7 @@ Status: draft · internal
 
 This document defines `agent/v1`, a declarative, harness-neutral format for describing an AI agent in one YAML file, conventionally named `config.yaml`. It covers the agent's prompt, model preferences, typed parameters, tools, MCP servers, skills, hooks, guards and extensions, and how external parts are referenced and locked.
 
-`agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define sessions, conversations or transport. A *runtime* (the platform that reads these files) owns all of that.
+`agent/v1` is a specification, not a runtime. It does not run agents, choose providers, hold credentials, sandbox processes or define conversations or transport. A *runtime* (the platform that reads these files) owns all of that. An agent file may state what it asks of memory, knowledge and session persistence (§6.6–§6.8); the runtime binds those requests to stores it chooses.
 
 The JSON Schema [`schema/agent.schema.json`](schema/agent.schema.json) is the source of truth for the document's shape. This document adds the rules that JSON Schema cannot express. The reference validator in this repository implements both.
 
@@ -20,6 +20,7 @@ The key words MUST, MUST NOT, REQUIRED, SHOULD, SHOULD NOT, MAY and OPTIONAL are
 - **Part**: anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition or sub-agent file.
 - **Registry**: a service that serves parts by name and version. This specification defines how parts are named, not how a registry is implemented (see §9.6).
 - **Handler**: a named piece of runtime code that a hook or guard invokes.
+- **Provider**: a named memory store or live knowledge store the runtime registers, like a handler (§6.6, §6.7).
 
 A conforming runtime MUST reject any agent file that a conforming validator rejects. Every rule in this specification that makes a file invalid is an error; `agent/v1` has no warnings. Nothing in an invalid file is loaded.
 
@@ -53,6 +54,9 @@ mcp: {}
 skills: []
 hooks: {}
 guards: {}
+memory: {}
+knowledge: {}
+session: { durable: true }
 persona: { name: Aunty Chan }  # owned by the persona extension
 ```
 
@@ -72,6 +76,9 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `skills` | sequence of skill references | no | §6.5 |
 | `hooks` | mapping | no | §7 |
 | `guards` | mapping | no | §7 |
+| `memory` | mapping | no | §6.6 |
+| `knowledge` | mapping | no | §6.7 |
+| `session` | mapping | no | §6.8 |
 
 `name` is the agent's stable identifier. `version` versions the agent definition itself and is independent of `spec`.
 
@@ -182,7 +189,7 @@ Conditions are decided once, when a session is set up, after its params are vali
 
 A guard constrains the agent, so `when:` never removes one by accident: a guard entry with `when:` MUST also say `optional: true`, or the file fails to load (`required-guard`). A guard without `when:` is always part of the session. Hooks cannot block and take no `when:`.
 
-## 6. Tools, MCP servers and skills
+## 6. Tools, MCP servers, skills, memory and knowledge
 
 ### 6.1 Tools
 
@@ -317,6 +324,113 @@ skills:
 
 A skill part is a directory. Its contents are defined by the skill registry (for example a `SKILL.md` with front matter); `agent/v1` only references skills and does not define their format.
 
+### 6.6 Memory
+
+`memory` declares the agent's long-term memories: facts it keeps across sessions, such as a user's preferences. Each is a mapping from a memory name (`^[a-z][a-z0-9_]{0,47}$`) to an entry, and each is bound by name to a *memory provider* the runtime registers (mem0, Docket, a database, a file), exactly as handlers are bound. The file states the memory's scope, how it is read and written and how long it is kept; it never names an endpoint, a connection string or a credential.
+
+```yaml
+memory:
+  customer:
+    provider: mem0                 # a memory provider the runtime registers, by name
+    description: What we know about this customer.
+    scope: user                    # user | agent | crew | tenant | session
+    read: auto                     # auto | tool | none        (default tool)
+    write: tool                    # tool | auto | none        (default none)
+    retention: 180d                # h or d
+    top_k: 5                       # 1–50                      (default 5)
+    with: { collection: support-desk }   # provider settings, checked against the provider's schema
+```
+
+| Key | Meaning |
+| --- | --- |
+| `provider` | REQUIRED. A provider name, `^[a-z0-9][a-z0-9._-]*$`. A provider the runtime has not registered for memory MUST make the agent fail to load. |
+| `scope` | REQUIRED. Whose memory it is (below). |
+| `read` | `auto`: before each turn the runtime recalls the memories most relevant to the input into the turn (§6.6.2). `tool`: the model calls `recall_<name>`. `none`: never read. |
+| `write` | `tool`: the model calls `remember_<name>`. `auto`: after each turn the provider extracts the facts worth keeping. `none`: never written. |
+| `retention` | How long an item is kept, counted from when it was stored. |
+| `top_k` | At most this many items per recall. |
+| `description` | Shown to the model in the generated tools. |
+| `with` | Provider settings. A provider MAY publish a JSON Schema for them (§12.2); `with` (or `{}`) MUST then validate. Credentials in `with` MUST be secret placeholders (§10). Templates are not filled here (§5.2): a memory's identity comes from the runtime, never from params. |
+
+A memory provider MAY be implemented over an MCP server the runtime runs; the agent file still names the provider, so scope, retention and guards apply the same way.
+
+#### 6.6.1 Scopes
+
+The runtime binds each scope to an identity it supplies when a session starts; identities never come from the agent file or its params.
+
+| Scope | Bound to |
+| --- | --- |
+| `user` | The user the session runs for. |
+| `tenant` | The organisation or account the session runs for. |
+| `crew` | One crew run (`crew/v1`) or one workflow instance (`crew/v2`): shared by the crew's members for that run. |
+| `agent` | The agent itself: shared by every session of the agent. |
+| `session` | One session. |
+
+A memory MUST NOT be read or written outside its scope. A runtime MUST refuse to start a session whose memories need an identity it was not given (for example a `user` memory with no user), and MUST NOT deliver an item a provider returns from any other scope: such a recall fails, as a failed guard does.
+
+#### 6.6.2 Reading and writing
+
+With `read: tool` the runtime gives the model `recall_<name>` with parameters `query` (string, REQUIRED) and `limit` (integer, 1 to `top_k`). With `write: tool` it gives `remember_<name>` with parameter `text` (string, REQUIRED). Knowledge sources add `search_<name>` (§6.7). These names MUST NOT collide with the agent's tools; a collision is an error. Generated tools are tools: `before_tool_call` and `after_tool_call` apply to them as to any tool.
+
+`read: auto` memories (and `search: auto` knowledge sources) are recalled before the model sees each turn, with the turn's input as the query, after `before_turn` has allowed it. What is recalled is delivered **with the turn's input, never in the system prompt**, one section per source naming it (`memory:<name>` or `knowledge:<name>`), memories first and then knowledge, each in written order, each capped at `top_k` items. Recalled text therefore never gains the authority of the prompt, and the prompt and skills stay unchanged from turn to turn.
+
+`write: auto` asks the provider, after a turn whose response was delivered, for the facts worth keeping from it. Each fact is written separately, through `before_memory_write`, so automatic extraction is never invisible to guards. A provider that cannot extract cannot back `write: auto`, and the agent MUST fail to load.
+
+#### 6.6.3 Retention and deletion
+
+`retention` is enforced: a runtime MUST NOT recall an item older than the memory's retention, and SHOULD have the provider delete it. A memory without `retention` is kept until it is deleted. A runtime SHOULD let a person see what an agent's memories hold for them and delete it ("forget me"): a delete of every item of one identity's scope. How it offers that is runtime-defined.
+
+### 6.7 Knowledge
+
+`knowledge` declares what the agent may search. Each entry, named like a memory, is exactly one of:
+
+- a **part**: `use:` a `knowledge://` or `file:` reference to a document bundle, hashed and locked like any part (§9, §12.3). The same part hash gives the same documents.
+- a **live store**: `provider:` a knowledge provider the runtime registers, with `with:` settings. It is searched, not locked: its answers can change at any time, and the lock file records it as live.
+
+```yaml
+knowledge:
+  policies:
+    use: knowledge://acme/refund-policies@3
+    search: tool                  # tool | auto   (default tool): search_policies(query, limit)
+  handbook:
+    provider: docket
+    with: { space: support-handbook }
+    search: auto                  # the top results are recalled into each turn (§6.6.2)
+    top_k: 5
+```
+
+`description`, `search` and `top_k` apply to both forms. A knowledge part is a directory with a `knowledge.yaml` manifest ([`schema/knowledge.schema.json`](schema/knowledge.schema.json)), or a single file, which is one document:
+
+```yaml
+spec: knowledge/v1
+description: Refund and returns policies.
+documents: ["policies/**/*.md"]    # globs of the part's files that are documents
+```
+
+In `documents`, `**` matches any run of directories, `*` and `?` match within one path segment. The documents are the matching files other than `knowledge.yaml`, in path order. How the runtime indexes them (lexical search, embeddings) is its own choice; a part carries documents, not embeddings, so it does not depend on one embedding model.
+
+### 6.8 Session
+
+`session` states what the agent asks of session persistence. The runtime keeps sessions in a *session store* it chooses; the file never names one.
+
+```yaml
+session:
+  durable: true        # the runtime must keep sessions in a durable store, or refuse to load the agent
+  retention: 30d       # advisory: how long the runtime keeps a session
+```
+
+A runtime whose session store does not survive a restart MUST refuse to load an agent with `durable: true`, rather than silently keep its sessions in memory. `retention` is advisory: it is recorded with each session, and a runtime MAY delete a session once it has passed. Crew files carry the same block for their members (`CREW_SPEC.md`). How a runtime stores and resumes sessions is described in §6.8.1, which is informative.
+
+#### 6.8.1 Sessions in the reference runtimes (informative)
+
+The reference adapters define one `SessionStore` interface in TypeScript and Python (`create`, `appendTurn`, `load`, `list`, `delete`, and a `durable` flag, like the `crew/v2` workflow `StateStore`), and ship a memory store (the default, not durable) and a file store (`<dir>/<agent>/<id>.jsonl`). Other backends are separate packages implementing the interface; the conformance suite exported with the adapters runs against any store.
+
+- A session record holds the agent's name, the agent file's hash and the lock's hash, the params, the identity and the times. Each finished turn is appended in order with its input, its response, its tool calls and results and every guard verdict; streamed deltas are not stored. Appending is idempotent by turn index.
+- Filled `${secret:NAME}` values never reach the store: they are written as their placeholders, and a host can redact further before each write.
+- Resuming a session replays its delivered turns into a new harness session (or, for a harness that cannot be seeded with messages, into the prompt). A session is not resumed when it ended (an `after_turn` guard denied), when it belongs to another agent, or when the agent file or lock changed since it started, unless the host explicitly allows the change.
+- `on_session_start` and `on_session_end` carry `resumed: true|false`.
+- Delete is a hard delete; audit belongs to the runtime's own logs.
+
 ## 7. Hooks and guards
 
 Hooks and guards attach handlers to the same set of events but do different jobs:
@@ -335,6 +449,10 @@ Hooks and guards attach handlers to the same set of events but do different jobs
 | `after_tool_call` | A tool call has returned. | The result is withheld from the model; it is told the result was denied. |
 | `before_response` | A response is about to be delivered to the user. | The response is not delivered. |
 | `on_session_end` | The session has ended. | The session is recorded as ended by a denial. |
+| `before_memory_write` | A fact is about to be written to a memory (`remember_<name>`, or each fact of `write: auto`). | The fact is not stored; the model is told the write was denied. |
+| `after_recall` | Items were recalled from a memory, or found in a knowledge source (by a generated tool or automatically). | Nothing recalled is delivered; a tool's caller is told it was withheld. |
+
+`on_session_start` and `on_session_end` carry `resumed`, true when the session was resumed from a store (§6.8). `before_memory_write` carries the fact's `text` and the memory's `scope`; `after_recall` carries the `query` and the recalled `items`.
 
 `ask` means the runtime MUST obtain a decision from the user (or an operator acting for them) before the action proceeds. A declined `ask` is a `deny`. How the runtime asks is runtime-defined.
 
@@ -381,6 +499,8 @@ A guard entry MAY instead be `use: <guard set reference>` with no other keys tha
 | `tool` | The tool's name: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes. |
 | `mcp` | The MCP server's key under `mcp`, for MCP tools. |
 | `skill` | The skill's name, for events caused by a skill. |
+| `memory` | The memory's name, for `before_memory_write` and `after_recall` on a memory. |
+| `knowledge` | The knowledge source's name, for `after_recall` on a search. |
 
 Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.
 
@@ -473,6 +593,7 @@ bare-ref      = name [ "@" version ] [ "#" integrity ]      ; extensions only
 file-ref      = "file:" relative-path
 
 kind          = "skills" / "prompts" / "ext" / "guardsets" / "toolsets" / "mcp"
+              / "knowledge"
               / "agent" / "pattern"                         ; crew/v1 only
 registry      = lower-digit *( lower-digit / "." / "-" )
 name          = lower-digit *( lower-digit / "." / "_" / "-" )
@@ -495,6 +616,7 @@ Examples: `skills://skillhub/xyz`, `skills://skillhub/code-review@1.4`, `prompts
 | `tools.<name>.ref` (agent tool) | `file:` |
 | `mcp.<name>.ref` | `mcp://`, `file:` |
 | `guards.<event>[].use` | `guardsets://`, `file:` |
+| `knowledge.<name>.use` | `knowledge://`, `file:` |
 
 The kinds `agent://` and `pattern://` are used by crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §13); no field of an agent file accepts them.
 
@@ -606,7 +728,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; and `{{params...}}` templates (§5.2) and `when:` conditions (§5.3). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; `{{params...}}` templates (§5.2) and `when:` conditions (§5.3); and `memory`, `knowledge` and `session` (§6.6–§6.8), the `knowledge://` kind, the `before_memory_write` and `after_recall` events, the `memory` and `knowledge` match keys, and the `memory` and `knowledge` handler catalogue kinds. Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Knowledge manifests (`knowledge/v1`), extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -623,6 +745,7 @@ A conforming validator MUST check, for one agent file:
 7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2). A `with:` that holds a template is checked when a session fills it instead (§5.2).
 8. Secrets (§10).
 9. Templates and conditions (§5.2, §5.3): each `{{params...}}` hole is a dotted path naming a declared param; each `when:` is a well-formed condition whose paths name declared params; and each guard with `when:` is marked `optional: true`. The text a `prompt_ref` resolves to is checked when it is resolved.
+10. Memory and knowledge: generated tool names against the agent's tools (§6.6.2) and, with a catalogue, provider names, kinds and `with:` schemas (§12.2).
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -648,6 +771,9 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `unknown-handler` | Handler not in the runtime's catalogue. |
 | `handler-kind` | Hook-only handler used as a guard, or the reverse. |
 | `handler-with` | `with:` fails the handler's schema. |
+| `unknown-provider` | Memory or knowledge provider not in the runtime's catalogue. |
+| `provider-kind` | Provider not registered for memory (or for knowledge). |
+| `provider-with` | A memory's or knowledge source's `with:` fails the provider's schema. |
 | `literal-secret` | A credential written literally. |
 | `invalid-secret-placeholder` | Malformed or non-secret placeholder. |
 | `interpolation` | A `{{params...}}` hole holds something other than a dotted path. |
@@ -672,7 +798,15 @@ handlers:
       properties: { max_usd: { type: number, exclusiveMinimum: 0 } }
 ```
 
-A validator run without a catalogue cannot check handler names and MUST say so in its output rather than report the file as fully checked.
+Memory and knowledge providers are published in the same catalogue, with kind `memory` or `knowledge`; their `schema` checks the `with:` of each memory or knowledge source that names them:
+
+```yaml
+  mem0:
+    kinds: [memory]
+    schema: { type: object, properties: { collection: { type: string } }, additionalProperties: false }
+```
+
+A validator run without a catalogue cannot check handler or provider names and MUST say so in its output rather than report the file as fully checked.
 
 ### 12.3 Lock file
 
@@ -713,6 +847,12 @@ When a lock file exists:
 
 A sub-agent file is locked by its content hash in the parent's lock file; its own references are locked by its own lock file.
 
+Knowledge parts are locked like any part, so a changed document is an `integrity-mismatch`. A live knowledge store cannot be locked; the lock records it under `live`, keyed by the source's name, so a reader sees which answers are not reproducible. The key is absent when there are none:
+
+```json
+"live": { "handbook": { "kind": "knowledge", "provider": "docket" } }
+```
+
 ## 13. Security considerations
 
 - **No code in configuration.** Handlers, function tools and MCP servers are named, not implemented, in the agent file, so loading an agent file never imports or evaluates code from it. Local MCP `command`s are executed by the runtime, which decides whether and how to sandbox them.
@@ -721,6 +861,7 @@ A sub-agent file is locked by its content hash in the parent's lock file; its ow
 - **Supply chain.** Registry parts are pinned by version and hash in the lock file and can be pinned inline with `#sha256-`.
 - **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee.
 - **Params are data, not code.** Templates and conditions only read and compare values; a param can never run code, name a secret, or remove a guard that is not marked `optional: true`.
+- **Memory is personal data.** Its scope, retention and guards are in the file, not in a provider: every write and every recall passes a guard event, a memory is never read outside its scope, and recalled text arrives with the input rather than the system prompt. Provider credentials stay in the runtime.
 
 ## Appendix A. What we borrowed from Omnigent, and what we did not
 

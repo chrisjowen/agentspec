@@ -1,0 +1,116 @@
+"""Port of test/memory.test.ts."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from agentspec_adapter import (
+    AgentLoadError,
+    BindingError,
+    FileMemoryProvider,
+    HandlerRegistry,
+    InMemoryMemoryProvider,
+    KnowledgeDocument,
+    KnowledgePartSpec,
+    MemoryRequest,
+    ScopeKey,
+    create_agent,
+    document_glob,
+    lexical_indexer,
+    passages,
+    rank,
+    words,
+)
+from agentspec_adapter.conformance import ScriptedModel
+from reference_adapter import ReferenceAdapter
+
+
+def request(id: str = "u1", retention_ms: int | None = None) -> MemoryRequest:
+    return MemoryRequest("customer", "desk", ScopeKey("user", id), {}, retention_ms)
+
+
+def test_matches_lower_cased_ascii_words_and_ranks_by_shared_words_ties_in_order() -> None:
+    assert words("Refunds take 5 DAYS, maybe.") == ["refunds", "take", "5", "days", "maybe"]
+    ranked = rank("refunds days", ["refunds", "days and refunds", "nothing", "refunds again"], lambda t: t, 5)
+    assert [r.item for r in ranked] == ["days and refunds", "refunds", "refunds again"]
+    assert [r.item for r in rank("", ["a", "b"], lambda t: t, 1)] == ["a"]
+
+
+async def test_splits_documents_into_paragraph_passages() -> None:
+    doc = KnowledgeDocument("a.md", "# Title\n\nFirst para\nstill first.\n\n  \nSecond.")
+    assert [p.id for p in passages(doc)] == ["a.md#1", "a.md#2", "a.md#3"]
+    index = lexical_indexer(KnowledgePartSpec("kb", "file:./kb", "sha256-x", [KnowledgeDocument("a.md", "Cats purr.\n\nDogs bark.")]))
+    assert [h.text for h in index.search("do dogs bark", 5)] == ["Dogs bark."]
+
+
+def test_reads_documents_globs_double_star_spans_directories_single_star_does_not() -> None:
+    assert document_glob("policies/**/*.md").search("policies/a.md")
+    assert document_glob("policies/**/*.md").search("policies/x/y/a.md")
+    assert not document_glob("*.md").search("x/a.md")
+    assert document_glob("doc?.txt").search("doc1.txt")
+
+
+PROVIDERS: dict[str, Callable[[Path], InMemoryMemoryProvider | FileMemoryProvider]] = {
+    "InMemoryMemoryProvider": lambda _dir: InMemoryMemoryProvider(),
+    "FileMemoryProvider": lambda dir: FileMemoryProvider(dir),
+}
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+async def test_remembers_recalls_lists_and_forgets_within_one_scope(name: str, tmp_path: Path) -> None:
+    provider = PROVIDERS[name](tmp_path)
+    await provider.remember(request(), "Prefers metric units.")
+    await provider.remember(request(), "Lives in Perth.")
+    await provider.remember(request("u2"), "Prefers imperial units.")
+    assert [i.text for i in await provider.recall(request(), "which units", 5)] == ["Prefers metric units."]
+    assert [i.text for i in await provider.list(request())] == ["Prefers metric units.", "Lives in Perth."]
+    first = (await provider.list(request()))[0]
+    assert await provider.forget(request(), [first.id]) == 1
+    assert [i.text for i in await provider.list(request())] == ["Lives in Perth."]
+    assert await provider.forget(request()) == 1
+    assert await provider.list(request()) == []
+    assert len(await provider.list(request("u2"))) == 1
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+async def test_does_not_recall_items_past_the_retention(name: str, tmp_path: Path) -> None:
+    provider = PROVIDERS[name](tmp_path)
+    await provider.remember(request(), "Plan is Basic.")
+    assert await provider.recall(request(retention_ms=-1), "plan", 5) == []
+
+
+async def test_shows_a_user_what_the_agent_remembers_about_them_and_forgets_it_on_request(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "\n".join(
+            [
+                "spec: agent/v1",
+                "name: desk",
+                "prompt: Help.",
+                "memory:",
+                "  customer: { provider: mem, scope: user, write: tool }",
+                "  notes: { provider: mem, scope: agent, write: tool }",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    memory = InMemoryMemoryProvider()
+    memory.seed("customer", "Prefers metric units.", ScopeKey("user", "u1"))
+    memory.seed("customer", "Prefers imperial units.", ScopeKey("user", "u2"))
+    memory.seed("notes", "Team note.", ScopeKey("agent", "desk"))
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=HandlerRegistry().memory("mem", memory))
+    mine = await agent.memories({"user": "u1"})
+    assert list(mine) == ["customer"]
+    assert [i.text for i in mine["customer"]] == ["Prefers metric units."]
+    assert await agent.forget({"user": "u1"}) == {"customer": 1}
+    assert [item.text for _, item in memory.all()] == ["Prefers imperial units.", "Team note."]
+
+
+async def test_refuses_write_auto_on_a_provider_that_cannot_extract_and_an_unregistered_provider(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text("spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  notes: { provider: mem, scope: agent, write: auto }\n", encoding="utf-8")
+    handlers = HandlerRegistry().memory("mem", InMemoryMemoryProvider())
+    with pytest.raises(BindingError, match="cannot extract"):
+        await create_agent(config, ReferenceAdapter(ScriptedModel()), handlers=handlers)
+    with pytest.raises(AgentLoadError, match="unknown-provider"):
+        await create_agent(config, ReferenceAdapter(ScriptedModel()))

@@ -38,6 +38,17 @@ class LockEntry:
 LockSpec: TypeAlias = Literal["agent/v1", "crew/v1"]
 
 
+@dataclass(frozen=True, slots=True)
+class LiveEntry:
+    """A live knowledge store: searched through a provider, so nothing about it can be locked."""
+
+    provider: str
+    kind: Literal["knowledge"] = "knowledge"
+
+    def to_json(self) -> dict[str, Any]:
+        return {"kind": self.kind, "provider": self.provider}
+
+
 @dataclass(slots=True)
 class Lock:
     """The contents of a lock file (config.lock for config.yaml, crew.lock for crew.yaml), keyed by each reference exactly as written."""
@@ -45,14 +56,19 @@ class Lock:
     references: dict[str, LockEntry] = field(default_factory=dict)
     lock_version: Literal[1] = 1
     spec: LockSpec = "agent/v1"
+    #: Knowledge sources that are live stores, by name: recorded so a reader sees they are not locked. Empty (and not written) when there are none.
+    live: dict[str, LiveEntry] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
         """The lock as the JSON value written to disk (before key sorting)."""
-        return {
+        out: dict[str, Any] = {
             "lockVersion": self.lock_version,
             "spec": self.spec,
             "references": {ref: entry.to_json() for ref, entry in self.references.items()},
         }
+        if self.live:
+            out["live"] = {name: entry.to_json() for name, entry in self.live.items()}
+        return out
 
 
 def resolve_pinned(
@@ -136,7 +152,18 @@ def create_lock(
             integrity=resolved.integrity,
         )
     spec: LockSpec = "crew/v1" if is_object(doc) and doc.get("spec") == "crew/v1" else "agent/v1"
-    return LockResult(Lock(references, spec=spec), diagnostics)
+    return LockResult(Lock(references, spec=spec, live=_live_sources(doc)), diagnostics)
+
+
+def _live_sources(doc: Any) -> dict[str, LiveEntry]:
+    """An agent's knowledge sources that are live stores (`provider:`), which the lock records as live."""
+    live: dict[str, LiveEntry] = {}
+    if not is_object(doc) or doc.get("spec") != "agent/v1" or not is_object(doc.get("knowledge")):
+        return live
+    for name, source in doc["knowledge"].items():
+        if is_object(source) and isinstance(source.get("provider"), str):
+            live[name] = LiveEntry(source["provider"])
+    return live
 
 
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
@@ -196,4 +223,12 @@ def parse_lock(text: str) -> Lock:
         references[ref] = LockEntry(
             kind=entry["kind"], url=entry["url"], integrity=entry["integrity"], version=entry.get("version")
         )
-    return Lock(references, spec=value["spec"])
+    live: dict[str, LiveEntry] = {}
+    if "live" in value:
+        if not isinstance(value["live"], dict):
+            raise ValueError("lock live entries are malformed")
+        for name, entry in value["live"].items():
+            if not isinstance(entry, dict) or entry.get("kind") != "knowledge" or not isinstance(entry.get("provider"), str):
+                raise ValueError(f"lock live entry for {name} is malformed")
+            live[name] = LiveEntry(entry["provider"])
+    return Lock(references, spec=value["spec"], live=live)

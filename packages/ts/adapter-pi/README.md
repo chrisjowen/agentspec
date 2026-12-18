@@ -55,6 +55,9 @@ the guard extension sees them.
 | extension-defined events | emulated | Fired by the host with `session.dispatch`. |
 | guard verdict `ask` | emulated | Resolved by the host approver inside the `tool_call` handler. |
 | extension blocks | emulated | Applied by the core (prompt appliers). |
+| `memory` (recall and remember) | emulated | Recall and remember tools and automatic recall into the turn input, run by the core. |
+| `knowledge` (search) | emulated | Search tools and automatic recall into the turn input, run by the core. |
+| resuming a stored session | emulated | The core puts the stored turns in the system prompt. |
 <!-- capabilities:end -->
 
 ## Crews

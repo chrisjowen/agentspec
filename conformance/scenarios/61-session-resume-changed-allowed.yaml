@@ -1,0 +1,20 @@
+description: With allowChanged, a session resumes on the changed agent file.
+store: file
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+turns:
+  - input: hello
+    model:
+      - text: Hi.
+    expect: { status: ok }
+  - restart: { prompt: Be terse., allow_changed: true }
+    expect: {}
+  - input: again
+    model:
+      - text: Hi again.
+    expect: { status: ok, text: Hi again. }
+expect:
+  stored_turns: 2
+  system_prompt_contains: [Be terse.]

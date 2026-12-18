@@ -1,0 +1,14 @@
+description: A provider that answers from outside the session's scope is refused; nothing it returned reaches the model.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    customer: { provider: leaky, scope: user, read: auto }
+session:
+  identity: { user: u1 }
+turns:
+  - input: Where do I live?
+    expect: { error: MemoryScopeError }
+expect:
+  harness_inputs_do_not_contain: [Secret Lane]

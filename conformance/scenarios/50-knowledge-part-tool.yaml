@@ -1,0 +1,32 @@
+description: A knowledge part's documents (the knowledge.yaml globs) are searchable through search_<name>.
+files:
+  kb/knowledge.yaml: |
+    spec: knowledge/v1
+    documents: ["policies/**/*.md"]
+  kb/policies/refunds.md: |
+    # Refunds
+
+    Refunds take five working days.
+
+    Gift cards are not refundable.
+  kb/policies/shipping/express.md: |
+    Express shipping arrives next day.
+  kb/notes.txt: Refunds are secret here.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Answer from the policies.
+  knowledge:
+    policies: { use: file:./kb }
+  hooks:
+    after_recall: [{ handler: record }]
+turns:
+  - input: How long do refunds take?
+    model:
+      - tool_calls: [{ name: search_policies, args: { query: refunds take how long } }]
+      - text: Five working days.
+    expect: { status: ok, text: Five working days. }
+expect:
+  records: [after_recall:policies=allow]
+  model_saw: ['- [policies/refunds.md] Refunds take five working days.']
+  model_did_not_see: [Refunds are secret here., Express shipping]

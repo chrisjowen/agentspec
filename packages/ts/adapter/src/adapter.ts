@@ -1,6 +1,7 @@
 import type { CapabilityMatrix } from './capabilities.ts';
 import type { CrewCapabilities } from './crew/types.ts';
 import type { Policy } from './policy.ts';
+import type { HistoryTurn } from './sessions/recorder.ts';
 import type { JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, SkillSpec } from './types.ts';
 
 /** What a tool implementation receives besides its arguments. */
@@ -90,6 +91,12 @@ export interface SessionPlan {
    * `crew.native_subagents` and a crew's pattern asked for them.
    */
   subagents: SubAgentPlan[];
+  /**
+   * A resumed session's earlier exchanges, oldest first, to seed the harness conversation
+   * with. Empty unless the adapter declares `sessions.resume` native; otherwise the core
+   * puts them in the prompt instead.
+   */
+  history: HistoryTurn[];
 }
 
 /** The tokens a turn used, as the harness reports them. */
