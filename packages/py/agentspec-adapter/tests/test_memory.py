@@ -1,6 +1,9 @@
 """Port of test/memory.test.ts."""
 
+from __future__ import annotations
+
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +17,14 @@ from agentspec_adapter import (
     InMemoryMemoryProvider,
     KnowledgeDocument,
     KnowledgePartSpec,
+    MemoryItem,
     MemoryRequest,
+    MemorySpec,
+    Policy,
+    ResolvedAgent,
     ScopeKey,
+    SessionInfo,
+    SessionSources,
     create_agent,
     document_glob,
     lexical_indexer,
@@ -79,6 +88,56 @@ async def test_does_not_recall_items_past_the_retention(name: str, tmp_path: Pat
     provider = PROVIDERS[name](tmp_path)
     await provider.remember(request(), "Plan is Basic.")
     assert await provider.recall(request(retention_ms=-1), "plan", 5) == []
+
+
+async def test_checks_a_memorys_retention_against_the_injected_clock_not_the_wall_clock(tmp_path: Path) -> None:
+    def fake_now() -> datetime:
+        return datetime(2020, 6, 1, tzinfo=UTC)
+
+    (tmp_path / "config.yaml").write_text(
+        "\n".join(["spec: agent/v1", "name: desk", "prompt: Help.", "memory:", "  customer: { provider: mem, scope: user, retention: 180d }"]),
+        encoding="utf-8",
+    )
+    memory = InMemoryMemoryProvider(now=fake_now)
+    memory.seed("customer", "Prefers metric units.", ScopeKey("user", "u1"))
+    model = ScriptedModel()
+    model.push([{"tool_calls": [{"name": "recall_customer", "args": {"query": "units"}}]}, {"text": "done"}])
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(model), handlers=HandlerRegistry().memory("mem", memory), now=fake_now)
+    session = await agent.start_session(identity={"user": "u1"})
+    await session.turn("Which units?")
+    assert any("Prefers metric units." in s for s in model.seen), f"expected the recalled fact in what the model saw:\n{chr(10).join(model.seen)}"
+
+
+class _NaiveMemoryProvider:
+    """A provider that ignores `limit` itself (unlike the reference providers' own ranking),
+    so only SessionSources' own clamp decides what a negative limit returns."""
+
+    def __init__(self, items: list[MemoryItem]) -> None:
+        self._items = items
+
+    async def recall(self, request: MemoryRequest, query: str, limit: int) -> list[MemoryItem]:
+        return self._items
+
+    async def remember(self, request: MemoryRequest, text: str) -> MemoryItem:
+        return MemoryItem("x", text, datetime.now(UTC).isoformat(), request.scope)
+
+    async def list(self, request: MemoryRequest) -> list[MemoryItem]:
+        return self._items
+
+    async def forget(self, request: MemoryRequest, ids: list[str] | None = None) -> int:
+        return 0
+
+
+async def test_clamps_a_negative_limit_to_zero_rather_than_slicing_from_the_end() -> None:
+    items = [MemoryItem(f"m{i}", text, datetime.now(UTC).isoformat(), ScopeKey("user", "u1")) for i, text in enumerate(["a", "b", "c"])]
+    handlers = HandlerRegistry().memory("mem", _NaiveMemoryProvider(items))
+    memory_spec = MemorySpec(name="customer", provider="mem", scope="user", read="tool", write="none", top_k=5)
+    agent_def = ResolvedAgent(name="desk", prompt="Help.", params={}, tools=[], mcp=[], skills=[], hooks={}, guards={}, extensions=[], events=[], memory=[memory_spec])
+    policy = Policy(agent_def, SessionInfo("s1", "desk", {}), handlers)
+    sources = SessionSources(agent_def, handlers, {}, {"user": "u1"}, "s1", policy, lambda _name: None)
+    result = await sources.recall(memory_spec, "units", -1)
+    assert result.ok is True
+    assert result.value == []
 
 
 async def test_shows_a_user_what_the_agent_remembers_about_them_and_forgets_it_on_request(tmp_path: Path) -> None:

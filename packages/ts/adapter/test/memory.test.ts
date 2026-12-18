@@ -8,7 +8,7 @@ import { documentGlob } from '../src/load-sources.ts';
 import { lexicalIndexer, passages, rank, words } from '../src/memory/lexical.ts';
 import { FileMemoryProvider, InMemoryMemoryProvider } from '../src/memory/providers.ts';
 import { SessionSources } from '../src/memory/sources.ts';
-import type { MemoryRequest } from '../src/memory/types.ts';
+import type { MemoryItem, MemoryProvider, MemoryRequest } from '../src/memory/types.ts';
 import { Policy } from '../src/policy.ts';
 import { createAgent } from '../src/runtime.ts';
 import type { MemorySpec, ResolvedAgent } from '../src/types.ts';
@@ -84,14 +84,21 @@ describe('SessionSources retention', () => {
   });
 
   it('clamps a negative limit to zero rather than slicing from the end', async () => {
-    const memory = new InMemoryMemoryProvider();
-    memory.seed('customer', { text: 'Prefers metric units.', scope: { scope: 'user', id: 'u1' } });
-    const handlers = new HandlerRegistry().memory('mem', memory);
+    // A provider that ignores `limit` itself (unlike the reference providers' own ranking),
+    // so only SessionSources' own clamp decides what a negative limit returns.
+    const items: MemoryItem[] = ['a', 'b', 'c'].map((text, i) => ({ id: `m${i}`, text, createdAt: new Date().toISOString(), scope: { scope: 'user', id: 'u1' } }));
+    const provider: MemoryProvider = {
+      recall: async () => items,
+      remember: async (request) => ({ id: 'x', text: request.text, createdAt: new Date().toISOString(), scope: request.scope }),
+      list: async () => items,
+      forget: async () => 0,
+    };
+    const handlers = new HandlerRegistry().memory('mem', provider);
     const memorySpec: MemorySpec = { name: 'customer', provider: 'mem', scope: 'user', read: 'tool', write: 'none', topK: 5, with: {} };
     const agentDef: ResolvedAgent = { name: 'desk', prompt: 'Help.', params: {}, tools: [], mcp: [], skills: [], hooks: {}, guards: {}, extensions: [], memory: [memorySpec], knowledge: [], events: [] };
     const policy = new Policy({ hooks: {}, guards: {} }, { id: 's1', agent: 'desk', params: {} }, { handlers });
     const sources = new SessionSources({ agent: agentDef, handlers, indexes: new Map(), identity: { user: 'u1' }, sessionId: 's1', policy, secrets: () => undefined });
-    const result = await sources.recall(memorySpec, 'units', -5);
+    const result = await sources.recall(memorySpec, 'units', -1);
     assert.equal(result.ok, true);
     assert.deepEqual(result.value, []);
   });
