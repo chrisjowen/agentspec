@@ -32,6 +32,16 @@ describe('memory and knowledge', () => {
     assert.deepEqual(result.diagnostics, []);
   });
 
+  it('accepts a hook on on_memory_forget but rejects a guard there: deletions cannot be blocked', async () => {
+    const doc = agent({
+      memory: { customer: { provider: 'mem0', scope: 'user' } },
+      hooks: { on_memory_forget: [{ handler: 'audit-log', match: { memory: 'customer' } }] },
+      guards: { on_memory_forget: [{ handler: 'redact-pii' }] },
+    });
+    const result = await validateAgent(doc);
+    assert.deepEqual(at(result, 'hook-only-event'), ['/guards/on_memory_forget']);
+  });
+
   it('rejects an unknown scope, a bad retention and a memory without a provider', async () => {
     const result = await validateAgent(
       agent({ memory: { a: { provider: 'mem0', scope: 'world' }, b: { provider: 'mem0', scope: 'user', retention: '3 days' }, c: { scope: 'user' } } }),

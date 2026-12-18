@@ -94,7 +94,7 @@ export function crewCapabilityTable(crew: CrewCapabilities): string {
 const SESSION_EVENTS = new Set(['on_session_start', 'on_session_end']);
 const TURN_EVENTS = new Set(['before_turn', 'after_turn']);
 const TOOL_EVENTS = new Set(['before_tool_call', 'after_tool_call']);
-const MEMORY_EVENTS = new Set(['before_memory_write', 'after_recall']);
+const MEMORY_EVENTS = new Set(['before_memory_write', 'after_recall', 'on_memory_forget']);
 
 /** The capability parts an agent uses, each with where it uses it. */
 export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer: string }[] {

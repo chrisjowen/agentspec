@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -104,6 +105,59 @@ async def test_shows_a_user_what_the_agent_remembers_about_them_and_forgets_it_o
     assert [i.text for i in mine["customer"]] == ["Prefers metric units."]
     assert await agent.forget({"user": "u1"}) == {"customer": 1}
     assert [item.text for _, item in memory.all()] == ["Prefers imperial units.", "Team note."]
+
+
+async def test_runs_after_recall_for_memories_withholding_a_denied_memorys_items(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "\n".join(
+            [
+                "spec: agent/v1",
+                "name: desk",
+                "prompt: Help.",
+                "memory:",
+                "  customer: { provider: mem, scope: user, write: tool }",
+                "  notes: { provider: mem, scope: user, write: tool }",
+                "guards:",
+                "  after_recall:",
+                "    - handler: deny-notes",
+                "      match: { memory: notes }",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    memory = InMemoryMemoryProvider()
+    memory.seed("customer", "Prefers metric units.", ScopeKey("user", "u1"))
+    memory.seed("notes", "Secret note.", ScopeKey("user", "u1"))
+    handlers = HandlerRegistry().memory("mem", memory).guard("deny-notes", lambda *_: "deny")
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=handlers)
+    mine = await agent.memories({"user": "u1"})
+    assert [i.text for i in mine["customer"]] == ["Prefers metric units."]
+    assert mine["notes"] == []
+
+
+async def test_fires_on_memory_forget_as_a_hook_that_cannot_block_the_deletion(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "\n".join(
+            [
+                "spec: agent/v1",
+                "name: desk",
+                "prompt: Help.",
+                "memory:",
+                "  customer: { provider: mem, scope: user, write: tool }",
+                "hooks:",
+                "  on_memory_forget:",
+                "    - handler: record",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    memory = InMemoryMemoryProvider()
+    memory.seed("customer", "Prefers metric units.", ScopeKey("user", "u1"))
+    events: list[dict[str, Any]] = []
+    handlers = HandlerRegistry().memory("mem", memory).hook("record", lambda event, _config: events.append(event.data))
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=handlers)
+    assert await agent.forget({"user": "u1"}) == {"customer": 1}
+    assert events == [{"scope": "user", "ids": "all", "count": 1}]
 
 
 async def test_refuses_write_auto_on_a_provider_that_cannot_extract_and_an_unregistered_provider(tmp_path: Path) -> None:

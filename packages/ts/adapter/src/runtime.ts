@@ -243,20 +243,47 @@ export class Agent {
     return this.#session(prepared, turns.length, true, harness);
   }
 
-  /** Every item the agent's memories hold for an owner, by memory: how a user sees what the agent remembers about them. */
+  /**
+   * Every item the agent's memories hold for an owner, by memory: how a user sees what the
+   * agent remembers about them. A recall like any other: `after_recall` runs per memory, and a
+   * denied memory's items are withheld.
+   */
   async memories(owner: MemoryOwner): Promise<Record<string, MemoryItem[]>> {
     const out: Record<string, MemoryItem[]> = {};
-    for (const [name, request] of this.#owned(owner)) out[name] = await this.#options.handlers.getMemory(request.provider)!.list(request.request);
+    const policy = this.#adminPolicy();
+    for (const [name, request] of this.#owned(owner)) {
+      const items = await this.#options.handlers.getMemory(request.provider)!.list(request.request);
+      const decision = await policy.evaluate('after_recall', { items: items.map((item) => item.text), scope: request.request.scope.scope }, { memory: name });
+      out[name] = decision.verdict === 'allow' ? items : [];
+    }
     return out;
   }
 
-  /** Delete everything the agent's memories hold for an owner ("forget me"), or one memory's. Returns the count deleted, by memory. */
+  /**
+   * Delete everything the agent's memories hold for an owner ("forget me"), or one memory's.
+   * Returns the count deleted, by memory. A deletion the person asked for, not a recall or a
+   * write: `on_memory_forget` runs hooks only, so nothing here can be blocked or altered.
+   */
   async forget(owner: MemoryOwner, options: { memory?: string } = {}): Promise<Record<string, number>> {
     const out: Record<string, number> = {};
+    const policy = this.#adminPolicy();
     for (const [name, request] of this.#owned(owner)) {
-      if (options.memory === undefined || options.memory === name) out[name] = await this.#options.handlers.getMemory(request.provider)!.forget(request.request);
+      if (options.memory !== undefined && options.memory !== name) continue;
+      const count = await this.#options.handlers.getMemory(request.provider)!.forget(request.request);
+      out[name] = count;
+      await policy.evaluate('on_memory_forget', { scope: request.request.scope.scope, ids: 'all', count }, { memory: name });
     }
     return out;
+  }
+
+  /** A policy for the administrative memory API, which runs outside any one session. */
+  #adminPolicy(): Policy {
+    return new Policy(this.definition, { id: randomUUID(), agent: this.definition.name, params: {} }, {
+      handlers: this.#options.handlers,
+      approve: this.#options.approve,
+      onHookError: this.#options.onHookError,
+      observe: this.#options.observe,
+    });
   }
 
   /** The memories whose scope the owner names (user, tenant, crew or session), with the request that reaches them. */

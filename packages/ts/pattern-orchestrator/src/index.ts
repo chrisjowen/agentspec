@@ -29,6 +29,8 @@ export function nativeBlocker(crew: ResolvedCrew, lead: string, delegate: string
   if (adapter !== leadAdapter) return `it runs on a different harness (${adapter.id}) from the lead (${leadAdapter.id})`;
   if (spec.agent.mcp.length > 0) return 'it uses MCP servers, which native sub-agents do not carry';
   if (spec.agent.skills.length > 0) return 'it uses skills, which native sub-agents do not carry';
+  if (spec.agent.memory.some((m) => m.read === 'auto' || m.write === 'auto')) return 'it has a memory source with read: auto or write: auto, which a native sub-agent cannot recall or extract';
+  if (spec.agent.knowledge.some((k) => k.search === 'auto')) return 'it has a knowledge source with search: auto, which a native sub-agent cannot recall';
   return undefined;
 }
 

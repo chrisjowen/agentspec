@@ -45,6 +45,16 @@ def test_accepts_the_blocks_their_events_and_match_keys() -> None:
     assert validate_agent(doc, handlers=CATALOG).diagnostics == []
 
 
+def test_accepts_a_hook_on_on_memory_forget_but_rejects_a_guard_there() -> None:
+    doc = agent(
+        memory={"customer": {"provider": "mem0", "scope": "user"}},
+        hooks={"on_memory_forget": [{"handler": "audit-log", "match": {"memory": "customer"}}]},
+        guards={"on_memory_forget": [{"handler": "redact-pii"}]},
+    )
+    result = validate_agent(doc)
+    assert at(result, "hook-only-event") == ["/guards/on_memory_forget"]
+
+
 def test_rejects_an_unknown_scope_a_bad_retention_and_a_memory_without_a_provider() -> None:
     result = validate_agent(
         agent(

@@ -66,7 +66,10 @@ class FileSessionStore:
         if file is None:
             raise SessionStoreError("not-found", f"no session {id}")
         async with _lock(file):
-            stored = _read_session(file, id)
+            try:
+                stored = _read_session(file, id)
+            except FileNotFoundError:
+                raise SessionStoreError("not-found", f"no session {id}") from None
             if check_append(id, stored.turns, turn) == "retry":
                 return
             # Drop a torn last line before appending, so the new turn starts on a line of its own.
@@ -92,7 +95,9 @@ class FileSessionStore:
 
     async def delete(self, id: str) -> None:
         file = self._find(id)
-        if file is not None:
+        if file is None:
+            return
+        async with _lock(file):
             file.unlink(missing_ok=True)
 
     def _file(self, agent: str, id: str) -> Path:

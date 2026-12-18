@@ -16,6 +16,7 @@ from ..crew.load import load_crew
 from ..crew.runtime import CrewResult, create_crew
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..human import HumanDecision, HumanRequest
+from ..memory.providers import InMemoryMemoryProvider
 from .scripted import (
     CONFORMANCE_DIR,
     AdapterFactory,
@@ -124,6 +125,7 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
         .guard("deny-on", deny_on)
         .gate("pass-on", lambda *_: "ask")
         .gate("approve-gate", lambda *_: "approve")
+        .memory("fake", InMemoryMemoryProvider())
     )
     registry = DirectoryRegistry(REGISTRY_DIR, default_registry="agentspec")
     model = ScriptedModel()

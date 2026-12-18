@@ -88,6 +88,55 @@ describe('memories and forget', () => {
     assert.deepEqual(memory.all().map((i) => i.text), ['Prefers imperial units.', 'Team note.']);
   });
 
+  it('runs after_recall for memories(), withholding a denied memory\'s items', async () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: desk',
+        'prompt: Help.',
+        'memory:',
+        '  customer: { provider: mem, scope: user, write: tool }',
+        '  notes: { provider: mem, scope: user, write: tool }',
+        'guards:',
+        '  after_recall:',
+        '    - handler: deny-notes',
+        '      match: { memory: notes }',
+      ].join('\n'),
+    });
+    const memory = new InMemoryMemoryProvider();
+    memory.seed('customer', { text: 'Prefers metric units.', scope: { scope: 'user', id: 'u1' } });
+    memory.seed('notes', { text: 'Secret note.', scope: { scope: 'user', id: 'u1' } });
+    const handlers = new HandlerRegistry().memory('mem', memory).guard('deny-notes', () => 'deny');
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers });
+    const mine = await agent.memories({ user: 'u1' });
+    assert.deepEqual(mine.customer!.map((i) => i.text), ['Prefers metric units.']);
+    assert.deepEqual(mine.notes, []);
+  });
+
+  it('fires on_memory_forget as a hook that cannot block the deletion', async () => {
+    const dir = tempDir({
+      'config.yaml': [
+        'spec: agent/v1',
+        'name: desk',
+        'prompt: Help.',
+        'memory:',
+        '  customer: { provider: mem, scope: user, write: tool }',
+        'hooks:',
+        '  on_memory_forget:',
+        '    - handler: record',
+      ].join('\n'),
+    });
+    const memory = new InMemoryMemoryProvider();
+    memory.seed('customer', { text: 'Prefers metric units.', scope: { scope: 'user', id: 'u1' } });
+    const events: unknown[] = [];
+    const handlers = new HandlerRegistry().memory('mem', memory).hook('record', (event) => {
+      events.push(event.data);
+    });
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers });
+    assert.deepEqual(await agent.forget({ user: 'u1' }), { customer: 1 });
+    assert.deepEqual(events, [{ scope: 'user', ids: 'all', count: 1 }]);
+  });
+
   it('refuses write: auto on a provider that cannot extract, and an unregistered provider', async () => {
     const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: desk\nprompt: Help.\nmemory:\n  notes: { provider: mem, scope: agent, write: auto }\n' });
     const handlers = new HandlerRegistry().memory('mem', new InMemoryMemoryProvider());

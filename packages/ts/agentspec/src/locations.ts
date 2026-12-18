@@ -32,7 +32,11 @@ export const CORE_EVENTS = [
   'on_session_end',
   'before_memory_write',
   'after_recall',
+  'on_memory_forget',
 ] as const;
+
+/** Events a guard cannot attach to: a deletion the person asked for fires these as hooks only. */
+export const HOOK_ONLY_EVENTS = ['on_memory_forget'] as const;
 
 /** The fixed top-level keys of crew/v1. */
 export const CREW_KEYS = ['spec', 'name', 'version', 'description', 'pattern', 'members', 'outcome', 'limits', 'session', 'hooks', 'guards'] as const;

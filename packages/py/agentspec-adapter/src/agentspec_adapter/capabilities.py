@@ -105,7 +105,7 @@ def crew_capability_table(crew: CrewCapabilities) -> str:
 _SESSION = {"on_session_start", "on_session_end"}
 _TURN = {"before_turn", "after_turn"}
 _TOOL = {"before_tool_call", "after_tool_call"}
-_MEMORY = {"before_memory_write", "after_recall"}
+_MEMORY = {"before_memory_write", "after_recall", "on_memory_forget"}
 
 
 def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:

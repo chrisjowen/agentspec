@@ -11,6 +11,7 @@ import { loadCrew } from '../crew/load.ts';
 import { createCrew, type CrewResult } from '../crew/runtime.ts';
 import { HandlerRegistry, type GateDecision, type PolicyEvent } from '../handlers.ts';
 import type { HumanChannel } from '../human.ts';
+import { InMemoryMemoryProvider } from '../memory/providers.ts';
 import { scenarioFiles } from './agents.ts';
 import { CONFORMANCE_DIR, escape, ScriptedModel, startFakeRemote, type ConformanceTarget, type FakeRemote, type ScriptStep } from './scripted.ts';
 
@@ -141,7 +142,8 @@ async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote
     .guard('ask-on', () => ({ verdict: 'ask', reason: 'needs a human' }))
     .guard('deny-on', (_event, config) => ({ verdict: 'deny', reason: typeof config.reason === 'string' ? config.reason : 'denied by deny-on' }))
     .gate('pass-on', () => 'ask')
-    .gate('approve-gate', () => 'approve');
+    .gate('approve-gate', () => 'approve')
+    .memory('fake', new InMemoryMemoryProvider());
   const registry = new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'agentspec' });
   const model = new ScriptedModel();
   model.push(scenario.model ?? []);

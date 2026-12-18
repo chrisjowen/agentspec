@@ -355,19 +355,43 @@ class Agent:
         return self._session(prepared, len(turns), True, harness)
 
     async def memories(self, owner: MemoryOwner) -> dict[str, list[MemoryItem]]:
-        """Every item the agent's memories hold for an owner, by memory: how a user sees what the agent remembers about them."""
+        """Every item the agent's memories hold for an owner, by memory: how a user sees what the agent remembers about them.
+
+        A recall like any other: `after_recall` runs per memory, and a denied memory's items are withheld.
+        """
         out: dict[str, list[MemoryItem]] = {}
+        policy = self._admin_policy()
         for name, provider, request in self._owned(owner):
-            out[name] = await provider.list(request)
+            items = await provider.list(request)
+            decision = await policy.evaluate("after_recall", {"items": [item.text for item in items], "scope": request.scope.scope}, memory=name)
+            out[name] = items if decision.verdict == "allow" else []
         return out
 
     async def forget(self, owner: MemoryOwner, memory: str | None = None) -> dict[str, int]:
-        """Delete everything the agent's memories hold for an owner ("forget me"), or one memory's. Returns the count deleted, by memory."""
+        """Delete everything the agent's memories hold for an owner ("forget me"), or one memory's. Returns the count deleted, by memory.
+
+        A deletion the person asked for, not a recall or a write: `on_memory_forget` runs hooks
+        only, so nothing here can be blocked or altered.
+        """
         out: dict[str, int] = {}
+        policy = self._admin_policy()
         for name, provider, request in self._owned(owner):
-            if memory is None or memory == name:
-                out[name] = await provider.forget(request)
+            if memory is not None and memory != name:
+                continue
+            count = await provider.forget(request)
+            out[name] = count
+            await policy.evaluate("on_memory_forget", {"scope": request.scope.scope, "ids": "all", "count": count}, memory=name)
         return out
+
+    def _admin_policy(self) -> Policy:
+        """A policy for the administrative memory API, which runs outside any one session."""
+        return Policy(
+            self.definition,
+            SessionInfo(str(uuid.uuid4()), self.definition.name, {}),
+            self._options.handlers,
+            self._options.approve,
+            self._options.on_hook_error,
+        )
 
     def _owned(self, owner: MemoryOwner) -> list[tuple[str, MemoryProvider, MemoryRequest]]:
         """The memories whose scope the owner names (user, tenant, crew or session), with their provider and the request that reaches them."""

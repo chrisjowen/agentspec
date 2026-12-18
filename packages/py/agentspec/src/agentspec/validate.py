@@ -13,7 +13,16 @@ from .agent_templates import check_agent_templates, has_param_template
 from .content import content_file
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .handlers import HandlerCatalog, handler_with_validator
-from .locations import CORE_EVENTS, CORE_KEYS, handler_sites, is_object, pointer, reference_sites, suggest
+from .locations import (
+    CORE_EVENTS,
+    CORE_KEYS,
+    HOOK_ONLY_EVENTS,
+    handler_sites,
+    is_object,
+    pointer,
+    reference_sites,
+    suggest,
+)
 from .lock import Lock, resolve_pinned
 from .reference import FileReference, Reference, ReferenceParseError, RegistryReference
 from .resolver import RegistryResolver, Resolved, ResolveError
@@ -215,19 +224,22 @@ def validate_agent(
             add("extension-block", pointer([block.key]) + issue.pointer, f"{issue.message} (schema from {block.ext})")
 
     # Events.
+    hook_only_events = set(HOOK_ONLY_EVENTS)
     for section in ("hooks", "guards"):
         by_event = doc.get(section)
         if not is_object(by_event):
             continue
         for event in by_event:
-            if event in events:
+            if event not in events:
+                hint = suggest(event, events)
+                add(
+                    "unknown-event",
+                    pointer([section, event]),
+                    f'unknown event "{event}"' + (f' (did you mean "{hint}"?)' if hint else ""),
+                )
                 continue
-            hint = suggest(event, events)
-            add(
-                "unknown-event",
-                pointer([section, event]),
-                f'unknown event "{event}"' + (f' (did you mean "{hint}"?)' if hint else ""),
-            )
+            if section == "guards" and event in hook_only_events:
+                add("hook-only-event", pointer([section, event]), f'"{event}" is a hook-only event: a guard cannot attach to it')
 
     # Handlers.
     if handlers is not None:

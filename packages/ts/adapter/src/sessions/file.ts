@@ -42,7 +42,10 @@ export class FileSessionStore implements SessionStore {
     const file = await this.#find(id);
     if (file === undefined) throw new SessionStoreError('not-found', `no session ${id}`);
     await withLock(file, async () => {
-      const stored = await readSession(file, id);
+      const stored = await readSession(file, id).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new SessionStoreError('not-found', `no session ${id}`);
+        throw error;
+      });
       if (checkAppend(id, stored.turns, turn) === 'retry') return;
       // Drop a torn last line before appending, so the new turn starts on a line of its own.
       const text = await readFile(file, 'utf8');
@@ -70,7 +73,10 @@ export class FileSessionStore implements SessionStore {
 
   async delete(id: string): Promise<void> {
     const file = await this.#find(id);
-    if (file !== undefined) await rm(file, { force: true });
+    if (file === undefined) return;
+    await withLock(file, async () => {
+      await rm(file, { force: true });
+    });
   }
 
   #file(agent: string, id: string): string {

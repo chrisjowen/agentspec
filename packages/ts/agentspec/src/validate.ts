@@ -10,6 +10,7 @@ import {
   CORE_EVENTS,
   CORE_KEYS,
   handlerSites,
+  HOOK_ONLY_EVENTS,
   isObject,
   pointer,
   referenceSites,
@@ -184,13 +185,19 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
   }
 
   // Events.
+  const hookOnlyEvents = new Set<string>(HOOK_ONLY_EVENTS);
   for (const section of ['hooks', 'guards'] as const) {
     const byEvent = doc[section];
     if (!isObject(byEvent)) continue;
     for (const event of Object.keys(byEvent)) {
-      if (events.has(event)) continue;
-      const hint = suggest(event, events);
-      add('unknown-event', pointer([section, event]), `unknown event "${event}"${hint ? ` (did you mean "${hint}"?)` : ''}`);
+      if (!events.has(event)) {
+        const hint = suggest(event, events);
+        add('unknown-event', pointer([section, event]), `unknown event "${event}"${hint ? ` (did you mean "${hint}"?)` : ''}`);
+        continue;
+      }
+      if (section === 'guards' && hookOnlyEvents.has(event)) {
+        add('hook-only-event', pointer([section, event]), `"${event}" is a hook-only event: a guard cannot attach to it`);
+      }
     }
   }
 

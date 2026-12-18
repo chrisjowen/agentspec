@@ -58,7 +58,7 @@ class PolicyEvent:
     mcp: str | None = None
     #: For events caused by a skill.
     skill: str | None = None
-    #: For memory events (`before_memory_write`, `after_recall`): the memory's name.
+    #: For memory events (`before_memory_write`, `after_recall`, `on_memory_forget`): the memory's name.
     memory: str | None = None
     #: For `after_recall` on a knowledge search: the knowledge source's name.
     knowledge: str | None = None

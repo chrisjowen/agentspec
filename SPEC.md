@@ -380,6 +380,8 @@ With `read: tool` the runtime gives the model `recall_<name>` with parameters `q
 
 `retention` is enforced: a runtime MUST NOT recall an item older than the memory's retention, and SHOULD have the provider delete it. A memory without `retention` is kept until it is deleted. A runtime SHOULD let a person see what an agent's memories hold for them and delete it ("forget me"): a delete of every item of one identity's scope. How it offers that is runtime-defined.
 
+Showing a person what an agent's memories hold for them is itself a recall: it MUST run `after_recall` once per memory, as any other recall does, with the memory's stored items and no `query`; a guard's `deny` withholds that memory's items from what the person is shown, the same as a denied `recall_<name>` call. Deleting what they asked to forget is not a recall or a write: it fires `on_memory_forget` (data: `scope`, `ids` — `"all"` or the deleted items' ids — and `count`) so hooks (an audit log, say) see it, but no guard may block or alter a deletion the person asked for. `on_memory_forget` MUST NOT be given a `guards:` entry; a validator MUST reject one rather than silently ignore it.
+
 ### 6.7 Knowledge
 
 `knowledge` declares what the agent may search. Each entry, named like a memory, is exactly one of:
@@ -450,9 +452,10 @@ Hooks and guards attach handlers to the same set of events but do different jobs
 | `before_response` | A response is about to be delivered to the user. | The response is not delivered. |
 | `on_session_end` | The session has ended. | The session is recorded as ended by a denial. |
 | `before_memory_write` | A fact is about to be written to a memory (`remember_<name>`, or each fact of `write: auto`). | The fact is not stored; the model is told the write was denied. |
-| `after_recall` | Items were recalled from a memory, or found in a knowledge source (by a generated tool or automatically). | Nothing recalled is delivered; a tool's caller is told it was withheld. |
+| `after_recall` | Items were recalled from a memory, or found in a knowledge source (by a generated tool, automatically, or by an administrative `memories()`/"what do you know about me" call). | Nothing recalled is delivered; a tool's caller (or the administrative call) is told it was withheld. |
+| `on_memory_forget` | Memory items were deleted because a person asked to be forgotten. | None: `on_memory_forget` is hooks-only; a runtime MUST reject a `guards:` entry on it. |
 
-`on_session_start` and `on_session_end` carry `resumed`, true when the session was resumed from a store (§6.8). `before_memory_write` carries the fact's `text` and the memory's `scope`; `after_recall` carries the `query` and the recalled `items`.
+`on_session_start` and `on_session_end` carry `resumed`, true when the session was resumed from a store (§6.8). `before_memory_write` carries the fact's `text` and the memory's `scope`; `after_recall` carries the `query` (absent for an administrative call) and the recalled `items`; `on_memory_forget` carries `scope`, `ids` (`"all"` or the deleted items' ids) and `count`.
 
 `ask` means the runtime MUST obtain a decision from the user (or an operator acting for them) before the action proceeds. A declined `ask` is a `deny`. How the runtime asks is runtime-defined.
 
@@ -499,7 +502,7 @@ A guard entry MAY instead be `use: <guard set reference>` with no other keys tha
 | `tool` | The tool's name: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes. |
 | `mcp` | The MCP server's key under `mcp`, for MCP tools. |
 | `skill` | The skill's name, for events caused by a skill. |
-| `memory` | The memory's name, for `before_memory_write` and `after_recall` on a memory. |
+| `memory` | The memory's name, for `before_memory_write`, `after_recall` on a memory, and `on_memory_forget`. |
 | `knowledge` | The knowledge source's name, for `after_recall` on a search. |
 
 Each value is a glob or a sequence of globs. A sequence matches if any glob matches. A glob matches the whole name, case-sensitively; `*` matches any run of characters (including none and including `.`), `?` matches exactly one character, and every other character matches itself. An entry runs only if every key it gives matches; an entry whose `match` names something the event does not involve (for example `tool` on `before_turn`) does not run.

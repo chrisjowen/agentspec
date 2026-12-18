@@ -40,7 +40,11 @@ CORE_EVENTS: tuple[str, ...] = (
     "on_session_end",
     "before_memory_write",
     "after_recall",
+    "on_memory_forget",
 )
+
+#: Events a guard cannot attach to: a deletion the person asked for fires these as hooks only.
+HOOK_ONLY_EVENTS: tuple[str, ...] = ("on_memory_forget",)
 
 #: The fixed top-level keys of crew/v1.
 CREW_KEYS: tuple[str, ...] = (

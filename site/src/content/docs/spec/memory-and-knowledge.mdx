@@ -100,7 +100,8 @@ In `documents`, `**` matches any run of directories and `*` and `?` stay within 
 | Event | When | A `deny` means |
 | --- | --- | --- |
 | `before_memory_write` | A fact is about to be written. | It is not stored; the model is told. |
-| `after_recall` | A memory recalled items, or a knowledge source found results. | Nothing recalled is delivered; a tool's caller is told it was withheld. |
+| `after_recall` | A memory recalled items, or a knowledge source found results — including an administrative `memories()` call. | Nothing recalled is delivered; the caller (or `memories()`) is told it was withheld. |
+| `on_memory_forget` | `forget()` deleted a memory's items ("forget me"). | None: it is hooks-only, for an audit log — a deletion the person asked for cannot be blocked. |
 
 Narrow them with `match: { memory: … }` or `match: { knowledge: … }`:
 

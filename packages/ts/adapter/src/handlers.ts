@@ -16,7 +16,7 @@ export interface PolicyEvent {
   mcp?: string;
   /** For events caused by a skill. */
   skill?: string;
-  /** For memory events (`before_memory_write`, `after_recall`): the memory's name. */
+  /** For memory events (`before_memory_write`, `after_recall`, `on_memory_forget`): the memory's name. */
   memory?: string;
   /** For `after_recall` on a knowledge search: the knowledge source's name. */
   knowledge?: string;

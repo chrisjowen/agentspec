@@ -58,7 +58,7 @@ export { contentFile, integrityOf, type Content } from './content.ts';
 export { handlerWithValidator, parseHandlerCatalog, type HandlerCatalog, type HandlerInfo, type HandlerKind } from './handlers.ts';
 export { findSecrets, type SecretFinding } from './secrets.ts';
 export { checkSources, generatedTools, type GeneratedTool } from './sources.ts';
-export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, referenceSites } from './locations.ts';
+export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, HOOK_ONLY_EVENTS, referenceSites } from './locations.ts';
 export { parseYaml, type ParsedYaml } from './yaml.ts';
 export { agentSchema, crewSchema, crewV2Schema, extensionSchema, handlersSchema, knowledgeSchema, patternSchema, schemaIssues, validateKnowledgeSchema, type SchemaIssue } from './schemas.ts';
 export type { Diagnostic, DiagnosticCode } from './diagnostics.ts';

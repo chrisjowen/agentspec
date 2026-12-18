@@ -461,7 +461,8 @@
         "before_response": { "$ref": "#/$defs/hookList" },
         "on_session_end": { "$ref": "#/$defs/hookList" },
         "before_memory_write": { "$ref": "#/$defs/hookList" },
-        "after_recall": { "$ref": "#/$defs/hookList" }
+        "after_recall": { "$ref": "#/$defs/hookList" },
+        "on_memory_forget": { "$ref": "#/$defs/hookList" }
       },
       "propertyNames": { "$ref": "#/$defs/eventName" },
       "additionalProperties": { "$ref": "#/$defs/hookList" }

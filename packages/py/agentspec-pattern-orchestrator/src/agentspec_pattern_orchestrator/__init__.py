@@ -60,6 +60,10 @@ def native_blocker(crew: ResolvedCrew, lead: str, delegate: str, adapters: Mappi
         return "it uses MCP servers, which native sub-agents do not carry"
     if spec.agent.skills:
         return "it uses skills, which native sub-agents do not carry"
+    if any(m.read == "auto" or m.write == "auto" for m in spec.agent.memory):
+        return "it has a memory source with read: auto or write: auto, which a native sub-agent cannot recall or extract"
+    if any(k.search == "auto" for k in spec.agent.knowledge):
+        return "it has a knowledge source with search: auto, which a native sub-agent cannot recall"
     return None
 
 

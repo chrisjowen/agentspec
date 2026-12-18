@@ -27,7 +27,13 @@ def parse_retention(value: str) -> int:
 
 def _top_k(entry: dict[str, Any]) -> int:
     value = entry.get("top_k")
-    return value if isinstance(value, int) and not isinstance(value, bool) else _DEFAULT_TOP_K
+    if isinstance(value, bool):
+        return _DEFAULT_TOP_K
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return _DEFAULT_TOP_K
 
 
 def resolve_memory(memory: Any) -> list[MemorySpec]:

@@ -1,0 +1,30 @@
+description: >-
+  mode native fails at load time when a delegate has a memory or knowledge source with
+  read: auto, write: auto or search: auto: a native sub-agent runs the harness's own model
+  and cannot run the recall or extraction those modes need, so it must never be delegated
+  to silently, memory and knowledge simply dropped.
+files:
+  agents/lead.yaml: |
+    spec: agent/v1
+    name: lead
+    prompt: You are the lead.
+  agents/researcher.yaml: |
+    spec: agent/v1
+    name: researcher
+    prompt: You are the researcher.
+    memory:
+      notes:
+        provider: fake
+        scope: crew
+        read: auto
+crew:
+  spec: crew/v1
+  name: conformance-crew
+  pattern: orchestrator@1
+  members:
+    lead: { agent: file:./agents/lead.yaml }
+    researcher: { agent: file:./agents/researcher.yaml }
+  orchestrator: { lead: lead, mode: native }
+input: Anything.
+expect:
+  error: { at: create, type: UnsupportedFeatureError, message_contains: cannot be a native sub-agent }

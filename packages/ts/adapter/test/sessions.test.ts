@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runSessionStoreConformance, turnRecord } from '../src/conformance/stores.ts';
@@ -53,6 +54,41 @@ describe('FileSessionStore', () => {
     const file = join(dir, 'desk', 's1.jsonl');
     writeFileSync(file, `${readFileSync(file, 'utf8')}not json\n`);
     await assert.rejects(store.load('s1'), { name: 'SessionStoreError', code: 'corrupt' });
+  });
+
+  it('delete waits for the lock appendTurn holds, so a write in flight cannot be deleted out from under it', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
+    const file = join(dir, 'desk', 's1.jsonl');
+    const lock = `${file}.lock`;
+    await (await open(lock, 'wx')).close();
+    let done = false;
+    const deleting = store.delete(id).then(() => {
+      done = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(done, false);
+    assert.equal(existsSync(file), true);
+    await rm(lock);
+    await deleting;
+    assert.equal(done, true);
+    assert.equal(existsSync(file), false);
+  });
+
+  it('appendTurn does not recreate a session file deleted while it waited for the lock', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
+    const file = join(dir, 'desk', 's1.jsonl');
+    const lock = `${file}.lock`;
+    await (await open(lock, 'wx')).close();
+    const appending = store.appendTurn(id, turnRecord(0));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await rm(file);
+    await rm(lock);
+    await assert.rejects(appending, { name: 'SessionStoreError', code: 'not-found' });
+    assert.equal(existsSync(file), false);
   });
 });
 

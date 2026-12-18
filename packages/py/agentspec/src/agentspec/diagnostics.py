@@ -22,6 +22,7 @@ DiagnosticCode: TypeAlias = Literal[
     "extension-conflict",
     "extension-block",
     "unknown-event",
+    "hook-only-event",
     "unknown-handler",
     "handler-kind",
     "handler-with",

@@ -1,6 +1,8 @@
 """Port of test/sessions.test.ts."""
 
+import asyncio
 import json
+import os
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -64,6 +66,37 @@ async def test_reports_a_damaged_line_in_the_middle_as_corrupt(tmp_path: Path) -
     with pytest.raises(SessionStoreError) as caught:
         await store.load("s1")
     assert caught.value.code == "corrupt"
+
+
+async def test_delete_waits_for_the_lock_append_turn_holds(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    created = await store.create({"id": "s1", "agent": "desk", "params": {}})
+    file = tmp_path / "desk" / "s1.jsonl"
+    lock = Path(f"{file}.lock")
+    os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    deleting = asyncio.create_task(store.delete(created["id"]))
+    await asyncio.sleep(0.05)
+    assert not deleting.done()
+    assert file.exists()
+    lock.unlink()
+    await deleting
+    assert not file.exists()
+
+
+async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_waited_for_the_lock(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    created = await store.create({"id": "s1", "agent": "desk", "params": {}})
+    file = tmp_path / "desk" / "s1.jsonl"
+    lock = Path(f"{file}.lock")
+    os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    appending = asyncio.create_task(store.append_turn(created["id"], turn_record(0)))
+    await asyncio.sleep(0.05)
+    file.unlink()
+    lock.unlink()
+    with pytest.raises(SessionStoreError) as caught:
+        await appending
+    assert caught.value.code == "not-found"
+    assert not file.exists()
 
 
 async def test_drops_the_least_recently_updated_session_past_max_sessions() -> None:
