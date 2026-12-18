@@ -5,14 +5,44 @@ import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentat
 import { envSecrets } from '../runtime.ts';
 import { importPatternPackage, patternPackage } from '../crew/registry.ts';
 import type { Agent } from '../runtime.ts';
+import type { WorkspaceSpec } from '../types.ts';
+import { unannotatedCommandParams } from '../workspace.ts';
 import { bindAgent } from './agents.ts';
 import { loadCrewV2 } from './load.ts';
 import type { AgentContext, CrewPatternRunner, WorkflowCrewOptions, WorkflowPatternStrategy } from './options.ts';
 import { WorkflowCrew } from './runtime.ts';
 import { MemoryStateStore } from './state.ts';
-import type { ResolvedCrewV2 } from './types.ts';
+import type { CommandSpec, ResolvedCrewV2 } from './types.ts';
 import { assertCrewPreflight } from '../preflight.ts';
 import { crewWideNeeds, needsFor } from './preflight.ts';
+
+/**
+ * Every command exposed to a member or template's `commands:` whose params the workspace
+ * guard cannot check, split into issues (the boundary requires it) and notices (it does not).
+ * No workspace at all (`boundaries` empty) means nothing for the guard to hold a command to.
+ */
+function commandWorkspaceGaps(
+  commandNames: readonly string[],
+  commands: Record<string, CommandSpec>,
+  boundaries: readonly WorkspaceSpec[],
+  pointerBase: string,
+): { issues: UnsupportedIssue[]; notices: UnsupportedIssue[] } {
+  if (boundaries.length === 0) return { issues: [], notices: [] };
+  const entries: UnsupportedIssue[] = [];
+  for (const name of commandNames) {
+    const command = commands[name];
+    if (!command) continue;
+    for (const param of unannotatedCommandParams(command.params)) {
+      entries.push({
+        part: 'workspace.fs',
+        pointer: `${pointerBase}/${name}/params/${param}`,
+        message: `command "${name}" param "${param}" is not annotated with format: path or format: uri, so a required workspace cannot enforce it`,
+      });
+    }
+  }
+  const required = boundaries.some((b) => b.enforce === 'required');
+  return required ? { issues: entries, notices: [] } : { issues: [], notices: entries.map((e) => ({ ...e, message: `not enforced: ${e.message}` })) };
+}
 
 /** The crew pattern an installed pattern package provides (its `workflowPattern` export), if any. */
 async function installedWorkflowPattern(id: string, major: number): Promise<CrewPatternRunner | undefined> {
@@ -81,6 +111,10 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
         })),
       );
     }
+    const memberBoundaries = [...(member.agent.workspace ? [member.agent.workspace] : []), ...(member.overrides.workspace ? [member.overrides.workspace] : [])];
+    const memberGaps = commandWorkspaceGaps(crew.memberCommands[member.name] ?? [], crew.commands, memberBoundaries, `/members/${member.name}/commands`);
+    issues.push(...memberGaps.issues);
+    notices.push(...memberGaps.notices);
   }
   for (const template of crew.templates) {
     const context: AgentContext = { kind: 'template', name: template.name, key: '', workflow: '', agent: template.agent };
@@ -101,6 +135,10 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
         })),
       );
     }
+    const templateBoundaries = [...(template.agent.workspace ? [template.agent.workspace] : []), ...(template.workspace ? [template.workspace] : [])];
+    const templateGaps = commandWorkspaceGaps(template.commands, crew.commands, templateBoundaries, `/templates/${template.name}/commands`);
+    issues.push(...templateGaps.issues);
+    notices.push(...templateGaps.notices);
   }
   if (issues.length > 0) throw new UnsupportedFeatureError(`crew "${crew.name}"`, issues);
   // Agents get the instrumentation itself; the crew's own events go to its crew observer.

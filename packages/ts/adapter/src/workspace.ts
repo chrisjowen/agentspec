@@ -40,6 +40,22 @@ export function argumentsOf(parameters: JsonSchema): ToolArguments {
   return out;
 }
 
+/**
+ * A command's params the workspace guard cannot see: a string (or an array or object, which
+ * may nest one) with no `format: path` or `format: uri`, so `argumentsOf` cannot tell whether
+ * it carries a path or a URL. A command exposed as a tool with one of these cannot be held to
+ * a `required` workspace (agent/v1 §6.6).
+ */
+export function unannotatedCommandParams(params: Record<string, JsonSchema>): string[] {
+  const names: string[] = [];
+  for (const [name, raw] of Object.entries(params)) {
+    const schema = raw.type === 'array' && typeof raw.items === 'object' && raw.items !== null ? (raw.items as JsonSchema) : raw;
+    if (schema.format === 'path' || schema.format === 'uri') continue;
+    if (schema.type === 'string' || schema.type === 'object' || schema.type === 'array' || schema.type === undefined) names.push(name);
+  }
+  return names;
+}
+
 const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
 
 /** The nearest existing ancestor of `path`, with symbolic links resolved, plus the part below it. */

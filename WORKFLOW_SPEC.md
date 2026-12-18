@@ -133,6 +133,8 @@ commands:
 
 Before every run, `before_command` guards see `{ command, program, args, cwd, key, gates }` and the command line (program and arguments joined by spaces) as the `command` match subject; a `deny` refuses it and the step fails. After a successful run, `after_command` sees the exit code and value; a guard's `deny` withholds the value and the step fails. A command used as a member's tool passes the same guards, and its `cwd` MUST resolve inside the workspace root of the template instance or member that calls it, when that agent declares a workspace (`agent/v1` §6.6).
 
+A command exposed as a member's or template's tool is checked at every call like any other tool: its path-like and URL-like `params` MUST carry `format: path` (with `x-access: write` when it writes) or `format: uri` for the workspace guard to see them. When the effective workspace (the member's or template's own, or a crew `overrides.workspace`) has `enforce: required`, a command with an unannotated or free-form param (a string without `format: path`/`format: uri`, or an object or array that is not an annotated string) MUST be refused at bind time, naming the command and the param; with `enforce: best_effort`, the runtime binds it and reports the gap as a notice instead.
+
 ## 7. Workflows
 
 A workflow is a named stage graph. Its `pattern` is `pipeline@1`, the only workflow pattern of this subset (and the default): the sequential pipeline of the Agent Development Kit's patterns (`crew/v1` §7.8).
