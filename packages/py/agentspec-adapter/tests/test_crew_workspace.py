@@ -30,7 +30,7 @@ async def test_refuses_at_load_time_a_crew_overrides_workspace_the_member_cannot
 
 
 async def test_a_crew_overrides_workspace_only_narrows_a_members_own_at_a_real_tool_call(tmp_path: Path) -> None:
-    """Mirrors conformance/crews/31-workspace-override.yaml and the TS 'intersects boundaries' test:
+    """Mirrors conformance/crews/32-workspace-override.yaml and the TS 'intersects boundaries' test:
     the effective write boundary is the intersection of the member's own and the crew's override,
     checked through a real delegated tool call, never just the override alone."""
     (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: You are the lead.\n", encoding="utf-8")
