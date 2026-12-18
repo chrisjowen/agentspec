@@ -151,7 +151,9 @@ def _resolve_document(
     base_dir: str | None,
     stack: list[str],
 ) -> ResolvedAgent:
-    validation = validate_agent(doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock)
+    validation = validate_agent(
+        doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock, ignore_evals=True
+    )
     if not validation.valid:
         raise AgentLoadError(file, validation.diagnostics)
     state = _State(registry, handlers, lock, base_dir, file, stack)
@@ -198,6 +200,7 @@ def _resolve_document(
         description=doc.get("description") if isinstance(doc.get("description"), str) else None,
         model=model_preferences(model) if isinstance(model, dict) else None,
         lock=lock,
+        metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,
         workspace=workspace_spec(doc["workspace"]) if isinstance(doc.get("workspace"), dict) else None,
         secrets_declared=validation.declarations.declared if validation.declarations else False,
         secrets=validation.declarations.secrets if validation.declarations else {},

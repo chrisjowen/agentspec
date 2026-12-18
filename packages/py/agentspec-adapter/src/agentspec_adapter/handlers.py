@@ -1,4 +1,4 @@
-"""The named hook, guard and gate handlers a host registers."""
+"""The named hook, guard, gate and judge handlers a host registers."""
 
 from __future__ import annotations
 
@@ -72,6 +72,37 @@ class PolicyEvent:
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]
 HookHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "Awaitable[None] | None"]
 
+
+@dataclass(frozen=True, slots=True)
+class JudgeRequest:
+    """What a judge is asked to assess: one eval attempt (EVALS_SPEC.md §6.4)."""
+
+    #: The case's `id` and the `suite` it came from (and its `description`, when it has one).
+    case: dict[str, Any]
+    #: The user turns, or a crew's input.
+    input: Any
+    #: The attempt's result object (EVALS_SPEC.md §6.1).
+    result: dict[str, Any]
+    #: What happened, in order (EVALS_SPEC.md §6.2).
+    transcript: list[dict[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class JudgeResult:
+    """A judge's verdict: `passed` decides the expectation; the rest is reported.
+
+    A judge may also return a mapping in the report's shape, `{"pass": bool, "score", "label", "reason"}`.
+    """
+
+    passed: bool
+    score: float | None = None
+    label: str | None = None
+    reason: str | None = None
+
+
+#: An eval judge registered by name (`judge: { handler: <name> }`).
+JudgeHandler: TypeAlias = Callable[[JudgeRequest, dict[str, Any]], "JudgeResult | dict[str, Any] | Awaitable[JudgeResult | dict[str, Any]]"]
+
 if TYPE_CHECKING:
     from .human import GateHandler
 
@@ -83,13 +114,14 @@ class _Registered:
     guard: GuardHandler | None = None
     hook: HookHandler | None = None
     gate: GateHandler | None = None
+    judge: JudgeHandler | None = None
     description: str | None = None
     schema: dict[str, Any] | None = None
 
 
 @dataclass
 class HandlerRegistry:
-    """Binds the handler names agent files use to code, and publishes the matching handlers/v1 catalogue."""
+    """Binds the handler names agent, crew and eval files use to code, and publishes the matching handlers/v1 catalogue."""
 
     _handlers: dict[str, _Registered] = field(default_factory=dict)
 
@@ -112,6 +144,15 @@ class HandlerRegistry:
         self._entry(name, description, schema).gate = handler
         return self
 
+    def judge(self, name: str, handler: JudgeHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+        """Register an eval judge (EVALS_SPEC.md §6.4)."""
+        self._entry(name, description, schema).judge = handler
+        return self
+
+    def get_judge(self, name: str) -> JudgeHandler | None:
+        entry = self._handlers.get(name)
+        return entry.judge if entry else None
+
     def get_gate(self, name: str) -> GateHandler | None:
         entry = self._handlers.get(name)
         return entry.gate if entry else None
@@ -131,7 +172,12 @@ class HandlerRegistry:
             info: HandlerInfo = {
                 "kinds": [
                     kind
-                    for kind, fn in (("hook", entry.hook), ("guard", entry.guard), ("gate", entry.gate))
+                    for kind, fn in (
+                        ("hook", entry.hook),
+                        ("guard", entry.guard),
+                        ("gate", entry.gate),
+                        ("judge", entry.judge),
+                    )
                     if fn is not None
                 ]
             }

@@ -1,6 +1,6 @@
 ---
 title: Validation
-description: What a conforming validator checks, every diagnostic code the reference validator reports, and handler catalogues that let it check handler names without the runtime.
+description: What a conforming validator checks, every diagnostic code the reference validator reports, and handler catalogues that let it check handler names, including gate deciders and eval judges, without the runtime.
 ---
 
 import SpecTable from '../../../components/SpecTable.astro';
@@ -19,8 +19,10 @@ For one agent file, a validator checks:
 6. Event names, against the core events plus the declared extensions' events.
 7. With a handler catalogue: handler names, hook or guard kind, and `with:` schemas.
 8. [Secrets](/spec/secrets/): placeholders, credential-shaped keys and literal credentials.
-9. Declared [secrets and environment](/spec/secrets/#declaring-secrets), including the secrets catalogued handlers need.
-10. The [workspace](/spec/workspace/): `cwd` containment, path globs, and remote endpoints against `network.allow`.
+9. Catalogue metadata: SPDX syntax, icons, localised strings and starter prompts' `params`. See [Catalogue metadata](/spec/metadata/).
+10. The eval suites named in `evals`, when they resolve. See [Evals](/evals/overview/#validation).
+11. Declared [secrets and environment](/spec/secrets/#declaring-secrets), including the secrets catalogued handlers need.
+12. The [workspace](/spec/workspace/): `cwd` containment, path globs, and remote endpoints against `network.allow`.
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -59,9 +61,12 @@ handlers:
   ask-on:
     description: Asks the user before matching calls run.
     kinds: [guard]
+  keyword-judge:
+    description: Eval judge. Passes when the final text contains the given words.
+    kinds: [judge]
 ```
 
-`kinds` is `hook`, `guard` or both (the default). `schema` is a JSON Schema for the entry's `with:`. `secrets` lists the secrets the handler's code needs, so a file that [declares its secrets](/spec/secrets/#handlers-that-need-secrets) must declare those too. A validator run without a catalogue cannot check handler names and must say so rather than report the file as fully checked; the CLI prints `note: handler names were not checked`.
+`kinds` lists where a handler may be used: `hook`, `guard`, `gate` (a [crew/v2](/workflows/overview/) gate decider) or `judge` (an [eval judge](/evals/overview/#judges)). Without it, a handler may be a hook or a guard. `schema` is a JSON Schema for the entry's `with:`. `secrets` lists the secrets the handler's code needs, so a file that [declares its secrets](/spec/secrets/#handlers-that-need-secrets) must declare those too. A validator run without a catalogue cannot check handler names and must say so rather than report the file as fully checked; the CLI prints `note: handler names were not checked`.
 
 The adapter core builds this catalogue from your `HandlerRegistry`, so the same checks run when an agent loads.
 
@@ -75,6 +80,10 @@ guards:
 
 ```yaml expect=extension-unresolved
 extensions: [ext://agentspec/missing@1]
+```
+
+```yaml expect=metadata-license
+metadata: { license: Apache 2 }
 ```
 
 ```yaml expect=yaml

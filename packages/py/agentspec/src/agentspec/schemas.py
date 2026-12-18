@@ -1,4 +1,4 @@
-"""The agent/v1, crew/v1, extension/v1, handlers/v1 and pattern/v1 JSON Schemas, and JSON Schema validation configured like the TypeScript validator's Ajv.
+"""The agent/v1, crew/v1, extension/v1, handlers/v1, pattern/v1, evals/v1 and eval-report/v1 JSON Schemas, and JSON Schema validation configured like the TypeScript validator's Ajv.
 
 * Draft 2020-12, all errors collected, `format` not asserted (Ajv `validateFormats: false`).
 * `pattern`, `patternProperties` and the matching inside `additionalProperties` use
@@ -43,6 +43,10 @@ handlers_schema: dict[str, Any] = _load_schema("handlers.schema.json")
 crew_schema: dict[str, Any] = _load_schema("crew.schema.json")
 #: The pattern/v1 manifest JSON Schema (schema/pattern.schema.json).
 pattern_schema: dict[str, Any] = _load_schema("pattern.schema.json")
+#: The evals/v1 JSON Schema (schema/evals.schema.json).
+evals_schema: dict[str, Any] = _load_schema("evals.schema.json")
+#: The eval-report/v1 JSON Schema (schema/eval-report.schema.json).
+eval_report_schema: dict[str, Any] = _load_schema("eval-report.schema.json")
 
 
 # ---------------------------------------------------------------------------
@@ -277,6 +281,8 @@ extension_validator = compile_schema(extension_schema)
 handlers_validator = compile_schema(handlers_schema)
 crew_validator = compile_schema(crew_schema)
 pattern_validator = compile_schema(pattern_schema)
+evals_validator = compile_schema(evals_schema)
+eval_report_validator = compile_schema(eval_report_schema)
 
 
 # ---------------------------------------------------------------------------
@@ -472,3 +478,13 @@ def schema_issues(errors: Iterable[ValidationError] | None) -> list[SchemaIssue]
 def validate_issues(validator: Validator, instance: Any) -> list[SchemaIssue]:
     """All issues of `instance` against a compiled schema; empty when it is valid."""
     return schema_issues(validator.iter_errors(instance))
+
+
+def validate_evals_schema(doc: Any) -> list[SchemaIssue]:
+    """Issues of a document against the evals/v1 JSON Schema; empty when it is valid."""
+    return validate_issues(evals_validator, doc)
+
+
+def validate_eval_report_schema(report: Any) -> list[SchemaIssue]:
+    """Issues of a report against the eval-report/v1 JSON Schema; empty when it is valid."""
+    return validate_issues(eval_report_validator, report)

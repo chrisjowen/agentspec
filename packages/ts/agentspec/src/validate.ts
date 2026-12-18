@@ -24,6 +24,7 @@ import { findSecrets } from './secrets.ts';
 import { egressDiagnostics, workspaceDiagnostics } from './workspace.ts';
 import { validateCrew, type PatternInfo } from './crew.ts';
 import { validateCrewV2 } from './crew-v2.ts';
+import { badEvalsPointers, besideDiagnostics, validateEvals } from './evals.ts';
 import { parseYaml } from './yaml.ts';
 
 export interface ValidateOptions {
@@ -35,6 +36,10 @@ export interface ValidateOptions {
   handlers?: HandlerCatalog | undefined;
   /** The lock file, when one exists: extensions resolve at their locked versions and `file:` parts must match their locked hashes. */
   lock?: Lock | undefined;
+  /** The eval lock (`<base>.evals.lock`), when one exists: registry eval suites resolve at their locked versions. */
+  evalsLock?: Lock | undefined;
+  /** Leave the suites `evals` names unread, as a runtime does (EVALS_SPEC.md §1); the references are still checked for syntax. */
+  ignoreEvals?: boolean | undefined;
 }
 
 /** A declared extension that resolved and loaded. */
@@ -89,6 +94,7 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
       badReferences.add(site.pointer);
     }
   }
+  for (const ptr of badEvalsPointers(doc)) badReferences.add(ptr);
   if (options.baseDir !== undefined) {
     for (const { pointer: ptr, ref } of references) {
       if (ref.scheme !== 'file' || ptr.startsWith('/extensions/')) continue;
@@ -228,6 +234,7 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
   const checked = checkDeclarations(doc, options.handlers);
   for (const d of [...checked.diagnostics, ...workspaceDiagnostics(doc.workspace, ['workspace']), ...egressDiagnostics(doc)]) add(d.code, d.pointer, d.message);
 
+  diagnostics.push(...(await besideDiagnostics(doc, options)));
   return { ...result(extensions), declarations: checked.declarations };
 }
 
@@ -284,8 +291,9 @@ async function loadExtension(
   };
 }
 
-/** Validate a parsed agent/v1, crew/v1 or crew/v2 document, by its `spec`. */
+/** Validate a parsed agent/v1, crew/v1, crew/v2 or evals/v1 document, by its `spec`. */
 export async function validateDocument(doc: unknown, options: ValidateOptions = {}): Promise<ValidationResult> {
+  if (isObject(doc) && doc.spec === 'evals/v1') return { ...validateEvals(doc, { handlers: options.handlers }), extensions: [], handlersChecked: options.handlers !== undefined };
   if (isObject(doc) && doc.spec === 'crew/v1') return validateCrew(doc, options);
   if (isObject(doc) && doc.spec === 'crew/v2') return validateCrewV2(doc, options);
   return validateAgent(doc, options);

@@ -51,7 +51,7 @@ export {
   type RegistryKind,
   type RegistryReference,
 } from './reference.ts';
-export { envSecrets, HttpRegistry, type HttpRegistryOptions, type SecretResolver } from './http-registry.ts';
+export { envSecrets, HttpRegistry, type HttpRegistryOptions, type IndexVersion, type SecretResolver } from './http-registry.ts';
 export { defaultCacheDir, RegistryCache } from './registry-cache.ts';
 export { RegistryChain, registryChainFrom, type RegistriesConfig, type RegistryChainFromOptions, type RegistryChainOptions } from './registry-chain.ts';
 export { contentFile, integrityOf, type Content } from './content.ts';
@@ -71,7 +71,9 @@ export {
   workspaceDiagnostics,
   type Access,
 } from './workspace.ts';
-export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, referenceSites } from './locations.ts';
+export { CORE_EVENTS, CORE_KEYS, CREW_EVENTS, CREW_KEYS, CREW_V2_EVENTS, CREW_V2_KEYS, crewReferenceSites, crewV2ReferenceSites, evalsSites, referenceSites } from './locations.ts';
 export { parseYaml, type ParsedYaml } from './yaml.ts';
-export { agentSchema, crewSchema, crewV2Schema, extensionSchema, handlersSchema, patternSchema } from './schemas.ts';
+export { besideDiagnostics, evalsFieldDiagnostics, validateEvals, type EvalsFieldOptions, type EvalsOptions, type LoadedSuite } from './evals.ts';
+export { iconProblem, isSpdxExpression, MAX_ICON_BYTES, metadataDiagnostics, unsafeSvg, type MetadataOptions } from './metadata.ts';
+export { agentSchema, crewSchema, crewV2Schema, evalReportSchema, evalsSchema, extensionSchema, handlersSchema, patternSchema, validateEvalReportSchema } from './schemas.ts';
 export type { Diagnostic, DiagnosticCode } from './diagnostics.ts';

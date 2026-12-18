@@ -54,9 +54,11 @@ guards: { before_command: [{ handler: allow-commands, with: { allow: [treehouse]
 | `state` | mapping | no | §11 |
 | `limits` | mapping | no | §13 |
 | `hooks`, `guards` | mappings of event to handler entries | no | §12 |
+| `metadata` | mapping | no | `agent/v1` §3.1 |
+| `evals` | sequence of eval suite references | no | `agent/v1` §3.2 |
 | `secrets`, `environment` | mappings of name to declaration | no | §14 |
 
-A top-level key that is not in this table MUST be rejected unless it is the block the crew's pattern owns (§10). Names of params, commands, workflows, stages, gates, triggers and bindings match `^[a-z][a-z0-9_-]{0,63}$`.
+A top-level key that is not in this table MUST be rejected unless it is the block the crew's pattern owns (§10). `metadata` and `evals` are those of `agent/v1` §3.1 and §3.2: starter prompts' `params` are validated against the crew's `params`, a UI delivers a starter prompt as a `message` trigger, and eval cases start a workflow instance with doubled commands and scripted gates ([`EVALS_SPEC.md`](EVALS_SPEC.md)). Names of params, commands, workflows, stages, gates, triggers and bindings match `^[a-z][a-z0-9_-]{0,63}$`.
 
 ## 3. Params
 
@@ -298,7 +300,7 @@ References, versions, integrity pins and `file:` containment are those of `crew/
 
 ## 15. Versioning
 
-`spec: crew/v2` is a new major version because a crew is no longer a single interaction: `workflows` is required, `members` is optional, and `pattern` decides what the crew does when it wakes rather than how one conversation runs. A `crew/v1` file is unchanged and keeps its meaning. Changes within `crew/v2` are additive only. `overrides.workspace` on members and templates, `secrets`, `environment`, `${env:NAME}` in commands' `env` and per-instance pre-flight (§4, §14) were added as minor changes. Planned additive features: webhook, event and status triggers; `pattern:` steps running a `crew/v1` pattern; workflow patterns besides `pipeline@1`; remote members in workflows.
+`spec: crew/v2` is a new major version because a crew is no longer a single interaction: `workflows` is required, `members` is optional, and `pattern` decides what the crew does when it wakes rather than how one conversation runs. A `crew/v1` file is unchanged and keeps its meaning. Changes within `crew/v2` are additive only. Added since: catalogue `metadata` and `evals` (`agent/v1` §3.1, §3.2). `overrides.workspace` on members and templates, `secrets`, `environment`, `${env:NAME}` in commands' `env` and per-instance pre-flight (§4, §14) were added as minor changes. Planned additive features: webhook, event and status triggers; `pattern:` steps running a `crew/v1` pattern; workflow patterns besides `pipeline@1`; remote members in workflows.
 
 ## 16. Validation
 
@@ -316,6 +318,7 @@ A conforming validator MUST check, for one crew/v2 file:
 10. Commands are programs, not shells.
 11. Event names; handler names, kinds and `with:` schemas when the runtime supplies a catalogue.
 12. Secrets, and declared secrets and environment (§14).
+13. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 10 and 11).
 
 It reports the codes of `agent/v1` §12.1 and `crew/v1` §15, and these:
 

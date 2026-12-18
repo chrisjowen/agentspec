@@ -10,6 +10,7 @@ import { compileForeignSchema, schemaIssues, validateCrewV2Schema } from './sche
 import { checkDeclarations } from './declarations.ts';
 import { findSecrets } from './secrets.ts';
 import { INTERPOLATION, TEMPLATE_PATH as PATH } from './template.ts';
+import { badEvalsPointers, besideDiagnostics } from './evals.ts';
 import { overrideDiagnostics } from './workspace.ts';
 import type { ValidateOptions, ValidationResult } from './validate.ts';
 
@@ -52,6 +53,7 @@ export async function validateCrewV2(doc: unknown, options: ValidateOptions = {}
       badReferences.add(site.pointer);
     }
   }
+  for (const ptr of badEvalsPointers(doc)) badReferences.add(ptr);
   if (options.baseDir !== undefined) {
     for (const { pointer: ptr, ref } of references) {
       if (ref.scheme !== 'file' || ptr === '/pattern') continue;
@@ -363,6 +365,7 @@ export async function validateCrewV2(doc: unknown, options: ValidateOptions = {}
 
   // Secrets, declared secrets and environment, and members' workspace overrides.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);
+  diagnostics.push(...(await besideDiagnostics(doc, options)));
   const checked = checkDeclarations(doc, options.handlers);
   for (const d of [...checked.diagnostics, ...overrideDiagnostics(doc)]) add(d.code, d.pointer, d.message);
 

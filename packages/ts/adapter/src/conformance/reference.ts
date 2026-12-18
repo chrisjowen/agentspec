@@ -52,9 +52,10 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
     const step = model.next();
     if (!step.tool_calls) return step.text ?? '';
     for (const call of step.tool_calls) {
-      const info = { harnessName: call.name, tool: call.name, args: call.args };
       const sub = plan.subagents.find((s) => s.name === call.name);
-      const tool = tools.find((t) => t.name === call.name);
+      const tool = tools.find((t) => t.name === call.name && (call.mcp === undefined || t.mcp === call.mcp));
+      const mcp = tool?.mcp ?? call.mcp;
+      const info = { harnessName: call.name, tool: call.name, args: call.args, ...(mcp !== undefined ? { mcp } : {}) };
       if (!sub && !tool) {
         model.sawToolResult(`unknown tool ${call.name}`);
         continue;

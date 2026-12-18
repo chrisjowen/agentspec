@@ -44,6 +44,8 @@ export interface AgentOptions {
   handlers?: HandlerRegistry | undefined;
   /** Implementations of the agent's function tools (including tool-set tools), by name. */
   tools?: Record<string, ToolImplementation> | undefined;
+  /** Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation, sub-agent or remote agent (eval doubles). */
+  doubles?: Record<string, ToolImplementation> | undefined;
   /** Decides guard `ask` verdicts. Without one, `ask` denies. */
   approve?: Approver | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
@@ -174,7 +176,7 @@ export class Agent {
     issues.push(...unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => issue.part.startsWith('workspace.')));
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
-    const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name]).map((t) => t.name);
+    const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
     if (missing.length > 0) throw new BindingError(`no implementation for tool${missing.length > 1 ? 's' : ''} ${missing.map((m) => `"${m}"`).join(', ')}`);
 
     // Pre-flight: every required secret and environment value now, all missing ones at once. Sessions fill their own copies.
@@ -192,7 +194,7 @@ export class Agent {
 
     const subAgents = new Map<string, Agent>();
     for (const tool of definition.tools) {
-      if (tool.kind === 'agent') subAgents.set(tool.name, await Agent.bind(tool.agent, options));
+      if (tool.kind === 'agent' && !options.doubles?.[tool.name]) subAgents.set(tool.name, await Agent.bind(tool.agent, options));
     }
     const notices = [
       ...workspaceNotices(definition, options.adapter.capabilities),
@@ -289,14 +291,16 @@ export class Agent {
   #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, workspace: WorkspaceGuard, disabled: Map<string, string>): BoundTool[] {
     const enabled = definition.tools.filter((tool) => !disabled.has(tool.kind === 'function' ? tool.part : `tools.${tool.name}`));
     return enabled.map((tool): BoundTool => {
-      if (tool.kind === 'function') {
-        const impl = this.#options.tools![tool.name]!;
-        const exposed = exposedTo(this.definition, tool.part, this.#needs);
+      const double = this.#options.doubles?.[tool.name];
+      if (tool.kind === 'function' || double) {
+        const impl = double ?? this.#options.tools![tool.name]!;
+        const exposed = tool.kind === 'function' ? exposedTo(this.definition, tool.part, this.#needs) : {};
         return {
           name: tool.name,
           description: tool.description,
-          parameters: tool.parameters,
-          kind: 'function',
+          parameters: tool.kind === 'function' ? tool.parameters : { type: 'object', properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] },
+          kind: tool.kind === 'function' ? 'function' : 'agent',
+          ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
           invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: this.definition.name, params, signal, ...exposed })),
         };
       }
@@ -429,7 +433,12 @@ function gate(policy: Policy, workspace: WorkspaceGuard, tools: BoundTool[], bui
 }
 
 function needsOf(options: AgentOptions): Needs {
-  return { secrets: options.secrets ?? envSecrets, environment: options.environment ?? ((name) => process.env[name]), toolSecrets: options.toolSecrets };
+  return {
+    secrets: options.secrets ?? envSecrets,
+    environment: options.environment ?? ((name) => process.env[name]),
+    toolSecrets: options.toolSecrets,
+    stoodIn: new Set(Object.keys(options.doubles ?? {}).map((name) => `tools.${name}`)),
+  };
 }
 
 /** Text a tool result is sent to the model as. */

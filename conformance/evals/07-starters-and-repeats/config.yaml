@@ -1,0 +1,19 @@
+spec: agent/v1
+name: greeter
+prompt: You greet people.
+model: { prefer: [claude-opus] }
+params:
+  store: { type: string }
+  tone: { type: string, default: warm }
+tools:
+  show_params:
+    type: function
+    description: Show the params.
+metadata:
+  title: { en: Greeter, fr: Accueil }
+  starter_prompts:
+    - id: hello
+      label: Say hello
+      prompt: Hello there!
+      params: { store: Starter Store }
+evals: [file:./evals.yaml]

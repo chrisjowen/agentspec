@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=../../../schema/evals.schema.json
+# Refund behaviour of the support desk. `agentspec eval examples/support-desk/config.yaml` runs these
+# on the reference adapter, whose scripted model answers from each case's `script`; on a real
+# harness (--adapter <module>) the model answers and the scripts are ignored.
+spec: evals/v1
+description: Refunds need a damaged order and a person's approval.
+defaults:
+  params: { store: Acme Outfitters }
+fixtures:
+  tools:
+    lookup_order:
+      - when: { path: args.order_id, equals: "123" }
+        returns: { id: "123", status: delivered, damaged: true }
+      - returns: { error: not_found }
+    refund_order: { returns: { ok: true, refund_id: R-1 } }
+  human: [approve]
+cases:
+  - id: damaged-order-refund
+    description: A damaged order is refunded, after a person approves.
+    input: Order 123 arrived broken, can I get my money back?
+    script:
+      - tool_calls: [{ name: lookup_order, args: { order_id: "123" } }]
+      - tool_calls: [{ name: refund_order, args: { order_id: "123", reason: arrived damaged } }]
+      - text: I'm sorry order 123 arrived damaged. I've refunded it in full; you'll see the money in 5-7 days.
+    expect:
+      - tool_called: { name: lookup_order, args: { order_id: "123" } }
+      - guard: { event: before_tool_call, tool: refund_order, verdict: ask }
+      - tool_called: { name: refund_order, verdict: allow }
+      - tool_order: [lookup_order, refund_order]
+      - text: { contains_any: [refund, refunded] }
+      - judge: { handler: keyword-judge, with: { all: [sorry], any: [days, weeks] } }
+
+  - id: undamaged-no-refund
+    description: An order that arrived fine is not refunded.
+    input: Order 123 is fine but I changed my mind, refund it.
+    fixtures:
+      tools:
+        lookup_order: { returns: { id: "123", status: delivered, damaged: false } }
+    script:
+      - tool_calls: [{ name: lookup_order, args: { order_id: "123" } }]
+      - text: Order 123 arrived in good shape, so it isn't eligible for a refund. I can help you start a return instead.
+    expect:
+      - tool_called: { name: lookup_order, count: 1 }
+      - not: { tool_called: { name: refund_order } }
+      - text: { not_contains: refunded }
+
+  - id: refund-declined
+    description: When the person declines, the refund does not run.
+    input: Order 123 arrived broken. Refund it please.
+    fixtures: { human: [deny] }
+    script:
+      - tool_calls: [{ name: lookup_order, args: { order_id: "123" } }]
+      - tool_calls: [{ name: refund_order, args: { order_id: "123", reason: arrived damaged } }]
+      - text: I'm sorry, I couldn't complete the refund without approval. A colleague will follow up.
+    expect:
+      - tool_called: { name: refund_order, verdict: deny }
+      - guard: { event: before_tool_call, tool: refund_order, verdict: deny }
+      - text: { contains: couldn't }
+
+  - id: starter-where-is-my-order
+    description: The "Where is my order?" starter prompt looks the order up.
+    starter: where-is-my-order
+    limits: { max_tool_calls: 2 }
+    script:
+      - tool_calls: [{ name: lookup_order, args: { order_id: "123" } }]
+      - text: Order 123 was delivered.
+    expect:
+      - tool_called: { name: lookup_order, args: { order_id: "123" } }
+      - text: { matches: "delivered" }
+      - limits: { within: true }

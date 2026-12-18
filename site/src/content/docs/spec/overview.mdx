@@ -23,6 +23,7 @@ mcp: { github: { url: https://mcp.example.com/github, headers: { Authorization: 
 skills: []
 hooks: {}
 guards: {}
+metadata: { title: Reviewer }  # how catalogues present it
 workspace: { write: ["src/**"], network: { allow: [mcp.example.com] } }   # what it may touch
 secrets: { GITHUB_TOKEN: { description: Reads issues. } }                 # secrets it needs
 environment: { AWS_REGION: { description: Docs bucket region, default: eu-west-1 } }
@@ -43,6 +44,8 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `workspace` | Where the agent works, which paths it may read and write, and which hosts it may reach. | [Workspace](/spec/workspace/) |
 | `secrets`, `environment` | The secrets and host values the agent needs, by name, checked before a session starts. | [Secrets and environment](/spec/secrets/) |
 | `extensions` + extension blocks | Concerns the core does not define, such as a persona. | [Extensions](/spec/extensions/) |
+| `metadata` | Title, owner, licence, tags, icon and starter prompts for registries, galleries and UIs. Never changes behaviour. | [Catalogue metadata](/spec/metadata/) |
+| `evals` | Eval suites of example inputs and expected behaviour, run by `agentspec eval`. Runtimes ignore it. | [Evals](/evals/overview/) |
 
 The table from the specification, with types and required keys:
 
@@ -92,4 +95,4 @@ There is no `extends` and no `inherit`. Agents share parts only by [reference](/
 
 ## Versioning
 
-Within `agent/v1` changes are additive only: new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change what it means, needs `agent/v2`. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Within `agent/v1` changes are additive only: new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change what it means, needs `agent/v2`. Catalogue `metadata` and `evals` were added this way. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`), handler catalogues (`handlers/v1`), eval suites (`evals/v1`) and eval reports (`eval-report/v1`) are versioned the same way.

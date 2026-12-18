@@ -62,6 +62,8 @@ guards:
 - **Secrets** are `${secret:NAME}` placeholders in a command's `env`, and declared host values `${env:NAME}`. A crew may [declare them](/spec/secrets/#crews-and-workflows), and the runtime checks a workflow's secrets before its first stage, so a workflow that needs a token at its last stage fails before it leases a worktree.
 - **State** is durable: the runtime checkpoints each instance after every stage and resumes it after a restart. A command with an `idempotency` key runs once per instance.
 
+A `crew/v2` file also takes [catalogue `metadata`](/spec/metadata/), whose starter prompts a UI delivers as a `message` trigger, and [`evals`](/evals/overview/#crews-and-workflows), whose cases start a workflow instance with doubled commands and scripted gates.
+
 Templates read values with `{{path}}` and conditions compare them (`equals`, `in`, `exists`, `all`, `any`, `not`, `every`, `some`). There is nothing else: no expressions, no code. Everything bespoke is a handler the runtime registers by name, like `require-gate` above.
 
 ## Running a crew/v2 crew

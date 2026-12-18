@@ -29,6 +29,8 @@ export interface CrewOptions {
   tools?: Record<string, ToolImplementation> | undefined;
   /** Function tool implementations for one member, by member name then tool name; merged over `tools`. */
   memberTools?: Record<string, Record<string, ToolImplementation>> | undefined;
+  /** Stand-ins for local members' tools by name (eval doubles); see AgentOptions.doubles. */
+  doubles?: Record<string, ToolImplementation> | undefined;
   /** Decides guard `ask` verdicts, for the crew and its members. */
   approve?: Approver | undefined;
   /** Fills `${secret:NAME}` placeholders. Defaults to environment variables. */
@@ -129,6 +131,7 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           adapter,
           handlers,
           tools: { ...options.tools, ...options.memberTools?.[spec.name] },
+          doubles: options.doubles,
           approve: options.approve,
           secrets: options.secrets,
           environment: options.environment,

@@ -38,6 +38,10 @@ export const crewEvents = data.crewEvents as { event: string; when: string; effe
 export const crewCodes = data.crewCodes as { code: string; meaning: string }[];
 export const crewCapabilities = data.crewCapabilities as { capability: string; meaning: string }[];
 export const remoteProtocols = data.remoteProtocols as { protocol: string; keys: string; what_the_runtime_does: string }[];
+export const metadata = data.metadata as { key: string; type: string; meaning: string }[];
+export const evalFixtures = data.evalFixtures as { key: string; doubles: string }[];
+export const evalExpectations = data.evalExpectations as { expectation: string; holds_when: string }[];
+export const evalResults = data.evalResults as { subject: string; result: string }[];
 
 export function adapter(id: string): AdapterInfo {
   const found = adapters.find((a) => a.id === id);

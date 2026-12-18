@@ -6,7 +6,8 @@
  * - src/content/docs/reference/specification.md   SPEC.md, verbatim apart from links
  * - src/content/docs/reference/crew-specification.md   CREW_SPEC.md, verbatim apart from links
  * - src/content/docs/reference/workflow-specification.md   WORKFLOW_SPEC.md, verbatim apart from links
- * - src/generated/data.json   capability matrices and crew capabilities (adapter READMEs), SPEC.md and CREW_SPEC.md tables
+ * - src/content/docs/reference/evals-specification.md   EVALS_SPEC.md, verbatim apart from links
+ * - src/generated/data.json   capability matrices and crew capabilities (adapter READMEs), SPEC.md, CREW_SPEC.md and EVALS_SPEC.md tables
  *
  * Every output is gitignored and rebuilt by `moon run site:sync` before dev and build.
  * The script fails when a source is missing a part the site depends on.
@@ -125,6 +126,7 @@ function capabilities() {
 const spec = read('SPEC.md');
 const crewSpec = read('CREW_SPEC.md');
 const workflowSpec = read('WORKFLOW_SPEC.md');
+const evalsSpec = read('EVALS_SPEC.md');
 
 function rowsToObjects(rows: string[][]) {
   const [header, ...body] = rows;
@@ -140,6 +142,7 @@ function rewriteLinks(markdown: string): string {
     if (target === 'SPEC.md') return '](/reference/specification/)';
     if (target === 'CREW_SPEC.md') return '](/reference/crew-specification/)';
     if (target === 'WORKFLOW_SPEC.md') return '](/reference/workflow-specification/)';
+    if (target === 'EVALS_SPEC.md') return '](/reference/evals-specification/)';
     return `](${repoLink(target)})`;
   });
 }
@@ -193,6 +196,24 @@ tableOfContents:
 
 :::note[Generated page]
 This is [WORKFLOW_SPEC.md](${repoLink('WORKFLOW_SPEC.md')}), copied verbatim when the site is built. The [Workflows](/workflows/overview/) pages explain it; where they differ, this text wins.
+:::
+
+${rewriteLinks(body)}`;
+}
+
+function evalsSpecificationPage(): string {
+  const body = evalsSpec
+    .replace(/^# .*\n+/, '')
+    .replace(/^Status: .*\n+/m, '');
+  return `---
+title: Evals specification
+description: The full normative text of evals/v1, copied from EVALS_SPEC.md at build time.
+tableOfContents:
+  maxHeadingLevel: 3
+---
+
+:::note[Generated page]
+This is [EVALS_SPEC.md](${repoLink('EVALS_SPEC.md')}), copied verbatim when the site is built. The [Evals](/evals/overview/) page explains it; where they differ, this text wins.
 :::
 
 ${rewriteLinks(body)}`;
@@ -323,6 +344,14 @@ function renderDef(name: string, def: Json, defs: Json): string {
       lines.push(fieldTable(fieldsOf(v.schema, defs)), '');
     }
     lines.push('No other keys are allowed in any form.', '');
+  } else if (Array.isArray(def.oneOf) && def.oneOf.every((s) => isObject(s) && Array.isArray(s.required) && s.required.length === 1 && isObject(s.properties))) {
+    // Exactly one of several single-key forms (an eval expectation).
+    lines.push('Exactly one of these forms:', '', '| Key | Type | Description |', '| --- | --- | --- |');
+    for (const form of def.oneOf as Json[]) {
+      const key = String((form.required as unknown[])[0]);
+      lines.push(`| ${code(key)} | ${esc(typeOf((form.properties as Json)[key], defs))} | ${esc(typeof form.description === 'string' ? form.description : '')} |`);
+    }
+    lines.push('');
   } else if (Array.isArray(def.anyOf) && def.anyOf.every((s) => isObject(s) && (typeof s.pattern === 'string' || typeof s.$ref === 'string'))) {
     lines.push('A string matching one of:', '');
     for (const s of def.anyOf as Json[]) lines.push(`- ${typeof s.pattern === 'string' ? code(s.pattern) : typeOf(s, defs)}`);
@@ -364,7 +393,7 @@ function schemaSection(title: string, file: string, intro: string): string {
 function fieldsPage(): string {
   return `---
 title: Field reference
-description: Every key agent/v1 and crew/v1 accept, generated from the JSON Schemas at build time.
+description: Every key agent/v1, crew/v1 and evals/v1 accept, generated from the JSON Schemas at build time.
 tableOfContents:
   maxHeadingLevel: 3
 ---
@@ -378,6 +407,8 @@ ${schemaSection('extension/v1', 'schema/extension.schema.json', 'An extension ma
 ${schemaSection('handlers/v1', 'schema/handlers.schema.json', 'A runtime’s handler catalogue, passed to the validator with `--handlers`. See [Validation](/spec/validation/).')}
 ${schemaSection('crew/v1', 'schema/crew.schema.json', 'A crew file (`crew.yaml`). See [Crews](/crews/overview/).')}
 ${schemaSection('pattern/v1', 'schema/pattern.schema.json', 'An interaction pattern manifest (`pattern.yaml`). See [Patterns](/crews/patterns/).')}
+${schemaSection('evals/v1', 'schema/evals.schema.json', 'An eval suite, named from an agent or crew file’s `evals`. See [Evals](/evals/overview/).')}
+${schemaSection('eval-report/v1', 'schema/eval-report.schema.json', 'The JSON report `agentspec eval --report` writes. See [Evals](/evals/overview/#the-report).')}
 `;
 }
 
@@ -410,6 +441,10 @@ const data = {
   model: rowsToObjects(tableUnderHeading(spec, '## 5. Model')),
   match: rowsToObjects(tableUnderHeading(spec, '### 7.3 Match')),
   mcpForms: rowsToObjects(tableUnderHeading(spec, '### 6.4 MCP')),
+  metadata: rowsToObjects(tableUnderHeading(spec, '### 3.1 Catalogue metadata')),
+  evalFixtures: rowsToObjects(tableUnderHeading(evalsSpec, '## 3. Fixtures')),
+  evalExpectations: rowsToObjects(tableUnderHeading(evalsSpec, '## 6. Expectations')),
+  evalResults: rowsToObjects(tableUnderHeading(evalsSpec, '### 6.1 The result object')),
 };
 
 write('src/generated/data.json', `${JSON.stringify(data, null, 2)}\n`);
@@ -417,3 +452,4 @@ write('src/content/docs/reference/fields.md', fieldsPage());
 write('src/content/docs/reference/specification.md', specificationPage());
 write('src/content/docs/reference/crew-specification.md', crewSpecificationPage());
 write('src/content/docs/reference/workflow-specification.md', workflowSpecificationPage());
+write('src/content/docs/reference/evals-specification.md', evalsSpecificationPage());

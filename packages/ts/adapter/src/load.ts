@@ -29,6 +29,7 @@ import type {
   JsonSchema,
   Match,
   McpServerSpec,
+  Metadata,
   ResolvedAgent,
   SkillSpec,
   ToolSpec,
@@ -136,7 +137,7 @@ async function resolveDocument(
   baseDir: string | undefined,
   stack: string[],
 ): Promise<ResolvedAgent> {
-  const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock });
+  const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock, ignoreEvals: true });
   if (!validation.valid) throw new AgentLoadError(file, validation.diagnostics);
   const agent = doc as Json;
   const state: ResolveState = {
@@ -192,6 +193,7 @@ async function resolveDocument(
   if (typeof agent.version === 'string') resolved.version = agent.version;
   if (typeof agent.description === 'string') resolved.description = agent.description;
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
+  if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
   if (isObject(agent.workspace)) resolved.workspace = workspaceSpec(agent.workspace);
   if (options.lock !== undefined) resolved.lock = options.lock;
   return resolved;

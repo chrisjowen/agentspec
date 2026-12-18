@@ -1,4 +1,4 @@
-"""Builds a session's bound tools: function-tool invokers, remote-agent calls, and sub-agent delegation."""
+"""Bind an agent's tools for one session: function tools (and their eval doubles), remote agent tools, and sub-agent tools."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from agentspec import url_host
 
-from .adapter import BoundTool, ToolContext
+from .adapter import BoundTool, ToolContext, ToolImplementation
 from .handlers import SessionParent
 from .preflight import Needs, exposed_to, fill_remote_secrets
 from .remote import connect_remote
@@ -19,6 +19,7 @@ from .workspace import WorkspaceGuard
 if TYPE_CHECKING:
     from .runtime import Agent, AgentOptions
 
+__all__ = ["bind_tools", "fill_remote_secrets", "to_text"]
 
 def to_text(value: Any) -> str:
     """Text a tool result is sent to the model as."""
@@ -33,30 +34,45 @@ async def _maybe_await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
 
 
-def build_tools(
-    agent: ResolvedAgent,
+def bind_tools(
     definition: ResolvedAgent,
     session_id: str,
     params: dict[str, Any],
-    workspace: WorkspaceGuard,
-    disabled: dict[str, str],
+    *,
+    agent: ResolvedAgent,
     options: AgentOptions,
     sub_agents: dict[str, Agent],
+    needs: Needs,
+    workspace: WorkspaceGuard,
+    disabled: dict[str, str],
 ) -> list[BoundTool]:
+    """Bind an agent's tools for one session: function tools (or their eval doubles), remote agent tools, and sub-agent tools.
+
+    `agent` is the bound definition, whose declared secrets decide what each tool may see (least
+    exposure, agent/v1 §10.3); parts an optional missing secret disabled are left out.
+    """
     bound: list[BoundTool] = []
-    needs = Needs(options.secrets, options.environment, options.tool_secrets)
     for tool in definition.tools:
         if (tool.part if tool.kind == "function" else f"tools.{tool.name}") in disabled:
             continue
-        if tool.kind == "function":
-            impl = options.tools[tool.name]
-            secrets, environment = exposed_to(agent, tool.part, needs)
+        double = options.doubles.get(tool.name)
+        if tool.kind == "function" or double is not None:
+            impl = double if double is not None else options.tools[tool.name]
+            secrets, environment = exposed_to(agent, tool.part, needs) if tool.kind == "function" else ({}, {})
             context = ToolContext(session_id, agent.name, params, secrets, environment)
 
-            async def invoke(args: dict[str, Any], impl: Any = impl, context: ToolContext = context) -> str:
+            async def invoke(args: dict[str, Any], impl: ToolImplementation = impl, context: ToolContext = context) -> str:
                 return to_text(await _maybe_await(impl(args, context)))
 
-            bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke))
+            if tool.kind == "function":
+                bound.append(BoundTool(tool.name, tool.description, tool.parameters, "function", invoke, tool.mcp))
+            else:
+                task = {
+                    "type": "object",
+                    "properties": {"prompt": {"type": "string", "description": "The task."}},
+                    "required": ["prompt"],
+                }
+                bound.append(BoundTool(tool.name, tool.description, task, "agent", invoke))
             continue
         if tool.kind == "remote":
             spec = fill_remote_secrets(tool.remote, needs.secrets, f'remote agent tool "{tool.name}"', needs.environment, agent.environment)

@@ -52,6 +52,7 @@ async def create_crew(
     handlers: HandlerRegistry | None = None,
     tools: dict[str, ToolImplementation] | None = None,
     member_tools: dict[str, dict[str, ToolImplementation]] | None = None,
+    doubles: dict[str, ToolImplementation] | None = None,
     approve: Approver | None = None,
     secrets: SecretResolver | None = None,
     extensions: dict[str, ExtensionApplier] | None = None,
@@ -76,7 +77,8 @@ async def create_crew(
     * `adapter`: the harness local members run on; `adapters`: a different one for some members, by name.
     * `handlers`: hook and guard handlers, for the crew and for every local member.
     * `tools`: function tool implementations shared by every local member; `member_tools`: for one
-      member, by member name then tool name, merged over `tools`.
+      member, by member name then tool name, merged over `tools`; `doubles`: stand-ins for local
+      members' tools by name (eval doubles; see `AgentOptions.doubles`).
     * `approve`, `secrets`, `environment`, `extensions`, `ignore_extensions`, `on_hook_error`: as for `create_agent`.
     * `workspace_root`: the root local members' workspaces are relative to (default the working directory).
     * `patterns`: the pattern strategies the host provides (default: `standard_patterns()`, which
@@ -134,6 +136,7 @@ async def create_crew(
                         adapter=member_adapter,
                         handlers=handlers,
                         tools={**(tools or {}), **(member_tools or {}).get(spec.name, {})},
+                        doubles=doubles or {},
                         approve=approve,
                         secrets=secrets,
                         environment=environment,

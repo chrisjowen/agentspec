@@ -1,0 +1,8 @@
+description: >-
+  A crew/v2 case starts one instance of a workflow: commands are doubled, the human gate answers from
+  fixtures.human, and the stage path, bindings, output and instance status are checked.
+subject: crew.yaml
+cases:
+  released: { passed: true, expectations: [true, true, true, true, true] }
+  release-denied: { passed: false, expectations: [true, true, false] }
+  build-fails: { passed: true, expectations: [true, true] }

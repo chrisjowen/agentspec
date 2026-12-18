@@ -41,6 +41,8 @@ export interface Needs {
   environment: EnvironmentResolver;
   /** The secrets each function-tool binding needs, by tool name: what the runtime's tool registry publishes. */
   toolSecrets?: Record<string, string[]> | undefined;
+  /** Parts a stand-in answers instead (eval doubles): a secret only they use is not needed. */
+  stoodIn?: ReadonlySet<string> | undefined;
 }
 
 /** What pre-flight found: what is missing, and the parts an optional missing secret disables, with why. */
@@ -58,11 +60,17 @@ const FILLED = /^(?:mcp|tools|members)\./;
  * runtime fills itself, as before declarations existed: an extension or handler that reads a
  * placeholder from its own block decides what a missing value means.
  */
-export function secretNeeds(agent: ResolvedAgent, toolSecrets: Record<string, string[]> = {}): Map<string, { optional: boolean; users: Set<string> }> {
+export function secretNeeds(
+  agent: ResolvedAgent,
+  toolSecrets: Record<string, string[]> = {},
+  stoodIn: ReadonlySet<string> = new Set(),
+): Map<string, { optional: boolean; users: Set<string> }> {
   const needs = new Map<string, { optional: boolean; users: Set<string> }>();
   for (const [name, need] of Object.entries(agent.secrets)) {
     const users = agent.secretsDeclared ? need.users : need.users.filter((u) => FILLED.test(u));
-    if (agent.secretsDeclared || users.length > 0) needs.set(name, { optional: need.optional, users: new Set(users) });
+    const live = users.filter((u) => !stoodIn.has(u));
+    if (users.length > 0 && live.length === 0) continue; // every part that uses it is answered by a stand-in
+    if (agent.secretsDeclared || live.length > 0) needs.set(name, { optional: need.optional, users: new Set(live) });
   }
   for (const tool of agent.tools) {
     if (tool.kind !== 'function') continue;
@@ -89,7 +97,7 @@ export function secretNeeds(agent: ResolvedAgent, toolSecrets: Record<string, st
  */
 export function preflight(agent: ResolvedAgent, needs: Needs): PreflightResult {
   const result: PreflightResult = { missing: [], disabled: new Map() };
-  for (const [name, need] of secretNeeds(agent, needs.toolSecrets)) {
+  for (const [name, need] of secretNeeds(agent, needs.toolSecrets, needs.stoodIn)) {
     if (needs.secrets(name) !== undefined) continue;
     if (!need.optional) result.missing.push({ name, kind: 'secret', users: [...need.users].sort() });
     else for (const part of need.users) result.disabled.set(part, `optional secret ${name} is not available`);
@@ -110,7 +118,7 @@ export function assertPreflight(agent: ResolvedAgent, needs: Needs): PreflightRe
 /** The values one part may see: the secrets and environment values whose users include it (least exposure, §10.3). */
 export function exposedTo(agent: ResolvedAgent, part: string, needs: Needs): { secrets: Record<string, string>; environment: Record<string, string> } {
   const out = { secrets: {} as Record<string, string>, environment: {} as Record<string, string> };
-  for (const [name, need] of secretNeeds(agent, needs.toolSecrets)) {
+  for (const [name, need] of secretNeeds(agent, needs.toolSecrets, needs.stoodIn)) {
     const value = need.users.has(part) ? needs.secrets(name) : undefined;
     if (value !== undefined) out.secrets[name] = value;
   }

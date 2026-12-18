@@ -1,0 +1,8 @@
+description: >-
+  A starter prompt supplies a case's input and params, defaults apply, every attempt of a repeated case is
+  reported, the case's model preferences are reported as requested, and a judge that throws fails its
+  expectation. The runner registers boom-judge, a judge that always throws.
+subject: config.yaml
+cases:
+  from-starter: { passed: false, attempts: 2, expectations: [true, true, true, true, false, false] }
+  two-turns: { passed: true, attempts: 1, expectations: [true, true] }

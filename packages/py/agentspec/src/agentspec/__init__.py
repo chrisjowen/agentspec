@@ -1,12 +1,20 @@
-"""agent/v1 and crew/v1 reference validator and lock-file resolver (Python port of packages/ts/agentspec)."""
+"""agent/v1, crew/v1 and evals/v1 reference validator and lock-file resolver (Python port of packages/ts/agentspec)."""
 
 from .agent_templates import AGENT_TEMPLATE_ROOTS, check_agent_templates, check_param_templates, has_param_template
 from .content import Content, FileContent, TreeContent, integrity_of
 from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, validate_crew
 from .declarations import ENV_REF, SECRET_REF, Declarations, EnvironmentNeed, SecretNeed, check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode
+from .evals import (
+    EvalsFieldResult,
+    EvalsValidation,
+    LoadedSuite,
+    beside_diagnostics,
+    evals_field_diagnostics,
+    validate_evals,
+)
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
-from .http_registry import HttpRegistry, SecretResolver, env_secrets
+from .http_registry import HttpRegistry, IndexVersion, SecretResolver, env_secrets
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -14,9 +22,11 @@ from .locations import (
     CREW_KEYS,
     ReferenceSite,
     crew_reference_sites,
+    evals_sites,
     reference_sites,
 )
 from .lock import Lock, LockEntry, LockResult, LockSpec, create_lock, parse_lock, resolve_pinned, serialize_lock
+from .metadata import MAX_ICON_BYTES, icon_problem, is_spdx_expression, metadata_diagnostics, unsafe_svg
 from .reference import (
     REGISTRY_KINDS,
     FileReference,
@@ -50,9 +60,13 @@ from .schemas import (
     SchemaIssue,
     agent_schema,
     crew_schema,
+    eval_report_schema,
+    evals_schema,
     extension_schema,
     handlers_schema,
     pattern_schema,
+    validate_eval_report_schema,
+    validate_evals_schema,
 )
 from .secret_set import EffectiveEntry, EffectiveSet, effective_set
 from .secrets import SecretFinding, find_secrets
@@ -95,6 +109,7 @@ __all__ = [
     "CREW_EVENTS",
     "CREW_KEYS",
     "ENV_REF",
+    "MAX_ICON_BYTES",
     "REGISTRY_KINDS",
     "SECRET_REF",
     "Access",
@@ -109,6 +124,8 @@ __all__ = [
     "EffectiveEntry",
     "EffectiveSet",
     "EnvironmentNeed",
+    "EvalsFieldResult",
+    "EvalsValidation",
     "ExtensionInfo",
     "FileContent",
     "FileReference",
@@ -117,6 +134,8 @@ __all__ = [
     "HandlerInfo",
     "HandlerKind",
     "HttpRegistry",
+    "IndexVersion",
+    "LoadedSuite",
     "Lock",
     "LockEntry",
     "LockResult",
@@ -148,6 +167,7 @@ __all__ = [
     "TreeContent",
     "ValidationResult",
     "agent_schema",
+    "beside_diagnostics",
     "canonical_reference",
     "check_agent_templates",
     "check_declarations",
@@ -162,14 +182,21 @@ __all__ = [
     "effective_set",
     "egress_diagnostics",
     "env_secrets",
+    "eval_report_schema",
+    "evals_field_diagnostics",
+    "evals_schema",
+    "evals_sites",
     "extension_schema",
     "find_secrets",
     "handlers_schema",
     "has_param_template",
     "holds",
     "host_match",
+    "icon_problem",
     "integrity_of",
     "is_exact_version",
+    "is_spdx_expression",
+    "metadata_diagnostics",
     "normalise_condition",
     "normalize_path",
     "override_diagnostics",
@@ -192,11 +219,15 @@ __all__ = [
     "satisfies",
     "select_version",
     "serialize_lock",
+    "unsafe_svg",
     "url_allowed",
     "url_host",
     "validate_agent",
     "validate_crew",
     "validate_document",
+    "validate_eval_report_schema",
+    "validate_evals",
+    "validate_evals_schema",
     "validate_file",
     "workspace_diagnostics",
 ]

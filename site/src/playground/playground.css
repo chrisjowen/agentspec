@@ -172,6 +172,15 @@ details.unused summary { cursor: pointer; font-size: .8rem; color: var(--accent)
 .avatar { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-family: var(--display); font-weight: 700; font-size: .8rem; color: var(--black); flex: none; }
 .chat-head .title { font-weight: 600; color: var(--white); font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-head .on { font-size: .74rem; color: var(--g4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: contain; display: block; }
+.maturity, .tag { display: inline-block; vertical-align: 1px; margin-left: .4rem; font-family: var(--font); font-size: .64rem; font-weight: 600; line-height: 1.5; padding: 0 .35rem; border-radius: 4px; }
+.maturity { letter-spacing: .04em; text-transform: uppercase; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+.maturity[data-maturity='stable'] { color: var(--native); border-color: color-mix(in srgb, var(--native) 45%, transparent); }
+.maturity[data-maturity='experimental'] { color: var(--emulated); border-color: color-mix(in srgb, var(--emulated) 45%, transparent); }
+.maturity[data-maturity='deprecated'] { color: var(--unsupported); border-color: color-mix(in srgb, var(--unsupported) 45%, transparent); }
+.tag { font-weight: 500; color: var(--g3); background: var(--sunk); border: 1px solid var(--rule); }
+.empty .badges { margin: 0 0 .6rem; }
+.empty .badges > :first-child { margin-left: 0; }
 .btn { border: 1px solid var(--rule); background: transparent; color: var(--g2); border-radius: 7px; padding: .3rem .6rem; font-size: .8rem; display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
 .btn:hover { border-color: var(--g4); color: var(--white); }
 .btn[data-primary] { background: var(--accent); border-color: var(--accent); color: var(--black); font-weight: 600; }
@@ -259,6 +268,11 @@ details.unused summary { cursor: pointer; font-size: .8rem; color: var(--accent)
 .send:disabled { background: var(--g6); color: var(--g4); cursor: not-allowed; }
 .composer .hint { font-size: .72rem; color: var(--g4); display: flex; gap: .8rem; flex-wrap: wrap; }
 .composer .hint[data-blocked] { color: var(--unsupported); }
+.starters { display: flex; gap: .35rem; flex-wrap: wrap; align-items: center; font-size: .72rem; color: var(--g4); }
+.starters[hidden] { display: none; }
+.starters > span { margin-right: .15rem; }
+.starters .chip { border-style: solid; border-color: var(--rule); color: var(--g1); background: var(--sunk); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.starters .chip:disabled { opacity: .45; cursor: not-allowed; }
 
 /* ------------------------------------------------ trace */
 .filters { display: flex; gap: .3rem; padding: .5rem .75rem; border-bottom: 1px solid var(--rule); overflow-x: auto; scrollbar-width: none; }

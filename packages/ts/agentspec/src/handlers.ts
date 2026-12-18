@@ -2,8 +2,8 @@ import type { ValidateFunction } from 'ajv/dist/2020.js';
 import { compileForeignSchema, schemaIssues, validateHandlersSchema, type SchemaIssue } from './schemas.ts';
 import { isObject } from './locations.ts';
 
-/** Where a handler may be used: hooks, guards, and (crew/v2) gate deciders. */
-export type HandlerKind = 'hook' | 'guard' | 'gate';
+/** Where a handler may be used: hooks, guards, (crew/v2) gate deciders and (evals/v1) judges. */
+export type HandlerKind = 'hook' | 'guard' | 'gate' | 'judge';
 
 /** What a runtime publishes about one registered handler. */
 export interface HandlerInfo {

@@ -70,3 +70,24 @@ environment:
 persona:
   name: Sam
   tone: friendly and brief
+
+metadata:
+  title: Support Desk
+  owner: { name: agentspec examples, url: https://github.com/chrisjowen/agentspec }
+  license: Apache-2.0
+  tags: [support, e-commerce, refunds]
+  icon: file:./icon.svg
+  links:
+    repository: https://github.com/chrisjowen/agentspec
+  maturity: beta
+  starter_prompts:
+    - id: where-is-my-order
+      label: Where is my order?
+      prompt: Where is order 123?
+    - id: damaged-delivery
+      label: Damaged delivery
+      prompt: My order 123 arrived damaged. What can you do?
+      params: { store: Acme Outfitters }
+
+# Example inputs and the behaviour expected of them; runtimes ignore this. Run: agentspec eval
+evals: [file:./evals/refunds.yaml]

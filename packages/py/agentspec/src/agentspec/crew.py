@@ -13,6 +13,7 @@ from ._jsregex import js_regex
 from .content import content_file
 from .declarations import check_declarations
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
+from .evals import bad_evals_pointers, beside_diagnostics
 from .handlers import HandlerCatalog, handler_with_validator
 from .locations import (
     CREW_EVENTS,
@@ -108,6 +109,8 @@ def validate_crew(
     registry: RegistryResolver | None = None,
     handlers: HandlerCatalog | None = None,
     lock: Lock | None = None,
+    evals_lock: Lock | None = None,
+    ignore_evals: bool = False,
 ) -> ValidationResult:
     """Validate a parsed crew/v1 document (options as for validate_agent)."""
     diagnostics: list[Diagnostic] = []
@@ -143,6 +146,7 @@ def validate_crew(
         except ReferenceParseError as error:
             add(error.code, site.pointer, error.message)
             bad_references.add(site.pointer)
+    bad_references.update(bad_evals_pointers(doc))
     if base_dir is not None:
         for ptr, ref in references:
             if not isinstance(ref, FileReference) or ptr == "/pattern":
@@ -275,7 +279,11 @@ def validate_crew(
         try:
             validator = compile_foreign_schema(loaded.schema)
         except SchemaCompileError as error:
-            add("pattern-invalid", f"{at}/pattern", f'{ref.raw}: the schema for "{loaded.block}" does not compile: {error}')
+            add(
+                "pattern-invalid",
+                f"{at}/pattern",
+                f'{ref.raw}: the schema for "{loaded.block}" does not compile: {error}',
+            )
             return
         nested[ref.raw] = loaded
         for key in spec:
@@ -307,7 +315,11 @@ def validate_crew(
 
     # Events.
     events: dict[str, None] = dict.fromkeys(
-        [*CREW_EVENTS, *(pattern.events if pattern is not None else []), *(e for n in nested.values() for e in n.events)]
+        [
+            *CREW_EVENTS,
+            *(pattern.events if pattern is not None else []),
+            *(e for n in nested.values() for e in n.events),
+        ]
     )
     for section in ("hooks", "guards"):
         by_event = doc.get(section)
@@ -330,6 +342,7 @@ def validate_crew(
     # Secrets, declared secrets and environment, and members' workspace overrides.
     for finding in find_secrets(doc):
         add(finding.code, finding.pointer, finding.message)
+    diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
     declarations, declared = check_declarations(doc, handlers)
     for d in [*declared, *override_diagnostics(doc)]:
         add(d.code, d.pointer, d.message)

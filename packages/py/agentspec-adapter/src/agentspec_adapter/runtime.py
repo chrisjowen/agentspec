@@ -41,7 +41,7 @@ from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
 from .preflight import EnvironmentResolver, Needs, SecretResolver, assert_preflight, fill_server
 from .remote import RemoteOptions
 from .session_agent import agent_for_session
-from .session_tools import build_tools
+from .tool_binding import bind_tools
 from .types import ResolvedAgent, WorkspaceSpec
 from .workspace import Gate, WorkspaceGuard, arguments_of
 
@@ -95,6 +95,9 @@ class AgentOptions:
     handlers: HandlerRegistry = field(default_factory=HandlerRegistry)
     #: Implementations of the agent's function tools (including tool-set tools), by name.
     tools: dict[str, ToolImplementation] = field(default_factory=dict)
+    #: Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation,
+    #: sub-agent or remote agent (eval doubles). A doubled sub-agent is not bound.
+    doubles: dict[str, ToolImplementation] = field(default_factory=dict)
     #: Decides guard `ask` verdicts. Without one, `ask` denies.
     approve: Approver | None = None
     #: Fills `${secret:NAME}` placeholders. Defaults to environment variables.
@@ -126,6 +129,7 @@ async def create_agent(
     *,
     handlers: HandlerRegistry | None = None,
     tools: dict[str, ToolImplementation] | None = None,
+    doubles: dict[str, ToolImplementation] | None = None,
     approve: Approver | None = None,
     secrets: SecretResolver | None = None,
     extensions: dict[str, ExtensionApplier] | None = None,
@@ -154,6 +158,7 @@ async def create_agent(
         adapter=adapter,
         handlers=handlers or HandlerRegistry(),
         tools=tools or {},
+        doubles=doubles or {},
         approve=approve,
         secrets=secrets or os.environ.get,
         extensions=extensions or {},
@@ -213,7 +218,11 @@ class Agent:
         issues.extend(i for i in unsupported_issues(definition, options.adapter.capabilities) if i.part.startswith("workspace."))
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
-        missing = [t.name for t in definition.tools if t.kind == "function" and t.name not in options.tools]
+        missing = [
+            t.name
+            for t in definition.tools
+            if t.kind == "function" and t.name not in options.tools and t.name not in options.doubles
+        ]
         if missing:
             raise BindingError(f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}")
         # Pre-flight: every required secret and environment value now, all missing ones at once. Sessions fill their own copies.
@@ -229,7 +238,11 @@ class Agent:
             lock=definition.lock,
         )
         instrumented = bind_instrumentation(options.instrumentation, target)
-        sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
+        sub_agents = {
+            t.name: cls.bind(t.agent, options)
+            for t in definition.tools
+            if t.kind == "agent" and t.name not in options.doubles
+        }
         notices = [
             *workspace_notices(definition, options.adapter.capabilities),
             *(UnsupportedIssue(part, "/" + part.replace(".", "/", 1), f"disabled: {reason}") for part, reason in checked.disabled.items()),
@@ -322,7 +335,7 @@ class Agent:
         )
         prompt = self._prompt(definition, params)
         bound = [
-            *build_tools(self.definition, definition, session_id, params, workspace, disabled, self._options, self._sub_agents),
+            *self._tools(definition, session_id, params, workspace, disabled),
             *(tools or []),
         ]
         servers = []
@@ -383,6 +396,21 @@ class Agent:
                 if effect.prompt:
                     parts.append(effect.prompt)
         return "\n\n".join(parts)
+
+    def _tools(
+        self, definition: ResolvedAgent, session_id: str, params: dict[str, Any], workspace: WorkspaceGuard, disabled: dict[str, str]
+    ) -> list[BoundTool]:
+        return bind_tools(
+            definition,
+            session_id,
+            params,
+            agent=self.definition,
+            options=self._options,
+            sub_agents=self._sub_agents,
+            needs=_needs(self._options),
+            workspace=workspace,
+            disabled=disabled,
+        )
 
 
 class AgentSession:
@@ -447,4 +475,4 @@ class AgentSession:
 
 
 def _needs(options: AgentOptions) -> Needs:
-    return Needs(options.secrets, options.environment, options.tool_secrets)
+    return Needs(options.secrets, options.environment, options.tool_secrets, frozenset(f"tools.{name}" for name in options.doubles))

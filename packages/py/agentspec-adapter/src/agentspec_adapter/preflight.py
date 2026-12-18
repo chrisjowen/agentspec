@@ -52,6 +52,8 @@ class Needs:
     environment: EnvironmentResolver
     #: The secrets each function-tool binding needs, by tool name: what the runtime's tool registry publishes.
     tool_secrets: dict[str, list[str]] = field(default_factory=dict)
+    #: Parts a stand-in answers instead (eval doubles): a secret only they use is not needed.
+    stood_in: frozenset[str] = frozenset()
 
 
 @dataclass(slots=True)
@@ -72,7 +74,9 @@ class _Need:
 _FILLED = re.compile(r"^(?:mcp|tools|members)\.")
 
 
-def secret_needs(agent: ResolvedAgent, tool_secrets: dict[str, list[str]] | None = None) -> dict[str, _Need]:
+def secret_needs(
+    agent: ResolvedAgent, tool_secrets: dict[str, list[str]] | None = None, stood_in: frozenset[str] = frozenset()
+) -> dict[str, _Need]:
     """Every secret an agent needs, by name: its declared or derived set plus its tool bindings' secrets.
 
     A file that declares its secrets needs every declared one; an undeclared file needs only the
@@ -81,8 +85,11 @@ def secret_needs(agent: ResolvedAgent, tool_secrets: dict[str, list[str]] | None
     needs: dict[str, _Need] = {}
     for name, need in agent.secrets.items():
         users = need.users if agent.secrets_declared else [u for u in need.users if _FILLED.match(u)]
-        if agent.secrets_declared or users:
-            needs[name] = _Need(need.optional, dict.fromkeys(users))
+        live = [u for u in users if u not in stood_in]
+        if users and not live:
+            continue  # every part that uses it is answered by a stand-in
+        if agent.secrets_declared or live:
+            needs[name] = _Need(need.optional, dict.fromkeys(live))
     for tool in agent.tools:
         if tool.kind != "function":
             continue
@@ -103,7 +110,7 @@ def preflight(agent: ResolvedAgent, needs: Needs) -> PreflightResult:
     A required one that is missing is reported; an optional one disables the parts that use it.
     """
     result = PreflightResult()
-    for name, need in secret_needs(agent, needs.tool_secrets).items():
+    for name, need in secret_needs(agent, needs.tool_secrets, needs.stood_in).items():
         if needs.secrets(name) is not None:
             continue
         if not need.optional:
@@ -167,7 +174,7 @@ def exposed_to(agent: ResolvedAgent, part: str, needs: Needs) -> tuple[dict[str,
     """The secrets and environment values one part may see: those whose users include it (least exposure, §10.3)."""
     secrets: dict[str, str] = {}
     environment: dict[str, str] = {}
-    for name, need in secret_needs(agent, needs.tool_secrets).items():
+    for name, need in secret_needs(agent, needs.tool_secrets, needs.stood_in).items():
         value = needs.secrets(name) if part in need.users else None
         if value is not None:
             secrets[name] = value
