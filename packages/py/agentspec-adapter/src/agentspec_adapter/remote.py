@@ -484,7 +484,7 @@ class _HttpConnection:
         if "json" not in response.headers.get("content-type", ""):
             return RemoteReply(response.text)
         body = response.json()
-        if not isinstance(body, dict) or body.get("output") is None:
+        if not isinstance(body, dict) or "output" not in body:
             raise RemoteAgentError(f'the remote agent at {url} answered JSON without an "output"')
         # A JSON value other than a string is the remote agent's structured output.
         out, context = body["output"], body["context_id"] if isinstance(body.get("context_id"), str) else None

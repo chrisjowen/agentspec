@@ -368,7 +368,7 @@ class HttpConnection implements RemoteConnection {
     const body = await response.text();
     if (!(response.headers.get('content-type') ?? '').includes('json')) return { text: body };
     const json = JSON.parse(body) as Json;
-    if (json.output === undefined || json.output === null) throw new RemoteAgentError(`the remote agent at ${this.#spec.url} answered JSON without an "output"`);
+    if (!Object.hasOwn(json, 'output')) throw new RemoteAgentError(`the remote agent at ${this.#spec.url} answered JSON without an "output"`);
     // A JSON value other than a string is the remote agent's structured output.
     const structured = typeof json.output === 'string' ? {} : { output: json.output as unknown };
     return { text: typeof json.output === 'string' ? json.output : JSON.stringify(json.output), ...structured, ...(typeof json.context_id === 'string' ? { contextId: json.context_id } : {}) };

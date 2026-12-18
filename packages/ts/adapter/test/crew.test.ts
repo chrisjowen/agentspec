@@ -77,6 +77,24 @@ describe('remote agents', () => {
     assert.ok(reply.contextId);
   });
 
+  it('treats a present null "output" from a plain HTTP agent as its structured output, not an error', async () => {
+    const connection = await connectRemote(
+      { protocol: 'http', url: 'https://example.invalid/http', headers: {} },
+      { fetch: async () => new Response(JSON.stringify({ output: null }), { headers: { 'content-type': 'application/json' } }) },
+    );
+    const reply = await connection.send('null please');
+    assert.equal(reply.text, 'null');
+    assert.equal(reply.output, null);
+  });
+
+  it('still refuses a plain HTTP agent that answers JSON with no "output" key at all', async () => {
+    const connection = await connectRemote(
+      { protocol: 'http', url: 'https://example.invalid/http', headers: {} },
+      { fetch: async () => new Response(JSON.stringify({ status: 'ok' }), { headers: { 'content-type': 'application/json' } }) },
+    );
+    await assert.rejects(connection.send('no output'), /answered JSON without an "output"/);
+  });
+
   it('calls one MCP tool with the task in its argument', async () => {
     const calls: unknown[] = [];
     const client: McpToolClient = {

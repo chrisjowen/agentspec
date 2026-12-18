@@ -348,6 +348,22 @@ async def test_http_and_mcp_remotes() -> None:
         )
 
 
+async def test_a_plain_http_agent_answering_a_present_null_output_is_not_an_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body["input"] == "no output":
+            return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(200, json={"output": None})
+
+    options = RemoteOptions(http=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    connection = await connect_remote(RemoteSpec("http", url="http://agent/json"), options)
+    reply = await connection.send("null please")
+    assert reply.text == "null"
+    assert reply.output is None
+    with pytest.raises(RemoteAgentError, match='answered JSON without an "output"'):
+        await connection.send("no output")
+
+
 async def _ready(value: Any) -> Any:
     return value
 
