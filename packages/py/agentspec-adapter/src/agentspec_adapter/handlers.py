@@ -1,11 +1,11 @@
-"""The named hook and guard handlers a host registers."""
+"""The named hook, guard and gate handlers a host registers."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypeAlias
+from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from agentspec import HandlerCatalog, HandlerInfo
 
@@ -56,6 +56,9 @@ class PolicyEvent:
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]
 HookHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "Awaitable[None] | None"]
 
+if TYPE_CHECKING:
+    from .human import GateHandler
+
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
@@ -63,6 +66,7 @@ _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 class _Registered:
     guard: GuardHandler | None = None
     hook: HookHandler | None = None
+    gate: GateHandler | None = None
     description: str | None = None
     schema: dict[str, Any] | None = None
 
@@ -81,6 +85,15 @@ class HandlerRegistry:
         self._entry(name, description, schema).hook = handler
         return self
 
+    def gate(self, name: str, handler: GateHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+        """Register a gate decider (human@1's `handler:<name>`)."""
+        self._entry(name, description, schema).gate = handler
+        return self
+
+    def get_gate(self, name: str) -> GateHandler | None:
+        entry = self._handlers.get(name)
+        return entry.gate if entry else None
+
     def get_guard(self, name: str) -> GuardHandler | None:
         entry = self._handlers.get(name)
         return entry.guard if entry else None
@@ -93,7 +106,7 @@ class HandlerRegistry:
         """The handlers/v1 catalogue for validation."""
         catalog: HandlerCatalog = {}
         for name, entry in self._handlers.items():
-            info: HandlerInfo = {"kinds": [kind for kind, fn in (("hook", entry.hook), ("guard", entry.guard)) if fn is not None]}
+            info: HandlerInfo = {"kinds": [kind for kind, fn in (("hook", entry.hook), ("guard", entry.guard), ("gate", entry.gate)) if fn is not None]}
             if entry.description is not None:
                 info["description"] = entry.description
             if entry.schema is not None:

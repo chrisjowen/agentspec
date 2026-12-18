@@ -9,11 +9,26 @@ projects:
     adapter-claude-agent-sdk: packages/ts/adapter-claude-agent-sdk
     adapter-pi: packages/ts/adapter-pi
     kest: packages/ts/kest
+    pattern-orchestrator: packages/ts/pattern-orchestrator
+    pattern-committee: packages/ts/pattern-committee
+    pattern-parallel: packages/ts/pattern-parallel
+    pattern-hierarchy: packages/ts/pattern-hierarchy
+    pattern-review: packages/ts/pattern-review
+    pattern-loop: packages/ts/pattern-loop
+    pattern-human: packages/ts/pattern-human
+    pattern-supervisor: packages/ts/pattern-supervisor
     py-agentspec: packages/py/agentspec
     py-adapter: packages/py/agentspec-adapter
     py-adapter-deepagents: packages/py/agentspec-deepagents
     py-adapter-claude-agent-sdk: packages/py/agentspec-claude-agent-sdk
     py-kest: packages/py/agentspec-kest
+    py-pattern-orchestrator: packages/py/agentspec-pattern-orchestrator
+    py-pattern-committee: packages/py/agentspec-pattern-committee
+    py-pattern-parallel: packages/py/agentspec-pattern-parallel
+    py-pattern-hierarchy: packages/py/agentspec-pattern-hierarchy
+    py-pattern-review: packages/py/agentspec-pattern-review
+    py-pattern-loop: packages/py/agentspec-pattern-loop
+    py-pattern-human: packages/py/agentspec-pattern-human
     playground: playground
     example-firstmate: examples/firstmate
     site: site

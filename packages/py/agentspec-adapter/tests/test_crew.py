@@ -8,11 +8,13 @@ import pytest
 
 from agentspec import DirectoryRegistry
 from agentspec_adapter import (
+    BindingError,
     CrewEvent,
     CrewLimitError,
     HarnessTurn,
     McpCallResult,
     McpTool,
+    PatternRegistry,
     RemoteAgentError,
     RemoteOptions,
     RemoteSpec,
@@ -21,9 +23,10 @@ from agentspec_adapter import (
     create_crew,
     crew_capability_table,
     parse_duration,
-    parse_vote,
+    pattern_package,
+    register_pattern,
     remote_spec,
-    tally,
+    standard_patterns,
     task_argument,
 )
 from agentspec_adapter.conformance import REGISTRY_DIR, ScriptedModel, start_fake_remote
@@ -40,14 +43,26 @@ def test_durations_and_remote_specs() -> None:
     assert spec == RemoteSpec(protocol="a2a", headers={"X": "1"}, card="https://x/card", bearer="${secret:T}", timeout_ms=2_000)
 
 
-def test_votes() -> None:
-    assert parse_vote("Approve - fine by me.", ["approve", "reject"]) == "approve"
-    assert parse_vote("I lean to\nreject, then approve", ["approve", "reject"]) == "reject"
-    assert parse_vote("pre-approve", ["approve"]) is None
-    assert tally({"a": "x", "b": "x", "c": "y"}, "majority", ["x", "y"]).winner == "x"
-    assert tally({"a": "x", "b": "y"}, "majority", ["x", "y"]).leading == ["x", "y"]
-    assert tally({"a": "x", "b": None}, "unanimous", ["x"]).winner is None
-    assert tally({"a": "x", "b": "y", "c": None}, "plurality", ["x", "y"]).winner is None
+def test_pattern_discovery() -> None:
+    assert PatternRegistry().get("loop", 1) is None
+    found = standard_patterns().get("loop", 1)
+    assert found is not None and found.id == "loop"
+    assert standard_patterns().get("no-such-pattern", 1) is None
+    echo = type("Echo", (), {"id": "echo-test", "major": 1})()
+    register_pattern(echo)
+    assert standard_patterns().get("echo-test", 1) is echo
+    assert PatternRegistry().get("echo-test", 1) is None
+    assert pattern_package("loop") == "agentspec-pattern-loop"
+
+
+async def test_a_pattern_with_no_installed_package_names_the_package(tmp_path: Path) -> None:
+    (tmp_path / "a.yaml").write_text("spec: agent/v1\nname: a\nprompt: A.\n")
+    (tmp_path / "debate").mkdir()
+    (tmp_path / "debate/pattern.yaml").write_text("spec: pattern/v1\nid: debate\nversion: 1.0.0\nblock: debate\nschema: {}\n")
+    crew = {"spec": "crew/v1", "name": "c", "pattern": "loop@1", "members": {"a": {"agent": "file:./a.yaml"}}, "loop": {"max_iterations": 2, "body": {"pattern": "file:./debate", "debate": {}}}}
+    (tmp_path / "crew.yaml").write_text(json.dumps(crew))
+    with pytest.raises(BindingError, match=r"no runner is registered for pattern debate@1 \(file:\./debate\); install agentspec-pattern-debate"):
+        await create_crew(tmp_path / "crew.yaml", ReferenceAdapter(ScriptedModel()), registry=REGISTRY)
 
 
 def test_task_argument() -> None:

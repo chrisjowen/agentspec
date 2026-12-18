@@ -1,0 +1,144 @@
+"""The fake model backend, the fake remote agent and the scenario files every conformance runner shares."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from agentspec import parse_yaml
+
+from ..adapter import HarnessAdapter
+
+#: The repository's conformance directory.
+CONFORMANCE_DIR = Path(__file__).resolve().parents[6] / "conformance"
+
+
+@dataclass(slots=True)
+class ScriptedToolCall:
+    name: str
+    args: dict[str, Any]
+    #: The MCP server key, for MCP tools; the fake maps it to the harness's tool name.
+    mcp: str | None = None
+
+
+@dataclass(slots=True)
+class ScriptStep:
+    """One model response: final text, or tool calls."""
+
+    text: str | None = None
+    tool_calls: list[ScriptedToolCall] | None = None
+
+
+@dataclass
+class ScriptedModel:
+    """The fake model backend every adapter's conformance test wires in. Responses are shared by a session and its sub-agents."""
+
+    _steps: list[ScriptStep] = field(default_factory=list)
+    _ids: int = 0
+    #: Number of model calls answered.
+    calls: int = 0
+    #: Tool result texts delivered to the model.
+    seen: list[str] = field(default_factory=list)
+    #: System prompts the model was given.
+    system_prompts: list[str] = field(default_factory=list)
+    #: Skills the harness made visible to the model.
+    skills: set[str] = field(default_factory=set)
+
+    def push(self, steps: list[dict[str, Any]]) -> None:
+        for step in steps:
+            calls = step.get("tool_calls")
+            self._steps.append(
+                ScriptStep(
+                    text=step.get("text"),
+                    tool_calls=[ScriptedToolCall(c["name"], c.get("args") or {}, c.get("mcp")) for c in calls] if calls else None,
+                )
+            )
+
+    def next(self) -> ScriptStep:
+        """The next response. An exhausted script answers with a marker text."""
+        self.calls += 1
+        return self._steps.pop(0) if self._steps else ScriptStep(text="[script exhausted]")
+
+    @property
+    def pending(self) -> int:
+        return len(self._steps)
+
+    def id(self) -> str:
+        """A fresh tool call id."""
+        self._ids += 1
+        return f"call_{self._ids}"
+
+    def saw_tool_result(self, text: str) -> None:
+        self.seen.append(text)
+
+    def saw_system_prompt(self, text: str) -> None:
+        if text not in self.system_prompts:
+            self.system_prompts.append(text)
+
+    def saw_skill(self, name: str) -> None:
+        self.skills.add(name)
+
+
+AdapterFactory = Callable[[ScriptedModel], HarnessAdapter]
+
+
+def scenario_files(directory: Path | None = None) -> list[Path]:
+    return sorted((directory or CONFORMANCE_DIR / "scenarios").glob("*.yaml"))
+
+
+class ConformanceFailure(AssertionError):
+    pass
+
+
+def _check(condition: bool, message: str) -> None:
+    if not condition:
+        raise ConformanceFailure(message)
+
+
+@dataclass
+class FakeRemote:
+    """The fake remote agent (fixtures/a2a-server.mjs), started for a scenario."""
+
+    #: Its base URL; the agent card is at `<url>/.well-known/agent-card.json`.
+    url: str
+    process: asyncio.subprocess.Process
+
+    async def received(self) -> list[dict[str, Any]]:
+        """What it was sent so far: `[{method, text, auth, contextId}]`."""
+        async with httpx.AsyncClient() as client:
+            return (await client.get(f"{self.url}/_received")).json()
+
+    async def stop(self) -> None:
+        if self.process.returncode is None:
+            self.process.terminate()
+            await self.process.wait()
+
+
+async def start_fake_remote() -> FakeRemote:
+    """Start the fake A2A/HTTP remote agent on a free local port (needs `node`)."""
+    node = shutil.which("node")
+    if node is None:
+        raise RuntimeError("the fake remote agent needs node on PATH")
+    process = await asyncio.create_subprocess_exec(
+        node, str(CONFORMANCE_DIR / "fixtures" / "a2a-server.mjs"), stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE
+    )
+    assert process.stdout is not None
+    line = (await asyncio.wait_for(process.stdout.readline(), 30)).decode().strip()
+    if not line.startswith("ready "):
+        process.kill()
+        await process.wait()
+        raise RuntimeError(f"the fake remote agent did not start ({process.returncode}): {line!r}")
+    return FakeRemote(line[len("ready ") :].strip(), process)
+
+
+def _parse(file: Path, text: str) -> dict[str, Any]:
+    parsed = parse_yaml(text)
+    if parsed.diagnostics:
+        raise ValueError(f"{file}: {parsed.diagnostics[0].message}")
+    return parsed.value

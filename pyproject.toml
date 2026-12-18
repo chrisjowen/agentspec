@@ -22,7 +22,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["E501", "SIM102", "RUF012"]  # long lines are message strings; the formatter wraps code
 
 [tool.ruff.lint.isort]
-known-first-party = ["agentspec", "agentspec_adapter", "agentspec_deepagents", "agentspec_claude_agent_sdk", "agentspec_kest", "helpers", "kest_helpers", "reference_adapter"]
+known-first-party = ["agentspec", "agentspec_adapter", "agentspec_deepagents", "agentspec_claude_agent_sdk", "agentspec_kest", "agentspec_pattern_committee", "agentspec_pattern_hierarchy", "agentspec_pattern_human", "agentspec_pattern_loop", "agentspec_pattern_orchestrator", "agentspec_pattern_parallel", "agentspec_pattern_review", "helpers", "kest_helpers", "reference_adapter"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
