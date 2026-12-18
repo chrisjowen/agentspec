@@ -144,7 +144,9 @@ def test_sends_the_bearer_token_from_a_secret_and_only_from_a_secret(authed, tmp
     def secrets(name: str) -> str | None:
         return TOKEN if name == "REMOTE_REGISTRY_TOKEN" else None
 
-    with_token = HttpRegistry(authed.url, cache_dir=tmp_path / "a", token_secret="REMOTE_REGISTRY_TOKEN", secrets=secrets)
+    with_token = HttpRegistry(
+        authed.url, cache_dir=tmp_path / "a", token_secret="REMOTE_REGISTRY_TOKEN", secrets=secrets
+    )
     assert with_token.resolve(ref("prompts://remote/greeting@1")).version == "1.0.0"
     auths = [r["auth"] for r in authed.received()]
     assert auths and all(a == f"Bearer {TOKEN}" for a in auths)
@@ -163,7 +165,9 @@ def test_sends_the_bearer_token_from_a_secret_and_only_from_a_secret(authed, tmp
 
 
 def test_rejects_a_registry_the_chain_does_not_know(server, tmp_path) -> None:
-    chain = registry_chain_from({"default": "remote", "registries": {"remote": {"url": server.url}}}, cache_dir=tmp_path)
+    chain = registry_chain_from(
+        {"default": "remote", "registries": {"remote": {"url": server.url}}}, cache_dir=tmp_path
+    )
     with pytest.raises(ResolveError, match=r'"elsewhere".*configured: remote') as error:
         chain.resolve(ref("skills://elsewhere/code-review@1"))
     assert error.value.code == "unknown-registry"
