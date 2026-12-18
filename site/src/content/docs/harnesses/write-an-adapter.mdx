@@ -30,7 +30,7 @@ export const myHarness: HarnessAdapter = {
 | Member | Job |
 | --- | --- |
 | `capabilities` | A `CapabilityMatrix` that marks every part of `agent/v1` as `native`, `emulated` or `unsupported`, with a note on how. |
-| `crew` | The harness's [crew capabilities](/crews/harnesses/#crew-capabilities): `native_subagents`, `parallel_sessions`, `structured_output`, `streaming`, `cost_reporting`. Claim only what the adapter does. |
+| `crew` | The harness's [crew capabilities](/crews/harnesses/#crew-capabilities): `native_subagents`, `parallel_sessions`, `structured_output`, `streaming`, `cost_reporting`, and the optional `delegate_usage_reporting`. Claim only what the adapter does. |
 | `prepare(agent)` | Throw `UnsupportedFeatureError` (via `assertSupported`) for every part the harness cannot carry, and `BindingError` if no preferred model can be served. Never drop a part. |
 | `createSession(plan)` | Open a harness session from the plan and return `send` and `close`. |
 
