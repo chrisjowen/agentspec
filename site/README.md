@@ -5,7 +5,7 @@ The docs and marketing site, built with [Astro Starlight](https://starlight.astr
 ```sh
 npx moon run site:dev        # http://127.0.0.1:4321 with live reload
 npx moon run site:preview    # build, then serve dist/ (search only works here)
-npx moon run site:check      # typecheck scripts, build, validate every YAML example
+npx moon run site:check      # typecheck scripts, test, build, validate every YAML example
 ```
 
 ## Pages that come from the repository

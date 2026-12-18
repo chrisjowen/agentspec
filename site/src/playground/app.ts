@@ -5,6 +5,7 @@
  * and hooks, each model call's cost, and the guards' `ask`s, which wait for the visitor.
  */
 import { parse as parseYaml } from 'yaml';
+import { checkAnswer } from '../lib/check-answer.ts';
 
 type Json = Record<string, any>;
 type HarnessId = 'claude-agent-sdk' | 'pi' | 'deepagents';
@@ -296,6 +297,8 @@ async function refreshStatus(): Promise<void> {
     if (status !== 200) throw new Error(String(status));
     S.status = body;
     S.reachable = true;
+    // The runner is back after being away: check the files it could not check then.
+    if (!S.check && !S.checking) scheduleCheck(0);
     if (S.models.length === 0) {
       S.models = body.models as Model[];
       renderToolbar();
@@ -319,9 +322,12 @@ async function runCheck(): Promise<void> {
   try {
     const { status, body } = await api('/check', { method: 'POST', body: JSON.stringify(runBody()) });
     if (seq !== S.checkSeq) return;
-    if (status === 200) S.check = body as Check;
-    else S.check = { ok: false, stage: 'invalid', problems: [{ file: P().main, code: 'request', pointer: '', message: String(body.error ?? `the runner answered ${status}`) }], bindings: [], clamped: [] };
-    S.reachable = true;
+    const answer = checkAnswer<Check>(status, body);
+    if (answer.kind === 'check') S.check = answer.check;
+    else if (answer.kind === 'request') S.check = { ok: false, stage: 'invalid', problems: [{ file: P().main, code: 'request', pointer: '', message: answer.message }], bindings: [], clamped: [] };
+    else S.check = undefined;
+    // A 502 from the ingress while the runner restarts is the runner being away, not a problem with the files.
+    S.reachable = answer.kind !== 'unreachable';
   } catch {
     if (seq !== S.checkSeq) return;
     S.reachable = false;
