@@ -97,6 +97,8 @@ export function catalogueOf(doc: unknown, entry: string, locale?: string): Catal
   const m = isObject(doc.metadata) ? doc.metadata : {};
   const defaultLocale = typeof m.default_locale === 'string' ? m.default_locale : 'en';
   const icon = iconOf(m.icon, entry);
+  const owner = ownerOf(m.owner);
+  const links = linksOf(m.links);
   const starters = Array.isArray(m.starter_prompts) ? m.starter_prompts : [];
   return {
     name: doc.name,
@@ -105,9 +107,9 @@ export function catalogueOf(doc: unknown, entry: string, locale?: string): Catal
     locale: locale ?? defaultLocale,
     tags: Array.isArray(m.tags) ? m.tags.filter((t): t is string => typeof t === 'string') : [],
     ...(typeof m.maturity === 'string' && MATURITY.has(m.maturity) ? { maturity: m.maturity as NonNullable<Catalogue['maturity']> } : {}),
-    ...(ownerOf(m.owner) ? { owner: ownerOf(m.owner) } : {}),
+    ...(owner ? { owner } : {}),
     ...(typeof m.license === 'string' ? { license: m.license } : {}),
-    ...(linksOf(m.links) ? { links: linksOf(m.links) } : {}),
+    ...(links ? { links } : {}),
     ...(icon ? { icon } : {}),
     starterPrompts: starters.flatMap((s: unknown, index) => {
       if (!isObject(s)) return [];

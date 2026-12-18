@@ -33,7 +33,9 @@ async def _loop(model: ScriptedModel, plan: SessionPlan, tools: list[BoundTool],
         for call in step.tool_calls:
             sub = next((s for s in plan.subagents if s.name == call.name), None)
             tool = next((t for t in tools if t.name == call.name and (call.mcp is None or t.mcp == call.mcp)), None)
-            info = ToolCallInfo(call.name, call.name, call.args, tool.mcp if tool is not None and tool.mcp is not None else call.mcp)
+            info = ToolCallInfo(
+                call.name, call.name, call.args, tool.mcp if tool is not None and tool.mcp is not None else call.mcp
+            )
             if sub is None and tool is None:
                 model.saw_tool_result(f"unknown tool {call.name}")
                 continue

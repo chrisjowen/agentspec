@@ -106,7 +106,9 @@ async def run_evals(
             begun = time.monotonic()
             outcome = await _attempt(subject, c, host, handlers, adapter)
             timeout_ms = judge_timeout_ms if judge_timeout_ms is not None else host.judge_timeout_ms
-            expectations = [await check(e, i, ExpectContext(c, outcome, handlers, timeout_ms)) for i, e in enumerate(c.expect)]
+            expectations = [
+                await check(e, i, ExpectContext(c, outcome, handlers, timeout_ms)) for i, e in enumerate(c.expect)
+            ]
             exceeded = exceeded_limits(c, outcome)
             attempt: dict[str, Any] = {
                 "attempt": n,

@@ -303,7 +303,9 @@ async def test_the_cli_runs_a_crew_with_doubled_members() -> None:
     assert (report["subject"]["spec"], report["summary"]["passed"], report["summary"]["cases"]) == ("crew/v1", 2, 2)
 
 
-async def test_an_attempt_a_limit_stopped_fails_even_when_its_expectations_and_caps_otherwise_hold(tmp_path: Path) -> None:
+async def test_an_attempt_a_limit_stopped_fails_even_when_its_expectations_and_caps_otherwise_hold(
+    tmp_path: Path,
+) -> None:
     (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: Lead.\n", encoding="utf-8")
     (tmp_path / "evals.yaml").write_text(
         "spec: evals/v1\ncases:\n  - id: stuck\n    input: Go\n    limits: { max_turns: 100 }\n    expect: [{ outcome: { status: error } }]\n",

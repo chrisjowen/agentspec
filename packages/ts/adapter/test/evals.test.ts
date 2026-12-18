@@ -161,6 +161,48 @@ describe('agentspec eval', () => {
     assert.equal(attempt.passed, false);
   });
 
+  it("closes the crew's remote member connections even when the attempt errors out", async () => {
+    const slow = referenceAdapter(new ScriptedModel());
+    const stuck = {
+      ...slow,
+      async createSession(plan: Parameters<typeof slow.createSession>[0]) {
+        const session = await slow.createSession(plan);
+        return { ...session, send: () => new Promise<never>(() => {}) };
+      },
+    };
+    let closed = 0;
+    const dir = tempDir({
+      'crew.yaml': [
+        'spec: crew/v1',
+        'name: stuck-crew',
+        'pattern: orchestrator@1',
+        'members: { lead: { agent: file:./lead.yaml }, watcher: { remote: { protocol: mcp, url: http://fake.example/mcp, tool: answer } } }',
+        'orchestrator: { lead: lead }',
+        'limits: { timeout: 50ms }',
+        'evals: [file:./evals.yaml]',
+        '',
+      ].join('\n'),
+      'lead.yaml': 'spec: agent/v1\nname: lead\nprompt: You are lead.\n',
+      'evals.yaml': ['spec: evals/v1', 'cases:', '  - id: stuck', '    input: Go', '    limits: { max_turns: 100 }', '    expect: [{ outcome: { status: error } }]', ''].join('\n'),
+    });
+    await runEvals(join(dir, 'crew.yaml'), {
+      host: {
+        adapter: stuck,
+        registry,
+        remote: {
+          mcp: async () => ({
+            listTools: async () => [{ name: 'answer', inputSchema: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'] } }],
+            callTool: async () => ({ text: 'ok', isError: false }),
+            close: async () => {
+              closed++;
+            },
+          }),
+        },
+      },
+    });
+    assert.equal(closed, 1);
+  });
+
   it('exits 2 for usage errors, an invalid subject and an unknown case', () => {
     assert.equal(cli().status, 2);
     assert.equal(cli('examples/support-desk/config.yaml', '--repeat', '0').status, 2);
