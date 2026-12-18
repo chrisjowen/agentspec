@@ -101,6 +101,20 @@ plain HTTP; pass `RemoteOptions` to supply the HTTP or MCP client.
 An adapter declares its crew capabilities as `crew` and can return a `HarnessTurn` with
 `cost_usd` from `send` to support `limits.budget_usd`.
 
+## Evals and catalogue metadata
+
+`agentspec_adapter.evals` runs the eval suites an agent or crew/v1 file names in `evals`
+([`EVALS_SPEC.md`](../../../EVALS_SPEC.md)); `agentspec-py eval` is its command line, with the
+options, report and exit codes of the TypeScript `agentspec eval`. Every tool, MCP tool and crew
+member is answered by its double unless a case opts in with `live: true`; guards run for real
+with the host's handlers, and judges are handlers of kind `judge`
+(`HandlerRegistry().judge(name, fn)`). crew/v2 cases run on the TypeScript runner only, like the
+rest of crew/v2. Runtimes never read `evals`: `load_agent` and `load_crew` leave the suites
+unread.
+
+`ResolvedAgent.metadata` carries the agent's catalogue metadata (`SPEC.md` §3.1), which nothing
+in the runtime reads for behaviour; `agent_card(agent, url=...)` maps it onto an A2A agent card.
+
 ## Conformance
 
 `agentspec_adapter.conformance` runs the shared scenarios in
