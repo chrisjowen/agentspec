@@ -13,7 +13,7 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 
 `createAgent`, `createCrew` and `createWorkflowCrew` load this package by themselves whenever an endpoint is configured (by the standard `OTEL_EXPORTER_OTLP_*` variables or an `otel` block's `endpoint`) and attach it to everything they bind. With no endpoint nothing is loaded. `OTEL_SDK_DISABLED=true` or `instrumentation: false` turns it off.
 
-An agent file declares `otel@1` only to tune its telemetry: `service_name`, `endpoint` and `headers` (secret placeholders only), `protocol` (`http/protobuf`, `http/json` or `grpc`), `signals`, `capture_content` (off by default), `sample_ratio` and resource `attributes`. See [the site page](../../../site/src/content/docs/integrations/otel.mdx) for every span, attribute and metric.
+An agent file declares `otel@1` only to tune its telemetry: `service_name`, `endpoint` and `headers` (secret placeholders only), `protocol` (`http/protobuf`, `http/json` or `grpc`), `signals`, `capture_content` (off by default), `sample_ratio` and resource `attributes`. `capture_content` also gates guard denial reasons and hook failure error text, since either can echo request content; the verdict, handler name and a failure count are always recorded regardless. See [the site page](../../../site/src/content/docs/integrations/otel.mdx) for every span, attribute and metric.
 
 ## From code
 

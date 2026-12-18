@@ -1,13 +1,24 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 
+import httpx
 import pytest
 
 from agentspec import create_lock, parse_yaml, serialize_lock
 from agentspec_adapter import BindingError, create_agent, default_instrumentation
-from agentspec_mlops import ExportedRun, MlopsInstrumentation, RunRecord, Score, mlops
+from agentspec_mlops import (
+    ExportedRun,
+    ExporterContext,
+    MlopsInstrumentation,
+    RunRecord,
+    RunVersions,
+    Score,
+    WandbExporter,
+    mlops,
+)
 from mlops_helpers import REGISTRY, Backend, UsageAdapter, write
 
 PROMPT = "You review pull requests.\n"
@@ -140,6 +151,20 @@ async def test_records_a_run_in_wandb(tmp_path: Path) -> None:
     assert exported.url == f"https://wandb.ai/acme/agent-evals/runs/{exported.id}"
     await t.score(run_id, Score("judge", 0.8))
     assert json.loads(backend.requests[-1]["body"]["variables"]["summaryMetrics"])["score.judge"] == 0.8
+
+
+async def test_sanitizes_wandb_run_ids_without_letting_distinct_session_ids_collide() -> None:
+    backend = Backend(lambda r: (200, {"data": {"upsertBucket": {"bucket": {"id": "b1", "project": {"name": "p", "entity": {"name": "acme"}}}}}}))
+    context = ExporterContext(lambda name: "key" if name == "WANDB_API_KEY" else None, lambda: httpx.AsyncClient(transport=backend.transport))
+    exporter = WandbExporter(context)
+    base = {"name": "r", "agent": "reviewer", "experiment": "p", "started_at": 0.0, "ended_at": 0.0, "versions": RunVersions(prompt_sha256="x")}
+    # A crew member session id ("<run>:<member>") and an unrelated id that already looks sanitized
+    # collide under naive `-` substitution; the exporter must not upsert them into the same bucket.
+    from_crew_member = await exporter.export(RunRecord(id="abc:def", **base))
+    literal = await exporter.export(RunRecord(id="abc-def", **base))
+    assert from_crew_member.id != literal.id
+    assert literal.id == "abc-def", "an id that needs no sanitizing is unchanged"
+    assert re.fullmatch(r"abc-def-[0-9a-f]{8}", from_crew_member.id), "a sanitized id keeps a hash suffix of the original so it stays unique"
 
 
 async def test_refuses_unknown_exporters_evaluators_and_missing_credentials(tmp_path: Path) -> None:

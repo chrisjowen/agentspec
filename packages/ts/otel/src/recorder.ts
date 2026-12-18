@@ -81,8 +81,8 @@ export function recorder(options: RecorderOptions): PolicyObserver {
   function judge(t: PolicyTrace, span: Span): void {
     const at = now();
     for (const guard of t.guards) {
-      const child = start(`guard ${guard.handler}`, within(span), attrs({ 'agentspec.guard.handler': guard.handler, 'agentspec.event': t.event.name, 'agentspec.guard.verdict': guard.verdict, 'agentspec.guard.reason': guard.reason }), SpanKind.INTERNAL, at);
-      if (guard.verdict === 'error') child.setStatus({ code: SpanStatusCode.ERROR, ...(guard.reason !== undefined ? { message: guard.reason } : {}) });
+      const child = start(`guard ${guard.handler}`, within(span), attrs({ 'agentspec.guard.handler': guard.handler, 'agentspec.event': t.event.name, 'agentspec.guard.verdict': guard.verdict, 'agentspec.guard.reason': captureContent ? guard.reason : undefined }), SpanKind.INTERNAL, at);
+      if (guard.verdict === 'error') child.setStatus({ code: SpanStatusCode.ERROR, ...(captureContent && guard.reason !== undefined ? { message: guard.reason } : {}) });
       child.end(at);
       m.guardChecks.add(1, { 'agentspec.guard.handler': guard.handler, 'agentspec.event': t.event.name, 'agentspec.guard.verdict': guard.verdict });
     }
@@ -91,7 +91,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
     if (t.approval) span.setAttribute(`agentspec.${t.event.name}.approved`, t.approval.approved);
     if (t.decision.verdict === 'deny') {
       span.setAttribute(`agentspec.${t.event.name}.verdict`, 'deny');
-      if (t.decision.reason !== undefined) span.setAttribute(`agentspec.${t.event.name}.reason`, t.decision.reason);
+      if (captureContent && t.decision.reason !== undefined) span.setAttribute(`agentspec.${t.event.name}.reason`, t.decision.reason);
     }
     const failed = t.hooks.filter((h) => !h.ok);
     if (failed.length > 0) span.setAttribute('agentspec.hook.failures', failed.map((h) => `${t.event.name}:${h.handler}`));
@@ -106,7 +106,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
       eventName: `agentspec.${e.name}`,
       severityNumber: failed ? SeverityNumber.ERROR : denied ? SeverityNumber.WARN : SeverityNumber.INFO,
       severityText: failed ? 'ERROR' : denied ? 'WARN' : 'INFO',
-      body: `${e.name}${denied ? ` denied: ${t.decision.reason ?? ''}` : ''}`,
+      body: `${e.name}${denied ? ` denied${captureContent && t.decision.reason !== undefined ? `: ${t.decision.reason}` : ''}` : ''}`,
       ...(span ? { context: within(span) } : {}),
       attributes: {
         ...agentAttrs,
@@ -114,7 +114,7 @@ export function recorder(options: RecorderOptions): PolicyObserver {
           'agentspec.event': e.name,
           'agentspec.session.id': e.session.id,
           'agentspec.verdict': t.decision.verdict,
-          'agentspec.reason': t.decision.reason,
+          'agentspec.reason': captureContent ? t.decision.reason : undefined,
           'gen_ai.tool.name': e.tool,
           'agentspec.mcp.server': e.mcp,
           'agentspec.message.from': e.from,
@@ -122,7 +122,8 @@ export function recorder(options: RecorderOptions): PolicyObserver {
           'agentspec.workflow': e.workflow,
           'agentspec.stage': e.stage,
           'agentspec.guards': t.guards.map((g) => `${g.handler}=${g.verdict}`),
-          'agentspec.hooks.failed': t.hooks.filter((h) => !h.ok).map((h) => `${h.handler}: ${h.error ?? ''}`),
+          'agentspec.hooks.failed': t.hooks.filter((h) => !h.ok).map((h) => (captureContent ? `${h.handler}: ${h.error ?? ''}` : h.handler)),
+          'agentspec.hooks.failed.count': t.hooks.filter((h) => !h.ok).length || undefined,
           'agentspec.data': captureContent ? str(e.data) : undefined,
         }),
       },

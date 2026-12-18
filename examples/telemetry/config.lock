@@ -13,7 +13,7 @@
       "version": "1.0.0"
     },
     "otel@1": {
-      "integrity": "sha256-958a1bc38c439fd890390397b06a0b4e45bd25c6de01f7779633ddf95066f6b2",
+      "integrity": "sha256-c590ec75756df9f59905a44c20bcc30cd506d135b3df36f0de0275c2e9917f48",
       "kind": "ext",
       "url": "ext://agentspec/otel@1.0.0",
       "version": "1.0.0"

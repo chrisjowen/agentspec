@@ -64,10 +64,11 @@ def otel_settings(target: InstrumentedTarget, env: Mapping[str, str] | None = No
     attributes = {str(k): v for k, v in (block.get("attributes") or {}).items() if isinstance(v, str | int | float | bool)}
     protocol = block.get("protocol") if block.get("protocol") in _PROTOCOLS else env.get("OTEL_EXPORTER_OTLP_PROTOCOL")
     endpoint = block.get("endpoint")
+    filled_endpoint = _fill(endpoint, target, where) if isinstance(endpoint, str) and endpoint != "" else ""
     return OtelSettings(
         service_name=block["service_name"] if isinstance(block.get("service_name"), str) else (env.get("OTEL_SERVICE_NAME") or target.name),
         service_version=target.version,
-        endpoint=_fill(endpoint, target, where) if isinstance(endpoint, str) else None,
+        endpoint=filled_endpoint if filled_endpoint != "" else None,
         protocol=protocol if protocol in _PROTOCOLS else "http/protobuf",  # type: ignore[arg-type]
         headers=headers,
         traces=signals.get("traces") is not False,

@@ -50,8 +50,11 @@ blocks:
           default: false
           description: >-
             Record prompts, responses, tool arguments and tool results on spans and logs
-            (gen_ai.input.messages and friends). Off by default, as the GenAI conventions advise;
-            OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true also turns it on.
+            (gen_ai.input.messages and friends), plus guard denial reasons and hook failure
+            error text, which can themselves echo request content. Off by default, as the
+            GenAI conventions advise; OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true
+            also turns it on. The verdict, guard/hook handler name and failure count are always
+            recorded, regardless of this setting.
         sample_ratio:
           type: number
           minimum: 0

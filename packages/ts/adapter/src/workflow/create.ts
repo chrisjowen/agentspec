@@ -42,11 +42,12 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
     }
   }
   if (crew.members.some((m) => m.kind === 'remote')) throw new BindingError(`crew "${crew.name}": remote members are not supported by this runtime's crew/v2 workflows yet`);
-  const instrumentation = await resolveInstrumentation(options.instrumentation, [
+  const allBlocks = [
     ...crew.members.flatMap((m) => (m.kind === 'local' ? agentBlocks(m.agent) : [])),
     ...crew.templates.flatMap((t) => agentBlocks(t.agent)),
-  ]);
-  const crewTarget = { kind: 'crew' as const, name: crew.name, blocks: {}, ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets };
+  ];
+  const instrumentation = await resolveInstrumentation(options.instrumentation, allBlocks);
+  const crewTarget = { kind: 'crew' as const, name: crew.name, blocks: Object.assign({}, ...allBlocks), ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets };
   const bound = { ...options, handlers, instrumentation };
   // Bind every member and template once now, so an agent its harness cannot carry fails here, before anything runs.
   const agents = new Map<string, Agent>();

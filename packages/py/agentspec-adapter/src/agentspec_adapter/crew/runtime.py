@@ -101,7 +101,8 @@ async def create_crew(
             )
         strategies[key] = strategy
 
-    instruments = resolve_instrumentation(instrumentation, [b for m in crew.members if m.kind == "local" for b in agent_blocks(m.agent)])
+    member_blocks = [b for m in crew.members if m.kind == "local" for b in agent_blocks(m.agent)]
+    instruments = resolve_instrumentation(instrumentation, member_blocks)
     agents: dict[str, Agent] = {}
     bound_adapters: dict[str, HarnessAdapter] = {}
     connections: dict[str, RemoteConnection] = {}
@@ -164,7 +165,10 @@ async def create_crew(
             with contextlib.suppress(Exception):
                 await connection.close()
         raise
-    crew_observe = compose_observers(observe, bind_instrumentation(instruments, InstrumentedTarget("crew", crew.name, secrets, version=crew.version)))
+    crew_blocks = {k: v for b in member_blocks for k, v in b.items()}
+    crew_observe = compose_observers(
+        observe, bind_instrumentation(instruments, InstrumentedTarget("crew", crew.name, secrets, blocks=crew_blocks, version=crew.version))
+    )
     options = _CrewOptions(handlers, approve, on_hook_error, human, crew_observe)
     return Crew(crew, strategies, members, agents, bound_adapters, connections, options)
 

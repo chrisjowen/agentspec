@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any
@@ -17,8 +18,17 @@ _UPSERT = """mutation UpsertBucket($name: String, $project: String, $entity: Str
 
 
 def _run_name(run_id: str) -> str:
-    """A W&B run id: letters, digits, `-` and `_`."""
-    return re.sub(r"[^A-Za-z0-9_-]+", "-", run_id)[:128]
+    """A W&B run id: letters, digits, `-` and `_`.
+
+    Sanitizing can map distinct ids onto the same name (e.g. the `:` in a crew member session
+    id `"<run>:<member>"` becomes `-`), so a short hash of the original id is appended whenever
+    sanitizing changed it, to keep names collision-free.
+    """
+    sanitized = re.sub(r"[^A-Za-z0-9_-]+", "-", run_id)
+    if sanitized == run_id:
+        return sanitized[:128]
+    suffix = hashlib.sha256(run_id.encode()).hexdigest()[:8]
+    return f"{sanitized[: 128 - len(suffix) - 1]}-{suffix}"
 
 
 class WandbExporter:

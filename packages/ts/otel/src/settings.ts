@@ -46,10 +46,11 @@ export function otelSettings(target: InstrumentedTarget, env: NodeJS.ProcessEnv 
       if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') attributes[key] = value;
     }
   }
+  const endpoint = typeof block.endpoint === 'string' && block.endpoint !== '' ? fill(block.endpoint, target.secrets, where) : '';
   return {
     serviceName: typeof block.service_name === 'string' ? block.service_name : (env.OTEL_SERVICE_NAME || target.name),
     ...(target.version !== undefined ? { serviceVersion: target.version } : {}),
-    ...(typeof block.endpoint === 'string' ? { endpoint: fill(block.endpoint, target.secrets, where) } : {}),
+    ...(endpoint !== '' ? { endpoint } : {}),
     protocol: protocolFrom(block.protocol) ?? protocolFrom(env.OTEL_EXPORTER_OTLP_PROTOCOL) ?? 'http/protobuf',
     headers,
     signals: { traces: signals.traces !== false, metrics: signals.metrics !== false, logs: signals.logs !== false },

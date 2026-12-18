@@ -36,7 +36,7 @@ otel:
   attributes: { deployment.environment: prod, team: support }
 ```
 
-The endpoint and headers are secret names, never values: the runtime's secret store (or environment) fills them. Prompt and response content is left out unless `capture_content` (or `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`) asks for it, as the GenAI conventions advise.
+The endpoint and headers are secret names, never values: the runtime's secret store (or environment) fills them. Prompt and response content is left out unless `capture_content` (or `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`) asks for it, as the GenAI conventions advise. The same gate covers guard denial reasons and hook failure error text, since a guard or hook can itself echo the content that triggered it; the verdict, the guard or hook handler name and a failure count are always recorded either way.
 
 ## What it records
 
@@ -50,13 +50,13 @@ Each session is a trace, and spans nest the way the work did. A crew member's se
 | `invoke_agent <agent>` (one per turn) | internal | `gen_ai.operation.name=invoke_agent`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `agentspec.cost.usd`, `gen_ai.input.messages` (content) |
 | `chat <model>` | client | `gen_ai.operation.name=chat`, `gen_ai.request.model`, `gen_ai.response.model`, the token counts, `gen_ai.output.messages` (content) |
 | `execute_tool <tool>` | internal | `gen_ai.operation.name=execute_tool`, `gen_ai.tool.name`, `gen_ai.tool.type` (`function`, or `extension` for MCP tools), `agentspec.mcp.server`, `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` (content); an error result sets the span's status |
-| `guard <handler>` | internal | `agentspec.guard.handler`, `agentspec.guard.verdict` (`allow`, `deny`, `ask` or `error`), `agentspec.guard.reason`, `agentspec.event` |
+| `guard <handler>` | internal | `agentspec.guard.handler`, `agentspec.guard.verdict` (`allow`, `deny`, `ask` or `error`), `agentspec.guard.reason` (content), `agentspec.event` |
 | `crew <crew>` | internal | `agentspec.crew.name`, `agentspec.status` |
 | `message <from> -> <to>` | internal | `agentspec.message.from`, `agentspec.message.to` |
 | `workflow <name>`, `stage <id>`, `command <program>` | internal | crew/v2: `agentspec.workflow`, `agentspec.workflow.key`, `agentspec.stage`, `agentspec.status`; a failed instance or a command that exits non-zero is an error |
 | `event <name>` | internal | rounds, votes, gates, triggers and extension events, as points in time |
 
-A denied event marks its span with `agentspec.<event>.verdict=deny` and `agentspec.<event>.reason`; a guard's `ask` adds `agentspec.<event>.approved`.
+A denied event marks its span with `agentspec.<event>.verdict=deny` and, with `capture_content` on, `agentspec.<event>.reason`; a guard's `ask` adds `agentspec.<event>.approved`.
 
 The model and token counts come from the harness: an adapter reports them as `usage` on the turn it returns (`{ model, inputTokens, outputTokens }`), next to `costUsd`. `gen_ai.request.model` is the file's first `model.prefer` family.
 
@@ -75,7 +75,7 @@ The model and token counts come from the harness: an adapter reports them as `us
 
 ### Logs
 
-One log record per evaluated event (`agentspec.<event>`), in its span's trace: `INFO` when allowed, `WARN` when denied, `ERROR` when a guard or hook failed, with the verdict, the reason and each guard's verdict.
+One log record per evaluated event (`agentspec.<event>`), in its span's trace: `INFO` when allowed, `WARN` when denied, `ERROR` when a guard or hook failed, with the verdict, each guard's verdict, each failed hook's handler name and a failure count; the denial reason and hook error text are included only with `capture_content` on.
 
 ## From code
 

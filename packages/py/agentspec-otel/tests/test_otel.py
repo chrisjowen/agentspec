@@ -16,11 +16,12 @@ from agentspec_adapter import (
     BindingError,
     GuardDecision,
     HandlerRegistry,
+    InstrumentedTarget,
     create_agent,
     default_instrumentation,
     otel_wanted,
 )
-from agentspec_otel import OtelInstrumentation, Providers, otel
+from agentspec_otel import OtelInstrumentation, Providers, otel, otel_settings
 from otel_helpers import REGISTRY, UsageAdapter, write
 
 AGENT = """spec: agent/v1
@@ -118,7 +119,9 @@ async def test_records_session_turn_model_tool_and_guard_spans(tmp_path: Path) -
     assert turn.attributes["agentspec.cost.usd"] == 0.01
     assert lookup.attributes["gen_ai.tool.type"] == "function"
     assert drop.attributes["agentspec.before_tool_call.verdict"] == "deny"
+    assert "agentspec.before_tool_call.reason" not in drop.attributes, "no denial reason unless capture_content"
     assert guard.attributes["agentspec.guard.verdict"] == "deny"
+    assert "agentspec.guard.reason" not in guard.attributes, "no guard reason unless capture_content"
     assert "gen_ai.tool.call.arguments" not in lookup.attributes
 
 
@@ -144,7 +147,8 @@ async def test_writes_genai_metrics_and_a_log_record_per_event(tmp_path: Path) -
         "agentspec.on_session_end",
     ]
     assert records[4].severity_text == "WARN"
-    assert records[4].attributes["agentspec.reason"] == "dropping tables is not allowed"
+    assert "agentspec.reason" not in records[4].attributes, "no reason in the log unless capture_content"
+    assert records[4].body == "before_tool_call denied", "no reason in the body unless capture_content"
     assert records[4].trace_id
 
 
@@ -157,6 +161,33 @@ async def test_captures_content_only_when_asked(tmp_path: Path) -> None:
     assert lookup.attributes["gen_ai.tool.call.result"] == "OpenTelemetry is a CNCF project"
     messages = json.loads(by_name(spans, "invoke_agent researcher").attributes["gen_ai.input.messages"])
     assert messages == [{"role": "user", "parts": [{"type": "text", "content": "What is OpenTelemetry?"}]}]
+    drop = by_name(spans, "execute_tool drop_table")
+    guard = by_name(spans, "guard no-drop")
+    assert drop.attributes["agentspec.before_tool_call.reason"] == "dropping tables is not allowed"
+    assert guard.attributes["agentspec.guard.reason"] == "dropping tables is not allowed"
+    records = [r.log_record for r in memory.logs.get_finished_logs()]
+    denied = next(r for r in records if r.event_name == "agentspec.before_tool_call" and r.attributes["agentspec.verdict"] == "deny")
+    assert denied.attributes["agentspec.reason"] == "dropping tables is not allowed"
+    assert denied.body == "before_tool_call denied: dropping tables is not allowed"
+
+
+async def test_always_keeps_the_handler_name_and_gates_hook_error_text(tmp_path: Path) -> None:
+    path = write(tmp_path, {"config.yaml": "spec: agent/v1\nname: hooked\nprompt: Hi.\nhooks:\n  before_turn:\n    - handler: boom\n"})
+
+    def boom(event: object, config: object) -> None:
+        raise RuntimeError("secret request payload leaked here")
+
+    for capture_content in (False, True):
+        memory = Memory(capture_content=capture_content)
+        handlers = HandlerRegistry().hook("boom", boom)
+        agent = await create_agent(path, UsageAdapter([{"text": "ok"}]), handlers=handlers, instrumentation=[memory.instrumentation], on_hook_error=lambda failure: None)
+        await agent.run("go")
+        records = [r.log_record for r in memory.logs.get_finished_logs()]
+        turn = next(r for r in records if r.event_name == "agentspec.before_turn")
+        assert turn.attributes["agentspec.hooks.failed.count"] == 1
+        failed = turn.attributes["agentspec.hooks.failed"]
+        assert failed[0].startswith("boom"), "the handler name is always present"
+        assert ("secret request payload leaked here" in failed[0]) == capture_content, "the error text only appears when capture_content is on"
 
 
 async def test_nests_a_sub_agent_under_its_tool_call(tmp_path: Path) -> None:
@@ -223,3 +254,9 @@ def test_the_default_loads_agentspec_otel_when_an_endpoint_is_configured() -> No
     assert len(found) == 1
     assert isinstance(found[0], OtelInstrumentation)
     assert otel_wanted([{"otel": {"endpoint": "${secret:X}"}}], {}) is True
+
+
+def test_an_empty_endpoint_is_not_configured_not_a_relative_url() -> None:
+    assert otel_wanted([{"otel": {"endpoint": ""}}], {}) is False, "a literal empty endpoint does not turn telemetry on"
+    target = InstrumentedTarget("agent", "a", lambda name: "", blocks={"otel": {"endpoint": "${secret:EMPTY}"}})
+    assert otel_settings(target, {}).endpoint is None, 'a secret that resolves to "" is not a configured endpoint'

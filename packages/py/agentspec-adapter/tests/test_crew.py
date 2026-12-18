@@ -290,3 +290,30 @@ def test_loads_the_example_crews() -> None:
     assert (review.outcome.by, review.outcome.report_by, review.limits.max_rounds, review.limits.timeout_ms) == ("vote", "chair", 4, 900_000)
     mixed = load_crew(root / "examples/mixed-crew/crew.yaml", registry=REGISTRY, handlers=handlers)
     assert [m.kind for m in mixed.members] == ["local", "remote", "remote"]
+
+
+async def test_crew_target_sees_a_members_otel_endpoint(tmp_path: Path) -> None:
+    """The crew's own target is bound with the member's otel block, so crew spans export to the same place."""
+    from agentspec_adapter import InstrumentedTarget
+
+    seen: list[InstrumentedTarget] = []
+
+    class Probe:
+        name = "probe"
+
+        def bind(self, target: InstrumentedTarget) -> None:
+            seen.append(target)
+            return None
+
+    (tmp_path / "lead.yaml").write_text(
+        'spec: agent/v1\nname: lead\nprompt: Lead.\nextensions: [otel@1]\notel:\n  endpoint: "${secret:OTLP_URL}"\n', encoding="utf-8"
+    )
+    path = tmp_path / "crew.yaml"
+    path.write_text(
+        json.dumps({"spec": "crew/v1", "name": "test-crew", "pattern": "orchestrator@1", "members": {"lead": {"agent": "file:./lead.yaml"}}, "orchestrator": {"lead": "lead"}}),
+        encoding="utf-8",
+    )
+    await create_crew(path, ReferenceAdapter(ScriptedModel()), registry=REGISTRY, instrumentation=[Probe()], secrets=lambda name: "http://localhost:4318")
+    crew_target = next((t for t in seen if t.kind == "crew"), None)
+    assert crew_target is not None, f"no crew target in {[t.kind for t in seen]}"
+    assert crew_target.blocks["otel"]["endpoint"] == "${secret:OTLP_URL}"

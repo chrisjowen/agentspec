@@ -55,7 +55,7 @@ export function agentBlocks(agent: ResolvedAgent): Record<string, unknown>[] {
 export function otelWanted(blocks: Record<string, unknown>[], env: NodeJS.ProcessEnv = process.env): boolean {
   if (String(env.OTEL_SDK_DISABLED ?? '').toLowerCase() === 'true') return false;
   if (OTLP_ENDPOINT_VARS.some((name) => (env[name] ?? '') !== '')) return true;
-  return blocks.some((b) => isObject(b.otel) && typeof b.otel.endpoint === 'string');
+  return blocks.some((b) => isObject(b.otel) && typeof b.otel.endpoint === 'string' && b.otel.endpoint !== '');
 }
 
 const loaded = new Map<string, Promise<Instrumentation | undefined>>();

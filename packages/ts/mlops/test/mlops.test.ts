@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { createAgent, defaultInstrumentation, type HarnessAdapter } from '@agentspec/adapter';
 import { createLock, parseYaml, serializeLock } from 'agentspec';
-import { mlops, MlopsInstrumentation, type RunRecord } from '../src/index.ts';
+import { mlops, MlopsInstrumentation, wandbExporter, type RunRecord } from '../src/index.ts';
 import { fakeFetch, harness, registry, tempDir, type Request } from './helpers.ts';
 
 const sha256 = (text: string) => `sha256-${createHash('sha256').update(text).digest('hex')}`;
@@ -142,6 +142,31 @@ describe('the mlops instrumentation', () => {
     assert.equal(exported!.url, `https://wandb.ai/acme/agent-evals/runs/${exported!.id}`);
     await t.score(id, { name: 'judge', value: 0.8 });
     assert.equal(JSON.parse(backend.requests.at(-1)!.body.variables.summaryMetrics)['score.judge'], 0.8);
+  });
+
+  it('sanitizes W&B run ids without letting distinct session ids collide', async () => {
+    const backend = fakeFetch(() => [200, { data: { upsertBucket: { bucket: { id: 'b1', name: 'x', project: { name: 'p', entity: { name: 'acme' } } } } } }]);
+    const exporter = wandbExporter({ secrets: (name) => (name === 'WANDB_API_KEY' ? 'key' : undefined), fetch: backend.fetch });
+    const base: Omit<RunRecord, 'id'> = {
+      name: 'r',
+      agent: 'reviewer',
+      experiment: 'p',
+      startedAt: 0,
+      endedAt: 0,
+      status: 'finished',
+      params: {},
+      tags: {},
+      versions: { prompt: { sha256: 'x' }, model: { used: [] } },
+      metrics: { turns: 0, tool_calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: 0, guard_denials: 0, duration_s: 0 },
+      scores: [],
+    };
+    // A crew member session id ("<run>:<member>") and an unrelated id that already looks sanitized collide
+    // under naive `-` substitution; the exporter must not upsert them into the same W&B bucket.
+    const fromCrewMember = await exporter.export({ ...base, id: 'abc:def' });
+    const literal = await exporter.export({ ...base, id: 'abc-def' });
+    assert.notEqual(fromCrewMember.id, literal.id);
+    assert.equal(literal.id, 'abc-def', 'an id that needs no sanitizing is unchanged');
+    assert.match(fromCrewMember.id, /^abc-def-[0-9a-f]{8}$/, 'a sanitized id keeps a hash suffix of the original so it stays unique');
   });
 
   it('refuses to bind an unknown exporter, an unregistered evaluator or a missing credential', async () => {

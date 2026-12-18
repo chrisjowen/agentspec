@@ -117,11 +117,18 @@ def recorder(
             child = start(
                 f"guard {guard.handler}",
                 within(span),
-                attrs({"agentspec.guard.handler": guard.handler, "agentspec.event": name, "agentspec.guard.verdict": guard.verdict, "agentspec.guard.reason": guard.reason}),
+                attrs(
+                    {
+                        "agentspec.guard.handler": guard.handler,
+                        "agentspec.event": name,
+                        "agentspec.guard.verdict": guard.verdict,
+                        "agentspec.guard.reason": guard.reason if capture_content else None,
+                    }
+                ),
                 at=at,
             )
             if guard.verdict == "error":
-                child.set_status(Status(StatusCode.ERROR, guard.reason))
+                child.set_status(Status(StatusCode.ERROR, guard.reason if capture_content else None))
             child.end(at)
             m.guard_checks.add(1, {"agentspec.guard.handler": guard.handler, "agentspec.event": name, "agentspec.guard.verdict": guard.verdict})
         denier = next((g for g in t.guards if g.verdict in ("deny", "error")), None)
@@ -131,7 +138,7 @@ def recorder(
             span.set_attribute(f"agentspec.{name}.approved", t.approval[1])
         if t.decision.verdict == "deny":
             span.set_attribute(f"agentspec.{name}.verdict", "deny")
-            if t.decision.reason is not None:
+            if capture_content and t.decision.reason is not None:
                 span.set_attribute(f"agentspec.{name}.reason", t.decision.reason)
         failed = [h for h in t.hooks if not h.ok]
         if failed:
@@ -143,11 +150,13 @@ def recorder(
         failed = any(g.verdict == "error" for g in t.guards) or any(not h.ok for h in t.hooks)
         denied = t.decision.verdict == "deny"
         severity = SeverityNumber.ERROR if failed else SeverityNumber.WARN if denied else SeverityNumber.INFO
+        hook_failures = [h for h in t.hooks if not h.ok]
+        body = f"{e.name} denied: {t.decision.reason or ''}" if denied and capture_content else f"{e.name} denied" if denied else e.name
         logger.emit(
             event_name=f"agentspec.{e.name}",
             severity_number=severity,
             severity_text=severity.name,
-            body=f"{e.name} denied: {t.decision.reason or ''}" if denied else e.name,
+            body=body,
             context=within(span) if span is not None else None,
             attributes={
                 **identity,
@@ -156,13 +165,14 @@ def recorder(
                         "agentspec.event": e.name,
                         "agentspec.session.id": e.session.id,
                         "agentspec.verdict": t.decision.verdict,
-                        "agentspec.reason": t.decision.reason,
+                        "agentspec.reason": t.decision.reason if capture_content else None,
                         "gen_ai.tool.name": e.tool,
                         "agentspec.mcp.server": e.mcp,
                         "agentspec.message.from": e.from_,
                         "agentspec.message.to": e.to,
                         "agentspec.guards": [f"{g.handler}={g.verdict}" for g in t.guards],
-                        "agentspec.hooks.failed": [f"{h.handler}: {h.error or ''}" for h in t.hooks if not h.ok],
+                        "agentspec.hooks.failed": [f"{h.handler}: {h.error or ''}" if capture_content else h.handler for h in hook_failures],
+                        "agentspec.hooks.failed.count": len(hook_failures) or None,
                         "agentspec.data": _json(e.data) if capture_content else None,
                     }
                 ),

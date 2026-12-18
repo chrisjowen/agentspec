@@ -103,10 +103,8 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
     strategies.set(key, strategy);
   }
 
-  const instrumentation = await resolveInstrumentation(
-    options.instrumentation,
-    crew.members.flatMap((m) => (m.kind === 'local' ? agentBlocks(m.agent) : [])),
-  );
+  const memberBlocks = crew.members.flatMap((m) => (m.kind === 'local' ? agentBlocks(m.agent) : []));
+  const instrumentation = await resolveInstrumentation(options.instrumentation, memberBlocks);
   const agents = new Map<string, Agent>();
   const adapters = new Map<string, HarnessAdapter>();
   const connections = new Map<string, RemoteConnection>();
@@ -165,7 +163,7 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
   }
   const observe = composeObservers(
     options.observe,
-    bindInstrumentation(instrumentation, { kind: 'crew', name: crew.name, blocks: {}, ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets }),
+    bindInstrumentation(instrumentation, { kind: 'crew', name: crew.name, blocks: Object.assign({}, ...memberBlocks), ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets }),
   );
   return new Crew(crew, strategies, members, agents, adapters, connections, handlers, { ...options, observe });
 }

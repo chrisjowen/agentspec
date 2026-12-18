@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { basic, MlopsExportError, required, sendJson } from '../http.ts';
 import { runMetrics, runParams } from '../record.ts';
 import type { ExportedRun, ExporterContext, ExporterFactory, MlopsExporter, RunRecord, Score } from '../types.ts';
@@ -8,8 +9,17 @@ const UPSERT = `mutation UpsertBucket($name: String, $project: String, $entity: 
   }
 }`;
 
-/** A W&B run id: letters, digits, `-` and `_`. */
-const runName = (id: string) => id.replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 128);
+/**
+ * A W&B run id: letters, digits, `-` and `_`. Sanitizing can map distinct ids onto the same
+ * name (e.g. the `:` in a crew member session id `"<run>:<member>"` becomes `-`), so a short
+ * hash of the original id is appended whenever sanitizing changed it, to keep names collision-free.
+ */
+function runName(id: string): string {
+  const sanitized = id.replace(/[^A-Za-z0-9_-]+/g, '-');
+  if (sanitized === id) return sanitized.slice(0, 128);
+  const suffix = createHash('sha256').update(id).digest('hex').slice(0, 8);
+  return `${sanitized.slice(0, 128 - suffix.length - 1)}-${suffix}`;
+}
 
 /**
  * Runs to Weights & Biases through its public GraphQL API: a W&B run per agent run in the

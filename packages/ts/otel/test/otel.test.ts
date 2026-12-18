@@ -3,11 +3,11 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { createAgent, defaultInstrumentation, HandlerRegistry, otelWanted } from '@agentspec/adapter';
+import { createAgent, defaultInstrumentation, HandlerRegistry, otelWanted, type InstrumentedTarget } from '@agentspec/adapter';
 import { InMemoryLogRecordExporter, LoggerProvider, SimpleLogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { AggregationTemporality, InMemoryMetricExporter, MeterProvider, PeriodicExportingMetricReader } from '@opentelemetry/sdk-metrics';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider, type ReadableSpan } from '@opentelemetry/sdk-trace';
-import { otel, OtelInstrumentation } from '../src/index.ts';
+import { otel, otelSettings, OtelInstrumentation } from '../src/index.ts';
 import { harness, registry, tempDir } from './helpers.ts';
 
 /** An otel instrumentation over in-memory exporters. */
@@ -114,8 +114,9 @@ describe('the otel instrumentation', () => {
     assert.equal(lookup.attributes['gen_ai.tool.name'], 'lookup');
     assert.equal(lookup.attributes['gen_ai.tool.type'], 'function');
     assert.equal(drop.attributes['agentspec.before_tool_call.verdict'], 'deny');
-    assert.equal(drop.attributes['agentspec.before_tool_call.reason'], 'dropping tables is not allowed');
+    assert.equal(drop.attributes['agentspec.before_tool_call.reason'], undefined, 'no denial reason unless captureContent');
     assert.equal(guard.attributes['agentspec.guard.verdict'], 'deny');
+    assert.equal(guard.attributes['agentspec.guard.reason'], undefined, 'no guard reason unless captureContent');
     assert.equal(lookup.attributes['gen_ai.tool.call.arguments'], undefined, 'no content unless asked');
     assert.equal(chat.attributes['gen_ai.output.messages'], undefined);
   });
@@ -153,7 +154,8 @@ describe('the otel instrumentation', () => {
     ]);
     const denied = records[4]!;
     assert.equal(denied.severityText, 'WARN');
-    assert.equal(denied.attributes['agentspec.reason'], 'dropping tables is not allowed');
+    assert.equal(denied.attributes['agentspec.reason'], undefined, 'no reason in the log unless captureContent');
+    assert.equal(denied.body, 'before_tool_call denied', 'no reason in the body unless captureContent');
     assert.ok(denied.spanContext?.traceId, 'logs carry the trace');
   });
 
@@ -175,6 +177,36 @@ describe('the otel instrumentation', () => {
     assert.deepEqual(input, [{ role: 'user', parts: [{ type: 'text', content: 'What is OpenTelemetry?' }] }]);
     const output = JSON.parse(String(byName(spans, 'chat claude-test-1').attributes['gen_ai.output.messages']));
     assert.equal(output[0].parts[0].content, 'Found it.');
+    const drop = byName(spans, 'execute_tool drop_table');
+    const guard = byName(spans, 'guard no-drop');
+    assert.equal(drop.attributes['agentspec.before_tool_call.reason'], 'dropping tables is not allowed');
+    assert.equal(guard.attributes['agentspec.guard.reason'], 'dropping tables is not allowed');
+    const records = t.logs.getFinishedLogRecords();
+    const denied = records.find((r) => r.eventName === 'agentspec.before_tool_call' && r.attributes['agentspec.verdict'] === 'deny')!;
+    assert.equal(denied.attributes['agentspec.reason'], 'dropping tables is not allowed');
+    assert.equal(denied.body, 'before_tool_call denied: dropping tables is not allowed');
+  });
+
+  it('always keeps the guard verdict and handler name, and gates hook error text behind captureContent', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: hooked\nprompt: Hi.\nhooks:\n  before_turn:\n    - handler: boom\n' });
+    for (const captureContent of [false, true]) {
+      const t = memory({ captureContent });
+      const agent = await createAgent(join(dir, 'config.yaml'), {
+        adapter: harness([{ text: 'ok' }]),
+        handlers: new HandlerRegistry().hook('boom', () => {
+          throw new Error('secret request payload leaked here');
+        }),
+        onHookError: () => {},
+        instrumentation: [t.instrumentation],
+      });
+      await agent.run('go');
+      const records = t.logs.getFinishedLogRecords();
+      const turn = records.find((r) => r.eventName === 'agentspec.before_turn')!;
+      assert.equal(turn.attributes['agentspec.hooks.failed.count'], 1);
+      const failed = turn.attributes['agentspec.hooks.failed'] as string[];
+      assert.ok(failed[0]!.startsWith('boom'), 'the handler name is always present');
+      assert.equal(failed[0]!.includes('secret request payload leaked here'), captureContent, 'the error text only appears when captureContent is on');
+    }
   });
 
   it('nests a sub-agent session under the tool call that started it', async () => {
@@ -254,5 +286,11 @@ describe('the default instrumentation', () => {
     assert.ok(found[0] instanceof OtelInstrumentation);
     assert.equal(otelWanted([{ otel: { endpoint: '${secret:X}' } }], {}), true);
     assert.equal(otelWanted([{}], { OTEL_EXPORTER_OTLP_ENDPOINT: 'http://x', OTEL_SDK_DISABLED: 'true' }), false);
+  });
+
+  it('treats an empty endpoint as not configured, not as a relative URL', async () => {
+    assert.equal(otelWanted([{ otel: { endpoint: '' } }], {}), false, 'a literal empty endpoint does not turn telemetry on');
+    const target: InstrumentedTarget = { kind: 'agent', name: 'a', blocks: { otel: { endpoint: '${secret:EMPTY}' } }, secrets: () => '' };
+    assert.equal(otelSettings(target, {}).endpoint, undefined, 'a secret that resolves to "" is not a configured endpoint');
   });
 });

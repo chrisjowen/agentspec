@@ -76,7 +76,7 @@ def otel_wanted(blocks: list[dict[str, Any]], env: Mapping[str, str] | None = No
         return False
     if any(env.get(name) for name in _OTLP_ENDPOINT_VARS):
         return True
-    return any(isinstance(b.get("otel"), dict) and isinstance(b["otel"].get("endpoint"), str) for b in blocks)
+    return any(isinstance(b.get("otel"), dict) and isinstance(b["otel"].get("endpoint"), str) and b["otel"]["endpoint"] != "" for b in blocks)
 
 
 _loaded: dict[str, Instrumentation | None] = {}
