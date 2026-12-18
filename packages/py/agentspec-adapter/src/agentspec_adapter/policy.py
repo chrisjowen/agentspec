@@ -26,7 +26,7 @@ class PolicySource(Protocol):
 
 
 #: The event fields `match:` can narrow on: the Match attribute and the PolicyEvent attribute.
-_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "component")
+_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "component", "media")
 
 
 def glob_match(glob: str, name: str) -> bool:
@@ -38,8 +38,9 @@ def glob_match(glob: str, name: str) -> bool:
 def matches(match: Match | None, event: PolicyEvent) -> bool:
     """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches.
 
-    `path` (with `access`) matches when one of the call's path arguments does, and `host` when one
-    of its URL arguments' hosts does. `component` holds a whole UI tree's components and matches if any does.
+    `component` holds a whole UI tree's components, and `media` the event's file parts' media types;
+    each matches if any of its values does. `path` (with `access`) matches when one of the call's path
+    arguments does, and `host` when one of its URL arguments' hosts does.
     """
     if match is None:
         return True
@@ -171,11 +172,15 @@ class Policy:
         from_: str | None = None,
         to: str | None = None,
         component: list[str] | None = None,
+        media: list[str] | None = None,
         paths: list[tuple[str, Literal["read", "write"]]] | None = None,
         hosts: list[str] | None = None,
         runtime: RuntimeVerdict | None = None,
     ) -> Decision:
-        """Evaluate guards and run hooks for one event, after a runtime layer's verdict when there is one."""
+        """Evaluate guards and run hooks for one event, after a runtime layer's verdict when there is one.
+
+        `media` is the media types of the event's file parts.
+        """
         event = PolicyEvent(
             name=name,
             data=data or {},
@@ -186,6 +191,7 @@ class Policy:
             from_=from_,
             to=to,
             component=component,
+            media=media,
             paths=paths,
             hosts=hosts,
         )

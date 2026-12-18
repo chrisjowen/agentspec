@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 from agentspec import CREW_CAPABILITIES
 
 from .errors import UnsupportedFeatureError, UnsupportedIssue
+from .media import MODALITIES
 from .types import McpServerSpec, ResolvedAgent, WorkspaceSpec
 
 if TYPE_CHECKING:
@@ -50,7 +51,18 @@ CAPABILITY_PARTS = (
     "workspace.network",
     "output.json",
     "output.ui",
+    "io.input.image",
+    "io.input.audio",
+    "io.input.video",
+    "io.input.file",
+    "io.output.image",
+    "io.output.audio",
+    "io.output.video",
+    "io.output.file",
 )
+
+#: The io capability parts (agent/v1 §5.5), which the core enforces itself.
+IO_PARTS = tuple(part for part in CAPABILITY_PARTS if part.startswith("io."))
 
 CapabilityMatrix: TypeAlias = dict[str, Capability]
 
@@ -80,6 +92,14 @@ _LABELS = {
     "workspace.network": "`workspace.network.allow`",
     "output.json": "`output` (`kind: json`)",
     "output.ui": "`output` (`kind: ui`, ui@1)",
+    "io.input.image": "io: image input",
+    "io.input.audio": "io: audio input",
+    "io.input.video": "io: video input",
+    "io.input.file": "io: file input",
+    "io.output.image": "io: image output",
+    "io.output.audio": "io: audio output",
+    "io.output.video": "io: video output",
+    "io.output.file": "io: file output",
 }
 
 #: The workspace parts; with `enforce: best_effort` an unsupported one is reported, not refused.
@@ -87,7 +107,10 @@ _WORKSPACE_PARTS = ("workspace.fs", "workspace.network")
 
 
 def capability_table(matrix: CapabilityMatrix) -> str:
-    """The capability matrix as a Markdown table, as each adapter's README shows it."""
+    """The capability matrix as a Markdown table, as each adapter's README shows it. Every part needs a row."""
+    missing = [part for part in CAPABILITY_PARTS if part not in matrix]
+    if missing:
+        raise KeyError(f"the capability matrix has no row for {', '.join(missing)}")
     rows = [f"| {_LABELS[part]} | {matrix[part].support} | {matrix[part].note} |" for part in CAPABILITY_PARTS]
     return "\n".join(["| Part | Support | How |", "| --- | --- | --- |", *rows])
 
@@ -163,7 +186,15 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
         used.extend((part, "/workspace") for part in _WORKSPACE_PARTS)
     if agent.output is not None:
         used.append(("output.ui" if agent.output.kind == "ui" else "output.json", "/output"))
+    for direction in ("input", "output"):
+        for modality in MODALITIES:
+            if getattr(getattr(agent.io, direction), modality) is not None:
+                used.append((f"io.{direction}.{modality}", f"/io/{direction}/{modality}"))
     return used
+
+
+_UNDECLARED = Capability("unsupported", "the harness does not declare this part")
+
 
 
 def _workspace_gaps(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
@@ -183,11 +214,11 @@ def _workspace_gaps(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], matrix
 
 
 def unsupported_issues(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
-    """Every use of a part the matrix marks unsupported, and every workspace gap a `required` workspace cannot accept."""
+    """Every use of a part the matrix marks unsupported (a part an older matrix has no row for counts as unsupported), and every workspace gap a `required` workspace cannot accept."""
     issues = [
-        UnsupportedIssue(part, pointer, matrix[part].note)
+        UnsupportedIssue(part, pointer, matrix.get(part, _UNDECLARED).note)
         for part, pointer in parts_used(agent)
-        if part not in _WORKSPACE_PARTS and matrix[part].support == "unsupported"
+        if part not in _WORKSPACE_PARTS and matrix.get(part, _UNDECLARED).support == "unsupported"
     ]
     if agent.workspace is not None and agent.workspace.enforce == "required":
         issues.extend(_workspace_gaps(agent.mcp, matrix))

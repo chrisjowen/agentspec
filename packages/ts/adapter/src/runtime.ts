@@ -1,24 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { relative, sep } from 'node:path';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import { urlHost, type Lock, type RegistryResolver } from 'agentspec';
-import type {
-  BoundTool,
-  HarnessAdapter,
-  SessionPlan,
-  SubAgentPlan,
-  TokenUsage,
-  ToolCallGate,
-  ToolCallInfo,
-  ToolImplementation,
-} from './adapter.ts';
-import { unsupportedIssues, workspaceNotices, type Support } from './capabilities.ts';
-import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import type { Lock, RegistryResolver } from 'agentspec';
+import type { BoundTool, HarnessAdapter, HarnessSession, HarnessTurn, SessionPlan, SubAgentPlan, TokenUsage, ToolImplementation } from './adapter.ts';
+import { IO_PARTS, unsupportedIssues, workspaceNotices, type Support } from './capabilities.ts';
+import { BindingError, MediaError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
-import { sessionOutput, type SessionOutput } from './output.ts';
+import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, type MediaFetcher, type Part, type TurnInput } from './media.ts';
+import { describeParams, validateParams } from './params.ts';
+import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import {
   assertPreflight,
@@ -30,15 +22,19 @@ import {
   type Needs,
   type SecretResolver,
 } from './preflight.ts';
-import { connectRemote, type RemoteOptions } from './remote.ts';
+import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
-import type { McpServerSpec, RemoteSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
+import { bindTools, toolGate } from './tools.ts';
+import type { RemoteSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
 import type { UiEvent } from './ui.ts';
-import { argumentsOf, WorkspaceGuard, type CallTargets, type ToolArguments } from './workspace.ts';
+import { WorkspaceGuard } from './workspace.ts';
 
 import { AgentSession } from './agent-session.ts';
 
-export { AgentSession } from './agent-session.ts';
+export { AgentSession, type TurnRules } from './agent-session.ts';
+export { deniedMessage, toText } from './tools.ts';
+export { validateParams } from './params.ts';
+
 export { envSecrets, fillRemoteSecrets, type SecretResolver } from './preflight.ts';
 
 export interface AgentOptions {
@@ -81,6 +77,11 @@ export interface AgentOptions {
   lock?: Lock | false | undefined;
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
+  /**
+   * Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without
+   * one, a URL part in a turn or a tool result is refused with `MediaError`.
+   */
+  fetchMedia?: MediaFetcher | undefined;
 }
 
 export interface SessionOptions {
@@ -89,12 +90,11 @@ export interface SessionOptions {
   /** The session or crew run this one is started from, for telemetry. */
   parent?: SessionParent | undefined;
   /**
-   * Where this session's workspace is rooted, boundaries a parent agent or a crew grants on
-   * top of the agent's own (the effective boundary is their intersection, agent/v1 §6.6),
-   * `cwd`: the working directory a crew or parent's override explicitly wrote, relative to
-   * `root`, which then wins over the agent's own declared `workspace.cwd`; and `inheritedCwd`:
-   * a parent's own effective cwd, used only as a fallback when this agent declares no
-   * `workspace.cwd` of its own (a sub-agent otherwise keeps its own).
+   * Where this session's workspace is rooted, and boundaries a parent agent or a crew grants
+   * on top of the agent's own: the effective boundary is their intersection (agent/v1 §6.6).
+   * `cwd` is a crew override's explicit working directory (relative to `root`), which wins over
+   * the agent's own; `inheritedCwd` is a parent's effective one, used only when this agent
+   * declares no `workspace.cwd` of its own.
    */
   workspace?: { root?: string | undefined; boundaries?: WorkspaceSpec[] | undefined; cwd?: string | undefined; inheritedCwd?: string | undefined } | undefined;
 }
@@ -110,9 +110,11 @@ export interface CrewSessionOptions extends SessionOptions {
 }
 
 export type TurnResult =
+  /** `text` is the response's text parts joined; `parts` is the whole response, in order. */
   | {
       status: 'ok';
       text: string;
+      parts: Part[];
       ended: boolean;
       costUsd?: number;
       usage?: TokenUsage;
@@ -136,8 +138,8 @@ export type TurnResult =
     }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
-  /** A `before_response` guard withheld the response. */
-  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean };
+  /** A `before_response` guard withheld the response, or (`io`) it had a part outside `io.output`. */
+  | { status: 'withheld'; event: 'before_response' | 'io'; reason: string; ended: boolean };
 
 /**
  * Load (if given a path), validate and bind an agent to a harness. Fails before any
@@ -199,6 +201,9 @@ export class Agent {
         }
       }
     }
+    // The core enforces io itself, so no adapter can drop media it cannot carry.
+    const io = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (IO_PARTS as readonly string[]).includes(issue.part));
+    issues.push(...io);
     // A workspace the harness cannot enforce is refused here too, whatever the adapter's own prepare checks: never silently weakened.
     issues.push(...unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => issue.part.startsWith('workspace.')));
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
@@ -241,7 +246,7 @@ export class Agent {
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness, output);
+    return new AgentSession(plan.sessionId, plan.policy, harness, output, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
   }
 
   /**
@@ -264,22 +269,26 @@ export class Agent {
     // Pre-flight again, before on_session_start: a secret can go away between bind and session.
     const { disabled } = assertPreflight(this.definition, this.#needs);
     const params = validateParams(this.definition, options.params ?? {});
+    // File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
+    const described = describeParams(this.definition, params, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
-    const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
+    const definition = agentForSession(this.definition, described, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
-    const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
+    const ws = options.workspace;
+    const cwd = ws?.cwd ?? (this.definition.workspace ? undefined : ws?.inheritedCwd);
     const workspace = new WorkspaceGuard(
-      options.workspace?.root ?? this.#options.workspaceRoot ?? process.cwd(),
-      [...(this.definition.workspace ? [this.definition.workspace] : []), ...(options.workspace?.boundaries ?? [])],
-      options.workspace?.cwd ?? (this.definition.workspace ? undefined : options.workspace?.inheritedCwd),
+      ws?.root ?? this.#options.workspaceRoot ?? process.cwd(),
+      [...(this.definition.workspace ? [this.definition.workspace] : []), ...(ws?.boundaries ?? [])],
+      cwd,
     );
+    const session = { id: sessionId, agent: definition.name, params: described, ...(options.parent ? { parent: options.parent } : {}) };
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
       observe: this.#observe,
     });
-    const prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    const prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
     const tools = [...this.#tools(definition, sessionId, params, workspace, disabled), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
     const bounded = workspace.boundaries.length > 0;
     return {
@@ -297,16 +306,16 @@ export class Agent {
           return filled;
         }),
       skills: definition.skills,
-      gate: gate(policy, workspace, tools, this.adapter.toolArguments),
+      gate: toolGate(policy, tools, workspace, this.adapter.toolArguments),
       policy,
       subagents: options.subagents ?? [],
-      ...(bounded ? { workspace: { root: workspace.root, cwd: workspace.cwd } } : {}),
       ...(output ? { output: output.plan } : {}),
+      ...(bounded ? { workspace: { root: workspace.root, cwd: workspace.cwd } } : {}),
     };
   }
 
   /** Run one prompt in a fresh session and close it. */
-  async run(input: string, options: SessionOptions = {}): Promise<TurnResult> {
+  async run(input: TurnInput, options: SessionOptions = {}): Promise<TurnResult> {
     const session = await this.startSession(options);
     try {
       return await session.turn(input);
@@ -329,102 +338,45 @@ export class Agent {
   }
 
   #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>, workspace: WorkspaceGuard, disabled: Map<string, string>): BoundTool[] {
+    const needs = this.#needs;
     const enabled = definition.tools.filter((tool) => !disabled.has(tool.kind === 'function' ? tool.part : `tools.${tool.name}`));
-    return enabled.map((tool): BoundTool => {
-      const double = this.#options.doubles?.[tool.name];
-      if (tool.kind === 'function' || double) {
-        const impl = double ?? this.#options.tools![tool.name]!;
-        const exposed = tool.kind === 'function' ? exposedTo(this.definition, tool.part, this.#needs) : {};
-        return {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.kind === 'function' ? tool.parameters : { type: 'object', properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] },
-          kind: tool.kind === 'function' ? 'function' : 'agent',
-          ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
-          invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: this.definition.name, params, signal, ...exposed })),
-        };
+    const remotes = new Map<string, RemoteSpec>();
+    const blocked = new Map<string, string>();
+    for (const tool of enabled) {
+      if (tool.kind !== 'remote' || this.#options.doubles?.[tool.name]) continue;
+      const spec = fillRemoteSecrets(structuredClone(tool.remote), needs.secrets, `remote agent tool "${tool.name}"`, needs, this.definition.environment);
+      remotes.set(tool.name, spec);
+      const endpoint = spec.card ?? spec.url;
+      if (workspace.boundaries.length > 0 && endpoint !== undefined && !workspace.allowsUrl(endpoint)) {
+        blocked.set(tool.name, `[remote agent ${tool.name}: workspace: ${new URL(endpoint).host} is not on the network allow-list]`);
       }
-      if (tool.kind === 'remote') {
-        const spec = fillRemoteSecrets(structuredClone(tool.remote), this.#needs.secrets, `remote agent tool "${tool.name}"`, this.#needs, this.definition.environment);
-        const endpoint = spec.card ?? spec.url;
-        const blocked = workspace.boundaries.length > 0 && endpoint !== undefined && !workspace.allowsUrl(endpoint);
-        const remoteOptions = this.#options.remote;
-        return {
-          name: tool.name,
-          description: tool.description,
-          kind: 'agent',
-          parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'The task for the remote agent.' } }, required: ['prompt'] },
-          invoke: async (args, signal) => {
-            if (blocked) return `[remote agent ${tool.name}: workspace: ${new URL(endpoint).host} is not on the network allow-list]`;
-            // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-            const connection = await connectRemote(spec, remoteOptions);
-            try {
-              const reply = await connection.send(String(args.prompt ?? ''), { signal });
-              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
-            } finally {
-              await connection.close();
-            }
-          },
-        };
-      }
-      const sub = this.#subAgents.get(tool.name)!;
-      const subParams = Object.keys(tool.agent.params).length > 0;
-      return {
-        name: tool.name,
-        description: tool.description,
-        kind: 'agent',
-        parameters: {
-          type: 'object',
-          properties: {
-            prompt: { type: 'string', description: 'The task for the sub-agent.' },
-            ...(subParams ? { params: { type: 'object', properties: tool.agent.params } } : {}),
-          },
-          required: ['prompt'],
-        },
-        invoke: async (args) => {
-          // A sub-agent works under its parent's root, never with a wider boundary than the parent's.
-          const params = (args.params as Record<string, unknown> | undefined) ?? {};
-          const result = await sub.run(String(args.prompt ?? ''), {
-            params,
-            parent: { id: sessionId, tool: tool.name },
-            workspace: { root: workspace.root, boundaries: workspace.boundaries, inheritedCwd: relative(workspace.root, workspace.cwd).split(sep).join('/') },
-          });
-          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
-          // A sub-agent's declared output is its tool result, as JSON.
-          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
-        },
-      };
+    }
+    return bindTools(enabled, {
+      agent: this.definition.name,
+      sessionId,
+      params,
+      io: this.definition.io,
+      implementations: this.#options.tools ?? {},
+      remotes,
+      remote: this.#options.remote,
+      fetchMedia: this.#options.fetchMedia,
+      doubles: this.#options.doubles,
+      exposure: (tool) => exposedTo(this.definition, tool.part, needs),
+      blocked,
+      runSubAgent: async (name, prompt, subParams) => {
+        // A sub-agent works under its parent's root, never with a wider boundary than the parent's.
+        const result = await this.#subAgents.get(name)!.run(prompt, {
+          params: subParams,
+          parent: { id: sessionId, tool: name },
+          workspace: { root: workspace.root, boundaries: workspace.boundaries, inheritedCwd: relative(workspace.root, workspace.cwd).split(sep).join('/') },
+        });
+        if (result.status !== 'ok') return [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
+        if (result.output === undefined) return result.parts;
+        // A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+        return [{ type: 'text', text: JSON.stringify(result.output) }, ...fileParts(result.parts)];
+      },
     });
   }
-}
-
-/**
- * Report a session's tool calls to its policy. The workspace guard runs first, as a runtime
- * layer: it reads the call's path and URL arguments (from a function tool's `format: path` and
- * `format: uri` parameters, or the harness's description of a built-in) and its denial is final.
- */
-function gate(policy: Policy, workspace: WorkspaceGuard, tools: BoundTool[], builtins: Record<string, ToolArguments> = {}): ToolCallGate {
-  const own = new Map(tools.map((t) => [t.name, argumentsOf(t.parameters)]));
-  const describe = (call: ToolCallInfo) => (call.mcp === undefined ? own.get(call.tool) : undefined) ?? builtins[call.harnessName] ?? builtins[call.tool];
-  const subject = (call: ToolCallInfo, targets: CallTargets) => ({
-    tool: call.tool,
-    ...(call.mcp !== undefined ? { mcp: call.mcp } : {}),
-    paths: targets.paths.filter((p) => !p.outside).map(({ path, access }) => ({ path, access })),
-    hosts: targets.urls.flatMap((url) => urlHost(url)?.host ?? []),
-  });
-  return {
-    async before(call) {
-      const described = describe(call);
-      const targets = workspace.targets(call.args, described);
-      const runtime = { name: 'workspace', decision: workspace.check(call.tool, targets, described) };
-      const d = await policy.evaluate('before_tool_call', { args: call.args }, subject(call, targets), runtime);
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-    async after(call, result, isError) {
-      const d = await policy.evaluate('after_tool_call', { args: call.args, result, isError }, subject(call, workspace.targets(call.args, describe(call))));
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-  };
 }
 
 function needsOf(options: AgentOptions): Needs {
@@ -434,45 +386,4 @@ function needsOf(options: AgentOptions): Needs {
     toolSecrets: options.toolSecrets,
     stoodIn: new Set(Object.keys(options.doubles ?? {}).map((name) => `tools.${name}`)),
   };
-}
-
-/** Text a tool result is sent to the model as. */
-export function toText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === undefined) return '';
-  return JSON.stringify(value);
-}
-
-/** The message a model receives in place of a denied call or withheld result. */
-export function deniedMessage(event: 'before_tool_call' | 'after_tool_call', reason: string | undefined): string {
-  return event === 'before_tool_call'
-    ? `Tool call denied: ${reason ?? 'denied by policy'}`
-    : `Tool result withheld: ${reason ?? 'denied by policy'}`;
-}
-
-const ajv = new Ajv2020({ allErrors: true, strict: false, useDefaults: true, validateFormats: false });
-
-/**
- * Validate supplied params against the agent's `params` schemas, applying defaults.
- * A param without a `default` is required; params the agent does not declare are rejected.
- */
-export function validateParams(agent: ResolvedAgent, supplied: Record<string, unknown>): Record<string, unknown> {
-  const declared = agent.params;
-  const problems: string[] = [];
-  const params: Record<string, unknown> = {};
-  for (const key of Object.keys(supplied)) if (!Object.hasOwn(declared, key)) problems.push(`unknown param "${key}"`);
-  for (const [key, schema] of Object.entries(declared)) {
-    if (Object.hasOwn(supplied, key)) params[key] = supplied[key];
-    else if (Object.hasOwn(schema, 'default')) params[key] = structuredClone(schema.default);
-    else {
-      problems.push(`param "${key}" is required`);
-      continue;
-    }
-    const validate = ajv.compile(schema);
-    if (!validate(params[key])) {
-      for (const e of validate.errors ?? []) problems.push(`param "${key}"${e.instancePath}: ${e.message ?? 'is invalid'}`);
-    }
-  }
-  if (problems.length > 0) throw new ParamsError(problems);
-  return params;
 }

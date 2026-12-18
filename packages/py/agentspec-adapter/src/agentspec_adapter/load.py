@@ -29,6 +29,7 @@ from agentspec import (
 from agentspec.content import content_file
 
 from .errors import AgentLoadError
+from .media import resolve_io
 from .output_load import resolve_output
 from .specs import conditional, handler_entry, model_preferences, remote_spec, server_spec, skill_front_matter
 from .types import (
@@ -208,6 +209,7 @@ def _resolve_document(
         secrets_declared=validation.declarations.declared if validation.declarations else False,
         secrets=validation.declarations.secrets if validation.declarations else {},
         environment=validation.declarations.environment if validation.declarations else {},
+        io=resolve_io(doc.get("io")),
     )
 
 

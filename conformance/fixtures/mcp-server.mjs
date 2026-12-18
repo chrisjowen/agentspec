@@ -2,7 +2,7 @@
 // A minimal MCP server over stdio (newline-delimited JSON-RPC 2.0) for the adapter
 // conformance scenarios. No dependencies, so every language's tests can spawn it.
 // Tools: echo (returns text), shout (upper-cases text), whoami (returns $FIXTURE_SECRET),
-// where (returns $FIXTURE_REGION).
+// where (returns $FIXTURE_REGION), snapshot (returns text and a 4-byte PNG as MCP image content).
 import { createInterface } from 'node:readline';
 
 const TOOLS = [
@@ -24,6 +24,11 @@ const TOOLS = [
   {
     name: 'where',
     description: 'Report the region the server was started with.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'snapshot',
+    description: 'Take a snapshot: returns an image.',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
@@ -60,6 +65,9 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     case 'tools/list':
       return reply({ tools: TOOLS });
     case 'tools/call': {
+      if (msg.params?.name === 'snapshot') {
+        return reply({ content: [{ type: 'text', text: 'snapshot taken' }, { type: 'image', data: 'iVBORw==', mimeType: 'image/png' }] });
+      }
       const text = call(msg.params?.name, msg.params?.arguments ?? {});
       if (text === undefined) return reply({ content: [{ type: 'text', text: `unknown tool ${msg.params?.name}` }], isError: true });
       return reply({ content: [{ type: 'text', text }] });

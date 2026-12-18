@@ -140,6 +140,21 @@ guards:
 
 These keys work with or without a `workspace` block. With one, the workspace guard has already denied anything outside the boundary, and these entries narrow what is left.
 
+### Media
+
+`match: { media: … }` matches the media types of the event's file parts: it matches when any part's media type matches any glob, and an event with no file parts does not match. Events that carry [file parts](/spec/media/) (`before_turn`, `before_response`, `after_tool_call`, and `before_tool_call` for a tool with file arguments) list them under `parts` in their data, each as its media type, size, name and URL. A handler never sees a file's bytes.
+
+```yaml
+guards:
+  before_turn:
+    - handler: deny-on
+      match: { media: ["video/*", "application/zip"] }
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      match: { media: "image/*" }
+```
+
 ## Guard sets
 
 A guard entry may instead be `use: <guard set reference>`, with no other keys. It is replaced, in place, by the guard set's entries for the same event. A guard set with no entries for that event is an error when the set is expanded. Hook entries cannot `use` a set in `agent/v1`.
@@ -173,6 +188,7 @@ The adapter core runs session, turn and response events around the harness, and 
 
 - `on_session_start` runs before the harness session opens; `on_session_end` after it closes.
 - Each user turn runs `before_turn`, then the harness, then `before_response`, then `after_turn`. A `before_turn` deny skips the turn, a `before_response` deny withholds the response, and an `after_turn` deny ends the session.
+- A turn with files is checked against `io.input` before `before_turn` runs, and a response against `io.output` before `before_response` runs (see [Images, audio and files](/spec/media/#refused-turns-and-withheld-responses)). A URL part is fetched only after `before_turn` has allowed it.
 - When a guard says `ask`, the host's `approve` callback is called once. With no approver configured, `ask` denies.
 - Where the harness has no sandbox, the core enforces a declared workspace as an emulated guard layer that runs first on every tool call.
 - A hook that throws is reported through `onHookError`, and the session carries on.

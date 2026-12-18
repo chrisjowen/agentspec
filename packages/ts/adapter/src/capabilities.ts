@@ -1,6 +1,7 @@
 import { CREW_CAPABILITIES } from 'agentspec';
 import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import { MODALITIES } from './media.ts';
 import type { McpServerSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
 
 /** How a harness carries one part of agent/v1. */
@@ -39,6 +40,14 @@ export const CAPABILITY_PARTS = [
   'workspace.network',
   'output.json',
   'output.ui',
+  'io.input.image',
+  'io.input.audio',
+  'io.input.video',
+  'io.input.file',
+  'io.output.image',
+  'io.output.audio',
+  'io.output.video',
+  'io.output.file',
 ] as const;
 
 export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
@@ -71,10 +80,20 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   'workspace.network': '`workspace.network.allow`',
   'output.json': '`output` (`kind: json`)',
   'output.ui': '`output` (`kind: ui`, ui@1)',
+  'io.input.image': 'io: image input',
+  'io.input.audio': 'io: audio input',
+  'io.input.video': 'io: video input',
+  'io.input.file': 'io: file input',
+  'io.output.image': 'io: image output',
+  'io.output.audio': 'io: audio output',
+  'io.output.video': 'io: video output',
+  'io.output.file': 'io: file output',
 };
 
 /** The workspace parts; with `enforce: best_effort` an unsupported one is reported, not refused. */
 const WORKSPACE_PARTS = ['workspace.fs', 'workspace.network'] as const;
+/** The io capability parts (agent/v1 §5.5), which the core enforces itself. */
+export const IO_PARTS = CAPABILITY_PARTS.filter((part) => part.startsWith('io.'));
 
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
 export function capabilityTable(matrix: CapabilityMatrix): string {
@@ -138,6 +157,11 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   }
   if (agent.workspace) for (const part of WORKSPACE_PARTS) used.push({ part, pointer: '/workspace' });
   if (agent.output) used.push({ part: agent.output.kind === 'ui' ? 'output.ui' : 'output.json', pointer: '/output' });
+  for (const direction of ['input', 'output'] as const) {
+    for (const modality of MODALITIES) {
+      if (agent.io[direction][modality]) used.push({ part: `io.${direction}.${modality}`, pointer: `/io/${direction}/${modality}` });
+    }
+  }
   return used;
 }
 
@@ -160,13 +184,13 @@ function workspaceGaps(mcp: readonly McpServerSpec[], matrix: CapabilityMatrix):
   return gaps;
 }
 
-/** Every use of a part the matrix marks unsupported, and every workspace gap a `required` workspace cannot accept. */
+/** Every use of a part the matrix marks unsupported (a part an older matrix has no row for counts as unsupported), and every workspace gap a `required` workspace cannot accept. */
 export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
   const workspace: readonly string[] = WORKSPACE_PARTS;
   return [
     ...partsUsed(agent)
-      .filter(({ part }) => !workspace.includes(part) && matrix[part].support === 'unsupported')
-      .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note })),
+      .filter(({ part }) => !workspace.includes(part) && (matrix[part]?.support ?? 'unsupported') === 'unsupported')
+      .map(({ part, pointer }) => ({ part, pointer, message: matrix[part]?.note ?? 'the harness does not declare this part' })),
     ...(agent.workspace?.enforce === 'required' ? workspaceGaps(agent.mcp, matrix) : []),
   ];
 }

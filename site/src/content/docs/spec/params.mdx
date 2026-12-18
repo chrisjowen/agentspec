@@ -92,6 +92,34 @@ guards:
       when: "params.tier == 'gold'"
 ```
 
+## File params
+
+A param whose schema has `contentMediaType` is a **file param**: a PDF, a photo, a recording.
+
+```yaml
+params:
+  policy_document:
+    type: string
+    contentMediaType: application/pdf
+    contentEncoding: base64
+  photo:
+    type: string
+    contentMediaType: "image/*"
+    format: uri
+```
+
+- `contentMediaType` is a media type or a pattern such as `image/*`, in lower case.
+- With `contentEncoding: base64` the value is the file's bytes in base64. Without `contentEncoding` the value is a URL. `base64` is the only encoding; anything else is an `io` error.
+- The runtime checks at session start that a base64 value decodes, and that a file the host supplies with a media type matches `contentMediaType`.
+- A file param's content never reaches text. Templates, `when:` conditions, extension appliers and guards see a description of the file instead, `{ type: file, media_type, size }` (with `name`, or `url` for a URL), so `{{params.policy_document.media_type}}` and `when: { path: params.photo.media_type, equals: image/png }` work, and `{{params.policy_document}}` on its own is an `io` error.
+
+```yaml expect=io
+params:
+  scan: { type: string, contentMediaType: application/pdf, contentEncoding: base32 }
+```
+
+Media in a turn, rather than at session start, is declared with [`io`](/spec/media/).
+
 ## In the adapters
 
 The adapter core validates params when a session starts and applies defaults. A param without a `default` is required. Values reach tool implementations and handlers through their context:
@@ -107,3 +135,13 @@ const session = await agent.startSession({ params: { store: 'Acme Outfitters' } 
 ```
 
 The core fills templates and applies `when:` in `agent.plan()`, before the harness sees anything: every adapter gets the session's view of the agent (`agentForSession` in TypeScript, `agent_for_session` in Python), so templating and conditions work the same on every harness. A `renderPrompt(prompt, params)` passed to `createAgent` still runs, after the templates are filled. Every adapter marks `params` as emulated: the core does the work, not the harness.
+
+A file param can be supplied as base64 (or a URL), or as a file part, which the core converts to the form the schema takes:
+
+```ts
+const session = await agent.startSession({
+  params: { policy_document: { type: 'file', media_type: 'application/pdf', data: pdfBytes, name: 'policy.pdf' } },
+});
+```
+
+Templates, `when:` conditions, `renderPrompt`, extension appliers and guards then see `{ type: 'file', media_type: 'application/pdf', size: 48213 }` for it, never the bytes.

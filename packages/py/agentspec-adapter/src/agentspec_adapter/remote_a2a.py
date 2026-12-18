@@ -3,17 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urljoin
 
 import httpx
 
 from .adapter import UNSET
-from .remote_base import RemoteAgentError, RemoteEvent, RemoteOptions, RemoteReply, _headers_of, _http, _none, _timeout
+from .errors import MediaError
+from .media import FilePart, TextPart, TurnInput, decode_base64, normalise_input
+from .remote_base import (
+    RemoteAgentError,
+    RemoteEvent,
+    RemoteOptions,
+    RemoteReply,
+    _headers_of,
+    _http,
+    _none,
+    _reply_parts,
+    _timeout,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -41,6 +54,46 @@ def _parts_text(parts: Any) -> str:
     return "\n".join(out)
 
 
+def _parts_files(parts: Any) -> list[FilePart]:
+    """The file parts of A2A parts: `{"kind": "file", "file": {"bytes" | "uri", "mimeType", "name"}}`.
+
+    Invalid base64 refuses the reply.
+    """
+    files: list[FilePart] = []
+    for part in parts if isinstance(parts, list) else []:
+        file = part.get("file") if isinstance(part, dict) and part.get("kind") == "file" else None
+        if not isinstance(file, dict) or not (isinstance(file.get("bytes"), str) or isinstance(file.get("uri"), str)):
+            continue
+        media_type = file["mimeType"] if isinstance(file.get("mimeType"), str) else "application/octet-stream"
+        name = file["name"] if isinstance(file.get("name"), str) else None
+        if isinstance(file.get("bytes"), str):
+            data = decode_base64(file["bytes"])
+            if data is None:
+                raise MediaError([f'the remote agent\'s A2A file part "{media_type}" has invalid base64 bytes'])
+            files.append(FilePart(media_type, data=data, name=name))
+        else:
+            files.append(FilePart(media_type, url=file["uri"], name=name))
+    return files
+
+
+def _a2a_parts(input: TurnInput) -> list[dict[str, Any]]:
+    """Message parts as A2A parts."""
+    out: list[dict[str, Any]] = []
+    for p in normalise_input(input):
+        if isinstance(p, TextPart):
+            out.append({"kind": "text", "text": p.text})
+            continue
+        file: dict[str, Any] = {"mimeType": p.media_type}
+        if p.data is not None:
+            file["bytes"] = base64.b64encode(p.data).decode("ascii")
+        else:
+            file["uri"] = p.url
+        if p.name is not None:
+            file["name"] = p.name
+        out.append({"kind": "file", "file": file})
+    return out
+
+
 _TERMINAL = {"completed", "failed", "canceled", "rejected", "input-required", "auth-required", "unknown"}
 _FAILED = {"failed", "rejected", "canceled"}
 
@@ -58,6 +111,7 @@ class _Read:
     context_id: str | None = None
     task_id: str | None = None
     output: Any = UNSET
+    files: list[FilePart] = field(default_factory=list)
 
 
 def _result_text(result: Any) -> _Read:
@@ -66,13 +120,16 @@ def _result_text(result: Any) -> _Read:
         return _Read("")
     context_id = result.get("contextId") or None
     if result.get("kind") == "message" or (result.get("role") is not None and result.get("parts") is not None):
-        return _Read(_parts_text(result.get("parts")), context_id=context_id, output=_parts_data(result.get("parts")))
+        parts = result.get("parts")
+        return _Read(_parts_text(parts), context_id=context_id, output=_parts_data(parts), files=_parts_files(parts))
     artifacts = [a for a in result["artifacts"] if isinstance(a, dict)] if isinstance(result.get("artifacts"), list) else []
     artifact_text = "\n".join(t for t in (_parts_text(a.get("parts")) for a in artifacts) if t)
     data = [d for d in (_parts_data(a.get("parts")) for a in artifacts) if d is not UNSET]
     status = result.get("status") if isinstance(result.get("status"), dict) else {}
     message = status.get("message") if isinstance(status.get("message"), dict) else {}
-    return _Read(artifact_text or _parts_text(message.get("parts")), status.get("state"), context_id, result.get("id") or None, data[-1] if data else UNSET)
+    files = [f for a in artifacts for f in _parts_files(a.get("parts"))] if artifacts else _parts_files(message.get("parts"))
+    text = artifact_text or _parts_text(message.get("parts"))
+    return _Read(text, status.get("state"), context_id, result.get("id") or None, data[-1] if data else UNSET, files)
 
 
 async def _sse_data(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -122,8 +179,8 @@ class _A2AConnection:
             raise
         return cls(spec, client, owned, card)
 
-    def _message(self, text: str, context_id: str | None) -> dict[str, Any]:
-        message: dict[str, Any] = {"kind": "message", "role": "user", "messageId": str(uuid.uuid4()), "parts": [{"kind": "text", "text": text}]}
+    def _message(self, input: TurnInput, context_id: str | None) -> dict[str, Any]:
+        message: dict[str, Any] = {"kind": "message", "role": "user", "messageId": str(uuid.uuid4()), "parts": _a2a_parts(input)}
         if context_id:
             message["contextId"] = context_id
         return message
@@ -145,8 +202,8 @@ class _A2AConnection:
             raise RemoteAgentError(f"A2A {method} failed: {error.get('message') if isinstance(error, dict) and error.get('message') else json.dumps(error)}")
         return body.get("result")
 
-    async def send(self, text: str, *, context_id: str | None = None) -> RemoteReply:
-        params = {"message": self._message(text, context_id), "configuration": {"blocking": True, "acceptedOutputModes": ["text/plain", "application/json"]}}
+    async def send(self, input: TurnInput, *, context_id: str | None = None) -> RemoteReply:
+        params = {"message": self._message(input, context_id), "configuration": {"blocking": True, "acceptedOutputModes": ["text/plain", "application/json"]}}
         read = _result_text(await self._call("message/send", params))
         # A server may answer before the task finishes; poll it to the end.
         i = 0
@@ -156,14 +213,15 @@ class _A2AConnection:
             i += 1
         if read.state in _FAILED:
             raise RemoteAgentError(f"the remote agent's task {read.state}{f': {read.text}' if read.text else ''}")
-        return RemoteReply(read.text, read.context_id, read.output)
+        return RemoteReply(read.text, read.context_id, read.output, _reply_parts(read.text, read.files))
 
-    async def stream(self, text: str, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
+    async def stream(self, input: TurnInput, *, context_id: str | None = None) -> AsyncIterator[RemoteEvent]:
         if not self.capabilities["streaming"]:
-            yield RemoteEvent("done", reply=await self.send(text, context_id=context_id))
+            yield RemoteEvent("done", reply=await self.send(input, context_id=context_id))
             return
-        body = self._body("message/stream", {"message": self._message(text, context_id)})
+        body = self._body("message/stream", {"message": self._message(input, context_id)})
         artifacts: dict[str, str] = {}
+        files: list[FilePart] = []
         context: str | None = None
         output: Any = UNSET
         status = ""
@@ -186,6 +244,7 @@ class _A2AConnection:
                     artifact = event.get("artifact") if isinstance(event.get("artifact"), dict) else {}
                     artifact_id = str(artifact.get("artifactId") or "")
                     chunk = _parts_text(artifact.get("parts"))
+                    files.extend(_parts_files(artifact.get("parts")))
                     output = data if (data := _parts_data(artifact.get("parts"))) is not UNSET else output
                     artifacts[artifact_id] = (artifacts.get(artifact_id, "") if event.get("append") else "") + chunk
                     if chunk:
@@ -205,7 +264,7 @@ class _A2AConnection:
         if state in _FAILED:
             raise RemoteAgentError(f"the remote agent's task {state}{f': {status}' if status else ''}")
         out = "\n".join(artifacts.values()) if artifacts else status
-        yield RemoteEvent("done", reply=RemoteReply(out, context, output))
+        yield RemoteEvent("done", reply=RemoteReply(out, context, output, _reply_parts(out, files)))
 
     async def close(self) -> None:
         if self._owned:

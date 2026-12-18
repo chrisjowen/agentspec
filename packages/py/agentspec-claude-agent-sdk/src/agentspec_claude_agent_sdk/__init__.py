@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import time
 import warnings
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +33,12 @@ from agentspec_adapter import (
     CapabilityMatrix,
     CrewCapabilities,
     HarnessTurn,
+    IoDirection,
     McpServerSpec,
+    MediaError,
     ModelOption,
     ModelPreferences,
+    Part,
     ResolvedAgent,
     SessionPlan,
     SubAgentPlan,
@@ -43,10 +46,13 @@ from agentspec_adapter import (
     ToolCallGate,
     ToolCallInfo,
     assert_supported,
+    check_parts,
     denied_message,
     materialize_skills,
     select_model,
 )
+
+from .media import IMAGE_TYPES, content_text, mcp_content, response_blocks, response_files, user_content
 
 HARNESS = "claude-agent-sdk"
 
@@ -92,6 +98,14 @@ CAPABILITIES: CapabilityMatrix = {
     "workspace.network": Capability("emulated", "The core's workspace guard checks every tool call's URL arguments in PreToolUse, WebFetch included."),
     "output.json": Capability("emulated", "The core adds a `respond` tool whose parameters are the schema, then validates the value and retries."),
     "output.ui": Capability("emulated", "The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged."),
+    "io.input.image": Capability("native", "JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content."),
+    "io.input.audio": Capability("unsupported", "Claude Code passes no audio to the model."),
+    "io.input.video": Capability("unsupported", "Claude Code passes no video to the model."),
+    "io.input.file": Capability("native", "PDF and text files as `document` blocks in the user message; tool results carry images only."),
+    "io.output.image": Capability("unsupported", "Claude Code answers with text only."),
+    "io.output.audio": Capability("unsupported", "Claude Code answers with text only."),
+    "io.output.video": Capability("unsupported", "Claude Code answers with text only."),
+    "io.output.file": Capability("unsupported", "Claude Code answers with text only."),
 }
 
 #: The path and URL arguments of Claude Code's built-in tools, for the workspace guard. Bash cannot be checked.
@@ -133,18 +147,12 @@ def mcp_tool_name(server: str, tool: str) -> str:
     return f"mcp__{server}__{tool}"
 
 
-def _text_of(content: Any) -> str:
-    if isinstance(content, list):
-        return "\n".join(c["text"] if isinstance(c, dict) and isinstance(c.get("text"), str) else json.dumps(c) for c in content)
-    if isinstance(content, dict) and "content" in content:
-        return _text_of(content["content"])
-    return content if isinstance(content, str) else json.dumps(content)
-
-
 def _sdk_tool(bound: BoundTool) -> SdkMcpTool[Any]:
+    """A bound tool on the in-process server. Images in its result are MCP `image` content."""
+
     async def handler(args: dict[str, Any]) -> dict[str, Any]:
         try:
-            return {"content": [{"type": "text", "text": await bound.invoke(args)}]}
+            return {"content": mcp_content(bound.name, await bound.invoke_parts(args))}
         except Exception as error:
             return {"content": [{"type": "text", "text": f"error: {error}"}], "is_error": True}
 
@@ -160,6 +168,19 @@ class ClaudeSession:
 
     async def send(self, text: str) -> HarnessTurn:
         await self._client.query(text)
+        return await self._answer()
+
+    async def send_parts(self, parts: list[Part]) -> HarnessTurn:
+        """A turn with files: one streamed user message of Messages API content blocks, in order."""
+        content = user_content(parts)
+
+        async def message() -> AsyncIterator[dict[str, Any]]:
+            yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+
+        await self._client.query(message())
+        return await self._answer()
+
+    async def _answer(self) -> HarnessTurn:
         async for message in self._client.receive_response():
             if isinstance(message, ResultMessage):
                 if message.subtype == "success" and not message.is_error:
@@ -231,6 +252,11 @@ class ClaudeAgentSdkAdapter:
                 warnings.warn(notice, stacklevel=2)
 
         allow_lists = {s.name: s.tools for s in plan.mcp}
+
+        def accepts(owner: str | None) -> IoDirection:
+            """What a tool result may carry: the calling session's io.input (a delegate's own, for its tools)."""
+            io = (subagents[owner].plan if owner is not None else plan).agent.io.input
+            return IoDirection(True, io.image, io.audio, io.video, io.file)
         subagents = {s.name: s for s in plan.subagents}
 
         def describe(name: str, args: dict[str, Any]) -> tuple[ToolCallInfo, ToolCallGate, str | None, SubAgentPlan | None]:
@@ -276,17 +302,24 @@ class ClaudeAgentSdkAdapter:
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}
 
         async def post(data: dict[str, Any], _tool_use_id: str | None, _context: Any) -> dict[str, Any]:
-            info, gate, _owner, sub = describe(data["tool_name"], data.get("tool_input") or {})
+            info, gate, owner, sub = describe(data["tool_name"], data.get("tool_input") or {})
             tool_response = data.get("tool_response")
             is_error = isinstance(tool_response, dict) and tool_response.get("isError") is True
-            text = _text_of(tool_response)
+            text = content_text(tool_response)
             replaced = False
+            # Images an MCP server returns reach the model only if io.input accepts them.
+            parts: list[Part] = list(response_files(response_blocks(tool_response) or []))
+            refused = check_parts(accepts(owner), parts, f'tool "{info.tool}" result (io.input)')
+            if refused:
+                text = f"error: {MediaError(refused)}"
+                is_error = replaced = True
+                parts = []
             if sub is not None:
                 delegated = await sub.delegation.after(str(info.args.get("prompt", "")), text)
-                replaced = delegated.text != text
+                replaced = replaced or delegated.text != text
                 text = delegated.text
                 is_error = is_error or not delegated.allowed
-            decision = await gate.after(info, text, is_error)
+            decision = await gate.after(info, text, is_error, parts)
             if decision.allowed and not replaced:
                 return {}
             replacement = text if decision.allowed else denied_message("after_tool_call", decision.reason)
@@ -405,6 +438,7 @@ __all__ = [
     "CREW_CAPABILITIES",
     "DEFAULT_MODELS",
     "HARNESS",
+    "IMAGE_TYPES",
     "TOOLS_SERVER",
     "ClaudeAgentSdkAdapter",
     "delegate_tool_name",

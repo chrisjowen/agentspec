@@ -69,6 +69,8 @@ class PolicyEvent:
     hosts: list[str] | None = None
     #: ui@1 events: every component in the UI tree, in walk order. `match: { component }` matches any of them.
     component: list[str] | None = None
+    #: Media types of the event's file parts (agent/v1 §5.5): a turn's input, a response, a tool's file arguments or result.
+    media: list[str] | None = None
 
 
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]

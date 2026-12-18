@@ -84,6 +84,8 @@ class MemberReply:
     output: Any = UNSET
     #: The member's ui@1 tree, as the `ui` event.
     ui: UiEvent | None = None
+    #: The file parts of an `ok` answer, as attachments.
+    attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)

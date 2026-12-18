@@ -64,6 +64,54 @@ whenever an OTLP endpoint is configured and [`agentspec-mlops`](../agentspec-mlo
 file has an `mlops` block; `instrumentation=False` turns both off. A harness that knows the
 model and tokens of a turn returns them as `HarnessTurn(text, usage=TokenUsage(...))`.
 
+## Media
+
+An agent that declares `io` (agent/v1 §5.5) takes and gives more than text. A turn is
+a string or a list of **message parts**, each a `TextPart` or a `FilePart` with a media
+type, and an `ok` result has the whole response as `parts` beside the joined `text`:
+
+```python
+from agentspec_adapter import FilePart, TextPart
+
+result = await session.turn([
+    TextPart("Is this covered?"),
+    FilePart("image/jpeg", data=photo_bytes, name="bumper.jpg"),
+])
+if result.status == "ok":
+    for part in result.parts:
+        if isinstance(part, FilePart) and part.media_type.startswith("audio/"):
+            play(part.data)
+```
+
+- **Load time.** Each modality `io` declares needs the harness's `io.input.*` or
+  `io.output.*` capability; the core checks this itself (a matrix with no row for a
+  part counts as unsupported) and raises `UnsupportedFeatureError` rather than letting
+  a harness drop media.
+- **Each turn.** A part outside `io.input` (modality, `types`, `max_bytes`,
+  `max_parts`) raises `MediaError` before any event runs. `before_turn` and
+  `before_response` get `parts` (media type, size, name, URL: never bytes) and
+  `match: { media }` narrows guards to them. A response with a part outside
+  `io.output` comes back `withheld` with `event="io"`. An audio-only response has
+  `text == ""`.
+- **URL parts** are fetched by the host's `fetch_media(url, part)` option, after the
+  `before_turn` guards have seen the URL. Without it a URL part raises `MediaError`.
+- **Tools.** A tool implementation may return a list of parts. Each file part of a tool
+  result is held to `io.input`, since the model reads it; a refused part fails the call
+  and the model is told. Sub-agent tools return the sub-agent's parts, and remote
+  agents return A2A file parts or HTTP `parts`. Arguments declared with
+  `contentMediaType` and `contentEncoding: base64` show up as `parts` in
+  `before_tool_call`.
+- **File params** (`contentMediaType`) accept base64, a URL, or a `FilePart`, and are
+  described, never inlined, to `render_prompt`, extension appliers and guards.
+
+For adapter authors: a harness that declares an `io.input` flag implements
+`send_parts(parts)` on its session (every file part arrives with its bytes) and may
+return a `HarnessTurn(text, parts=[...])`. It runs tools with `await
+tool.invoke_parts(args)` and reports the result with `gate.after(call, text,
+is_error, parts)`; `tool.invoke(args)` still returns text, and raises `MediaError` if
+the result carries files. `parts_from_json` and `parts_to_json` convert to and from the
+JSON form (`data` as base64) used on the wire.
+
 ## Crews
 
 `create_crew` loads a `crew/v1` file (its pattern from the registry, every local member's

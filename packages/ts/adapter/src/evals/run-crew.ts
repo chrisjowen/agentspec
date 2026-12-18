@@ -13,7 +13,22 @@ import type { AttemptOutcome, EvalCase, EvalHost } from './types.ts';
 
 /** A stand-in agent for a crew member answered by a double: it has nothing a harness must carry. */
 function stubAgent(name: string): ResolvedAgent {
-  return { name, prompt: `(eval double for ${name})`, params: {}, tools: [], mcp: [], skills: [], hooks: {}, guards: {}, extensions: [], events: [], secretsDeclared: false, secrets: {}, environment: {} };
+  return {
+    name,
+    prompt: `(eval double for ${name})`,
+    io: { input: { text: true }, output: { text: true } },
+    params: {},
+    tools: [],
+    mcp: [],
+    skills: [],
+    hooks: {},
+    guards: {},
+    extensions: [],
+    events: [],
+    secretsDeclared: false,
+    secrets: {},
+    environment: {},
+  };
 }
 
 /** Members with the case's model preferences, doubled members replaced by stand-ins answered by their doubles. */

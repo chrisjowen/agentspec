@@ -35,6 +35,7 @@ persona: { name: Aunty Chan }  # owned by the persona extension
 | `spec`, `name`, `version`, `description` | Which spec the file follows and which agent it is. | [Identity](#identity) |
 | `prompt` / `prompt_ref` | The system prompt, inline or by reference. | [Prompt](/spec/prompt/) |
 | `model` | Model families the agent prefers, its reasoning effort and context needs. | [Model](/spec/model/) |
+| `io` | The media a session accepts and produces: images, audio, video and files. | [Images, audio and files](/spec/media/) |
 | `params` | Typed inputs supplied when a session starts. | [Params](/spec/params/) |
 | `tools` | Function tools, sub-agents and shared tool sets. | [Tools](/spec/tools/) |
 | `mcp` | MCP servers the agent connects to, and which of their tools it may use. | [MCP servers](/spec/mcp/) |

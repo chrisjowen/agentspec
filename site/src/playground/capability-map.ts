@@ -3,6 +3,7 @@ import { $, H, P, S } from './state.ts';
 import { esc } from './utils.ts';
 import { CREW_CAPS } from './harnesses.ts';
 import { mainDoc, usedParts } from './parse.ts';
+import { ioTable } from './io.ts';
 
 export function renderMap(): void {
   const h = H();
@@ -42,6 +43,7 @@ export function renderMap(): void {
     ${refusals}
     <dl class="binding">${bindings}<dt>runs through</dt><dd>the playground's metering proxy → OpenRouter</dd><dt>key</dt><dd>held by the proxy only; the harness gets a per-session token</dd></dl>
     ${crewHtml}
+    ${ioTable()}
     <h4>Parts this ${crew ? "crew's members use" : 'file uses'}</h4>
     <div class="tally"><span class="sup" data-s="native">${tally.native} native</span><span class="sup" data-s="emulated">${tally.emulated} emulated</span><span class="sup" data-s="unsupported">${tally.unsupported} unsupported</span></div>
     <table class="maptable">${rows.filter((r) => r.used).map(row).join('')}</table>

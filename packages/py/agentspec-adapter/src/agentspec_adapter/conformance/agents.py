@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 from collections.abc import Callable
@@ -12,10 +13,12 @@ from typing import Any
 from agentspec import DirectoryRegistry
 
 from ..adapter import HarnessAdapter, HarnessSession, SessionPlan, ToolContext
-from ..capabilities import unsupported_issues
+from ..capabilities import Capability, unsupported_issues
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..load import load_agent
+from ..media import FilePart, Part, TextPart, file_parts, parts_from_json
 from ..runtime import TurnResult, create_agent
+from ..types import ResolvedAgent
 from .scripted import CONFORMANCE_DIR, AdapterFactory, ScriptedModel, _check, _parse, scenario_files, start_fake_remote
 
 
@@ -116,6 +119,16 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     def show_secrets(args: dict[str, Any], ctx: ToolContext) -> str:
         runs.append({"tool": "show_secrets", "args": args})
         return f"secrets: {','.join(sorted(ctx.secrets)) or 'none'}"
+    def snapshot(args: dict[str, Any], _ctx: ToolContext) -> list[Part]:
+        runs.append({"tool": "snapshot", "args": args})
+        return [TextPart("snapshot taken"), FilePart("image/png", data=bytes([0x89, 0x50, 0x4E, 0x47]), name="snapshot.png")]
+
+    def measure(args: dict[str, Any], _ctx: ToolContext) -> str:
+        runs.append({"tool": "measure", "args": args})
+        return f"measured {len(base64.b64decode(str(args.get('photo'))))} bytes"
+
+    async def fetch_media(_url: str, _part: FilePart) -> bytes:
+        return b"fetched"
 
     approve_answer = scenario.get("approve")
 
@@ -125,7 +138,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         return bool(approve_answer)
 
     model = ScriptedModel()
-    adapter = _RecordingAdapter(factory(model))
+    adapter = _RecordingAdapter(_without_parts(factory(model), scenario.get("harness_lacks") or []))
     expected: dict[str, Any] = dict(scenario.get("expect") or {})
     want_error: dict[str, Any] | None = expected.get("error")
     # A part the adapter declares unsupported must be refused up front, never dropped.
@@ -135,11 +148,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         loaded = load_agent(config, handlers=handlers.catalog(), registry=registry)
     except Exception:
         loaded = None
-    if (
-        loaded is not None
-        and (want_error or {}).get("at") != "create"
-        and unsupported_issues(loaded, adapter.capabilities)
-    ):
+    if loaded is not None and (want_error or {}).get("at") != "create" and _unsupported_anywhere(loaded, adapter):
         want_error = {"at": "create", "type": "UnsupportedFeatureError"}
 
     def check_error(at: str, error: BaseException | None) -> bool:
@@ -166,13 +175,14 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             config,
             adapter,
             handlers=handlers,
-            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "touch": touch, "fetch": fetch, "show_secrets": show_secrets},
+            tools={"echo": echo, "add": add, "show_params": show_params, "fail": fail, "touch": touch, "fetch": fetch, "show_secrets": show_secrets, "snapshot": snapshot, "measure": measure},
             approve=approve if approve_answer is not None else None,
             secrets=lambda name: "conformance-secret" if name == "TEST_TOKEN" else None,
             ignore_extensions=scenario.get("ignore_extensions") or [],
             on_hook_error=lambda failure: hook_failures.append(failure.handler),
             workspace_root=directory,
             registry=registry,
+            fetch_media=fetch_media if scenario.get("fetch_media") else None,
         )
         create_error = None
     except Exception as error:
@@ -207,7 +217,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
                     )
                 continue
             try:
-                result = await session.turn(turn.get("input", ""))
+                result = await session.turn(_turn_input(turn))
             except Exception as error:
                 if not want.get("error"):
                     raise
@@ -232,10 +242,10 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             _check_output(want, result, where)
             if "ended" in want:
                 _check(result.ended == want["ended"], f"{where}: ended {result.ended}, expected {want['ended']}")
-            _check(
-                model.pending == 0,
-                f"{where}: the harness did not consume the whole script ({model.pending} steps left)",
-            )
+            if "parts" in want:
+                got = [p.media_type for p in file_parts(result.parts or [])] if result.status == "ok" else None
+                _check(got == want["parts"], f"{where}: parts {got}, expected {want['parts']}")
+            _check(model.pending == 0, f"{where}: the harness did not consume the whole script ({model.pending} steps left)")
     finally:
         await session.close()
 
@@ -270,6 +280,10 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         _check(text in seen, f"the model should have seen {text!r}; it saw:\n{seen}")
     for text in expected.get("model_did_not_see") or []:
         _check(text not in seen, f"the model should not have seen {text!r}; it saw:\n{seen}")
+    for media_type in expected.get("model_saw_media") or []:
+        _check(media_type in model.media, f"the model should have been shown {media_type}; it was shown {', '.join(model.media) or 'no media'}")
+    for media_type in expected.get("model_did_not_see_media") or []:
+        _check(media_type not in model.media, f"the model should not have been shown {media_type}")
     prompts = "\n---\n".join(model.system_prompts)
     for text in expected.get("system_prompt_contains") or []:
         _check(text in prompts, f"a system prompt should contain {text!r}; got:\n{prompts}")
@@ -297,6 +311,39 @@ def _check_output(want: dict[str, Any], result: TurnResult, where: str) -> None:
     if "ui_withheld" in want:
         withheld = ok and result.ui_withheld is not None
         _check(withheld == want["ui_withheld"], f"{where}: ui withheld {withheld}, expected {want['ui_withheld']}")
+
+
+def _unsupported_anywhere(agent: ResolvedAgent, adapter: HarnessAdapter) -> bool:
+    """Whether the agent, or any sub-agent it calls as a tool, uses a part the adapter cannot carry."""
+    return bool(unsupported_issues(agent, adapter.capabilities)) or any(t.kind == "agent" and _unsupported_anywhere(t.agent, adapter) for t in agent.tools)
+
+
+def _turn_input(turn: dict[str, Any]) -> str | list[Part]:
+    """A turn's input: its text, or (with `parts`) the text as a text part followed by the wire parts."""
+    if "parts" not in turn:
+        return turn.get("input", "")
+    text: list[Part] = [TextPart(turn["input"])] if "input" in turn else []
+    return [*text, *parts_from_json(turn["parts"])]
+
+
+class _WithoutParts:
+    """An adapter with some capability parts marked unsupported, so the core's own refusal is exercised."""
+
+    def __init__(self, adapter: HarnessAdapter, parts: list[str]) -> None:
+        self._adapter = adapter
+        self.id = adapter.id
+        self.capabilities = {**adapter.capabilities, **{part: Capability("unsupported", f"the scenario removes {part}") for part in parts}}
+        self.crew = getattr(adapter, "crew", None)
+
+    def prepare(self, agent: ResolvedAgent) -> None:
+        self._adapter.prepare(agent)
+
+    async def create_session(self, plan: SessionPlan) -> HarnessSession:
+        return await self._adapter.create_session(plan)
+
+
+def _without_parts(adapter: HarnessAdapter, parts: list[str]) -> HarnessAdapter:
+    return _WithoutParts(adapter, parts) if parts else adapter  # type: ignore[return-value]
 
 
 def conformance_test(

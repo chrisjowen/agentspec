@@ -14,6 +14,7 @@ import httpx
 from agentspec import parse_yaml
 
 from ..adapter import HarnessAdapter
+from ..media import Part, TextPart, parts_from_json
 
 #: The repository's conformance directory.
 CONFORMANCE_DIR = Path(__file__).resolve().parents[6] / "conformance"
@@ -29,10 +30,16 @@ class ScriptedToolCall:
 
 @dataclass(slots=True)
 class ScriptStep:
-    """One model response: final text, or tool calls."""
+    """One model response: final text, final message parts (wire form, base64 `data`), or tool calls."""
 
     text: str | None = None
     tool_calls: list[ScriptedToolCall] | None = None
+    parts: list[dict[str, Any]] | None = None
+
+
+def step_parts(step: ScriptStep) -> list[Part]:
+    """A final step's response as message parts: its `parts`, or its text."""
+    return parts_from_json(step.parts) if step.parts is not None else [TextPart(step.text or "")]
 
 
 @dataclass
@@ -49,6 +56,8 @@ class ScriptedModel:
     system_prompts: list[str] = field(default_factory=list)
     #: Skills the harness made visible to the model.
     skills: set[str] = field(default_factory=set)
+    #: Media types of the files the model was shown: in a turn, or in a tool result.
+    media: list[str] = field(default_factory=list)
 
     def push(self, steps: list[dict[str, Any]]) -> None:
         for step in steps:
@@ -57,6 +66,7 @@ class ScriptedModel:
                 ScriptStep(
                     text=step.get("text"),
                     tool_calls=[ScriptedToolCall(c["name"], c.get("args") or {}, c.get("mcp")) for c in calls] if calls else None,
+                    parts=step.get("parts"),
                 )
             )
 
@@ -83,6 +93,9 @@ class ScriptedModel:
 
     def saw_skill(self, name: str) -> None:
         self.skills.add(name)
+
+    def saw_media(self, media_type: str) -> None:
+        self.media.append(media_type)
 
 
 AdapterFactory = Callable[[ScriptedModel], HarnessAdapter]
