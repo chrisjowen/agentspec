@@ -250,7 +250,7 @@ class Agent:
                 f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
             )
         for server in definition.mcp:
-            fill_secrets(server, options.secrets)
+            _fill_secrets(server, options.secrets)
         for tool in definition.tools:
             if tool.kind == "remote" and tool.name not in options.doubles:
                 fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')

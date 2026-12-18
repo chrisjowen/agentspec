@@ -19,7 +19,11 @@ import { Playground, type StreamEvent } from '../src/session.ts';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (path: string) => readFileSync(join(ROOT, 'examples', path), 'utf8');
 const CLAIMS = { 'config.yaml': read('claims-assistant/config.yaml') };
-const SUPPORT = { 'config.yaml': read('support-desk/config.yaml'), 'skills/refund-policy/SKILL.md': read('support-desk/skills/refund-policy/SKILL.md') };
+const SUPPORT = {
+  'config.yaml': read('support-desk/config.yaml'),
+  'skills/refund-policy/SKILL.md': read('support-desk/skills/refund-policy/SKILL.md'),
+  'icon.svg': read('support-desk/icon.svg'),
+};
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 const file = (bytes: Buffer, media_type = 'image/png', name = 'bumper.png') => ({ type: 'file', media_type, data: bytes.toString('base64'), name });
 
@@ -83,7 +87,7 @@ describe('turns with media', () => {
     const { session, check } = await pg.create({ files, entry: 'config.yaml', harness: 'deepagents' });
     assert.ok(session, JSON.stringify(check));
     const events: StreamEvent[] = [];
-    await pg.turn(session, text, (e) => events.push(e), uploadedParts(parts));
+    await pg.turn(session, text, (e) => events.push(e), { files: uploadedParts(parts) });
     const reply = events.find((e) => e.type === 'reply');
     assert.ok(reply && reply.type === 'reply', JSON.stringify(events));
     return { reply, events };
