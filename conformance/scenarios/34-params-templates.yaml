@@ -1,0 +1,36 @@
+description: "{{params...}} templates fill the prompt, tool descriptions and handler with: values from the session's params; a param left out uses its default, and other braces stay as written."
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: "You help {{params.customer}} on the {{params.tier}} plan. Keep {{braces}} as written."
+  params:
+    customer: { type: string }
+    tier: { type: string, default: gold }
+  tools:
+    echo:
+      type: function
+      description: "Echo text for {{params.customer}}."
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+  hooks:
+    before_tool_call: [{ handler: record }]
+  guards:
+    before_tool_call:
+      - handler: deny-on
+        with: { reason: "echo is off limits on the {{params.tier}} plan" }
+        match: { tool: echo }
+session:
+  params: { customer: Acme }
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: It was denied.
+    expect: { status: ok, text: It was denied. }
+expect:
+  system_prompt_contains: ["You help Acme on the gold plan. Keep {{braces}} as written."]
+  session:
+    tools: [echo]
+    tool_descriptions: { echo: Echo text for Acme. }
+  tool_runs: []
+  records: [before_tool_call:echo=deny]
+  model_saw: [echo is off limits on the gold plan]

@@ -25,7 +25,8 @@ from agentspec import (
 )
 
 from ..errors import AgentLoadError
-from ..load import AUTO, handler_entry, load_agent, lock_path_for, parse_duration, remote_spec
+from ..load import AUTO, load_agent, lock_path_for
+from ..specs import handler_entry, parse_duration, remote_spec
 from ..types import HandlerEntry, ResolvedAgent
 from .types import LimitsSpec, LocalMemberSpec, MemberOverrides, MemberSpec, OutcomeSpec, RemoteMemberSpec, ResolvedCrew
 

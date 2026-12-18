@@ -31,7 +31,10 @@ export type DiagnosticCode =
   | 'duplicate-name'
   | 'shell-command'
   | 'interpolation'
-  | 'gate-order';
+  | 'gate-order'
+  | 'unknown-param'
+  | 'condition'
+  | 'required-guard';
 
 /** One validation problem. Every diagnostic in agent/v1, crew/v1 and crew/v2 is an error: nothing loads with a warning. */
 export interface Diagnostic {

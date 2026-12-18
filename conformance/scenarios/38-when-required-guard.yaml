@@ -1,0 +1,13 @@
+description: "when: may only remove a guard marked optional: true; a guard with when: and no optional: true fails the load."
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Be helpful.
+  params:
+    tier: { type: string, default: free }
+  guards:
+    before_turn:
+      - handler: deny-on
+        when: "params.tier == 'free'"
+expect:
+  error: { at: create, type: AgentLoadError, message_contains: optional }

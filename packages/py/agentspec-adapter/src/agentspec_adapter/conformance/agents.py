@@ -9,12 +9,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..adapter import HarnessAdapter, ToolContext
+from ..adapter import HarnessAdapter, HarnessSession, SessionPlan, ToolContext
 from ..capabilities import unsupported_issues
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..load import load_agent
 from ..runtime import create_agent
 from .scripted import CONFORMANCE_DIR, AdapterFactory, ScriptedModel, _check, _parse, scenario_files, start_fake_remote
+
+
+class _RecordingAdapter:
+    """The adapter under test, keeping each session plan it is given (the first is the scenario's session)."""
+
+    def __init__(self, inner: HarnessAdapter) -> None:
+        self._inner = inner
+        self.plans: list[SessionPlan] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def create_session(self, plan: SessionPlan) -> HarnessSession:
+        self.plans.append(plan)
+        return await self._inner.create_session(plan)
 
 
 def _record_of(event: PolicyEvent) -> str:
@@ -93,7 +108,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         return bool(approve_answer)
 
     model = ScriptedModel()
-    adapter = factory(model)
+    adapter = _RecordingAdapter(factory(model))
     expected: dict[str, Any] = dict(scenario.get("expect") or {})
     want_error: dict[str, Any] | None = expected.get("error")
     # A part the adapter declares unsupported must be refused up front, never dropped.
@@ -184,6 +199,15 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         _check(model.calls == expected["model_calls"], f"model calls {model.calls}, expected {expected['model_calls']}")
     if "hook_failures" in expected:
         _check(hook_failures == expected["hook_failures"], f"hook failures {hook_failures}, expected {expected['hook_failures']}")
+    if "session" in expected:
+        _check(bool(adapter.plans), "the harness was never given a session")
+        plan, want = adapter.plans[0], expected["session"]
+        for key, names in (("tools", [t.name for t in plan.tools]), ("mcp", [m.name for m in plan.mcp]), ("skills", [k.name for k in plan.skills])):
+            if key in want:
+                _check(names == want[key], f"session {key} {names}, expected {want[key]}")
+        for name, text in (want.get("tool_descriptions") or {}).items():
+            got = next((t.description for t in plan.tools if t.name == name), None)
+            _check(got == text, f'tool "{name}" description {got!r}, expected {text!r}')
     seen = "\n".join(model.seen)
     for text in expected.get("model_saw") or []:
         _check(text in seen, f"the model should have seen {text!r}; it saw:\n{seen}")

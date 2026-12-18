@@ -112,7 +112,11 @@ export function referenceSites(doc: unknown): ReferenceSite[] {
   }
   if ('prompt_ref' in doc) add(['prompt_ref'], doc.prompt_ref, { kind: 'prompts' });
   if (Array.isArray(doc.skills)) {
-    doc.skills.forEach((raw, i) => add(['skills', i], raw, { kind: 'skills' }));
+    doc.skills.forEach((raw, i) => {
+      // A skill is a reference, or { ref, when }.
+      if (isObject(raw) && 'ref' in raw) add(['skills', i, 'ref'], raw.ref, { kind: 'skills' });
+      else add(['skills', i], raw, { kind: 'skills' });
+    });
   }
   if (isObject(doc.tools)) {
     for (const [name, tool] of Object.entries(doc.tools)) {

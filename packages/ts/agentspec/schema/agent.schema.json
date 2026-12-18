@@ -50,7 +50,7 @@
     "skills": {
       "type": "array",
       "uniqueItems": true,
-      "items": { "$ref": "#/$defs/skillRef" }
+      "items": { "$ref": "#/$defs/skill" }
     },
     "hooks": { "$ref": "#/$defs/hooks" },
     "guards": { "$ref": "#/$defs/guards" }
@@ -96,6 +96,21 @@
       "anyOf": [
         { "pattern": "^skills://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
         { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "skill": {
+      "description": "A skill reference, or { ref, when } for a skill that is part of the session only when its condition holds.",
+      "anyOf": [
+        { "$ref": "#/$defs/skillRef" },
+        {
+          "type": "object",
+          "required": ["ref", "when"],
+          "properties": {
+            "ref": { "$ref": "#/$defs/skillRef" },
+            "when": { "$ref": "#/$defs/condition" }
+          },
+          "additionalProperties": false
+        }
       ]
     },
     "toolsetRef": {
@@ -157,7 +172,8 @@
       "if": { "required": ["use"] },
       "then": {
         "properties": {
-          "use": { "$ref": "#/$defs/toolsetRef" }
+          "use": { "$ref": "#/$defs/toolsetRef" },
+          "when": { "$ref": "#/$defs/condition" }
         },
         "additionalProperties": false
       },
@@ -174,7 +190,8 @@
               "properties": {
                 "type": true,
                 "description": { "type": "string", "minLength": 1 },
-                "parameters": { "$ref": "#/$defs/jsonSchema" }
+                "parameters": { "$ref": "#/$defs/jsonSchema" },
+                "when": { "$ref": "#/$defs/condition" }
               },
               "additionalProperties": false
             }
@@ -186,7 +203,8 @@
                 "type": true,
                 "description": { "type": "string" },
                 "ref": { "$ref": "#/$defs/fileRef" },
-                "remote": { "$ref": "#/$defs/remoteAgent" }
+                "remote": { "$ref": "#/$defs/remoteAgent" },
+                "when": { "$ref": "#/$defs/condition" }
               },
               "additionalProperties": false,
               "if": { "required": ["remote"] },
@@ -294,7 +312,8 @@
       "then": {
         "properties": {
           "ref": { "$ref": "#/$defs/mcpRef" },
-          "tools": { "$ref": "#/$defs/mcpToolAllowList" }
+          "tools": { "$ref": "#/$defs/mcpToolAllowList" },
+          "when": { "$ref": "#/$defs/condition" }
         },
         "additionalProperties": false
       },
@@ -304,7 +323,8 @@
           "properties": {
             "url": { "type": "string", "pattern": "^https?://[^\\s]+$" },
             "headers": { "$ref": "#/$defs/secretMap" },
-            "tools": { "$ref": "#/$defs/mcpToolAllowList" }
+            "tools": { "$ref": "#/$defs/mcpToolAllowList" },
+            "when": { "$ref": "#/$defs/condition" }
           },
           "additionalProperties": false
         },
@@ -314,7 +334,8 @@
             "command": { "type": "string", "minLength": 1 },
             "args": { "type": "array", "items": { "type": "string" } },
             "env": { "$ref": "#/$defs/secretMap" },
-            "tools": { "$ref": "#/$defs/mcpToolAllowList" }
+            "tools": { "$ref": "#/$defs/mcpToolAllowList" },
+            "when": { "$ref": "#/$defs/condition" }
           },
           "additionalProperties": false
         }
@@ -363,11 +384,58 @@
       "if": { "required": ["use"] },
       "then": {
         "properties": {
-          "use": { "$ref": "#/$defs/guardsetRef" }
+          "use": { "$ref": "#/$defs/guardsetRef" },
+          "when": { "$ref": "#/$defs/condition" },
+          "optional": { "$ref": "#/$defs/optionalGuard" }
         },
         "additionalProperties": false
       },
-      "else": { "$ref": "#/$defs/handlerEntry" }
+      "else": {
+        "required": ["handler"],
+        "properties": {
+          "handler": { "$ref": "#/$defs/handlerEntry/properties/handler" },
+          "with": { "$ref": "#/$defs/handlerEntry/properties/with" },
+          "match": { "$ref": "#/$defs/match" },
+          "when": { "$ref": "#/$defs/condition" },
+          "optional": { "$ref": "#/$defs/optionalGuard" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "optionalGuard": {
+      "description": "Marks a guard that when: may remove. A guard with when: MUST be optional: true; without when: it has no effect.",
+      "type": "boolean"
+    },
+    "condition": {
+      "description": "When the entry is part of the session, decided once from the session's params. A string is one comparison (path == value, path != value, path in [values], path not in [values]); a mapping is a comparison (path with equals, in, not_in or exists), all/any of conditions, or not a condition. Paths read params only (params.<name>...).",
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "path": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$" },
+            "equals": {},
+            "in": { "type": "array", "minItems": 1 },
+            "not_in": { "type": "array", "minItems": 1 },
+            "exists": { "type": "boolean" },
+            "all": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+            "any": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+            "not": { "$ref": "#/$defs/condition" }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": ["path"],
+              "maxProperties": 2,
+              "anyOf": [{ "required": ["equals"] }, { "required": ["in"] }, { "required": ["not_in"] }, { "required": ["exists"] }]
+            },
+            { "required": ["all"], "maxProperties": 1 },
+            { "required": ["any"], "maxProperties": 1 },
+            { "required": ["not"], "maxProperties": 1 }
+          ]
+        }
+      ]
     },
     "hooks": {
       "description": "Handlers that observe or enrich an event. A hook cannot block.",

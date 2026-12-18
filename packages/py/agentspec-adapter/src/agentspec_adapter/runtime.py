@@ -34,6 +34,7 @@ from .handlers import HandlerRegistry, SessionInfo
 from .load import AUTO, load_agent
 from .policy import Approver, Decision, HookFailure, Policy
 from .remote import RemoteOptions, connect_remote
+from .session_agent import agent_for_session
 from .types import McpServerSpec, RemoteSpec, ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
@@ -157,7 +158,7 @@ class AgentOptions:
     extensions: dict[str, ExtensionApplier] = field(default_factory=dict)
     #: Extension blocks the host deliberately ignores. Any other block without an applier is an error.
     ignore_extensions: list[str] = field(default_factory=list)
-    #: Render the prompt with the session's params. agent/v1 defines no template syntax, so the default leaves it unchanged.
+    #: Render the prompt further with the session's params, after its `{{params...}}` templates are filled (SPEC.md §5.2).
     render_prompt: Callable[[str, dict[str, Any]], str] | None = None
     on_hook_error: Callable[[HookFailure], None] | None = None
     #: How remote agents (`type: agent` tools with `remote:`) are reached: an HTTP client, an MCP client.
@@ -272,24 +273,26 @@ class Agent:
         harness to run as native sub-agents.
         """
         params = validate_params(self.definition, params or {})
+        # Templates filled and when: applied once, here: the harness only ever sees this view.
+        definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
         policy = Policy(
-            self.definition,
-            SessionInfo(session_id, self.definition.name, params),
+            definition,
+            SessionInfo(session_id, definition.name, params),
             self._options.handlers,
             self._options.approve,
             self._options.on_hook_error,
         )
-        prompt = self._prompt(params)
+        prompt = self._prompt(definition, params)
         return SessionPlan(
-            agent=self.definition,
+            agent=definition,
             session_id=session_id,
             prompt=f"{prompt}\n\n{prompt_append}" if prompt_append else prompt,
-            model=self.definition.model,
+            model=definition.model,
             params=params,
-            tools=[*self._tools(session_id, params), *(tools or [])],
-            mcp=[_fill_secrets(server, self._options.secrets) for server in self.definition.mcp],
-            skills=self.definition.skills,
+            tools=[*self._tools(definition, session_id, params), *(tools or [])],
+            mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
+            skills=definition.skills,
             gate=_Gate(policy),
             policy=policy,
             subagents=list(subagents or []),
@@ -303,10 +306,10 @@ class Agent:
         finally:
             await session.close()
 
-    def _prompt(self, params: dict[str, Any]) -> str:
+    def _prompt(self, definition: ResolvedAgent, params: dict[str, Any]) -> str:
         render = self._options.render_prompt
-        parts = [render(self.definition.prompt, params) if render else self.definition.prompt]
-        for ext in self.definition.extensions:
+        parts = [render(definition.prompt, params) if render else definition.prompt]
+        for ext in definition.extensions:
             for key, block in ext.blocks.items():
                 applier = self._appliers.get(key)
                 if applier is None or key in self._options.ignore_extensions:
@@ -316,9 +319,9 @@ class Agent:
                     parts.append(effect.prompt)
         return "\n\n".join(parts)
 
-    def _tools(self, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
+    def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
         bound: list[BoundTool] = []
-        for tool in self.definition.tools:
+        for tool in definition.tools:
             if tool.kind == "function":
                 impl = self._options.tools[tool.name]
 

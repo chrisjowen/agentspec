@@ -47,6 +47,7 @@ export {
   type SessionInfo,
   type Verdict,
 } from './handlers.ts';
+export { agentForSession } from './session-agent.ts';
 export { loadAgent, loadAgentDocument, lockPathFor, parseContext, parseDuration, remoteSpec, skillFrontMatter, type LoadOptions } from './load.ts';
 export { selectModel, type ModelChoice, type ModelOption, type SelectModelOptions } from './models.ts';
 export {

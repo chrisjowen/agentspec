@@ -8,6 +8,7 @@ import { HandlerRegistry } from './handlers.ts';
 import { loadAgent } from './load.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
+import { agentForSession } from './session-agent.ts';
 import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
 
 /** Looks up a secret by name. Returns undefined when the secret is not available. */
@@ -28,7 +29,7 @@ export interface AgentOptions {
   extensions?: Record<string, ExtensionApplier> | undefined;
   /** Extension blocks the host deliberately ignores. Any other block without an applier is an error. */
   ignoreExtensions?: string[] | undefined;
-  /** Render the prompt with the session's params. agent/v1 defines no template syntax, so the default leaves the prompt unchanged. */
+  /** Render the prompt further with the session's params, after its `{{params...}}` templates are filled (SPEC.md §5.2). */
   renderPrompt?: ((prompt: string, params: Record<string, unknown>) => string) | undefined;
   onHookError?: ((failure: HookFailure) => void) | undefined;
   /** Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run. */
@@ -138,23 +139,25 @@ export class Agent {
    */
   plan(options: CrewSessionOptions = {}): SessionPlan {
     const params = validateParams(this.definition, options.params ?? {});
+    // Templates filled and when: applied once, here: the harness only ever sees this view.
+    const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
-    const policy = new Policy(this.definition, { id: sessionId, agent: this.definition.name, params }, {
+    const policy = new Policy(definition, { id: sessionId, agent: definition.name, params }, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
       observe: this.#options.observe,
     });
-    const prompt = this.#prompt(params);
+    const prompt = this.#prompt(definition, params);
     return {
-      agent: this.definition,
+      agent: definition,
       sessionId,
       prompt: options.promptAppend ? `${prompt}\n\n${options.promptAppend}` : prompt,
-      model: this.definition.model,
+      model: definition.model,
       params,
-      tools: [...this.#tools(sessionId, params), ...(options.tools ?? [])],
-      mcp: this.definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
-      skills: this.definition.skills,
+      tools: [...this.#tools(definition, sessionId, params), ...(options.tools ?? [])],
+      mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
+      skills: definition.skills,
       gate: gate(policy),
       policy,
       subagents: options.subagents ?? [],
@@ -171,9 +174,9 @@ export class Agent {
     }
   }
 
-  #prompt(params: Record<string, unknown>): string {
-    const parts = [this.#options.renderPrompt ? this.#options.renderPrompt(this.definition.prompt, params) : this.definition.prompt];
-    for (const ext of this.definition.extensions) {
+  #prompt(definition: ResolvedAgent, params: Record<string, unknown>): string {
+    const parts = [this.#options.renderPrompt ? this.#options.renderPrompt(definition.prompt, params) : definition.prompt];
+    for (const ext of definition.extensions) {
       for (const [key, block] of Object.entries(ext.blocks)) {
         const applier = this.#appliers[key];
         if (!applier || this.#options.ignoreExtensions?.includes(key)) continue;
@@ -184,8 +187,8 @@ export class Agent {
     return parts.join('\n\n');
   }
 
-  #tools(sessionId: string, params: Record<string, unknown>): BoundTool[] {
-    return this.definition.tools.map((tool): BoundTool => {
+  #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>): BoundTool[] {
+    return definition.tools.map((tool): BoundTool => {
       if (tool.kind === 'function') {
         const impl = this.#options.tools![tool.name]!;
         return {

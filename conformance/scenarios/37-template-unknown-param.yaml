@@ -1,0 +1,9 @@
+description: "A template that reads a param the agent does not declare fails the load."
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: "You help {{params.customer}}."
+  params:
+    tier: { type: string, default: free }
+expect:
+  error: { at: create, type: AgentLoadError, message_contains: 'reads param "customer"' }

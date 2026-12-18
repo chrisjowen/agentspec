@@ -8,6 +8,7 @@ import { parseReference, type Reference } from './reference.ts';
 import { ResolveError } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateCrewV2Schema } from './schemas.ts';
 import { findSecrets } from './secrets.ts';
+import { INTERPOLATION, TEMPLATE_PATH as PATH } from './template.ts';
 import type { ValidateOptions, ValidationResult } from './validate.ts';
 
 /** Programs that interpret a string as code: a crew/v2 command never runs one, so no config holds a shell string. */
@@ -16,9 +17,6 @@ export const SHELLS = ['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'
 /** Template roots every crew/v2 template may read, besides the workflow's own `as` bindings. */
 export const TEMPLATE_ROOTS = ['input', 'params', 'trigger', 'key', 'instance', 'decision', 'gates', 'item', 'args'] as const;
 
-/** `{{ path }}` (or `{{ path? }}`, optional) inside a template string. */
-export const INTERPOLATION = /\{\{\s*([^{}]*?)\s*\}\}/g;
-const PATH = /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*\??$/;
 
 const RESERVED_MEMBERS = ['coordinator', 'user'];
 const STEP_KINDS = ['command', 'agent', 'template', 'workflow', 'gate'] as const;
