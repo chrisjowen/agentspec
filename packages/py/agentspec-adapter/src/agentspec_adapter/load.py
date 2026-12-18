@@ -197,6 +197,7 @@ def _resolve_document(
         description=doc.get("description") if isinstance(doc.get("description"), str) else None,
         model=model_preferences(model) if isinstance(model, dict) else None,
         lock=lock,
+        metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,
     )
 
 

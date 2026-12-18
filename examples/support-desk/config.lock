@@ -1,6 +1,11 @@
 {
   "lockVersion": 1,
   "references": {
+    "file:./icon.svg": {
+      "integrity": "sha256-731341fa8808e20426f9a378f8a4e8162765127d286b812486e1826ab07ffeba",
+      "kind": "file",
+      "url": "file:icon.svg"
+    },
     "file:./skills/refund-policy": {
       "integrity": "sha256-d1399051dbc06344d128daaf42a88aaa5eedaaa3eb4bdb109c0b4b7f8bf60e37",
       "kind": "file",

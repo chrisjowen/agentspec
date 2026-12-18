@@ -1,0 +1,23 @@
+spec: crew/v2
+name: shipper
+pattern: supervisor@1
+members:
+  mate: { agent: file:./mate.yaml }
+commands:
+  backlog: { run: backlog-tool, output: json }
+  build: { run: make-tool, args: [build, "{{input.name}}"], output: json }
+  publish: { run: publish-tool, args: ["{{input.name}}"] }
+workflows:
+  ship:
+    stages:
+      - { id: build, do: command:build, as: built }
+      - { id: review, do: agent:mate, prompt: "Review {{built.artifact}}", as: review }
+      - { id: approve, do: gate:release }
+      - { id: publish, do: command:publish, as: published }
+    gates:
+      release: { by: [human], question: "Release {{input.name}}?" }
+    output: { artifact: "{{built.artifact}}", review: "{{review.text}}" }
+supervisor:
+  intake: { do: command:backlog, items: tasks }
+  dispatch: { start: workflow:ship, key: "{{item.name}}", input: { name: "{{item.name}}" } }
+evals: [file:./evals.yaml]

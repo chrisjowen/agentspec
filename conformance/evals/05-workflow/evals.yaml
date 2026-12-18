@@ -1,0 +1,34 @@
+spec: evals/v1
+fixtures:
+  commands:
+    build: { returns: { artifact: app-1.2.3.tgz } }
+    publish: { returns: published }
+cases:
+  - id: released
+    input: { name: app }
+    fixtures: { human: [approve] }
+    script:
+      - text: Looks good.
+    expect:
+      - stages: [build, review, approve, publish]
+      - bindings: { path: built.artifact, equals: app-1.2.3.tgz }
+      - outcome: { status: done }
+      - output: { path: review, equals: Looks good. }
+      - guard: { event: before_command, command: "publish-tool app", verdict: allow }
+  - id: release-denied
+    input: { name: app }
+    fixtures: { human: [deny] }
+    script:
+      - text: Looks good.
+    expect:
+      - stages: [build, review, approve]
+      - outcome: { status: failed }
+      - stages: [build, review, approve, publish]
+  - id: build-fails
+    input: { name: app }
+    fixtures:
+      commands:
+        build: { fails: compiler crashed }
+    expect:
+      - outcome: { status: failed }
+      - result: { path: instance_error, exists: true }

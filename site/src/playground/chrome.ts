@@ -1,4 +1,5 @@
-import type { HarnessId, Problem } from './types.ts';
+import type { Catalogue, HarnessId, Problem } from './types.ts';
+import { catalogueOf, iconSrc } from '../lib/catalogue.ts';
 import { $, H, P, S } from './state.ts';
 import { esc, usd } from './utils.ts';
 import { HARNESSES } from './harnesses.ts';
@@ -113,13 +114,37 @@ export function renderDiag(): void {
   $('diag').innerHTML = `<div class="diag-head">${head}</div>${items ? `<ul>${items}</ul>` : ''}${clamped}<div class="breakers"><span>Try breaking it:</span>${breakers}<button class="chip" data-restore="1">Restore example</button></div>`;
 }
 
+/**
+ * The catalogue metadata of the file being edited: the runner's view once it has checked the
+ * files, else the page's own reading of the entry file (so the title shows while it is away).
+ */
+export function catalogue(): Catalogue | undefined {
+  return S.check?.catalogue ?? catalogueOf(mainDoc(), P().main, navigator.language);
+}
+
+/** The avatar's contents: the agent's icon when it has one the page can show, else the preset's initials. */
+export function avatarHtml(): string {
+  const src = iconSrc(catalogue()?.icon, S.files);
+  return src ? `<img src="${esc(src)}" alt="">` : esc(P().avatar);
+}
+
+/** Maturity and tags, after the title. */
+function badges(c: Catalogue | undefined): string {
+  if (!c) return '';
+  const maturity = c.maturity ? `<span class="maturity" data-maturity="${esc(c.maturity)}">${esc(c.maturity)}</span>` : '';
+  return `${maturity}${c.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join('')}`;
+}
+
 export function renderChatHead(): void {
   const p = P();
   const doc = mainDoc();
-  const name = doc?.name ?? '(invalid file)';
-  $('chatAvatar').textContent = p.avatar;
-  ($('chatAvatar') as HTMLElement).style.background = p.color;
-  $('chatTitle').textContent = name + (p.kind === 'crew' ? ' · crew' : '');
+  const c = catalogue();
+  const name = c?.title ?? doc?.name ?? '(invalid file)';
+  const avatar = $('chatAvatar') as HTMLElement;
+  avatar.innerHTML = avatarHtml();
+  avatar.style.background = avatar.querySelector('img') ? 'transparent' : p.color;
+  $('chatTitle').innerHTML = `${esc(name + (p.kind === 'crew' ? ' · crew' : ''))}${badges(c)}`;
+  $('chatTitle').title = c && c.title !== c.name ? `${c.title} (${c.name})` : name;
   const bindings = S.check?.bindings ?? [];
   const models = [...new Set(bindings.map((b) => b.model))];
   $('chatOn').textContent = `on ${H().name}${models.length === 1 ? ` · ${models[0]}` : models.length > 1 ? ` · ${models.length} models` : ''}`;
@@ -139,6 +164,17 @@ export function renderChatHead(): void {
   }
   ($('sendBtn') as HTMLButtonElement).disabled = !canRun() || S.busy;
   ($('input') as HTMLTextAreaElement).disabled = !canRun() && !S.busy;
+  renderStarters(c);
+}
+
+/** The file's starter prompts, as one-click chips above the message box. */
+function renderStarters(c: Catalogue | undefined): void {
+  const el = $('starters');
+  const starters = canRun() ? (c?.starterPrompts ?? []) : [];
+  el.hidden = starters.length === 0;
+  el.innerHTML = starters.length
+    ? `<span>Starter prompts</span>${starters.map((s) => `<button class="chip" data-starter="${s.index}" title="${esc(s.prompt)}"${S.busy ? ' disabled' : ''}>${esc(s.label)}</button>`).join('')}`
+    : '';
 }
 
 export function syncScroll(): void {
@@ -152,6 +188,7 @@ export function renderEmpty(): void {
   const log = $('log');
   if (log.children.length && !log.querySelector('.empty')) return;
   const p = P();
-  const doc = mainDoc();
-  log.innerHTML = `<div class="empty"><h3>${esc(doc?.name ?? 'Fix the file to start')}</h3><p>${esc(p.blurb)}</p><div class="suggest">${p.suggestions.map(([q, w]) => `<button data-suggest="${esc(q)}">${esc(q)}<small>${esc(w)}</small></button>`).join('')}</div></div>`;
+  const c = catalogue();
+  const title = c?.title ?? mainDoc()?.name;
+  log.innerHTML = `<div class="empty"><h3>${esc(title ?? 'Fix the file to start')}</h3>${badges(c) ? `<div class="badges">${badges(c)}</div>` : ''}<p>${esc(p.blurb)}</p><div class="suggest">${p.suggestions.map(([q, w]) => `<button data-suggest="${esc(q)}">${esc(q)}<small>${esc(w)}</small></button>`).join('')}</div></div>`;
 }

@@ -1,0 +1,18 @@
+spec: crew/v1
+name: panel
+pattern: committee@1
+members:
+  a: { agent: file:./a.yaml }
+  b: { agent: file:./b.yaml }
+  c: { agent: file:./c.yaml }
+  chair: { agent: file:./chair.yaml, role: chair }
+committee:
+  rounds: 1
+  vote: { method: majority, options: [approve, reject] }
+outcome: { by: vote, report_by: chair }
+guards:
+  before_message:
+    - handler: deny-on
+      with: { reason: c sits this one out }
+      match: { to: c }
+evals: [file:./evals.yaml]

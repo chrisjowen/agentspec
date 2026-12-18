@@ -11,6 +11,7 @@ import {
   type PolicyTrace,
 } from '@agentspec/adapter';
 import { registerKest } from '@agentspec/kest';
+import { findStarter, type Catalogue, type StarterView } from './catalogue.ts';
 import type { HarnessId } from './harness.ts';
 import type { KestSidecar } from './kest.ts';
 import type { PlaygroundModel } from './models.ts';
@@ -36,6 +37,7 @@ export class PlaygroundSession {
   #kind: 'agent' | 'crew' | undefined;
   #agent: Agent | undefined;
   #crew: Crew | undefined;
+  #catalogue: Catalogue | undefined;
   #agentSession: AgentSession | undefined;
   #emit: ((event: StreamEvent) => void) | undefined;
   #turns = 0;
@@ -55,10 +57,25 @@ export class PlaygroundSession {
     this.lastUsed = (options.now ?? Date.now)();
   }
 
-  attach(kind: 'agent' | 'crew', agent: Agent | undefined, crew: Crew | undefined): void {
+  attach(kind: 'agent' | 'crew', agent: Agent | undefined, crew: Crew | undefined, catalogue?: Catalogue): void {
     this.#kind = kind;
     this.#agent = agent;
     this.#crew = crew;
+    this.#catalogue = catalogue;
+  }
+
+  /** The catalogue metadata the session was opened with (title, tags, starter prompts). */
+  get catalogue(): Catalogue | undefined {
+    return this.#catalogue;
+  }
+
+  /**
+   * A starter prompt of this session's agent or crew, by `id` or index, in the session's locale.
+   * It runs as an ordinary turn: every guard sees it, and its params are validated when the
+   * agent's session starts.
+   */
+  starter(ref: unknown): StarterView {
+    return findStarter(this.#catalogue, ref);
   }
 
   get kind(): 'agent' | 'crew' | undefined {
@@ -190,9 +207,16 @@ export class PlaygroundSession {
     return true;
   }
 
-  async turn(text: string, emit: (event: StreamEvent) => void): Promise<void> {
+  /**
+   * Run one turn. `params` (a starter prompt's) are the agent's params for its session, so they
+   * apply only on the turn that starts it; a crew has no params.
+   */
+  async turn(text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined } = {}): Promise<void> {
     if (this.#closed) throw new RequestError('this session has ended; start a new one', 410);
     if (this.busy) throw new RequestError('a turn is already running in this session', 409);
+    const params = options.params;
+    if (params !== undefined && this.#kind === 'crew') throw new RequestError('a crew has no params');
+    if (params !== undefined && this.#agentSession) throw new RequestError("this starter prompt sets the agent's params, which apply when its session starts; start a new session to use it", 409);
     if (typeof text !== 'string' || text.trim() === '') throw new RequestError('say something');
     if (text.length > LIMITS.messageChars) throw new RequestError(`messages are limited to ${LIMITS.messageChars} characters`);
     if (this.#turns >= LIMITS.turnsPerSession) throw new RequestError(`a session has at most ${LIMITS.turnsPerSession} turns; start a new one`, 429);
@@ -206,7 +230,8 @@ export class PlaygroundSession {
         const result = await this.#crew!.run(text);
         emit({ type: 'reply', at: Date.now(), status: result.status, text: result.text, ...(result.decision !== undefined ? { decision: result.decision } : {}), ...(result.votes ? { votes: result.votes } : {}) });
       } else {
-        this.#agentSession ??= await this.#agent!.startSession();
+        // The params are validated here, against the agent's `params`, like any session's.
+        this.#agentSession ??= await this.#agent!.startSession(params !== undefined ? { params } : {});
         const result = await this.#agentSession.turn(text);
         if (result.status === 'ok') emit({ type: 'reply', at: Date.now(), status: 'ok', text: result.text, ended: result.ended });
         else emit({ type: 'reply', at: Date.now(), status: result.status, text: '', reason: result.reason, ended: result.ended });

@@ -28,6 +28,7 @@ import type {
   JsonSchema,
   Match,
   McpServerSpec,
+  Metadata,
   ModelPreferences,
   Reasoning,
   RemoteSpec,
@@ -189,6 +190,7 @@ async function resolveDocument(
   if (typeof agent.version === 'string') resolved.version = agent.version;
   if (typeof agent.description === 'string') resolved.description = agent.description;
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
+  if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
   if (options.lock !== undefined) resolved.lock = options.lock;
   return resolved;
 }

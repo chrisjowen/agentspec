@@ -9,7 +9,8 @@ import type { SecretResolver } from '../runtime.ts';
 import type { ResolvedAgent } from '../types.ts';
 import type { StateStore } from './state.ts';
 import type { Scope } from './template.ts';
-import type { InstanceRecord, ResolvedCrewV2, StepSpec, WorkflowEvent } from './types.ts';
+import type { CommandResult, CommandRunOptions } from './command.ts';
+import type { CommandSpec, InstanceRecord, ResolvedCrewV2, StepSpec, WorkflowEvent } from './types.ts';
 
 /** Which agent a harness is wanted for: a member, or a template's instance for a key. */
 export interface AgentContext {
@@ -41,6 +42,8 @@ export interface WorkflowCrewOptions {
   handlers?: HandlerRegistry | undefined;
   /** Function tool implementations for the agents' own function tools, by tool name. */
   tools?: Record<string, ToolImplementation> | undefined;
+  /** Stand-ins for the agents' tools by name (eval doubles); see AgentOptions.doubles. */
+  doubles?: Record<string, ToolImplementation> | undefined;
   /** Decides guard `ask` verdicts (for example a `before_command` guard that asks). */
   approve?: Approver | undefined;
   /** Reaches a person for `human` gate deciders. Required when any gate names `human`. */
@@ -55,6 +58,8 @@ export interface WorkflowCrewOptions {
   baseDir?: string | undefined;
   /** The environment commands start from. Default the runtime's own. */
   env?: NodeJS.ProcessEnv | undefined;
+  /** Runs a command in place of starting its program (eval doubles). Default: run the program. */
+  runCommand?: ((command: CommandSpec, options: CommandRunOptions) => Promise<CommandResult>) | undefined;
   extensions?: Record<string, ExtensionApplier> | undefined;
   ignoreExtensions?: string[] | undefined;
   onHookError?: ((failure: HookFailure) => void) | undefined;

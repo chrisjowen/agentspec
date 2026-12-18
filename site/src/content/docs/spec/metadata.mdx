@@ -1,0 +1,233 @@
+---
+title: Catalogue metadata
+description: metadata lets registries, galleries, IDEs and chat UIs list and present an agent without running it. Title, owner, SPDX licence, tags, icons, links, maturity, starter prompts, localised strings, registry indexes and the A2A agent card.
+---
+
+import SpecTable from '../../../components/SpecTable.astro';
+
+`metadata` describes an agent for the places that list it: a registry, a gallery, an IDE, a chat UI's agent picker. It says what to call the agent, who maintains it, under which licence, what it looks like and how a person might start a conversation with it.
+
+**Metadata never changes behaviour.** A runtime must not let it change what the agent does, and validators check only its shape. `name` stays the stable identifier and `description` the one-line summary; `metadata` adds what a catalogue needs on top.
+
+```yaml title="config.yaml"
+spec: agent/v1
+name: support-desk
+version: 1.0.0
+description: Answers order questions for an online shop; refunds need a human's approval.
+prompt: You help customers of an online shop with their orders.
+params:
+  store: { type: string, default: Acme Outfitters }
+
+metadata:
+  title: Support Desk
+  owner: { name: Acme Support Tools, url: https://acme.example/support, email: agents@acme.example }
+  license: Apache-2.0                     # an SPDX expression
+  tags: [support, e-commerce, refunds]
+  icon: https://acme.example/icons/support-desk.svg   # or file:./icon.svg
+  links:
+    repository: https://github.com/acme/agents
+    docs: https://acme.example/agents/support-desk
+  maturity: beta                          # experimental | beta | stable | deprecated
+  starter_prompts:
+    - id: where-is-my-order
+      label: Where is my order?
+      prompt: Where is order 123?
+    - label: Damaged delivery
+      prompt: My order arrived damaged. What can you do?
+      params: { store: Acme Outfitters }  # checked against params
+```
+
+Every key is optional. The table from the specification:
+
+<SpecTable table="metadata" />
+
+Unknown keys in `metadata` are errors, as everywhere in an agent file.
+
+## Title, owner and links
+
+- **`title`** is the display name, 1 to 80 characters, and may be [localised](#localised-strings). A UI without a title shows `name`.
+- **`owner`** is who maintains the agent: a `name` (required, 1 to 100 characters), and optionally a `url` (`http://` or `https://`) and an `email`.
+- **`links`** has up to four entries, `homepage`, `repository`, `docs` and `support`, each an `http(s)://` URL. `support` may also be a `mailto:` URL.
+
+## Licences
+
+`license` is an [SPDX license expression](https://spdx.github.io/spdx-spec/v2.3/SPDX-license-expressions/): a licence identifier such as `MIT` or `Apache-2.0`, combined with `AND`, `OR`, `WITH` and parentheses, or a `LicenseRef-` for a licence of your own.
+
+```yaml
+metadata:
+  license: GPL-2.0-only WITH Classpath-exception-2.0
+```
+
+```yaml
+metadata:
+  license: LicenseRef-Acme-Proprietary
+```
+
+The validator checks the syntax, not the SPDX licence list. Anything that is not an expression is a `metadata-license` error:
+
+```yaml expect=metadata-license
+metadata:
+  license: Apache 2
+```
+
+## Tags and maturity
+
+**`tags`** are for search and grouping: at most 20 unique, lowercase words of letters, digits and hyphens (`^[a-z0-9][a-z0-9-]{0,31}$`).
+
+**`maturity`** says how settled the agent is: `experimental`, `beta`, `stable` or `deprecated`. A deprecated agent is information for people: a runtime must not refuse it and may tell the operator, and the validator does not flag it, because `agent/v1` has no warnings.
+
+## Icons
+
+`icon` takes one of two forms.
+
+- **A `file:` reference** to a PNG or SVG of at most 256 KiB, next to the agent file. It is a [reference](/spec/references/) like any other: contained, hashed and pinned in `config.lock`, so changing the icon changes the lock. This is the reproducible form.
+- **An `https://` URL**, for presentation only. Validators and runtimes never fetch it.
+
+```yaml base=examples/support-desk
+metadata:
+  icon: file:./icon.svg
+```
+
+A `.png` file must start with the PNG signature. An SVG must be safe to render wherever a catalogue shows it:
+
+- no `<script>`, `<foreignObject>`, `<!DOCTYPE>` or `<!ENTITY>`;
+- no `on…` event attributes, no `javascript:` anywhere, and no `@import`;
+- no reference outside the document: `href`, `xlink:href` and `url(…)` may only point at `#fragments`.
+
+A file of another type, a file that is too large and an unsafe SVG are `metadata-icon` errors:
+
+```yaml base=examples/support-desk expect=metadata-icon
+metadata:
+  icon: file:./skills/refund-policy/SKILL.md
+```
+
+Extension manifests (`extension/v1`) and pattern manifests (`pattern/v1`) may carry `metadata` too, for their owner, licence and tags. An icon there is presentation only: an `https://` URL.
+
+## Starter prompts
+
+A starter prompt is an example request a UI can offer as a one-click start. A list holds at most 10:
+
+| Key | Meaning |
+| --- | --- |
+| `label` | What the UI shows: a localised string of 1 to 60 characters. Required. |
+| `prompt` | What is sent: a localised string of 1 to 2000 characters. Required. |
+| `id` | An optional id (`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`), unique in the list, so UIs and [eval cases](/evals/overview/#starter-prompts-as-cases) can refer to it. |
+| `params` | Values for the agent's [params](/spec/params/) to start with. |
+
+`params` may name only the agent's own params, and each value must validate against that param's schema. Anything else is a `metadata-params` error:
+
+```yaml expect=metadata-params
+params:
+  store: { type: string }
+metadata:
+  starter_prompts:
+    - label: Damaged delivery
+      prompt: My order arrived damaged. What can you do?
+      params: { shop: Acme Outfitters }
+```
+
+A UI still validates the full set of params when it starts the agent, and sends the starter prompt as an **ordinary user turn**. `before_turn` guards, and every other guard, see it like any input: a starter prompt never bypasses params validation or guards.
+
+A crew takes starter prompts too. A `crew/v1` crew has no params, so its starter prompts carry none, and a UI sends one as the run's input. A `crew/v2` crew checks them against its own `params`, and a UI delivers one as a `message` trigger.
+
+## Localised strings
+
+Only catalogue strings are localised: `title`, and a starter prompt's `label` and `prompt`. Each is either a plain string or a mapping from [BCP 47](https://www.rfc-editor.org/info/bcp47) language tags (`en`, `fr`, `pt-BR`) to strings.
+
+```yaml
+metadata:
+  default_locale: en
+  title: { en: Support Desk, fr: Service client }
+  starter_prompts:
+    - id: where-is-my-order
+      label: { en: Where is my order?, fr: Où est ma commande ? }
+      prompt: { en: Where is order 123?, fr: Où est la commande 123 ? }
+```
+
+`default_locale` (default `en`) is the locale of plain strings, and every localised mapping must include it. A UI picks the user's locale when the mapping has it, and `default_locale` otherwise. A mapping without the default locale is a `metadata-locale` error:
+
+```yaml expect=metadata-locale
+metadata:
+  default_locale: en
+  title: { fr: Service client, de: Kundendienst }
+```
+
+The agent's prompt is not localised. An agent that should answer in the user's language says so in its prompt.
+
+## In registries
+
+A registry may copy a part's `metadata` into its index, so a gallery can list parts without downloading each one. In the [HTTP registry profile](/spec/references/#registries), a version entry in `index.json` may carry a `metadata` copy made at publish time, with a `file:` icon written as the path of the icon file inside the version:
+
+```json title="index.json"
+{
+  "versions": {
+    "1.0.0": {
+      "type": "tree",
+      "integrity": "sha256-…",
+      "files": ["config.yaml", "icon.svg"],
+      "metadata": { "title": "Support Desk", "license": "Apache-2.0", "tags": ["support", "refunds"], "icon": "icon.svg" }
+    }
+  }
+}
+```
+
+The copy is informative. A client must not trust it over the part's own content.
+
+## The A2A agent card
+
+A runtime that publishes an agent over [A2A](https://a2a-protocol.org) maps its metadata onto the agent card:
+
+| Agent file | Agent card |
+| --- | --- |
+| `metadata.title` (in the default locale), else `name` | `name` |
+| `description` | `description` |
+| `metadata.owner` | `provider` (`organization` from `name`, and `url`) |
+| `metadata.icon` | `iconUrl`: an `https://` icon as it is; a `file:` icon at a URL the runtime serves |
+| `metadata.links.docs` | `documentationUrl` |
+| `version` | `version` |
+| `metadata.tags`, starter prompts' `prompt`s | One skill named after the agent, with those `tags` and `examples` |
+
+The TypeScript adapter core builds the card with `agentCard`:
+
+```ts
+import { agentCard, loadAgent } from '@agentspec/adapter';
+
+const agent = await loadAgent('examples/support-desk/config.yaml', { registry });
+const card = agentCard(agent, {
+  url: 'https://agents.example.com/support-desk',
+  iconUrl: 'https://agents.example.com/support-desk/icon.svg', // where you serve the file: icon
+  locale: 'en',                                                // default: metadata.default_locale
+});
+```
+
+For [`examples/support-desk`](/reference/examples/#support-desk) that gives:
+
+```json title="agent-card.json"
+{
+  "protocolVersion": "0.3.0",
+  "name": "Support Desk",
+  "description": "Answers order questions for an online shop; refunds need a human's approval.",
+  "url": "https://agents.example.com/support-desk",
+  "version": "1.0.0",
+  "provider": { "organization": "agentspec examples", "url": "https://github.com/chrisjowen/agentspec" },
+  "iconUrl": "https://agents.example.com/support-desk/icon.svg",
+  "capabilities": { "streaming": false },
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["text/plain"],
+  "skills": [
+    {
+      "id": "support-desk",
+      "name": "Support Desk",
+      "description": "Answers order questions for an online shop; refunds need a human's approval.",
+      "tags": ["support", "e-commerce", "refunds"],
+      "examples": ["Where is order 123?", "My order 123 arrived damaged. What can you do?"]
+    }
+  ]
+}
+```
+
+Without `iconUrl`, a `file:` icon is left out of the card. Integrations that export telemetry, such as `otel` and `mlops`, should use `owner`, `version` and `tags` as resource attributes.
+
+## What the validator checks
+
+Besides the JSON Schema, a validator checks the SPDX syntax (`metadata-license`), a `file:` icon's type, size and safety (`metadata-icon`), that localised strings have the default locale (`metadata-locale`), and starter prompts' `params` against the agent's `params` (`metadata-params`). Starter prompt ids must be unique. See [Validation](/spec/validation/#diagnostic-codes) for every code.

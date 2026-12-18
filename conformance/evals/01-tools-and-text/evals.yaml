@@ -1,0 +1,36 @@
+spec: evals/v1
+fixtures:
+  tools:
+    add:
+      - when: { all: [{ path: args.a, equals: 2 }, { path: args.b, equals: 2 }] }
+        returns: 4
+      - fails: only 2 + 2 is doubled
+cases:
+  - id: doubled-tool
+    input: What is 2 + 2?
+    script:
+      - tool_calls: [{ name: add, args: { a: 2, b: 2 } }]
+      - text: '{"answer": 4, "verdict": "pass"}'
+    expect:
+      - tool_called: { name: add, args: { a: 2 } }
+      - tool_called: { name: add, count: 1 }
+      - text: { contains: answer }
+      - output: { path: answer, equals: 4 }
+      - result: { path: status, equals: ok }
+      - result: { some: tool_calls, where: { path: result, equals: "4" } }
+      - tool_called: { name: lookup }
+      - text: { equals: nope }
+  - id: unmatched-and-missing-doubles
+    input: What is 1 + 1, and look up pi.
+    script:
+      - tool_calls: [{ name: add, args: { a: 1, b: 1 } }, { name: lookup, args: { key: pi } }]
+      - text: I could not do either.
+    expect:
+      - result: { all: [{ path: tool_calls.0.is_error, equals: true }, { path: tool_calls.1.is_error, equals: true }] }
+      - result: { path: tool_calls.0.result, equals: "error: only 2 + 2 is doubled" }
+      - result: { path: tool_calls.1.result, equals: 'error: no double for tool "lookup"' }
+      - output: { path: answer, exists: true }
+      - text: { matches: "^I could not" }
+      - text: { contains_all: [could, either], ignore_case: true }
+      - tool_order: [add, lookup]
+      - tool_order: [lookup, add]

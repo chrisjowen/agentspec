@@ -1,0 +1,8 @@
+spec: agent/v1
+name: helper
+prompt: You take notes.
+tools:
+  note:
+    type: function
+    description: Write a note.
+    parameters: { type: object, properties: { text: { type: string } } }

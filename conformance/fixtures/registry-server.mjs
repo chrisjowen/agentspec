@@ -6,7 +6,8 @@
 //   node conformance/fixtures/registry-server.mjs registry          # the repository's examples
 //   node conformance/fixtures/registry-server.mjs conformance/registry/parts
 //
-// No dependencies, so every language's tests can spawn it. It listens on 127.0.0.1 on a free
+// No dependencies, so every language's tests can spawn it (it copies parts' catalogue metadata into the
+// index only when the `yaml` package happens to be installed). It listens on 127.0.0.1 on a free
 // port (or $PORT) and prints `ready <base url>` on stdout.
 //
 //   GET /<kind>/<registry>/<name>/index.json      the part's versions; a static index.json file
@@ -46,12 +47,38 @@ function treeIntegrity(files) {
   return `sha256-${sha256(paths.map((p) => `${sha256(files.get(p))}  ${p}\n`).join(''))}`;
 }
 
+const MANIFESTS = ['config.yaml', 'crew.yaml', 'extension.yaml', 'pattern.yaml'];
+const yaml = await import('yaml').catch(() => undefined);
+
+/**
+ * A version's catalogue metadata (SPEC.md §3.1.3), copied from its manifest as a registry does at
+ * publish time, with a `file:` icon written as its path inside the version. Undefined without one.
+ */
+function metadataOf(files) {
+  const manifest = MANIFESTS.map((name) => files.get(name)).find(Boolean);
+  if (!manifest || !yaml) return undefined;
+  let doc;
+  try {
+    doc = yaml.parse(manifest.toString('utf8'));
+  } catch {
+    return undefined;
+  }
+  const metadata = doc?.metadata;
+  if (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) return undefined;
+  if (typeof metadata.icon === 'string' && metadata.icon.startsWith('file:')) {
+    const path = metadata.icon.slice('file:'.length).replace(/^\.\//, '');
+    return files.has(path) ? { ...metadata, icon: path } : (({ icon: _icon, ...rest }) => rest)(metadata);
+  }
+  return metadata;
+}
+
 async function index(partDir) {
   const versions = {};
   for (const entry of await readdir(partDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const files = await walk(join(partDir, entry.name));
-    versions[entry.name] = { type: 'tree', integrity: treeIntegrity(files), files: [...files.keys()].sort() };
+    const metadata = metadataOf(files);
+    versions[entry.name] = { type: 'tree', integrity: treeIntegrity(files), files: [...files.keys()].sort(), ...(metadata ? { metadata } : {}) };
   }
   return { versions };
 }

@@ -64,8 +64,12 @@ guards: { before_message: [{ handler: redact-pii }] }
 | `limits` | mapping | no | §10 |
 | `hooks` | mapping | no | §11 |
 | `guards` | mapping | no | §11 |
+| `metadata` | mapping | no | `agent/v1` §3.1 |
+| `evals` | sequence of eval suite references | no | `agent/v1` §3.2 |
 
 **Unknown keys are errors.** A top-level key that is not in the table above MUST be rejected unless it is the block the crew's pattern owns (§6.2). The block is validated against the pattern's schema.
+
+`metadata` catalogues a crew exactly as it catalogues an agent (`agent/v1` §3.1). A crew has no `params`, so its starter prompts carry none (`metadata-params`); a UI sends a crew's starter prompt as the run's input. `evals` names eval suites for the crew ([`EVALS_SPEC.md`](EVALS_SPEC.md)), which runtimes ignore and the crew's lock does not list. A pattern manifest (`pattern/v1`) MAY carry `metadata` too (owner, licence, tags), with the same shape; an icon there is presentation only (an `https://` URL).
 
 ## 4. Members
 
@@ -388,7 +392,7 @@ Crew files MUST NOT contain secrets. The rules of `agent/v1` §10 apply to the w
 
 `crew/v1` added one thing to `agent/v1`, as an additive minor change: a `type: agent` tool may name a remote agent with `remote:` (§5) instead of a sub-agent file with `ref:`.
 
-Nested patterns (§6.4), `pattern_fields` and JSON Pointer `member_fields` in pattern manifests, and the `answer` outcome were added to `crew/v1` and `pattern/v1` as additive minor changes; every crew file valid before keeps its meaning.
+Catalogue `metadata` and `evals` (`agent/v1` §3.1 and §3.2) were added to `crew/v1` and `metadata` to `pattern/v1` as additive minor changes. Nested patterns (§6.4), `pattern_fields` and JSON Pointer `member_fields` in pattern manifests, and the `answer` outcome were added to `crew/v1` and `pattern/v1` as additive minor changes; every crew file valid before keeps its meaning.
 
 ## 15. Validation
 
@@ -404,6 +408,7 @@ A conforming validator MUST check, for one crew file:
 8. Event names against the crew events plus the events of the pattern and every nested pattern (§11).
 9. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas.
 10. Secrets (§13).
+11. Catalogue metadata and eval suites, as for agents (`agent/v1` §12.1, checks 10 and 11).
 
 The reference validator reports the codes of `agent/v1` §12.1 and these:
 

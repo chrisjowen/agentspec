@@ -1,0 +1,5 @@
+description: Tool doubles answer by condition, an undoubled tool fails, and each text, output, result and tool expectation is checked.
+subject: config.yaml
+cases:
+  doubled-tool: { passed: false, expectations: [true, true, true, true, true, true, false, false] }
+  unmatched-and-missing-doubles: { passed: false, expectations: [true, true, true, false, true, true, true, false] }

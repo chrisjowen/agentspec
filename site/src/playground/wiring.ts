@@ -1,11 +1,11 @@
 import type { HarnessId } from './types.ts';
 import { $, H, P, S } from './state.ts';
 import { BREAKERS } from './presets.ts';
-import { renderChatHead, renderDiag, renderEditor, renderTabs, renderToolbar, syncScroll } from './chrome.ts';
+import { catalogue, renderChatHead, renderDiag, renderEditor, renderTabs, renderToolbar, syncScroll } from './chrome.ts';
 import { renderMap } from './capability-map.ts';
 import { renderTrace } from './trace.ts';
 import { settleAsk } from './chat.ts';
-import { API, newSession, scheduleCheck, send } from './network.ts';
+import { API, newSession, scheduleCheck, send, sendStarter } from './network.ts';
 import { parseAll } from './parse.ts';
 
 /* ===================================================================== wiring */
@@ -136,6 +136,11 @@ export function wire(): void {
       return;
     }
     if (d.suggest) return void send(d.suggest);
+    if (d.starter !== undefined) {
+      const starter = catalogue()?.starterPrompts.find((s) => s.index === Number(d.starter));
+      if (starter) void sendStarter(starter);
+      return;
+    }
     if (d.approve) return void settleAsk(d.approve, true);
     if (d.decline) return void settleAsk(d.decline, false);
     if (d.filter) {

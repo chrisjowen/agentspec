@@ -1,0 +1,967 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:agentspec:schema:evals:v1",
+  "title": "agentspec evals/v1",
+  "description": "An eval suite: example inputs, tool doubles and the behaviour expected of an agent or crew. See EVALS_SPEC.md. The reference validator enforces the rules JSON Schema cannot express (unique case ids, judge handlers, and checks against the subject).",
+  "type": "object",
+  "required": [
+    "spec",
+    "cases"
+  ],
+  "properties": {
+    "spec": {
+      "const": "evals/v1"
+    },
+    "description": {
+      "type": "string"
+    },
+    "defaults": {
+      "type": "object",
+      "properties": {
+        "params": {
+          "type": "object"
+        },
+        "repeat": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "pass_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "model": {
+          "$ref": "#/$defs/model"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        }
+      },
+      "additionalProperties": false
+    },
+    "fixtures": {
+      "$ref": "#/$defs/fixtures"
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/case"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "case": {
+      "type": "object",
+      "required": [
+        "id",
+        "expect"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+        },
+        "description": {
+          "type": "string"
+        },
+        "input": {
+          "description": "User turns (agent/v1: a string or a list of strings), the run's input (crew/v1: a string) or the instance's input (crew/v2: any value)."
+        },
+        "starter": {
+          "type": "string",
+          "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+        },
+        "workflow": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "params": {
+          "type": "object"
+        },
+        "fixtures": {
+          "$ref": "#/$defs/fixtures"
+        },
+        "script": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        },
+        "repeat": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "pass_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "model": {
+          "$ref": "#/$defs/model"
+        },
+        "limits": {
+          "$ref": "#/$defs/limits"
+        },
+        "expect": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/expectation"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "input"
+          ]
+        },
+        {
+          "required": [
+            "starter"
+          ]
+        }
+      ]
+    },
+    "fixtures": {
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/double"
+          }
+        },
+        "mcp": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "$ref": "#/$defs/double"
+            }
+          }
+        },
+        "members": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/double"
+          }
+        },
+        "commands": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/double"
+          }
+        },
+        "human": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "deny",
+                  "fix"
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "verdict"
+                ],
+                "properties": {
+                  "verdict": {
+                    "enum": [
+                      "approve",
+                      "deny",
+                      "fix"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "instructions": {
+                    "type": "string"
+                  },
+                  "data": {
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "double": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/doubleEntry"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/doubleEntry"
+          }
+        }
+      ]
+    },
+    "doubleEntry": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "returns": {},
+        "fails": {
+          "type": "string",
+          "minLength": 1
+        },
+        "live": {
+          "const": true
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "returns"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "fails"
+                ]
+              },
+              {
+                "required": [
+                  "live"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "fails"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "returns"
+                ]
+              },
+              {
+                "required": [
+                  "live"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "live"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "returns"
+                ]
+              },
+              {
+                "required": [
+                  "fails"
+                ]
+              },
+              {
+                "required": [
+                  "when"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "model": {
+      "type": "object",
+      "properties": {
+        "prefer": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "reasoning": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1
+    },
+    "limits": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "max_turns": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_tool_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_cost_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "step": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "tool_calls": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mcp": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+              },
+              "args": {
+                "type": "object"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1
+    },
+    "expectation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "A tool call happened (subset match on args).",
+          "required": [
+            "tool_called"
+          ],
+          "properties": {
+            "tool_called": {
+              "type": "object",
+              "required": [
+                "name"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mcp": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                },
+                "args": {
+                  "type": "object"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "verdict": {
+                  "enum": [
+                    "allow",
+                    "deny"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Calls happened in this relative order.",
+          "required": [
+            "tool_order"
+          ],
+          "properties": {
+            "tool_order": {
+              "type": "array",
+              "minItems": 2,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "name"
+                    ],
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "mcp": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+                      },
+                      "args": {
+                        "type": "object"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "An evaluated event had this verdict.",
+          "required": [
+            "guard"
+          ],
+          "properties": {
+            "guard": {
+              "type": "object",
+              "required": [
+                "event",
+                "verdict"
+              ],
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]*$"
+                },
+                "tool": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "mcp": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "command": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "workflow": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "stage": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "gate": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "handler": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "verdict": {
+                  "enum": [
+                    "allow",
+                    "deny",
+                    "ask"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The final response text compares as named.",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "text": {
+              "type": "object",
+              "properties": {
+                "equals": {
+                  "type": "string"
+                },
+                "contains": {
+                  "type": "string"
+                },
+                "contains_any": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "contains_all": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "not_contains": {
+                  "type": "string"
+                },
+                "matches": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "ignore_case": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "minProperties": 1,
+              "oneOf": [
+                {
+                  "required": [
+                    "equals"
+                  ]
+                },
+                {
+                  "required": [
+                    "contains"
+                  ]
+                },
+                {
+                  "required": [
+                    "contains_any"
+                  ]
+                },
+                {
+                  "required": [
+                    "contains_all"
+                  ]
+                },
+                {
+                  "required": [
+                    "not_contains"
+                  ]
+                },
+                {
+                  "required": [
+                    "matches"
+                  ]
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A condition over the typed output (or the final text parsed as JSON).",
+          "required": [
+            "output"
+          ],
+          "properties": {
+            "output": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A condition over the result object.",
+          "required": [
+            "result"
+          ],
+          "properties": {
+            "result": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "crew: the run's status and decision.",
+          "required": [
+            "outcome"
+          ],
+          "properties": {
+            "outcome": {
+              "type": "object",
+              "minProperties": 1,
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "decision": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "crew/v1: a condition over the votes, by member.",
+          "required": [
+            "votes"
+          ],
+          "properties": {
+            "votes": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "crew: a before_message guard denied a message.",
+          "required": [
+            "message_denied"
+          ],
+          "properties": {
+            "message_denied": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "to": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "crew/v2: exactly these stages ran, in order.",
+          "required": [
+            "stages"
+          ],
+          "properties": {
+            "stages": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "crew/v2: a condition over the instance's bindings.",
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "No limit stopped the run.",
+          "required": [
+            "limits"
+          ],
+          "properties": {
+            "limits": {
+              "type": "object",
+              "required": [
+                "within"
+              ],
+              "properties": {
+                "within": {
+                  "const": true
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The expectation does not hold.",
+          "required": [
+            "not"
+          ],
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/expectation"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Every expectation holds.",
+          "required": [
+            "all"
+          ],
+          "properties": {
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/expectation"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Some expectation holds.",
+          "required": [
+            "any"
+          ],
+          "properties": {
+            "any": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/expectation"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A named judge handler passes the attempt.",
+          "required": [
+            "judge"
+          ],
+          "properties": {
+            "judge": {
+              "type": "object",
+              "required": [
+                "handler"
+              ],
+              "properties": {
+                "handler": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9._-]*$"
+                },
+                "with": {
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "condition": {
+      "description": "A crew/v2 condition (WORKFLOW_SPEC.md §9.2): exactly one form.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$"
+        },
+        "equals": {},
+        "in": {
+          "type": "array",
+          "minItems": 1
+        },
+        "not_in": {
+          "type": "array",
+          "minItems": 1
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "all": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/condition"
+          }
+        },
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/condition"
+          }
+        },
+        "not": {
+          "$ref": "#/$defs/condition"
+        },
+        "every": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$"
+        },
+        "some": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$"
+        },
+        "where": {
+          "$ref": "#/$defs/condition"
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "maxProperties": 2,
+          "anyOf": [
+            {
+              "required": [
+                "equals"
+              ]
+            },
+            {
+              "required": [
+                "in"
+              ]
+            },
+            {
+              "required": [
+                "not_in"
+              ]
+            },
+            {
+              "required": [
+                "exists"
+              ]
+            }
+          ]
+        },
+        {
+          "required": [
+            "all"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "any"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "not"
+          ],
+          "maxProperties": 1
+        },
+        {
+          "required": [
+            "every",
+            "where"
+          ],
+          "maxProperties": 2
+        },
+        {
+          "required": [
+            "some",
+            "where"
+          ],
+          "maxProperties": 2
+        }
+      ]
+    }
+  }
+}
