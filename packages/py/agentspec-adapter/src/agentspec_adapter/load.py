@@ -25,6 +25,7 @@ from agentspec.content import content_file
 from .errors import AgentLoadError
 from .load_parts import ResolveState, check_fragment, fetch_part, part_document
 from .load_sources import agent_hash, resolve_knowledge, resolve_memory, session_policy
+from .output_load import resolve_output
 from .specs import conditional, handler_entry, model_preferences, remote_spec, server_spec, skill_front_matter
 from .types import (
     AgentToolSpec,
@@ -157,6 +158,7 @@ def _resolve_document(
     hooks = _resolve_handlers(state, doc.get("hooks"), "hooks")
     memory = resolve_memory(doc.get("memory"))
     knowledge = resolve_knowledge(state, doc.get("knowledge"))
+    output = resolve_output(doc, extensions, lambda raw, ptr, kind: fetch_part(state, raw, ptr, kind=kind), state.diagnostics)
     if state.diagnostics:
         raise AgentLoadError(file, state.diagnostics)
 
@@ -181,6 +183,7 @@ def _resolve_document(
         version=doc.get("version") if isinstance(doc.get("version"), str) else None,
         description=doc.get("description") if isinstance(doc.get("description"), str) else None,
         model=model_preferences(model) if isinstance(model, dict) else None,
+        output=output,
         lock=lock,
         metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,
     )

@@ -1,0 +1,20 @@
+description: ui.components is an allow-list checked on every node; a tree that uses another component does not validate, and the turn fails closed.
+registry: true
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Show data.
+  extensions: [ui@1]
+  ui: { library: ui-lib://agentspec/openui@1, components: [card, text] }
+  output: { kind: ui, on_invalid: { retries: 0 } }
+turns:
+  - input: show the numbers
+    model:
+      - tool_calls:
+          - name: respond
+            args:
+              component: card
+              props: { title: Numbers }
+              children: [{ component: table, props: { columns: [a], rows: [[1]] } }]
+      - text: ''
+    expect: { status: invalid, reason_contains: table }

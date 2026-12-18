@@ -1,0 +1,26 @@
+description: An agent that declares an output answers with a value matching its schema (here through the generated respond tool); the runtime validates it and returns it next to the text, read from the text pointer.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Review the change.
+  output:
+    schema:
+      type: object
+      required: [verdict, summary]
+      properties:
+        verdict: { enum: [pass, fail] }
+        summary: { type: string }
+      additionalProperties: false
+    text: /summary
+  hooks:
+    before_response: [{ handler: record }]
+turns:
+  - input: review this
+    model:
+      - tool_calls: [{ name: respond, args: { verdict: pass, summary: Looks good. } }]
+      - text: Reviewed.
+    expect: { status: ok, text: Looks good., output: { verdict: pass, summary: Looks good. }, ui: null }
+expect:
+  model_calls: 2
+  records: [before_response=allow]
+  system_prompt_contains: [respond]

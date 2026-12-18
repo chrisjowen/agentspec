@@ -131,8 +131,17 @@ def create_lock(
     diagnostics: list[Diagnostic] = []
     held = None if update else previous
     from .crew import nested_pattern_sites  # crew imports this module
+    from .extension_manifest import extension_reference_sites  # likewise
 
-    sites = evals_sites(doc) if evals else [*reference_sites(doc), *nested_pattern_sites(doc, base_dir, registry, held)]
+    sites = (
+        evals_sites(doc)
+        if evals
+        else [
+            *reference_sites(doc),
+            *nested_pattern_sites(doc, base_dir, registry, held),
+            *extension_reference_sites(doc, base_dir, registry, held),
+        ]
+    )
     for site in sites:
         if not isinstance(site.raw, str) or site.raw in references:
             continue

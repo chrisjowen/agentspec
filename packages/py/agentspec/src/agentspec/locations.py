@@ -29,6 +29,7 @@ CORE_KEYS: tuple[str, ...] = (
     "session",
     "metadata",
     "evals",
+    "output",
 )
 
 #: Hook and guard events defined by agent/v1. Extensions may add more.
@@ -126,6 +127,8 @@ def reference_sites(doc: Any) -> list[ReferenceSite]:
             add(["extensions", i], raw, ParseReferenceOptions(kind="ext", allow_bare=True))
     if "prompt_ref" in doc:
         add(["prompt_ref"], doc["prompt_ref"], ParseReferenceOptions(kind="prompts"))
+    if is_object(doc.get("output")) and "schema_ref" in doc["output"]:
+        add(["output", "schema_ref"], doc["output"]["schema_ref"], ParseReferenceOptions(kind="schemas"))
     if isinstance(doc.get("skills"), list):
         for i, raw in enumerate(doc["skills"]):
             # A skill is a reference, or {ref, when}.

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
+import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
 import { envSecrets, fillDeep, fillRemoteSecrets, fillSecrets, trackSecrets, validateParams, type SecretResolver } from './bindings.ts';
+import type { Support } from './capabilities.ts';
 import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
@@ -9,6 +10,7 @@ import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentat
 import { loadAgent } from './load.ts';
 import { checkProviders, indexKnowledge, recallable, SessionSources } from './memory/sources.ts';
 import type { Identity, KnowledgeIndex, KnowledgeIndexer, MemoryItem, MemoryRequest } from './memory/types.ts';
+import { sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
@@ -17,10 +19,12 @@ import { AgentSession, TurnStore, type NativeSession, type SessionRuntime, type 
 import { MemorySessionStore } from './sessions/memory.ts';
 import { historyOf, transcript, TurnRecorder, type HistoryTurn } from './sessions/recorder.ts';
 import { SessionStoreError, type SessionStore, type TurnRecord } from './sessions/types.ts';
+import { gate, toText } from './tool-gate.ts';
 import type { ResolvedAgent } from './types.ts';
 
 export { envSecrets, fillRemoteSecrets, validateParams, type SecretResolver } from './bindings.ts';
 export { AgentSession, type NativeSession, type TurnResult } from './session.ts';
+export { deniedMessage, toText } from './tool-gate.ts';
 
 export interface AgentOptions {
   /** The harness to run on. */
@@ -125,6 +129,8 @@ interface Prepared {
   sources: SessionSources;
   recorder: TurnRecorder;
   filled: ReadonlyMap<string, string>;
+  /** How the session produces its declared output, when the agent has one. */
+  output: SessionOutput | undefined;
 }
 
 export class Agent {
@@ -204,7 +210,7 @@ export class Agent {
 
   /** Start a session: validate params, run `on_session_start`, store the session, then open the harness session. */
   async startSession(options: CrewSessionOptions = {}): Promise<AgentSession> {
-    const prepared = this.#prepare(options, []);
+    const prepared = this.#prepare(options, [], this.sessionOutput());
     const { plan } = prepared;
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params, resumed: false });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
@@ -226,7 +232,7 @@ export class Agent {
     checkResumable(session, this.definition, options);
     const support = this.adapter.capabilities['sessions.resume'];
     if (support.support === 'unsupported') throw new UnsupportedFeatureError(this.adapter.id, [{ part: 'sessions.resume', pointer: '', message: support.note }]);
-    const prepared = this.#prepare({ params: session.params, sessionId: id, identity: session.identity }, historyOf(turns));
+    const prepared = this.#prepare({ params: session.params, sessionId: id, identity: session.identity }, historyOf(turns), this.sessionOutput());
     const start = await prepared.plan.policy.evaluate('on_session_start', { params: prepared.plan.params, resumed: true });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(prepared.plan);
@@ -289,31 +295,45 @@ export class Agent {
   }
 
   #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>): AgentSession {
-    return new AgentSession(prepared.plan.sessionId, prepared.plan.policy, harness, this.#runtime(prepared, turns, resumed));
+    return new AgentSession(prepared.plan.sessionId, prepared.plan.policy, harness, this.#runtime(prepared, turns, resumed), prepared.output);
   }
 
   #runtime(prepared: Prepared, turns: number, resumed: boolean): SessionRuntime {
     return { store: this.sessions, sources: prepared.sources, recorder: prepared.recorder, filled: prepared.filled, redact: this.#options.redact, turns, resumed };
   }
 
+
+  /**
+   * How one session of this agent produces its declared output: natively, or by the generated
+   * `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+   * must always use the emulated path (a native sub-agent's `DelegationGate` has no channel for
+   * a native structured value).
+   */
+  sessionOutput(support?: Support): SessionOutput | undefined {
+    const spec = this.definition.output;
+    return spec ? sessionOutput(spec, support ?? this.adapter.capabilities[spec.kind === 'ui' ? 'output.ui' : 'output.json'].support) : undefined;
+  }
+
   /**
    * The session plan a harness would be given, without running any event or opening a
    * session. The caller then owns the plan's policy events.
    */
-  plan(options: CrewSessionOptions = {}): SessionPlan {
-    return this.#prepare(options, []).plan;
+  plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
+    return this.#prepare(options, [], output).plan;
   }
 
   /**
    * A session for the lead's harness to run as a native sub-agent (a crew delegate): its plan,
    * and `start`, which stores the session like {@link startSession} does. The caller runs its
    * session and turn events around each delegation and stores each delegation as a turn.
+   * `output` is how the delegate produces its declared output (a crew passes the emulated one).
    */
-  delegate(options: CrewSessionOptions = {}): NativeSession {
-    const prepared = this.#prepare(options, []);
+  delegate(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): NativeSession {
+    const prepared = this.#prepare(options, [], output);
     const { plan } = prepared;
     return {
       plan,
+      ...(output ? { output } : {}),
       start: async () => {
         await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
         return new TurnStore(plan.sessionId, this.#runtime(prepared, 0, false));
@@ -321,7 +341,7 @@ export class Agent {
     };
   }
 
-  #prepare(options: CrewSessionOptions, history: HistoryTurn[]): Prepared {
+  #prepare(options: CrewSessionOptions, history: HistoryTurn[], output: SessionOutput | undefined): Prepared {
     const params = validateParams(this.definition, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
     const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
@@ -345,18 +365,17 @@ export class Agent {
       secrets: resolver,
       ...(this.#options.now ? { now: this.#options.now } : {}),
     });
-    let prompt = this.#prompt(definition, params);
-    if (options.promptAppend) prompt = `${prompt}\n\n${options.promptAppend}`;
+    let prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
     // A harness that cannot be seeded with prior messages gets them as a prompt section.
     let seed = history;
     if (history.length > 0 && this.adapter.capabilities['sessions.resume'].support !== 'native') {
       prompt = `${prompt}\n\n${transcript(history)}`;
       seed = [];
     }
-    const tools = [...this.#tools(definition, sessionId, params, resolver), ...sources.tools(), ...(options.tools ?? [])];
+    const tools = [...this.#tools(definition, sessionId, params, resolver), ...sources.tools(), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
     const names = new Set<string>();
     for (const tool of tools) {
-      if (names.has(tool.name)) throw new BindingError(`tool "${tool.name}" is defined twice (a memory or knowledge source generates it too)`);
+      if (names.has(tool.name)) throw new BindingError(`tool "${tool.name}" is defined twice (a memory or knowledge source, or the declared output's respond tool, generates it too)`);
       names.add(tool.name);
     }
     const plan: SessionPlan = {
@@ -372,8 +391,9 @@ export class Agent {
       policy,
       subagents: options.subagents ?? [],
       history: seed,
+      ...(output ? { output: output.plan } : {}),
     };
-    return { plan, sources, recorder, filled };
+    return { plan, sources, recorder, filled, output };
   }
 
   /** Run one prompt in a fresh session and close it. */
@@ -425,7 +445,8 @@ export class Agent {
             // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
             const connection = await connectRemote(spec, remoteOptions);
             try {
-              return (await connection.send(String(args.prompt ?? ''), { signal })).text;
+              const reply = await connection.send(String(args.prompt ?? ''), { signal });
+              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
             } finally {
               await connection.close();
             }
@@ -449,37 +470,11 @@ export class Agent {
         invoke: async (args) => {
           const params = (args.params as Record<string, unknown> | undefined) ?? {};
           const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name } });
-          return result.status === 'ok' ? result.text : `[sub-agent ${tool.name}: ${result.reason}]`;
+          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
+          // A sub-agent's declared output is its tool result, as JSON.
+          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
         },
       };
     });
   }
-}
-
-function gate(policy: Policy): ToolCallGate {
-  const subject = (call: { tool: string; mcp?: string }) => (call.mcp !== undefined ? { tool: call.tool, mcp: call.mcp } : { tool: call.tool });
-  return {
-    async before(call) {
-      const d = await policy.evaluate('before_tool_call', { args: call.args }, subject(call));
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-    async after(call, result, isError) {
-      const d = await policy.evaluate('after_tool_call', { args: call.args, result, isError }, subject(call));
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-  };
-}
-
-/** Text a tool result is sent to the model as. */
-export function toText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === undefined) return '';
-  return JSON.stringify(value);
-}
-
-/** The message a model receives in place of a denied call or withheld result. */
-export function deniedMessage(event: 'before_tool_call' | 'after_tool_call', reason: string | undefined): string {
-  return event === 'before_tool_call'
-    ? `Tool call denied: ${reason ?? 'denied by policy'}`
-    : `Tool result withheld: ${reason ?? 'denied by policy'}`;
 }

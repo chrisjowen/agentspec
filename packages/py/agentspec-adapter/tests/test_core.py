@@ -119,7 +119,7 @@ def test_helpers_and_table() -> None:
     assert parse_context("1M") == 1_000_000
     table = capability_table(CAPABILITIES)
     assert table.startswith("| Part | Support | How |\n| --- | --- | --- |\n| `prompt` / `prompt_ref` | native |")
-    assert len(table.splitlines()) == 26
+    assert len(table.splitlines()) == 28
 
 
 def test_the_agent_hash_is_of_the_bytes_parsed_even_when_the_file_changes_while_references_resolve(tmp_path: Path) -> None:

@@ -98,6 +98,8 @@ export const capabilities: CapabilityMatrix = {
   memory: { support: 'emulated', note: 'Recall and remember tools and automatic recall into the turn input, run by the core.' },
   knowledge: { support: 'emulated', note: 'Search tools and automatic recall into the turn input, run by the core.' },
   'sessions.resume': { support: 'emulated', note: 'The core puts the stored turns in the system prompt.' },
+  'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
+  'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
 };
 
 /**
@@ -108,7 +110,7 @@ export const capabilities: CapabilityMatrix = {
 export const crewCapabilities: CrewCapabilities = {
   native_subagents: false,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: true,
 };

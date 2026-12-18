@@ -36,6 +36,8 @@ DiagnosticCode: TypeAlias = Literal[
     "metadata-locale",
     "metadata-params",
     "evals-invalid",
+    "output-schema",
+    "output-kind",
     "pattern-unresolved",
     "pattern-invalid",
     "pattern-block",

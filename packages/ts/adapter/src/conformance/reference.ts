@@ -33,13 +33,15 @@ export const referenceCapabilities: CapabilityMatrix = {
   memory: native('Recall and remember tools and automatic recall, run by the core.'),
   knowledge: native('Search tools and automatic recall, run by the core.'),
   'sessions.resume': native('Seeded with the stored turns: the model is given them as prior messages.'),
+  'output.json': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
+  'output.ui': { support: 'emulated', note: 'The core\'s `respond` tool, called in the loop.' },
 };
 
 /** The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too. */
 export const referenceCrew: CrewCapabilities = {
   native_subagents: true,
   parallel_sessions: true,
-  structured_output: false,
+  structured_output: true,
   streaming: false,
   cost_reporting: false,
 };

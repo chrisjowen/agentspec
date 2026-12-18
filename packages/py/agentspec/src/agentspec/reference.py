@@ -11,10 +11,12 @@ from typing import Literal, TypeAlias, get_args
 from ._jsregex import JS_WHITESPACE_CLASS
 
 RegistryKind: TypeAlias = Literal[
-    "skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "knowledge", "agent", "pattern", "evals"
+    "skills", "prompts", "ext", "guardsets", "toolsets", "mcp", "knowledge", "schemas", "ui-lib", "agent", "pattern",
+    "evals",
 ]
 
-#: Registry reference kinds: those of agent/v1 (including `evals`, for eval suites), plus `agent` and `pattern`, which crew/v1 uses.
+#: Registry reference kinds: those of agent/v1 (including `evals`, for eval suites; `schemas` for output schemas;
+#: `ui-lib` for ui@1 component libraries), plus `agent` and `pattern`, which crew/v1 uses.
 REGISTRY_KINDS: tuple[RegistryKind, ...] = get_args(RegistryKind)
 
 ReferenceErrorCode: TypeAlias = Literal["invalid-reference", "reference-kind", "file-escape"]
@@ -69,7 +71,7 @@ _REGISTRY = r"[a-z0-9][a-z0-9.-]*"
 _VERSION = r"[0-9]+(?:\.[0-9]+(?:\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?"
 _INTEGRITY = r"sha256-[0-9a-f]{64}"
 
-_REGISTRY_RE = re.compile(rf"([a-z]+)://({_REGISTRY})/({_NAME})(?:@({_VERSION}))?(?:#({_INTEGRITY}))?")
+_REGISTRY_RE = re.compile(rf"([a-z][a-z-]*)://({_REGISTRY})/({_NAME})(?:@({_VERSION}))?(?:#({_INTEGRITY}))?")
 _BARE_RE = re.compile(rf"({_NAME})(?:@({_VERSION}))?(?:#({_INTEGRITY}))?")
 _FILE_BAD_CHAR = re.compile(f"[{JS_WHITESPACE_CLASS}#?]")
 _DRIVE = re.compile(r"[A-Za-z]:")

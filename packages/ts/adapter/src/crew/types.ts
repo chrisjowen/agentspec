@@ -1,5 +1,6 @@
 import type { CrewCapability, Lock, OutcomeKind, PatternInfo } from 'agentspec';
 import type { HandlerEntry, RemoteSpec, ResolvedAgent, SessionPolicy } from '../types.ts';
+import type { UiEvent } from '../ui.ts';
 
 /**
  * What a member's harness (or remote agent) can do for a crew. Patterns read these to
@@ -45,12 +46,20 @@ export interface Envelope {
 
 /** A member's answer to one message. */
 export type MemberReply =
-  | { status: 'ok'; text: string; costUsd?: number }
-  /** The crew's or the member's own guards stopped the message or its answer. */
+  /** `output` is the member's validated structured output (its declared `output`, or a remote agent's data part); `ui` its ui@1 tree. */
+  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent }
+  /** The crew's or the member's own guards stopped the message or its answer, or the answer did not match its declared output. */
   | { status: 'denied' | 'withheld'; reason: string };
 
-/** What a member session streams while it answers. */
-export type SessionEvent = { type: 'delta'; text: string } | { type: 'reply'; reply: MemberReply };
+/**
+ * What a member session streams while it answers: text as it comes, then the typed `output`
+ * and the `ui` tree (ui@1) when the answer has them, then the reply.
+ */
+export type SessionEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'output'; output: unknown }
+  | UiEvent
+  | { type: 'reply'; reply: MemberReply };
 
 /**
  * The session handle: one running conversation with a member, local (an agent on a

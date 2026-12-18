@@ -10,9 +10,15 @@ from typing import TYPE_CHECKING, Any
 from jsonschema.protocols import Validator
 
 from .agent_templates import check_agent_templates, has_param_template
-from .content import content_file
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .evals import bad_evals_pointers, beside_diagnostics, validate_evals
+from .extension_manifest import (
+    ExtensionFailure,
+    ExtensionInfo,
+    ExtensionManifest,
+    block_reference_sites,
+    load_extension,
+)
 from .handlers import HandlerCatalog, handler_with_validator
 from .locations import (
     CORE_EVENTS,
@@ -25,35 +31,16 @@ from .locations import (
     suggest,
 )
 from .lock import Lock, resolve_pinned
-from .reference import FileReference, Reference, ReferenceParseError, RegistryReference
-from .resolver import RegistryResolver, Resolved, ResolveError
-from .schemas import (
-    SchemaCompileError,
-    agent_validator,
-    compile_foreign_schema,
-    extension_validator,
-    validate_issues,
-)
+from .output import output_problems
+from .reference import FileReference, Reference, ReferenceParseError
+from .resolver import RegistryResolver, ResolveError
+from .schemas import SchemaCompileError, agent_validator, compile_foreign_schema, validate_issues
 from .secrets import find_secrets
 from .sources import check_sources
 from .yaml_load import parse_yaml
 
 if TYPE_CHECKING:
     from .crew import PatternInfo
-
-
-@dataclass(frozen=True, slots=True)
-class ExtensionInfo:
-    """A declared extension that resolved and loaded."""
-
-    ref: str
-    id: str
-    version: str
-    blocks: list[str]
-    events: list[str]
-
-    def to_json(self) -> dict[str, Any]:
-        return {"ref": self.ref, "id": self.id, "version": self.version, "blocks": self.blocks, "events": self.events}
 
 
 @dataclass(slots=True)
@@ -84,7 +71,6 @@ class ValidationResult:
 
 
 _CORE_KEYS = frozenset(CORE_KEYS)
-_EXTENSION_MANIFESTS = ("extension.yaml", "extension.yml", "extension.json")
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,8 +128,11 @@ def validate_agent(
             add(error.code, site.pointer, error.message)
             bad_references.add(site.pointer)
     bad_references.update(bad_evals_pointers(doc))
-    if base_dir is not None:
-        for ptr, ref in references:
+
+    def check_files(sites: list[tuple[str, Reference]]) -> None:
+        if base_dir is None:
+            return
+        for ptr, ref in sites:
             if not isinstance(ref, FileReference) or ptr.startswith("/extensions/"):
                 continue
             try:
@@ -157,6 +146,8 @@ def validate_agent(
                     else "file-not-found"
                 )
                 add(code, ptr, error.message)
+
+    check_files(references)
 
     # Core schema.
     for issue in validate_issues(agent_validator, doc):
@@ -179,6 +170,7 @@ def validate_agent(
 
     # Extensions.
     extensions: list[ExtensionInfo] = []
+    manifests: list[ExtensionManifest] = []
     owners: dict[str, str] = {}
     block_validators: list[_BlockValidator] = []
     events: dict[str, None] = dict.fromkeys(CORE_EVENTS)
@@ -186,8 +178,8 @@ def validate_agent(
     for ptr, ref in references:
         if not ptr.startswith("/extensions/"):
             continue
-        loaded = _load_extension(ref, base_dir, registry, lock)
-        if isinstance(loaded, _ExtensionFailure):
+        loaded = load_extension(ref, base_dir, registry, lock)
+        if isinstance(loaded, ExtensionFailure):
             add(loaded.code, ptr, loaded.message)
             continue
         manifest, info = loaded
@@ -211,6 +203,7 @@ def validate_agent(
         for event in manifest.get("events") or []:
             events[event["name"]] = None
         extensions.append(info)
+        manifests.append(manifest)
 
     # Unknown top-level keys.
     for key in doc:
@@ -230,6 +223,20 @@ def validate_agent(
             continue
         for issue in validate_issues(block.validator, doc[block.key]):
             add("extension-block", pointer([block.key]) + issue.pointer, f"{issue.message} (schema from {block.ext})")
+
+    # References inside extension blocks (ui@1's `library`), named by their manifests.
+    block_references: list[tuple[str, Reference]] = []
+    for site in block_reference_sites(doc, manifests):
+        if not isinstance(site.raw, str):
+            continue
+        try:
+            block_references.append((site.pointer, site.parse()))
+        except ReferenceParseError as error:
+            add(error.code, site.pointer, error.message)
+    check_files(block_references)
+
+    # Output (§5.4).
+    diagnostics.extend(output_problems(doc, extensions, base_dir, registry, lock))
 
     # Events.
     hook_only_events = set(HOOK_ONLY_EVENTS)
@@ -291,96 +298,6 @@ def validate_agent(
 
     diagnostics.extend(beside_diagnostics(doc, base_dir, registry, handlers, lock, evals_lock, ignore_evals))
     return result(extensions)
-
-
-@dataclass(frozen=True, slots=True)
-class _ExtensionFailure:
-    code: DiagnosticCode
-    message: str
-
-
-def _load_extension(
-    ref: Reference,
-    base_dir: str | os.PathLike[str] | None,
-    registry: RegistryResolver | None,
-    lock: Lock | None,
-) -> tuple[dict[str, Any], ExtensionInfo] | _ExtensionFailure:
-    try:
-        resolved: Resolved = resolve_pinned(ref, base_dir=base_dir, registry=registry, lock=lock, pin_files=True)
-    except ResolveError as error:
-        code: DiagnosticCode = (
-            "file-escape"
-            if error.code == "file-escape"
-            else "integrity-mismatch"
-            if error.code == "integrity-mismatch"
-            else "extension-unresolved"
-        )
-        return _ExtensionFailure(code, error.message)
-
-    data = next(
-        (d for d in (content_file(resolved.content, name) for name in _EXTENSION_MANIFESTS) if d is not None), None
-    )
-    if data is None:
-        return _ExtensionFailure("extension-invalid", f"{ref.raw} has no {' or '.join(_EXTENSION_MANIFESTS)}")
-    text = _decode(data)
-    parsed = parse_yaml(text)
-    if parsed.diagnostics:
-        detail = _pretty_yaml_error(text, parsed.diagnostics[0])
-        return _ExtensionFailure("extension-invalid", f"{ref.raw}: manifest is not valid YAML: {detail}")
-    manifest = parsed.value
-    issues = validate_issues(extension_validator, manifest)
-    if issues:
-        detail = "; ".join(f"{i.pointer or '/'} {i.message}" for i in issues)
-        return _ExtensionFailure("extension-invalid", f"{ref.raw}: invalid extension manifest: {detail}")
-    if isinstance(ref, RegistryReference) and manifest["id"] != ref.name:
-        return _ExtensionFailure(
-            "extension-invalid", f'{ref.raw} resolved to extension "{manifest["id"]}", not "{ref.name}"'
-        )
-    if resolved.version is not None and manifest["version"] != resolved.version:
-        return _ExtensionFailure(
-            "extension-invalid",
-            f"{ref.raw} resolved to version {resolved.version} but its manifest says {manifest['version']}",
-        )
-    info = ExtensionInfo(
-        ref=ref.raw,
-        id=manifest["id"],
-        version=manifest["version"],
-        blocks=list((manifest.get("blocks") or {}).keys()),
-        events=[e["name"] for e in manifest.get("events") or []],
-    )
-    return manifest, info
-
-
-def _pretty_yaml_error(text: str, d: Diagnostic) -> str:
-    """A YAML error as the TypeScript validator's YAML library words it when it throws (prettyErrors)."""
-    if d.line is None or d.column is None:
-        return d.message
-    message = f"{d.message} at line {d.line}, column {d.column}"
-    lines = text.split("\n")
-    if d.line > len(lines):
-        return message
-    ci = d.column - 1
-    line_str = lines[d.line - 1].rstrip("\r\n")
-    if ci >= 60 and len(line_str) > 80:
-        trim = min(ci - 39, len(line_str) - 79)
-        line_str = "\u2026" + line_str[trim:]
-        ci -= trim - 1
-    if len(line_str) > 80:
-        line_str = line_str[:79] + "\u2026"
-    if d.line > 1 and line_str[:ci].strip(" ") == "":
-        prev = lines[d.line - 2] + "\n"
-        if len(prev) > 80:
-            prev = prev[:79] + "\u2026\n"
-        line_str = prev + line_str
-    if line_str.strip(" ") != "":
-        message += f":\n\n{line_str}\n{' ' * ci}^\n"
-    return message
-
-
-def _decode(data: bytes) -> str:
-    """TextDecoder().decode: UTF-8 with replacement characters, leading BOM dropped."""
-    text = data.decode("utf-8", errors="replace")
-    return text[1:] if text.startswith("\ufeff") else text
 
 
 def read_text(path: str | os.PathLike[str]) -> str:

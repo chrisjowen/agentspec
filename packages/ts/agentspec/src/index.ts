@@ -64,6 +64,7 @@ export { besideDiagnostics, evalsFieldDiagnostics, validateEvals, type EvalsFiel
 export { iconProblem, isSpdxExpression, MAX_ICON_BYTES, metadataDiagnostics, unsafeSvg, type MetadataOptions } from './metadata.ts';
 export {
   agentSchema,
+  compileForeignSchema,
   crewSchema,
   crewV2Schema,
   evalReportSchema,
@@ -73,8 +74,11 @@ export {
   knowledgeSchema,
   patternSchema,
   schemaIssues,
+  uiLibrarySchema,
   validateEvalReportSchema,
   validateKnowledgeSchema,
   type SchemaIssue,
 } from './schemas.ts';
+export { blockReferenceSites, extensionReferenceSites, loadExtension, valueAt, type ExtensionManifest } from './extension-manifest.ts';
+export { isUiExtension, outputProblems, readOutputSchema, readUiLibrary, type UiLibraryManifest } from './output.ts';
 export type { Diagnostic, DiagnosticCode } from './diagnostics.ts';

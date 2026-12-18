@@ -22,6 +22,7 @@ def test_every_canonical_schema_is_packaged() -> None:
         "handlers.schema.json",
         "knowledge.schema.json",
         "pattern.schema.json",
+        "ui-library.schema.json",
     ]
     assert sorted(p.name for p in (PKG / "src/agentspec/schema").glob("*.json")) == NAMES
 

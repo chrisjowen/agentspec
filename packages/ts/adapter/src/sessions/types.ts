@@ -58,7 +58,8 @@ export interface TurnRecord {
   at: string;
   /** The user's input as given (recalled memory and knowledge are not stored). */
   input: string;
-  status: 'ok' | 'denied' | 'withheld';
+  /** `invalid`: the answer never matched the agent's declared output (§5.4); `reason` says why. */
+  status: 'ok' | 'denied' | 'withheld' | 'invalid';
   /** The response, when one was delivered. */
   output?: string;
   reason?: string;

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from agentspec import CrewCapability
 
@@ -31,6 +31,8 @@ class PatternOutcome:
     votes: dict[str, str | None] | None = None
     #: Results kept under distinct keys (parallel's branches, review's draft and critique).
     outputs: dict[str, str] | None = None
+    #: The last word's structured output, when the member that gave it declares one (agent/v1 §5.4).
+    output: Any = None
 
 
 @dataclass(frozen=True, slots=True)

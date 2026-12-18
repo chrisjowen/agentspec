@@ -1,12 +1,37 @@
 import type { HarnessSession, SessionPlan, TokenUsage } from './adapter.ts';
 import { SessionDeniedError } from './errors.ts';
 import type { SessionSources } from './memory/sources.ts';
+import { answer, produce, type SessionOutput } from './output.ts';
 import type { Policy, Subject } from './policy.ts';
 import { redactSecrets, type TurnRecorder } from './sessions/recorder.ts';
 import type { SessionStore, TurnRecord } from './sessions/types.ts';
+import type { UiEvent } from './ui.ts';
 
 export type TurnResult =
-  | { status: 'ok'; text: string; ended: boolean; costUsd?: number; usage?: TokenUsage }
+  | {
+      status: 'ok';
+      text: string;
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+      /** The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree. */
+      output?: unknown;
+      /** For kind ui: the tree as the `ui` stream event, next to its text fallback. */
+      ui?: UiEvent;
+      /** For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead. */
+      uiWithheld?: string;
+    }
+  /** The answer did not match the declared output after every retry; nothing of it is delivered. What it cost is kept. */
+  | {
+      status: 'invalid';
+      event: 'output';
+      code: 'output-invalid';
+      reason: string;
+      errors: string[];
+      ended: boolean;
+      costUsd?: number;
+      usage?: TokenUsage;
+    }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
   /** A `before_response` guard withheld the response. What the harness reported it cost is kept: it was still spent. */
@@ -63,6 +88,8 @@ export class TurnStore {
  */
 export interface NativeSession {
   plan: SessionPlan;
+  /** How the delegate produces its declared output, when it has one (always emulated: see `CrewContext.nativeSubagent`). */
+  output?: SessionOutput;
   start(): Promise<TurnStore>;
 }
 
@@ -72,15 +99,18 @@ export class AgentSession {
   readonly #harness: HarnessSession;
   readonly #runtime: SessionRuntime | undefined;
   readonly #store: TurnStore | undefined;
+  readonly #output: SessionOutput | undefined;
   #ended = false;
   #closed = false;
+  #answers = 0;
 
-  constructor(id: string, policy: Policy, harness: HarnessSession, runtime?: SessionRuntime) {
+  constructor(id: string, policy: Policy, harness: HarnessSession, runtime?: SessionRuntime, output?: SessionOutput) {
     this.id = id;
     this.policy = policy;
     this.#harness = harness;
     this.#runtime = runtime;
     this.#store = runtime ? new TurnStore(id, runtime) : undefined;
+    this.#output = output;
   }
 
   /** True once an `after_turn` guard has denied: no further turns run. */
@@ -94,8 +124,9 @@ export class AgentSession {
   }
 
   /**
-   * Process one user turn through `before_turn`, automatic recall, the harness,
-   * `before_response` and `after_turn`, then `write: auto` memories, and store the turn.
+   * Process one user turn through `before_turn`, automatic recall, the harness (and, for a
+   * declared output, its validation and retries), `before_response` and `after_turn`, then
+   * `write: auto` memories, and store the turn.
    */
   async turn(input: string): Promise<TurnResult> {
     if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
@@ -108,16 +139,33 @@ export class AgentSession {
     const sources = this.#runtime?.sources;
     // What automatic recall finds, and any `write: auto` fact a guard refused last turn, arrive ahead of the input.
     const prompt = sources ? await sources.augment(input) : input;
-    const { text, costUsd, usage } = await this.#harness.send(prompt);
-    const response = await this.policy.evaluate('before_response', { input, response: text });
+    const turn = await this.#harness.send(prompt);
+    let shaped: Awaited<ReturnType<typeof answer>> = { text: turn.text };
+    let costUsd = turn.costUsd;
+    const usage = turn.usage;
+    if (this.#output) {
+      const produced = await produce(this.#output, this.#harness, turn);
+      costUsd = produced.costUsd;
+      if (produced.errors.length > 0) {
+        const retries = this.#output.spec.retries;
+        const reason = `the answer did not match the declared output after ${retries + 1} attempt${retries ? 's' : ''}: ${produced.errors.join('; ')}`;
+        const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
+        return this.#stored(at, input, { status: 'invalid', event: 'output', code: 'output-invalid', reason, errors: produced.errors, ended: this.#ended, ...spent });
+      }
+      shaped = await answer(this.#output.spec, produced, this.policy, input, `${this.id}:ui:${++this.#answers}`);
+    }
+    const { text } = shaped;
+    const extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };
     const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
+    const response = await this.policy.evaluate('before_response', { input, response: text, ...extra });
     const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined, ...spent });
     if (after.verdict === 'deny') this.#ended = true;
     if (response.verdict === 'deny') {
       return this.#stored(at, input, { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended, ...spent });
     }
     await sources?.extract(input, text);
-    return this.#stored(at, input, { status: 'ok', text, ended: this.#ended, ...spent });
+    const uiWithheld = shaped.uiWithheld !== undefined ? { uiWithheld: shaped.uiWithheld } : {};
+    return this.#stored(at, input, { status: 'ok', text, ended: this.#ended, ...spent, ...extra, ...uiWithheld });
   }
 
   /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */

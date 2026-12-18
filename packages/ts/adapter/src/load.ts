@@ -16,6 +16,7 @@ import {
 import { AgentLoadError } from './errors.ts';
 import { checkFragment, decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
 import { agentHash, resolveKnowledge, resolveMemory, sessionPolicy } from './load-sources.ts';
+import { resolveOutput } from './output-load.ts';
 import { SUBJECT_KEYS } from './policy.ts';
 import type {
   ExtensionSpec,
@@ -150,6 +151,7 @@ async function resolveDocument(
   const hooks = await resolveHandlers(state, agent.hooks, 'hooks');
   const memory = resolveMemory(agent.memory);
   const knowledge = await resolveKnowledge(state, agent.knowledge);
+  const output = await resolveOutput(agent, extensions, (raw, pointer, kind) => fetchPart(state, raw, pointer, { kind }), state.diagnostics);
   if (state.diagnostics.length > 0) throw new AgentLoadError(file, state.diagnostics);
 
   const resolved: ResolvedAgent = {
@@ -173,6 +175,7 @@ async function resolveDocument(
   if (isObject(agent.model)) resolved.model = modelPreferences(agent.model);
   if (isObject(agent.session)) resolved.session = sessionPolicy(agent.session);
   if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
+  if (output) resolved.output = output;
   if (options.lock !== undefined) resolved.lock = options.lock;
   resolved.hash = agentHash(source, doc);
   return resolved;

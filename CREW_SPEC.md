@@ -250,7 +250,7 @@ Generate and review: a generator drafts an answer, a critic reviews the draft.
 | Key | Meaning |
 | --- | --- |
 | `generator` | REQUIRED. A member, or a nested pattern. |
-| `critic` | REQUIRED. A member is asked to put `pass` or `fail` (or one of `passes`) alone on its first line, then its feedback; a nested pattern's decision, or else the first verdict its answer names, is its verdict. |
+| `critic` | REQUIRED. A member is asked to put `pass` or `fail` (or one of `passes`) alone on its first line, then its feedback; a nested pattern's decision, or else the `verdict` field of a critic that declares an `output` (`agent/v1` §5.4), or else the first verdict its answer names, is its verdict. |
 | `criteria` | What the critic checks the draft against. |
 | `passes` | The verdicts that pass the draft, for a nested critic with options of its own (a committee's `approve`). Default `[pass]`. |
 
@@ -264,7 +264,7 @@ Iterative refinement: the body runs again and again, each time shown its previou
 | --- | --- |
 | `body` | REQUIRED. A member, or a nested pattern. |
 | `max_iterations` | REQUIRED. Iterations at most. It MUST NOT exceed `limits.max_rounds`. |
-| `until` | The bar, one of: `decision` (the body's decision, such as `review@1`'s `pass`) or `says` (a word that, alone on the first line of the body's answer, meets it: the body escalates by saying it). |
+| `until` | The bar, one of: `decision` (the body's decision, such as `review@1`'s `pass`) or `says` (a word that, alone on the first line of the body's answer, meets it: the body escalates by saying it; a body member that declares an `output` with a `verdict` or `decision` field is read from that field instead). |
 
 The first iteration's input is the crew's input; each later one adds the previous result and the outputs kept with it (such as the critique). After each iteration `on_iteration_end` fires with the iteration, the decision and whether the bar was met; a guard that denies it escalates: the loop ends there, as when the bar is met. The outcome is the last iteration's, with `outputs.iterations`; when `until` is given and never met, its status is `no-decision`.
 
@@ -311,6 +311,8 @@ Every message between crew parties is an envelope that passes through the coordi
 | `reply_to` | The message this one answers. |
 
 For each message the coordinator, in order: enforces the limits (§10); runs `before_message`; records the message in the run's transcript; starts the recipient's session if it has none yet; delivers the message and waits for the answer; runs `after_message` on the answer; records the answer. A member's own guards (its `before_turn` and `before_response`) can also refuse a message or withhold an answer. Whoever sent a message that was refused or whose answer was withheld is told so, with the reason.
+
+A member that declares an `output` (`agent/v1` §5.4) answers with its text and its validated value; a remote member's structured result (§5) is its value too. The value travels with the answer, patterns may read typed fields from it (`review@1`, `loop@1`), and a runtime that streams a run streams it as an `output` event, and a `ui@1` tree as a `ui` event (`agent/v1` §8.3), before the answer. An answer that never matched the member's declared output (`output-invalid`) is withheld like any other, with that reason. A member run as a harness's native sub-agent cannot be asked again, so its answer is validated once.
 
 `crew/v1` defines coordinated messaging only: members never address each other directly, so every message is guarded, recorded and bounded. A pattern in which members message each other freely is a pattern like any other, built on the same coordinator.
 
@@ -370,11 +372,13 @@ A harness adapter declares what it can do for a crew, and a remote member's capa
 | --- | --- |
 | `native_subagents` | Runs crew delegates as the harness's own sub-agents. |
 | `parallel_sessions` | Runs several sessions at once. |
-| `structured_output` | Returns output that follows a JSON Schema. |
+| `structured_output` | Returns output that follows a JSON Schema: a local harness that carries `agent/v1` `output` (natively or emulated, §5.4), or a remote agent whose A2A card lists `application/json` in `defaultOutputModes`. |
 | `streaming` | Streams an answer as it is produced. |
 | `cost_reporting` | Reports what each turn cost. |
 
 **Unsupported means refused, at load time.** When a crew needs a capability a member lacks (because the pattern's manifest `requires` it, because the block asks for it, such as `committee.parallel` or `orchestrator.mode: native`, or because of `limits.budget_usd`), the runtime MUST refuse to load the crew, naming each member and capability. It MUST NOT degrade silently, for example by running a parallel committee one voter at a time.
+
+**`native_subagents` and declared output.** A member run as the lead's harness's own native sub-agent (`native_subagents`) always produces its declared output through the emulated `respond` tool (§5.4), even when its own adapter declares `output.json`/`output.ui` native: the native-sub-agent interception point carries only text back to the lead, with no channel for a native structured value. The runtime MUST NOT drop or withhold the member's answer because of this; it validates the `respond` tool's value as it would any other declared output.
 
 ## 13. References, lock and secrets
 

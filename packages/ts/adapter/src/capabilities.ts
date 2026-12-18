@@ -38,6 +38,8 @@ export const CAPABILITY_PARTS = [
   'memory',
   'knowledge',
   'sessions.resume',
+  'output.json',
+  'output.ui',
 ] as const;
 
 export type CapabilityPart = (typeof CAPABILITY_PARTS)[number];
@@ -69,6 +71,8 @@ const PART_LABELS: Record<CapabilityPart, string> = {
   memory: '`memory` (recall and remember)',
   knowledge: '`knowledge` (search)',
   'sessions.resume': 'resuming a stored session',
+  'output.json': '`output` (`kind: json`)',
+  'output.ui': '`output` (`kind: ui`, ui@1)',
 };
 
 /** The capability matrix as a Markdown table, as each adapter's README shows it. */
@@ -135,6 +139,7 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
   }
   for (const memory of agent.memory) used.push({ part: 'memory', pointer: `/memory/${memory.name}` });
   for (const source of agent.knowledge) used.push({ part: 'knowledge', pointer: `/knowledge/${source.name}` });
+  if (agent.output) used.push({ part: agent.output.kind === 'ui' ? 'output.ui' : 'output.json', pointer: '/output' });
   return used;
 }
 

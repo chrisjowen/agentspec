@@ -7,28 +7,43 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from .adapter import HarnessSession, HarnessTurn, SessionPlan, TokenUsage
+from .adapter import UNSET, HarnessSession, SessionPlan, TokenUsage
 from .clock import iso, utc_now
 from .errors import SessionDeniedError
 from .memory.sources import SessionSources
+from .output import Answer, SessionOutput, answer, harness_turn, produce
 from .policy import Decision, Policy
 from .sessions.recorder import TurnRecorder, redact_secrets
 from .sessions.types import SessionStore, TurnRecord
+from .ui import UiEvent
 
 
 @dataclass(frozen=True, slots=True)
 class TurnResult:
-    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld the response.
-    status: Literal["ok", "denied", "withheld"]
+    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld
+    #: the response; `invalid` (event `output`, code `output-invalid`) when the answer did not match the declared
+    #: output after every retry, so nothing of it is delivered.
+    status: Literal["ok", "denied", "withheld", "invalid"]
     text: str | None = None
     event: str | None = None
     reason: str | None = None
     #: True once an after_turn guard has denied: no further turns run.
     ended: bool = False
-    #: What the turn cost, when the harness reports it (`ok` and `withheld` turns: a withheld response was still paid for).
+    #: What the turn cost, when the harness reports it (`ok`, `withheld` and `invalid` turns: a withheld or invalid answer was still paid for).
     cost_usd: float | None = None
-    #: The model and tokens the turn used, when the harness reports them (`ok` and `withheld` turns).
+    #: The model and tokens the turn used, when the harness reports them (`ok`, `withheld` and `invalid` turns).
     usage: TokenUsage | None = None
+    #: The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree.
+    #: `UNSET` (the default) when the turn has no output at all; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
+    #: For kind ui: the tree as the `ui` stream event, next to its text fallback.
+    ui: UiEvent | None = None
+    #: For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead.
+    ui_withheld: str | None = None
+    #: `output-invalid` for an `invalid` turn.
+    code: str | None = None
+    #: For an `invalid` turn: why the last answer did not match the declared output.
+    errors: list[str] | None = None
 
 
 #: The host's own redaction of a turn before it is stored.
@@ -104,16 +119,20 @@ class NativeSession:
 
 
 class AgentSession:
-    """One session: turns pass through before_turn, automatic recall, the harness, before_response and after_turn."""
+    """One session: turns pass through before_turn, automatic recall, the harness, the declared output, before_response and after_turn."""
 
-    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession, runtime: SessionRuntime | None = None) -> None:
+    def __init__(
+        self, session_id: str, policy: Policy, harness: HarnessSession, runtime: SessionRuntime | None = None, output: SessionOutput | None = None
+    ) -> None:
         self.id = session_id
         self.policy = policy
         self._harness = harness
         self._runtime = runtime
+        self._output = output
         self._store = TurnStore(session_id, runtime) if runtime is not None else None
         self._ended = False
         self._closed = False
+        self._answers = 0
 
     @property
     def ended(self) -> bool:
@@ -136,14 +155,32 @@ class AgentSession:
         sources = self._runtime.sources if self._runtime is not None else None
         # What automatic recall finds, and any `write: auto` fact a guard refused last turn, arrive ahead of the input.
         prompt = await sources.augment(text) if sources is not None else text
-        sent = await self._harness.send(prompt)
-        response, cost, usage = (sent.text, sent.cost_usd, sent.usage) if isinstance(sent, HarnessTurn) else (sent, None, None)
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
+        turn = harness_turn(await self._harness.send(prompt))
+        shaped, cost, usage = Answer(turn.text), turn.cost_usd, turn.usage
+        if self._output is not None:
+            produced = await produce(self._output, self._harness, turn)
+            cost = produced.cost_usd
+            if produced.errors:
+                retries = self._output.spec.retries
+                reason = f"the answer did not match the declared output after {retries + 1} attempt{'s' if retries else ''}: {'; '.join(produced.errors)}"
+                invalid = TurnResult(
+                    "invalid", event="output", reason=reason, ended=self._ended, cost_usd=cost, usage=usage, code="output-invalid", errors=produced.errors
+                )
+                return await self._stored(at, text, invalid)
+            self._answers += 1
+            shaped = await answer(self._output.spec, produced, self.policy, text, f"{self.id}:ui:{self._answers}")
+        response = shaped.text
+        extra: dict[str, Any] = {}
+        if shaped.output is not UNSET:
+            extra["output"] = shaped.output
+        if shaped.ui is not None:
+            extra["ui"] = shaped.ui
         spent: dict[str, Any] = {}
         if cost is not None:
             spent["cost_usd"] = cost
         if usage is not None:
             spent["usage"] = usage
+        decision = await self.policy.evaluate("before_response", {"input": text, "response": response, **extra})
         after = await self.policy.evaluate(
             "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
         )
@@ -154,7 +191,10 @@ class AgentSession:
             return await self._stored(at, text, withheld)
         if sources is not None:
             await sources.extract(text, response)
-        return await self._stored(at, text, TurnResult("ok", text=response, ended=self._ended, cost_usd=cost, usage=usage))
+        ok = TurnResult(
+            "ok", text=response, ended=self._ended, cost_usd=cost, usage=usage, output=shaped.output, ui=shaped.ui, ui_withheld=shaped.ui_withheld
+        )
+        return await self._stored(at, text, ok)
 
     async def dispatch(
         self,

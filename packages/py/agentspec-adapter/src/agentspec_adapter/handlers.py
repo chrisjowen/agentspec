@@ -67,6 +67,8 @@ class PolicyEvent:
     #: For crew message events: the sender (`from`) and the recipient.
     from_: str | None = None
     to: str | None = None
+    #: ui@1 events: every component in the UI tree, in walk order. `match: { component }` matches any of them.
+    component: list[str] | None = None
 
 
 GuardHandler: TypeAlias = Callable[[PolicyEvent, dict[str, Any]], "GuardResult | Awaitable[GuardResult]"]

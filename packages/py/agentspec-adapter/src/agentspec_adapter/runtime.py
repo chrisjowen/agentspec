@@ -27,6 +27,7 @@ from .bindings import (
     track_secrets,
     validate_params,
 )
+from .capabilities import Support
 from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
@@ -47,6 +48,7 @@ from .memory.types import (
     KnowledgeIndexer,
     MemoryItem,
 )
+from .output import SessionOutput, session_output
 from .policy import Approver, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions
 from .session import AgentSession, NativeSession, Redactor, SessionRuntime, TurnResult, TurnStore
@@ -57,6 +59,9 @@ from .sessions.recorder import HistoryTurn, TurnRecorder, history_of, transcript
 from .sessions.types import SessionStore, SessionStoreError
 from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
 from .types import ResolvedAgent
+
+#: `Agent.plan`'s default output: a fresh `session_output()`.
+_NEW_OUTPUT: Any = object()
 
 
 def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
@@ -187,6 +192,7 @@ class _Prepared:
     sources: SessionSources
     recorder: TurnRecorder
     filled: dict[str, str]
+    output: SessionOutput | None = None
 
 
 class Agent:
@@ -286,7 +292,7 @@ class Agent:
         `identity` is who the session is for: the ids `user`, `tenant` and `crew` memories are
         bound to. The other keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        prepared = self._prepare(params, session_id, identity, prompt_append, tools, subagents, [], parent)
+        prepared = self._prepare(params, session_id, identity, prompt_append, tools, subagents, [], parent, self.session_output())
         plan = prepared.plan
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params, "resumed": False})
         if start.verdict == "deny":
@@ -310,7 +316,7 @@ class Agent:
         support = self.adapter.capabilities["sessions.resume"]
         if support.support == "unsupported":
             raise UnsupportedFeatureError(self.adapter.id, [UnsupportedIssue("sessions.resume", "", support.note)])
-        prepared = self._prepare(session["params"], session_id, session.get("identity"), None, None, None, history_of(turns))
+        prepared = self._prepare(session["params"], session_id, session.get("identity"), None, None, None, history_of(turns), None, self.session_output())
         start = await prepared.plan.policy.evaluate("on_session_start", {"params": prepared.plan.params, "resumed": True})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
@@ -332,10 +338,21 @@ class Agent:
         return await forget_memories(self.definition, self._options, owner, memory)
 
     def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession) -> AgentSession:
-        return AgentSession(prepared.plan.session_id, prepared.plan.policy, harness, self._runtime(prepared, turns, resumed))
+        return AgentSession(prepared.plan.session_id, prepared.plan.policy, harness, self._runtime(prepared, turns, resumed), prepared.output)
 
     def _runtime(self, prepared: _Prepared, turns: int, resumed: bool) -> SessionRuntime:
         return SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, self._options.redact, turns, resumed)
+
+    def session_output(self, support: Support | None = None) -> SessionOutput | None:
+        """How one session of this agent produces its declared output: natively, or by the generated
+        `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+        must always use the emulated path (a native sub-agent's delegation gate has no channel for
+        a native structured value)."""
+        spec = self.definition.output
+        if spec is None:
+            return None
+        resolved = support if support is not None else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
+        return session_output(spec, resolved)
 
     def plan(
         self,
@@ -347,6 +364,7 @@ class Agent:
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
         parent: SessionParent | None = None,
+        output: SessionOutput | None = _NEW_OUTPUT,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -354,9 +372,11 @@ class Agent:
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
-        started from, for telemetry.
+        started from, for telemetry. `output` is how the session produces its declared output
+        (by default a fresh `session_output()`); its `respond` tool and prompt are added.
         """
-        return self._prepare(params, session_id, identity, prompt_append, tools, subagents, [], parent).plan
+        out = self.session_output() if output is _NEW_OUTPUT else output
+        return self._prepare(params, session_id, identity, prompt_append, tools, subagents, [], parent, out).plan
 
     def delegate(
         self,
@@ -366,13 +386,16 @@ class Agent:
         identity: Identity | None = None,
         prompt_append: str | None = None,
         parent: SessionParent | None = None,
+        output: SessionOutput | None = _NEW_OUTPUT,
     ) -> NativeSession:
         """A session for the lead's harness to run as a native sub-agent (a crew delegate).
 
         Its plan, and `start`, which stores the session as `start_session` does. The caller runs its
         session and turn events around each delegation and stores each delegation as a turn.
+        `output` is as for `plan`.
         """
-        prepared = self._prepare(params, session_id, identity, prompt_append, None, None, [], parent)
+        out = self.session_output() if output is _NEW_OUTPUT else output
+        prepared = self._prepare(params, session_id, identity, prompt_append, None, None, [], parent, out)
         plan = prepared.plan
 
         async def start() -> TurnStore:
@@ -391,6 +414,7 @@ class Agent:
         subagents: list[SubAgentPlan] | None,
         history: list[HistoryTurn],
         parent: SessionParent | None = None,
+        out: SessionOutput | None = None,
     ) -> _Prepared:
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
@@ -407,15 +431,13 @@ class Agent:
         )
         resolver, filled = track_secrets(self._options.secrets)
         sources = SessionSources(definition, self._options.handlers, self._indexes, identity or {}, session_id, policy, resolver, self._options.now)
-        prompt = self._prompt(definition, params)
-        if prompt_append:
-            prompt = f"{prompt}\n\n{prompt_append}"
+        prompt = "\n\n".join(p for p in (self._prompt(definition, params), prompt_append, out.prompt if out else None) if p)
         # A harness that cannot be seeded with prior messages gets them as a prompt section.
         seed = history
         if history and self.adapter.capabilities["sessions.resume"].support != "native":
             prompt = f"{prompt}\n\n{transcript(history)}"
             seed = []
-        bound = [*self._tools(definition, session_id, params, resolver), *sources.tools(), *(tools or [])]
+        bound = [*self._tools(definition, session_id, params, resolver), *sources.tools(), *(tools or []), *([out.tool] if out and out.tool else [])]
         names: set[str] = set()
         for tool in bound:
             if tool.name in names:
@@ -434,8 +456,9 @@ class Agent:
             policy=policy,
             subagents=list(subagents or []),
             history=seed,
+            output=out.plan if out else None,
         )
-        return _Prepared(plan, sources, recorder, filled)
+        return _Prepared(plan, sources, recorder, filled, out)
 
     async def run(
         self, text: str, params: dict[str, Any] | None = None, *, identity: Identity | None = None, parent: SessionParent | None = None

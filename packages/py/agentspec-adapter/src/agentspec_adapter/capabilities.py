@@ -49,6 +49,8 @@ CAPABILITY_PARTS = (
     "memory",
     "knowledge",
     "sessions.resume",
+    "output.json",
+    "output.ui",
 )
 
 CapabilityMatrix: TypeAlias = dict[str, Capability]
@@ -78,6 +80,8 @@ _LABELS = {
     "memory": "`memory` (recall and remember)",
     "knowledge": "`knowledge` (search)",
     "sessions.resume": "resuming a stored session",
+    "output.json": "`output` (`kind: json`)",
+    "output.ui": "`output` (`kind: ui`, ui@1)",
 }
 
 
@@ -159,6 +163,8 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
         used.extend(("extensions", f"/{key}") for key in ext.blocks)
     used.extend(("memory", f"/memory/{memory.name}") for memory in agent.memory)
     used.extend(("knowledge", f"/knowledge/{source.name}") for source in agent.knowledge)
+    if agent.output is not None:
+        used.append(("output.ui" if agent.output.kind == "ui" else "output.json", "/output"))
     return used
 
 

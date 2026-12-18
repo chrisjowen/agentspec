@@ -13,6 +13,11 @@ from .types import JsonSchema, McpServerSpec, ModelPreferences, ResolvedAgent, S
 
 if TYPE_CHECKING:
     from .crew.types import CrewCapabilities
+    from .output import OutputPlan
+
+#: Distinguishes "no value was given" from a value that is legitimately JSON `null`, for fields
+#: (`HarnessTurn.output`, `Answer.output`) a bare `None` default cannot tell apart from a null answer.
+UNSET: Any = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +126,10 @@ class SessionPlan:
     #: A resumed session's earlier exchanges, oldest first, to seed the harness conversation with.
     #: Empty unless the adapter declares `sessions.resume` native; otherwise the core puts them in the prompt instead.
     history: list[HistoryTurn] = field(default_factory=list)
+    #: The agent's declared output (§5.4), when it has one. With `emulated` the runtime has
+    #: already added the `respond` tool and its instructions; a native adapter has its harness
+    #: produce a value matching `schema` and returns it as `HarnessTurn.output`.
+    output: OutputPlan | None = None
 
 
 @dataclass(slots=True)
@@ -154,6 +163,10 @@ class HarnessTurn:
     cost_usd: float | None = None
     #: The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it.
     usage: TokenUsage | None = None
+    #: The answer's structured value, from a harness with native structured output (`output.json`
+    #: or `output.ui` declared `native`). The runtime validates it; an adapter never repairs it.
+    #: `UNSET` (the default) when the adapter did not produce one; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
 
 
 class HarnessSession(Protocol):

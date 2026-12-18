@@ -13,6 +13,8 @@
  *   page can declare `ext://docs/<id>@1` and validate an agent that uses it.
  * - `spec: pattern/v1` manifests are served the same way as `pattern://docs/<id>`, and
  *   checked by validating a minimal crew that uses them.
+ * - `spec: ui-library/v1` component libraries are served as `ui-lib://docs/<id>`, and checked
+ *   by validating a minimal agent that answers with them (`ui@1`, `output: { kind: ui }`).
  * - `spec: handlers/v1` catalogues must parse, and `spec: knowledge/v1` manifests must match their schema.
  * - `spec: evals/v1` suites are validated on their own (schema, case ids, judge handlers);
  *   checks against the subject (starters, doubles, params) need an agent file, which a block lacks.
@@ -125,9 +127,10 @@ for (const pageBlocks of pages) {
   const parsedBlocks = pageBlocks.map((block) => ({ block, parsed: parseYaml(block.text) }));
   for (const { block, parsed } of parsedBlocks) {
     const doc = parsed.value;
-    if (block.meta.check === 'skip' || !isObject(doc) || (doc.spec !== 'extension/v1' && doc.spec !== 'pattern/v1')) continue;
+    if (block.meta.check === 'skip' || !isObject(doc) || (doc.spec !== 'extension/v1' && doc.spec !== 'pattern/v1' && doc.spec !== 'ui-library/v1')) continue;
     if (typeof doc.id === 'string' && typeof doc.version === 'string') {
       if (doc.spec === 'extension/v1') registry.memory.entries[`ext://docs/${doc.id}`] = { [doc.version]: { 'extension.yaml': block.text } };
+      else if (doc.spec === 'ui-library/v1') registry.memory.entries[`ui-lib://docs/${doc.id}`] = { [doc.version]: { 'library.yaml': block.text } };
       else registry.memory.entries[`pattern://docs/${doc.id}`] = { [doc.version]: { 'pattern.yaml': block.text } };
     }
   }
@@ -181,6 +184,8 @@ for (const pageBlocks of pages) {
         failures.push(expected.length > 0 ? `${where(block)}: expected [${expected.join(', ')}], got [${codes.join(', ')}]\n${detail}` : `${where(block)}: invalid\n${detail}`);
       }
       continue;
+    } else if (doc.spec === 'ui-library/v1') {
+      agent = { spec: 'agent/v1', name: 'docs-example', prompt: 'x', extensions: ['ui@1'], ui: { library: `ui-lib://docs/${String(doc.id)}@${String(doc.version)}` }, output: { kind: 'ui' } };
     } else if (doc.spec === 'extension/v1') {
       // Prove the manifest loads by declaring it from a minimal agent.
       agent = { spec: 'agent/v1', name: 'docs-example', prompt: 'x', extensions: [`ext://docs/${String(doc.id)}@${String(doc.version)}`] };

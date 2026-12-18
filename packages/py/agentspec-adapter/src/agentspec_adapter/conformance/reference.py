@@ -10,9 +10,10 @@ from .scripted import ScriptedModel
 
 _native = Capability("native", "Handled by the reference loop or the core.")
 _none = Capability("unsupported", "The reference harness has no MCP client.")
+_respond = Capability("emulated", "The core's `respond` tool, called in the loop.")
 
 CAPABILITIES = {
-    **{part: (_none if part.startswith("mcp.") else _native) for part in CAPABILITY_PARTS},
+    **{part: (_none if part.startswith("mcp.") else _respond if part.startswith("output.") else _native) for part in CAPABILITY_PARTS},
     "memory": Capability("native", "Recall and remember tools and automatic recall, run by the core."),
     "knowledge": Capability("native", "Search tools and automatic recall, run by the core."),
     "sessions.resume": Capability("native", "Seeded with the stored turns: the model is given them as prior messages."),
@@ -22,7 +23,7 @@ CAPABILITIES = {
 CREW: CrewCapabilities = {
     "native_subagents": True,
     "parallel_sessions": True,
-    "structured_output": False,
+    "structured_output": True,
     "streaming": False,
     "cost_reporting": False,
 }

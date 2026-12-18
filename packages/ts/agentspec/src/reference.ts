@@ -1,7 +1,20 @@
 import { posix } from 'node:path';
 
-/** Registry reference kinds: those of agent/v1 (including `knowledge`, and `evals` for eval suites), plus `agent` and `pattern`, which crew/v1 uses. */
-export const REGISTRY_KINDS = ['skills', 'prompts', 'ext', 'guardsets', 'toolsets', 'mcp', 'knowledge', 'agent', 'pattern', 'evals'] as const;
+/** Registry reference kinds: those of agent/v1 (including `knowledge` for knowledge sources, `evals` for eval suites, `schemas` for output schemas and `ui-lib` for ui@1 component libraries), plus `agent` and `pattern`, which crew/v1 uses. */
+export const REGISTRY_KINDS = [
+  'skills',
+  'prompts',
+  'ext',
+  'guardsets',
+  'toolsets',
+  'mcp',
+  'knowledge',
+  'schemas',
+  'ui-lib',
+  'agent',
+  'pattern',
+  'evals',
+] as const;
 export type RegistryKind = (typeof REGISTRY_KINDS)[number];
 
 export interface FileReference {
@@ -47,7 +60,7 @@ const VERSION = '[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?';
 const INTEGRITY = 'sha256-[0-9a-f]{64}';
 
 const REGISTRY_RE = new RegExp(
-  `^([a-z]+)://(${REGISTRY})/(${NAME})(?:@(${VERSION}))?(?:#(${INTEGRITY}))?$`,
+  `^([a-z][a-z-]*)://(${REGISTRY})/(${NAME})(?:@(${VERSION}))?(?:#(${INTEGRITY}))?$`,
 );
 const BARE_RE = new RegExp(`^(${NAME})(?:@(${VERSION}))?(?:#(${INTEGRITY}))?$`);
 

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
+import { DirectoryRegistry } from 'agentspec';
 import { parse, stringify } from 'yaml';
 import type { HarnessAdapter, SessionPlan } from '../adapter.ts';
 import { unsupportedIssues } from '../capabilities.ts';
@@ -15,8 +16,14 @@ import { checkSourceExpectations, registerFakeSources, watchHarness, type Source
 type ErrorExpectation = { at: 'create' | 'session'; type: string; message_contains?: string };
 
 interface TurnExpect {
-  status?: 'ok' | 'denied' | 'withheld';
+  status?: 'ok' | 'denied' | 'withheld' | 'invalid';
   text?: string;
+  /** The turn's validated structured output (agent/v1 §5.4), compared exactly. */
+  output?: unknown;
+  /** The ui@1 event's fields that must match exactly (`library`, `payload`, `fallback`); `null` means no ui event. */
+  ui?: Record<string, unknown> | null;
+  /** Whether an after_ui guard withheld the tree. */
+  ui_withheld?: boolean;
   reason_contains?: string;
   ended?: boolean;
   error?: string;
@@ -27,6 +34,8 @@ interface Scenario extends SourceScenario {
   description: string;
   /** Start the fake remote agent (fixtures/a2a-server.mjs); `@@A2A@@` becomes its base URL. */
   remote?: boolean;
+  /** Resolve registry references against the repository's registry/ (default registry `agentspec`), for ui@1 and its libraries. */
+  registry?: boolean;
   files?: Record<string, string>;
   agent: Record<string, unknown>;
   approve?: boolean;
@@ -78,7 +87,8 @@ export function runConformance(target: ConformanceTarget): void {
 
 function recordOf(event: PolicyEvent & { verdict: string }): string {
   const name = event.tool ?? event.memory ?? event.knowledge;
-  const subject = name !== undefined ? `:${event.mcp !== undefined ? `${event.mcp}/` : ''}${name}` : '';
+  const subject =
+    name !== undefined ? `:${event.mcp !== undefined ? `${event.mcp}/` : ''}${name}` : event.component !== undefined ? `:${event.component.join(',')}` : '';
   const error = event.data.isError === true ? ':is_error' : '';
   return `${event.name}${subject}=${event.verdict}${error}`;
 }
@@ -135,7 +145,8 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
   const adapter = watchHarness(harness, sources);
   const expected = { ...scenario.expect };
   // A part the adapter declares unsupported must be refused up front, never dropped.
-  const loaded = await loadAgent(configPath, { handlers: handlers.catalog() }).catch(() => undefined);
+  const registry = scenario.registry ? new DirectoryRegistry(join(CONFORMANCE_DIR, '..', 'registry'), { defaultRegistry: 'agentspec' }) : undefined;
+  const loaded = await loadAgent(configPath, { handlers: handlers.catalog(), registry }).catch(() => undefined);
   if (loaded && expected.error?.at !== 'create' && unsupportedIssues(loaded, adapter.capabilities).length > 0) {
     expected.error = { at: 'create', type: 'UnsupportedFeatureError' };
   }
@@ -146,6 +157,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
       adapter,
       handlers,
       sessions: sources.store(),
+      registry,
       tools: {
         echo: (args) => {
           runs.push({ tool: 'echo', args });
@@ -233,6 +245,14 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
       if (turn.expect.status) assert.equal(result.status, turn.expect.status, `${where} status (${JSON.stringify(result)})`);
       if (turn.expect.text !== undefined) assert.equal(result.status === 'ok' ? result.text.trim() : undefined, turn.expect.text, `${where} text`);
       if (turn.expect.reason_contains) assert.match(result.status === 'ok' ? '' : result.reason, new RegExp(escape(turn.expect.reason_contains)), where);
+      if (turn.expect.output !== undefined) assert.deepEqual(result.status === 'ok' ? result.output : undefined, turn.expect.output, `${where} output`);
+      if (turn.expect.ui === null) assert.equal(result.status === 'ok' ? result.ui : undefined, undefined, `${where}: no ui event`);
+      else if (turn.expect.ui !== undefined) {
+        const ui: Record<string, unknown> | undefined = result.status === 'ok' ? (result.ui as unknown as Record<string, unknown> | undefined) : undefined;
+        assert.ok(ui, `${where}: expected a ui event`);
+        for (const [key, value] of Object.entries(turn.expect.ui)) assert.deepEqual(ui[key], value, `${where} ui.${key}`);
+      }
+      if (turn.expect.ui_withheld !== undefined) assert.equal(result.status === 'ok' && result.uiWithheld !== undefined, turn.expect.ui_withheld, `${where} ui withheld`);
       if (turn.expect.ended !== undefined) assert.equal(result.ended, turn.expect.ended, `${where} ended`);
       assert.equal(model.pending, 0, `${where}: the harness did not consume the whole script`);
     }

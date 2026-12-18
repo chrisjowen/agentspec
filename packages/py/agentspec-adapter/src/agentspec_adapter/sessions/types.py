@@ -84,7 +84,8 @@ class TurnRecord(TypedDict):
     at: str
     #: The user's input as given (recalled memory and knowledge are not stored).
     input: str
-    status: Literal["ok", "denied", "withheld"]
+    #: `invalid`: the answer did not match the agent's declared output (§5.4) after every retry; `reason` says why.
+    status: Literal["ok", "denied", "withheld", "invalid"]
     #: The response, when one was delivered.
     output: NotRequired[str]
     reason: NotRequired[str]

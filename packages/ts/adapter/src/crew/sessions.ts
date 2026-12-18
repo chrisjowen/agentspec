@@ -1,7 +1,9 @@
+import { answer, outputErrors, type SessionOutput } from '../output.ts';
 import type { Policy } from '../policy.ts';
 import type { RemoteConnection } from '../remote.ts';
 import type { AgentSession } from '../runtime.ts';
 import type { NativeSession, TurnStore } from '../session.ts';
+import type { UiEvent } from '../ui.ts';
 import type { Envelope, MemberReply, MemberSession, SessionEvent } from './types.ts';
 
 /** The text a sender is shown in place of a reply that did not come. */
@@ -22,17 +24,34 @@ export class LocalMemberSession implements MemberSession {
   async send(message: Envelope): Promise<MemberReply> {
     if (this.#session.ended) return { status: 'denied', reason: `${this.member}'s session has ended` };
     const result = await this.#session.turn(message.content);
-    if (result.status === 'ok') return { status: 'ok', text: result.text, ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}) };
-    return { status: result.status, reason: result.reason };
+    if (result.status === 'ok') {
+      return {
+        status: 'ok',
+        text: result.text,
+        ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
+        ...(result.output !== undefined ? { output: result.output } : {}),
+        ...(result.ui ? { ui: result.ui } : {}),
+      };
+    }
+    // An answer that never matched the member's declared output is withheld like a denied response.
+    return { status: result.status === 'invalid' ? 'withheld' : result.status, reason: result.status === 'invalid' ? `${result.code}: ${result.reason}` : result.reason };
   }
 
   async *stream(message: Envelope): AsyncIterable<SessionEvent> {
-    yield { type: 'reply', reply: await this.send(message) };
+    const reply = await this.send(message);
+    yield* replyEvents(reply);
   }
 
   stop(): Promise<void> {
     return this.#session.close();
   }
+}
+
+/** The events that close a member's answer: its typed output and ui tree, when it has them, then the reply. */
+export function* replyEvents(reply: MemberReply): Generator<SessionEvent> {
+  if (reply.status === 'ok' && reply.output !== undefined) yield { type: 'output', output: reply.output };
+  if (reply.status === 'ok' && reply.ui) yield reply.ui;
+  yield { type: 'reply', reply };
 }
 
 /** A remote member: one conversation (context) with the remote agent per run. */
@@ -49,7 +68,7 @@ export class RemoteMemberSession implements MemberSession {
   async send(message: Envelope, signal?: AbortSignal): Promise<MemberReply> {
     const reply = await this.#connection.send(message.content, { contextId: this.#contextId, signal });
     if (reply.contextId) this.#contextId = reply.contextId;
-    return { status: 'ok', text: reply.text };
+    return { status: 'ok', text: reply.text, ...(reply.output !== undefined ? { output: reply.output } : {}) };
   }
 
   async *stream(message: Envelope, signal?: AbortSignal): AsyncIterable<SessionEvent> {
@@ -57,7 +76,7 @@ export class RemoteMemberSession implements MemberSession {
       if (event.type === 'delta') yield event;
       else {
         if (event.reply.contextId) this.#contextId = event.reply.contextId;
-        yield { type: 'reply', reply: { status: 'ok', text: event.reply.text } };
+        yield* replyEvents({ status: 'ok', text: event.reply.text, ...(event.reply.output !== undefined ? { output: event.reply.output } : {}) });
       }
     }
   }
@@ -75,15 +94,18 @@ export class NativeDelegate {
   readonly #name: string;
   readonly #session: NativeSession;
   readonly #policy: Policy;
+  readonly #output: SessionOutput | undefined;
   #state: 'new' | 'open' | 'refused' | 'ended' = 'new';
   #turns: TurnStore | undefined;
   /** When the delegation in flight began, for its stored turn. */
   #at = '';
+  #answers = 0;
 
   constructor(name: string, session: NativeSession) {
     this.#name = name;
     this.#session = session;
     this.#policy = session.plan.policy;
+    this.#output = session.output;
   }
 
   async before(task: string): Promise<Exclude<MemberReply, { status: 'ok' }> | undefined> {
@@ -102,8 +124,23 @@ export class NativeDelegate {
     return { status: 'denied', reason };
   }
 
-  async after(task: string, text: string): Promise<MemberReply> {
-    const response = await this.#policy.evaluate('before_response', { input: task, response: text });
+  async after(task: string, result: string): Promise<MemberReply> {
+    let text = result;
+    let extra: { output?: unknown; ui?: UiEvent } = {};
+    if (this.#output) {
+      // The harness ran the delegate, so there is no retry: an answer that does not match its declared output is withheld.
+      const value = this.#output.slot.take();
+      const errors = value === undefined ? (this.#output.spec.require ? ['no answer was given in the declared output'] : []) : outputErrors(this.#output.spec, value);
+      if (errors.length > 0) {
+        const reason = `output-invalid: ${errors.join('; ')}`;
+        await this.#turns!.append(this.#at, task, { status: 'invalid', event: 'output', code: 'output-invalid', reason, errors, ended: false });
+        return { status: 'withheld', reason };
+      }
+      const shaped = await answer(this.#output.spec, { text, value, errors }, this.#policy, task, `${this.#name}:ui:${++this.#answers}`);
+      text = shaped.text;
+      extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };
+    }
+    const response = await this.#policy.evaluate('before_response', { input: task, response: text, ...extra });
     const after = await this.#policy.evaluate('after_turn', { input: task, response: response.verdict === 'allow' ? text : undefined });
     if (after.verdict === 'deny') this.#state = 'ended';
     const ended = this.#state === 'ended';
@@ -112,8 +149,8 @@ export class NativeDelegate {
       await this.#turns!.append(this.#at, task, { status: 'withheld', event: 'before_response', reason, ended });
       return { status: 'withheld', reason };
     }
-    await this.#turns!.append(this.#at, task, { status: 'ok', text, ended });
-    return { status: 'ok', text };
+    await this.#turns!.append(this.#at, task, { status: 'ok', text, ended, ...extra });
+    return { status: 'ok', text, ...extra };
   }
 
   async stop(): Promise<void> {
