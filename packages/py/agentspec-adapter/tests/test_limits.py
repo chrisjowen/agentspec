@@ -17,8 +17,9 @@ from agentspec_adapter import (
     UnsupportedFeatureError,
     create_agent,
 )
+from agentspec_adapter.capabilities import Capability
 from agentspec_adapter.conformance import ScriptedModel
-from reference_adapter import CREW, ReferenceAdapter
+from reference_adapter import CAPABILITIES, CREW, ReferenceAdapter
 
 
 def write(directory: Path, files: dict[str, str]) -> Path:
@@ -260,3 +261,40 @@ class TestContextPolicyInTheRuntime:
         with pytest.raises(BindingError):
             await create_agent(config, ReferenceAdapter(ScriptedModel()))
         await create_agent(config, ReferenceAdapter(ScriptedModel()), summarizers={"summarise": lambda _items, _config: "summary"})
+
+    async def test_refuses_to_bind_model_fallback_on_a_harness_that_marks_it_unsupported(self, tmp_path: Path) -> None:
+        class NoFallback(ReferenceAdapter):
+            """A harness that drops model.fallback and whose own prepare checks nothing: the core still refuses."""
+
+            capabilities = {**CAPABILITIES, "model.fallback": Capability("unsupported", "")}
+
+            def prepare(self, agent: Any) -> None:
+                pass
+
+        config = write(
+            tmp_path,
+            {
+                "config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nmodel:\n"
+                "  prefer: [primary]\n  fallback: [{ on: [unavailable], to: [secondary] }]\n"
+            },
+        )
+        with pytest.raises(UnsupportedFeatureError, match=r"model\.fallback"):
+            await create_agent(config, NoFallback(ScriptedModel()))
+
+    async def test_refuses_to_bind_model_context_on_a_harness_that_marks_it_unsupported(self, tmp_path: Path) -> None:
+        class NoContext(ReferenceAdapter):
+            """A harness that drops model.context and whose own prepare checks nothing: the core still refuses."""
+
+            capabilities = {**CAPABILITIES, "model.context": Capability("unsupported", "")}
+
+            def prepare(self, agent: Any) -> None:
+                pass
+
+        config = write(
+            tmp_path,
+            {
+                "config.yaml": "spec: agent/v1\nname: a\nprompt: Hi.\nmodel:\n  context: { strategy: truncate, at: 500 }\n"
+            },
+        )
+        with pytest.raises(UnsupportedFeatureError, match=r"model\.context"):
+            await create_agent(config, NoContext(ScriptedModel()))

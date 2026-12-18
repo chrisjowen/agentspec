@@ -180,4 +180,24 @@ describe('context policy in the runtime', () => {
     await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()) }), BindingError);
     await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), summarizers: { summarise: () => 'summary' } });
   });
+
+  it('refuses to bind model.fallback on a harness that marks it unsupported, instead of dropping the policy', async () => {
+    const model = new ScriptedModel();
+    const base = referenceAdapter(model);
+    const adapter = { ...base, capabilities: { ...base.capabilities, 'model.fallback': { support: 'unsupported' as const, note: '' } } };
+    const dir = tempDir({
+      'config.yaml': 'spec: agent/v1\nname: a\nprompt: Hi.\nmodel:\n  prefer: [primary]\n  fallback: [{ on: [unavailable], to: [secondary] }]\n',
+    });
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter }), (error: unknown) => error instanceof UnsupportedFeatureError && /model\.fallback/.test(error.message));
+  });
+
+  it('refuses to bind model.context on a harness that marks it unsupported, instead of dropping the policy', async () => {
+    const model = new ScriptedModel();
+    const base = referenceAdapter(model);
+    const adapter = { ...base, capabilities: { ...base.capabilities, 'model.context': { support: 'unsupported' as const, note: '' } } };
+    const dir = tempDir({
+      'config.yaml': 'spec: agent/v1\nname: a\nprompt: Hi.\nmodel:\n  context: { strategy: truncate, at: 500 }\n',
+    });
+    await assert.rejects(createAgent(join(dir, 'config.yaml'), { adapter }), (error: unknown) => error instanceof UnsupportedFeatureError && /model\.context/.test(error.message));
+  });
 });
