@@ -136,6 +136,8 @@ async def create_crew(
                         observe=observe,
                         instrumentation=instruments,
                         sessions=sessions,
+                        # A member whose own file sets no session retention takes the crew's.
+                        session_retention=crew.session.retention if crew.session is not None else None,
                     ),
                 )
                 bound_adapters[spec.name] = member_adapter

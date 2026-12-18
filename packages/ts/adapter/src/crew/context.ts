@@ -273,26 +273,27 @@ export class CrewContext {
 
   /**
    * A local delegate for `from`'s harness to run as a native sub-agent. The returned plan's
-   * delegation gate runs the same crew guards and delegate events as the coordinated path.
+   * delegation gate runs the same crew guards and delegate events as the coordinated path, and
+   * stores the delegate's session and each delegation as a turn, as a coordinated member's are.
    */
   nativeSubagent(from: string, to: string, guard?: () => string | undefined): SubAgentPlan {
     const member = this.member(to);
     if (member.spec.kind !== 'local') throw new Error(`member "${to}" is remote and cannot be a native sub-agent`);
     const spec: LocalMemberSpec = member.spec;
-    const plan = this.#run.agents.get(to)!.plan({
+    const native = this.#run.agents.get(to)!.delegate({
       params: spec.params,
       sessionId: `${this.runId}:${to}${this.#scope}`,
       parent: { id: this.runId },
       identity: { crew: this.runId },
       promptAppend: spec.overrides.promptAppend,
     });
-    const delegate = new NativeDelegate(to, plan.policy, plan.params);
+    const delegate = new NativeDelegate(to, native);
     this.#native.set(to, delegate);
     let pending: Envelope | undefined;
     return {
       name: to,
       description: member.description,
-      plan,
+      plan: native.plan,
       delegation: {
         before: async (task) => {
           if (this.signal.aborted) return { allowed: false, reason: messageRefused(to, { status: 'denied', reason: "the crew's run has ended" }) };

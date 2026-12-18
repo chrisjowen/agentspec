@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { referenceAdapter } from '../src/conformance/reference.ts';
@@ -6,7 +7,7 @@ import { ScriptedModel } from '../src/conformance/scripted.ts';
 import { HandlerRegistry } from '../src/handlers.ts';
 import { documentGlob } from '../src/load-sources.ts';
 import { lexicalIndexer, passages, rank, words } from '../src/memory/lexical.ts';
-import { FileMemoryProvider, InMemoryMemoryProvider } from '../src/memory/providers.ts';
+import { FileMemoryProvider, fileName, InMemoryMemoryProvider } from '../src/memory/providers.ts';
 import { SessionSources } from '../src/memory/sources.ts';
 import type { MemoryItem, MemoryProvider, MemoryRequest } from '../src/memory/types.ts';
 import { Policy } from '../src/policy.ts';
@@ -194,5 +195,67 @@ describe('memories and forget', () => {
     };
     const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers: new HandlerRegistry().memory('mem', leaking) });
     await assert.rejects(agent.memories({ user: 'u1' }), { name: 'MemoryScopeError' });
+  });
+});
+
+describe('FileMemoryProvider files', () => {
+  it('keeps scope ids that differ only in case in different files', async () => {
+    const dir = tempDir({});
+    const provider = new FileMemoryProvider(dir);
+    await provider.remember({ ...request('UserA'), text: "UserA's fact." });
+    await provider.remember({ ...request('usera'), text: "usera's fact." });
+    assert.notEqual(fileName('UserA').toLowerCase(), fileName('usera').toLowerCase());
+    assert.deepEqual(readdirSync(join(dir, 'customer', 'user')).sort(), [`${fileName('UserA')}.jsonl`, 'usera.jsonl'].sort());
+    assert.deepEqual((await provider.list(request('UserA'))).map((i) => i.text), ["UserA's fact."]);
+    assert.equal(await provider.forget(request('usera')), 1);
+    assert.deepEqual((await provider.list(request('UserA'))).map((i) => i.text), ["UserA's fact."]);
+  });
+
+  it("never returns or forgets a line stored under another scope, even in the requested scope's file", async () => {
+    const dir = tempDir({});
+    const provider = new FileMemoryProvider(dir);
+    await provider.remember({ ...request('u1'), text: "u1's fact." });
+    const file = join(dir, 'customer', 'user', 'u1.jsonl');
+    const foreign = { id: 'x', text: "u2's fact.", createdAt: new Date().toISOString(), scope: { scope: 'user', id: 'u2' } };
+    const legacy = { id: 'y', text: 'Unowned fact.', createdAt: new Date().toISOString() };
+    appendFileSync(file, `${JSON.stringify(foreign)}\n${JSON.stringify(legacy)}\n`);
+    assert.deepEqual((await provider.list(request('u1'))).map((i) => i.text), ["u1's fact."]);
+    assert.deepEqual((await provider.recall({ ...request('u1'), query: 'fact', limit: 5 })).map((i) => i.text), ["u1's fact."]);
+    assert.equal(await provider.forget(request('u1')), 1);
+    assert.deepEqual(readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line).id), ['x', 'y']);
+  });
+
+  it('never brings back facts a concurrent forget deleted', async () => {
+    const dir = tempDir({});
+    const past = new FileMemoryProvider(dir, { now: () => new Date('2000-01-01T00:00:00.000Z') });
+    const provider = new FileMemoryProvider(dir);
+    for (let round = 0; round < 25; round++) {
+      const scope = request(`u${round}`);
+      await past.remember({ ...scope, text: 'Expired fact.' });
+      await provider.remember({ ...scope, text: 'Forgotten fact.' });
+      // remember drops the expired fact (a rewrite) while forget deletes everything.
+      await Promise.all([provider.remember({ ...scope, retentionMs: 86_400_000, text: 'New fact.' }), provider.forget(scope)]);
+      const left = (await provider.list(scope)).map((i) => i.text);
+      assert.ok(!left.includes('Forgotten fact.'), `round ${round}: a forgotten fact came back: ${left.join(', ')}`);
+    }
+  });
+});
+
+describe('memories() retention', () => {
+  it("never shows an item past the memory's retention, by the agent's clock, nor hands it to after_recall", async () => {
+    const now = () => new Date('2020-06-01T00:00:00.000Z');
+    const dir = tempDir({
+      'config.yaml': ['spec: agent/v1', 'name: desk', 'prompt: Help.', 'memory:', '  customer: { provider: mem, scope: user, retention: 30d }', 'hooks:', '  after_recall:', '    - handler: record'].join('\n'),
+    });
+    const memory = new InMemoryMemoryProvider({ now });
+    memory.seed('customer', { text: 'Fresh fact.', scope: { scope: 'user', id: 'u1' }, createdAt: '2020-05-20T00:00:00.000Z' });
+    memory.seed('customer', { text: 'Expired fact.', scope: { scope: 'user', id: 'u1' }, createdAt: '2020-01-01T00:00:00.000Z' });
+    const recalled: unknown[] = [];
+    const handlers = new HandlerRegistry().memory('mem', memory).hook('record', (event) => {
+      recalled.push(event.data.items);
+    });
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), handlers, now });
+    assert.deepEqual((await agent.memories({ user: 'u1' })).customer!.map((i) => i.text), ['Fresh fact.']);
+    assert.deepEqual(recalled, [['Fresh fact.']]);
   });
 });

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -34,6 +38,7 @@ from agentspec_adapter import (
     words,
 )
 from agentspec_adapter.conformance import ScriptedModel
+from agentspec_adapter.memory.providers import file_name
 from reference_adapter import ReferenceAdapter
 
 
@@ -254,3 +259,77 @@ async def test_refuses_memories_when_a_buggy_provider_leaks_another_scopes_item_
     agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=handlers)
     with pytest.raises(MemoryScopeError):
         await agent.memories({"user": "u1"})
+
+
+async def test_keeps_scope_ids_that_differ_only_in_case_in_different_files(tmp_path: Path) -> None:
+    provider = FileMemoryProvider(tmp_path)
+    await provider.remember(request("UserA"), "UserA's fact.")
+    await provider.remember(request("usera"), "usera's fact.")
+    assert file_name("UserA").lower() != file_name("usera").lower()
+    assert sorted(p.name for p in (tmp_path / "customer" / "user").iterdir()) == sorted([f"{file_name('UserA')}.jsonl", "usera.jsonl"])
+    assert [i.text for i in await provider.list(request("UserA"))] == ["UserA's fact."]
+    assert await provider.forget(request("usera")) == 1
+    assert [i.text for i in await provider.list(request("UserA"))] == ["UserA's fact."]
+
+
+async def test_never_returns_or_forgets_a_line_stored_under_another_scope_even_in_the_requested_scopes_file(tmp_path: Path) -> None:
+    provider = FileMemoryProvider(tmp_path)
+    await provider.remember(request("u1"), "u1's fact.")
+    file = tmp_path / "customer" / "user" / "u1.jsonl"
+    now = datetime.now(UTC).isoformat()
+    foreign = {"id": "x", "text": "u2's fact.", "createdAt": now, "scope": {"scope": "user", "id": "u2"}}
+    legacy = {"id": "y", "text": "Unowned fact.", "createdAt": now}
+    with file.open("a", encoding="utf-8") as out:
+        out.write(json.dumps(foreign) + "\n" + json.dumps(legacy) + "\n")
+    assert [i.text for i in await provider.list(request("u1"))] == ["u1's fact."]
+    assert [i.text for i in await provider.recall(request("u1"), "fact", 5)] == ["u1's fact."]
+    assert await provider.forget(request("u1")) == 1
+    assert [json.loads(line)["id"] for line in file.read_text(encoding="utf-8").strip().split("\n")] == ["x", "y"]
+
+
+def test_never_brings_back_facts_a_concurrent_forget_deleted(tmp_path: Path) -> None:
+    past = FileMemoryProvider(tmp_path, now=lambda: datetime(2000, 1, 1, tzinfo=UTC))
+    provider = FileMemoryProvider(tmp_path)
+    for round in range(25):
+        scope = request(f"u{round}")
+        asyncio.run(past.remember(scope, "Expired fact."))
+        asyncio.run(provider.remember(scope, "Forgotten fact."))
+        # remember drops the expired fact (a rewrite) while forget deletes everything, each on its own thread.
+        remembering = threading.Thread(target=lambda s=scope: asyncio.run(provider.remember(replace(s, retention_ms=86_400_000), "New fact.")))
+        forgetting = threading.Thread(target=lambda s=scope: asyncio.run(provider.forget(s)))
+        remembering.start()
+        forgetting.start()
+        remembering.join()
+        forgetting.join()
+        left = [i.text for i in asyncio.run(provider.list(scope))]
+        assert "Forgotten fact." not in left, f"round {round}: a forgotten fact came back: {left}"
+
+
+async def test_never_shows_an_item_past_the_memorys_retention_in_memories_nor_hands_it_to_after_recall(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "\n".join(
+            [
+                "spec: agent/v1",
+                "name: desk",
+                "prompt: Help.",
+                "memory:",
+                "  customer: { provider: mem, scope: user, retention: 30d }",
+                "hooks:",
+                "  after_recall:",
+                "    - handler: record",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    def now() -> datetime:
+        return datetime(2020, 6, 1, tzinfo=UTC)
+
+    memory = InMemoryMemoryProvider(now=now)
+    memory.seed("customer", "Fresh fact.", ScopeKey("user", "u1"), created_at="2020-05-20T00:00:00.000Z")
+    memory.seed("customer", "Expired fact.", ScopeKey("user", "u1"), created_at="2020-01-01T00:00:00.000Z")
+    recalled: list[Any] = []
+    handlers = HandlerRegistry().memory("mem", memory).hook("record", lambda event, _config: recalled.append(event.data["items"]))
+    agent = await create_agent(tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), handlers=handlers, now=now)
+    assert [i.text for i in (await agent.memories({"user": "u1"}))["customer"]] == ["Fresh fact."]
+    assert recalled == [["Fresh fact."]]

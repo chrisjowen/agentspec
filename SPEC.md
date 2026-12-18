@@ -406,7 +406,7 @@ memory:
     provider: mem0                 # a memory provider the runtime registers, by name
     description: What we know about this customer.
     scope: user                    # user | agent | crew | tenant | session
-    read: auto                     # auto | tool | none        (default tool)
+    read: auto                     # auto | tool               (default tool)
     write: tool                    # tool | auto | none        (default none)
     retention: 180d                # h or d
     top_k: 5                       # 1–50                      (default 5)
@@ -417,12 +417,12 @@ memory:
 | --- | --- |
 | `provider` | REQUIRED. A provider name, `^[a-z0-9][a-z0-9._-]*$`. A provider the runtime has not registered for memory MUST make the agent fail to load. |
 | `scope` | REQUIRED. Whose memory it is (below). |
-| `read` | `auto`: before each turn the runtime recalls the memories most relevant to the input into the turn (§6.6.2). `tool`: the model calls `recall_<name>`. `none`: never read. |
+| `read` | `auto`: before each turn the runtime recalls the memories most relevant to the input into the turn (§6.6.2). `tool`: the model calls `recall_<name>`. |
 | `write` | `tool`: the model calls `remember_<name>`. `auto`: after each turn the provider extracts the facts worth keeping. `none`: never written. |
 | `retention` | How long an item is kept, counted from when it was stored. |
 | `top_k` | At most this many items per recall. |
 | `description` | Shown to the model in the generated tools. |
-| `with` | Provider settings. A provider MAY publish a JSON Schema for them (§12.2); `with` (or `{}`) MUST then validate. Credentials in `with` MUST be secret placeholders (§10). Templates are not filled here (§5.2): a memory's identity comes from the runtime, never from params. |
+| `with` | Provider settings. A provider MAY publish a JSON Schema for them (§12.2); `with` (or `{}`) MUST then validate. `with` MUST NOT name an endpoint, host or connection string: the runtime binds the provider. Credentials in `with`, at any depth, MUST be secret placeholders (§10). Templates are not filled here (§5.2): a memory's identity comes from the runtime, never from params. |
 
 A memory provider MAY be implemented over an MCP server the runtime runs; the agent file still names the provider, so scope, retention and guards apply the same way.
 
@@ -446,7 +446,7 @@ With `read: tool` the runtime gives the model `recall_<name>` with parameters `q
 
 `read: auto` memories (and `search: auto` knowledge sources) are recalled before the model sees each turn, with the turn's input as the query, after `before_turn` has allowed it. What is recalled is delivered **with the turn's input, never in the system prompt**, one section per source naming it (`memory:<name>` or `knowledge:<name>`), memories first and then knowledge, each in written order, each capped at `top_k` items. Recalled text therefore never gains the authority of the prompt, and the prompt and skills stay unchanged from turn to turn.
 
-`write: auto` asks the provider, after a turn whose response was delivered, for the facts worth keeping from it. Each fact is written separately, through `before_memory_write`, so automatic extraction is never invisible to guards. A provider that cannot extract cannot back `write: auto`, and the agent MUST fail to load.
+`write: auto` asks the provider, after a turn whose response was delivered, for the facts worth keeping from it. Each fact is written separately, through `before_memory_write`, so automatic extraction is never invisible to guards. When `before_memory_write` denies such a fact, it is not stored and the model is told with the next turn's input, once: ahead of the input and of any recalled sections, a section `<memory-write-denied source="memory:<name>">` lists each refused fact as `- <fact>: <reason>`. A provider that cannot extract cannot back `write: auto`, and the agent MUST fail to load.
 
 #### 6.6.3 Retention and deletion
 
@@ -497,9 +497,10 @@ A runtime whose session store does not survive a restart MUST refuse to load an 
 
 #### 6.8.1 Sessions in the reference runtimes (informative)
 
-The reference adapters define one `SessionStore` interface in TypeScript and Python (`create`, `appendTurn`, `load`, `list`, `delete`, and a `durable` flag, like the `crew/v2` workflow `StateStore`), and ship a memory store (the default, not durable) and a file store (`<dir>/<agent>/<id>.jsonl`). Other backends are separate packages implementing the interface; the conformance suite exported with the adapters runs against any store.
+The reference adapters define one `SessionStore` interface in TypeScript and Python (`create`, `appendTurn`, `load`, `list`, `delete`, and a `durable` flag, like the `crew/v2` workflow `StateStore`), and ship a memory store (the default, not durable) and a file store (`<dir>/<agent>/<id>.jsonl`), which reserves each session id across agents in `<dir>/@ids/<id>`. Other backends are separate packages implementing the interface; the conformance suite exported with the adapters runs against any store.
 
-- A session record holds the agent's name, the agent file's hash and the lock's hash, the params, the identity and the times. Each finished turn is appended in order with its input, its response, its tool calls and results and every guard verdict; streamed deltas are not stored. Appending is idempotent by turn index.
+- A session record holds the agent's name, the agent file's hash and the lock's hash, the params, the identity and the times. Each finished turn is appended in order with its input, its response, its tool calls and results and every guard verdict; streamed deltas are not stored. Appending is idempotent by turn index: re-appending a stored turn is a retry when its JSON value is the same, object members in any order.
+- `costUsd` is recorded whenever the harness reported a cost, including for a turn whose response `before_response` withheld.
 - Filled `${secret:NAME}` values never reach the store: they are written as their placeholders, and a host can redact further before each write.
 - Resuming a session replays its delivered turns into a new harness session (or, for a harness that cannot be seeded with messages, into the prompt). A session is not resumed when it ended (an `after_turn` guard denied), when it belongs to another agent, or when the agent file or lock changed since it started, unless the host explicitly allows the change.
 - `on_session_start` and `on_session_end` carry `resumed: true|false`.
@@ -798,6 +799,7 @@ env:
 - A placeholder whose NAME does not match is an error anywhere in the file.
 - In MCP `headers` and `env` values and remote agents' `headers` values, any `${...}` other than `${secret:NAME}` is an error, and a value whose key names a credential (for example `Authorization`, `*_TOKEN`, `*_KEY`, `*PASSWORD*`, `Cookie`) MUST consist only of placeholders, optionally with an authentication scheme word (`Bearer`, `Basic`, `Token`, `Digest`).
 - A remote agent's `auth.bearer` MUST consist only of placeholders.
+- In a memory's or knowledge source's `with:`, at any depth: any `${...}` other than `${secret:NAME}` is an error; a value whose key names a credential MUST consist only of placeholders, optionally with an authentication scheme word; and a key naming an endpoint or connection (for example `endpoint`, `*url*`, `uri`, `host`, `hostname`, `dsn`, `conn`, `connection*`), or a string holding a URL with a scheme, is an error, even as a placeholder. Provider endpoints and connection strings belong to the runtime.
 - A string anywhere in the file that has the shape of a well-known credential (API keys, access tokens, private keys, JSON Web Tokens, `user:password@` in a URL) is an error.
 
 A runtime MUST NOT log placeholder values after substitution. An agent file names secrets; it never carries them.

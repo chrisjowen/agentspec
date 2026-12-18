@@ -74,20 +74,21 @@ export async function loadAgentDocument(
   options: LoadOptions & { baseDir?: string | undefined } = {},
 ): Promise<ResolvedAgent> {
   const lock = options.lock === false ? undefined : options.lock;
-  return resolveDocument(doc, { ...options, lock }, undefined, options.baseDir, []);
+  return resolveDocument(doc, { ...options, lock }, undefined, options.baseDir, [], undefined);
 }
 
 async function load(path: string, options: LoadOptions, stack: string[]): Promise<ResolvedAgent> {
   if (stack.includes(path)) {
     throw new AgentLoadError(path, [{ code: 'invalid-reference', pointer: '', message: `sub-agent cycle: ${[...stack, path].join(' → ')}` }]);
   }
-  let text: string;
+  // Read once: the hash a session records is of these bytes, the ones parsed.
+  let bytes: Buffer;
   try {
-    text = await readFile(path, 'utf8');
+    bytes = await readFile(path);
   } catch (error) {
     throw new AgentLoadError(path, [{ code: 'file-not-found', pointer: '', message: (error as Error).message }]);
   }
-  const parsed = parseYaml(text);
+  const parsed = parseYaml(bytes.toString('utf8'));
   if (parsed.diagnostics.length > 0) throw new AgentLoadError(path, parsed.diagnostics);
 
   let lock: Lock | undefined;
@@ -103,7 +104,7 @@ async function load(path: string, options: LoadOptions, stack: string[]): Promis
     }
   }
   try {
-    return await resolveDocument(parsed.value, { ...options, lock }, path, dirname(path), [...stack, path]);
+    return await resolveDocument(parsed.value, { ...options, lock }, path, dirname(path), [...stack, path], bytes);
   } catch (error) {
     if (!(error instanceof AgentLoadError) || error.file !== path) throw error;
     const located = error.diagnostics.map((d) => {
@@ -120,6 +121,7 @@ async function resolveDocument(
   file: string | undefined,
   baseDir: string | undefined,
   stack: string[],
+  source: Uint8Array | undefined,
 ): Promise<ResolvedAgent> {
   const validation = await validateAgent(doc, { baseDir, registry: options.registry, handlers: options.handlers, lock: options.lock, ignoreEvals: true });
   if (!validation.valid) throw new AgentLoadError(file, validation.diagnostics);
@@ -172,7 +174,7 @@ async function resolveDocument(
   if (isObject(agent.session)) resolved.session = sessionPolicy(agent.session);
   if (isObject(agent.metadata)) resolved.metadata = agent.metadata as unknown as Metadata;
   if (options.lock !== undefined) resolved.lock = options.lock;
-  resolved.hash = await agentHash(file, doc);
+  resolved.hash = agentHash(source, doc);
   return resolved;
 }
 

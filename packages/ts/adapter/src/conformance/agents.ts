@@ -240,7 +240,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
     await session.close();
   }
 
-  await checkSourceExpectations(expected, sources, current, session.id, model.systemPrompts);
+  await checkSourceExpectations(expected, sources, current, session.id, [...model.history, ...model.systemPrompts]);
   if (expected.tool_runs) assert.deepEqual(runs, expected.tool_runs, 'tool runs');
   if (expected.records) assert.deepEqual(records, expected.records, 'hook records');
   if (expected.approvals !== undefined) assert.equal(approvals, expected.approvals, 'approvals');

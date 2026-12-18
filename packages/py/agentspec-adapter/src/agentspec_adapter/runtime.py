@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import uuid
 from collections.abc import Callable
@@ -10,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from agentspec import Lock, RegistryResolver, serialize_lock
+from agentspec import Lock, RegistryResolver
 
 from .adapter import (
     BoundTool,
@@ -28,7 +27,7 @@ from .bindings import (
     track_secrets,
     validate_params,
 )
-from .errors import BindingError, SessionDeniedError, SessionResumeError, UnsupportedFeatureError, UnsupportedIssue
+from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
 from .instrumentation import (
@@ -50,11 +49,12 @@ from .memory.types import (
 )
 from .policy import Approver, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions
-from .session import AgentSession, Redactor, SessionRuntime, TurnResult
+from .session import AgentSession, NativeSession, Redactor, SessionRuntime, TurnResult, TurnStore
 from .session_agent import agent_for_session
+from .session_record import check_resumable, new_session_record
 from .sessions.memory import MemorySessionStore
 from .sessions.recorder import HistoryTurn, TurnRecorder, history_of, transcript
-from .sessions.types import NewSession, SessionStore, SessionStoreError
+from .sessions.types import SessionStore, SessionStoreError
 from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
 from .types import ResolvedAgent
 
@@ -63,15 +63,6 @@ def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason
     """The message a model receives in place of a denied call or withheld result."""
     reason = reason or "denied by policy"
     return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
-
-
-def _lock_hash(lock: Lock) -> str:
-    """The hash a session records of the lock its agent was held to."""
-    return f"sha256-{hashlib.sha256(serialize_lock(lock).encode('utf-8')).hexdigest()}"
-
-
-def _identity(identity: Identity | None) -> dict[str, str]:
-    return {k: v for k, v in sorted((identity or {}).items()) if v is not None}
 
 
 @dataclass(slots=True)
@@ -125,6 +116,8 @@ class AgentOptions:
     redact: Redactor | None = None
     #: The clock memory retention is checked against. Default: the wall clock.
     now: Callable[[], datetime] | None = None
+    #: The retention a stored session records when the agent file sets none: a crew's `session.retention`, for its members.
+    session_retention: str | None = None
 
 
 async def create_agent(
@@ -298,16 +291,7 @@ class Agent:
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params, "resumed": False})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
-        record: NewSession = {"id": plan.session_id, "agent": self.definition.name, "params": plan.params}
-        if self.definition.hash is not None:
-            record["agentHash"] = self.definition.hash
-        if self.definition.lock is not None:
-            record["lockHash"] = _lock_hash(self.definition.lock)
-        if identity is not None:
-            record["identity"] = identity
-        if self.definition.session is not None and self.definition.session.retention is not None:
-            record["retention"] = self.definition.session.retention
-        await self.sessions.create(record)
+        await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
         harness = await self.adapter.create_session(plan)
         return self._session(prepared, 0, False, harness)
 
@@ -322,18 +306,7 @@ class Agent:
         if stored is None:
             raise SessionStoreError("not-found", f"no session {session_id}")
         session, turns = stored.session, stored.turns
-        if session["agent"] != self.definition.name:
-            raise SessionResumeError(session_id, f'it belongs to agent "{session["agent"]}"')
-        if session["status"] == "ended":
-            raise SessionResumeError(session_id, "it has ended (an after_turn guard denied)")
-        if not allow_changed:
-            if session.get("agentHash") != self.definition.hash:
-                raise SessionResumeError(session_id, "the agent file changed since it started; pass allow_changed to resume it anyway")
-            lock = _lock_hash(self.definition.lock) if self.definition.lock is not None else None
-            if session.get("lockHash") != lock:
-                raise SessionResumeError(session_id, "the lock changed since it started; pass allow_changed to resume it anyway")
-        if identity is not None and _identity(identity) != _identity(session.get("identity")):
-            raise SessionResumeError(session_id, "the identity differs from the one it started with")
+        check_resumable(session, self.definition, identity=identity, allow_changed=allow_changed)
         support = self.adapter.capabilities["sessions.resume"]
         if support.support == "unsupported":
             raise UnsupportedFeatureError(self.adapter.id, [UnsupportedIssue("sessions.resume", "", support.note)])
@@ -359,8 +332,10 @@ class Agent:
         return await forget_memories(self.definition, self._options, owner, memory)
 
     def _session(self, prepared: _Prepared, turns: int, resumed: bool, harness: HarnessSession) -> AgentSession:
-        runtime = SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, self._options.redact, turns, resumed)
-        return AgentSession(prepared.plan.session_id, prepared.plan.policy, harness, runtime)
+        return AgentSession(prepared.plan.session_id, prepared.plan.policy, harness, self._runtime(prepared, turns, resumed))
+
+    def _runtime(self, prepared: _Prepared, turns: int, resumed: bool) -> SessionRuntime:
+        return SessionRuntime(self.sessions, prepared.sources, prepared.recorder, prepared.filled, self._options.redact, turns, resumed)
 
     def plan(
         self,
@@ -375,14 +350,36 @@ class Agent:
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
-        A crew uses it to hand a delegate to its lead's harness as a native sub-agent; the caller
-        then owns the plan's policy events. `prompt_append` is appended to the prompt (a member's
+        The caller then owns the plan's policy events. `prompt_append` is appended to the prompt (a member's
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
         harness to run as native sub-agents; `parent` is the session or crew run this one is
         started from, for telemetry.
         """
         return self._prepare(params, session_id, identity, prompt_append, tools, subagents, [], parent).plan
+
+    def delegate(
+        self,
+        params: dict[str, Any] | None = None,
+        session_id: str | None = None,
+        *,
+        identity: Identity | None = None,
+        prompt_append: str | None = None,
+        parent: SessionParent | None = None,
+    ) -> NativeSession:
+        """A session for the lead's harness to run as a native sub-agent (a crew delegate).
+
+        Its plan, and `start`, which stores the session as `start_session` does. The caller runs its
+        session and turn events around each delegation and stores each delegation as a turn.
+        """
+        prepared = self._prepare(params, session_id, identity, prompt_append, None, None, [], parent)
+        plan = prepared.plan
+
+        async def start() -> TurnStore:
+            await self.sessions.create(new_session_record(self.definition, plan.session_id, plan.params, identity, self._options.session_retention))
+            return TurnStore(plan.session_id, self._runtime(prepared, 0, False))
+
+        return NativeSession(plan, start)
 
     def _prepare(
         self,

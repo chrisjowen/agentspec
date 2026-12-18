@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from ..adapter import DelegationResult, GateDecision
+from ..clock import iso, utc_now
 from ..policy import Policy
 from ..remote import RemoteConnection
 from ..runtime import AgentSession
+from ..session import NativeSession, TurnResult, TurnStore
 from .types import Envelope, MemberReply, SessionEvent
 
 if TYPE_CHECKING:
@@ -109,33 +111,52 @@ class RemoteMemberSession:
 
 
 class NativeDelegate:
-    """A delegate the lead's harness runs as a native sub-agent. The harness runs the model; this
-    runs the delegate's own session and turn events around each delegation, as an agent session would."""
+    """A delegate the lead's harness runs as a native sub-agent.
 
-    def __init__(self, name: str, policy: Policy, params: dict[str, Any]) -> None:
+    The harness runs the model; this runs the delegate's own session and turn events around each
+    delegation, as an agent session would, and stores the session and each delegation as a turn in
+    the delegate agent's session store, like a coordinated member's.
+    """
+
+    def __init__(self, name: str, session: NativeSession) -> None:
         self._name = name
-        self._policy = policy
-        self._params = params
+        self._session = session
+        self._policy: Policy = session.plan.policy
         self._state: Literal["new", "open", "refused", "ended"] = "new"
+        self._turns: TurnStore | None = None
+        #: When the delegation in flight began, for its stored turn.
+        self._at = ""
 
     async def before(self, task: str) -> MemberReply | None:
         if self._state == "new":
-            start = await self._policy.evaluate("on_session_start", {"params": self._params})
+            start = await self._policy.evaluate("on_session_start", {"params": self._session.plan.params, "resumed": False})
             self._state = "refused" if start.verdict == "deny" else "open"
             if self._state == "refused":
                 return MemberReply("denied", reason=f"on_session_start was denied{f': {start.reason}' if start.reason else ''}")
+            self._turns = await self._session.start()
         if self._state != "open":
             return MemberReply("denied", reason=f"{self._name}'s session has ended")
+        assert self._turns is not None
+        self._at = iso(utc_now())
         before = await self._policy.evaluate("before_turn", {"input": task})
-        return MemberReply("denied", reason=before.reason or "denied") if before.verdict == "deny" else None
+        if before.verdict != "deny":
+            return None
+        reason = before.reason or "denied"
+        await self._turns.append(self._at, task, TurnResult("denied", event="before_turn", reason=reason))
+        return MemberReply("denied", reason=reason)
 
     async def after(self, task: str, text: str) -> MemberReply:
+        assert self._turns is not None
         response = await self._policy.evaluate("before_response", {"input": task, "response": text})
         after = await self._policy.evaluate("after_turn", {"input": task, "response": text if response.verdict == "allow" else None})
         if after.verdict == "deny":
             self._state = "ended"
+        ended = self._state == "ended"
         if response.verdict == "deny":
-            return MemberReply("withheld", reason=response.reason or "withheld")
+            reason = response.reason or "withheld"
+            await self._turns.append(self._at, task, TurnResult("withheld", event="before_response", reason=reason, ended=ended))
+            return MemberReply("withheld", reason=reason)
+        await self._turns.append(self._at, task, TurnResult("ok", text=text, ended=ended))
         return MemberReply("ok", text=text)
 
     async def stop(self) -> None:
@@ -143,4 +164,4 @@ class NativeDelegate:
             return
         ended = self._state == "ended"
         self._state = "ended"
-        await self._policy.evaluate("on_session_end", {"reason": "denied" if ended else "closed"})
+        await self._policy.evaluate("on_session_end", {"reason": "denied" if ended else "closed", "resumed": False})

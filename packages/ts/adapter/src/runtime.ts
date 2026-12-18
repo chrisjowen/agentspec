@@ -1,25 +1,26 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { serializeLock, type Lock, type RegistryResolver } from 'agentspec';
+import { randomUUID } from 'node:crypto';
+import type { Lock, RegistryResolver } from 'agentspec';
 import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolCallGate, ToolImplementation } from './adapter.ts';
 import { envSecrets, fillDeep, fillRemoteSecrets, fillSecrets, trackSecrets, validateParams, type SecretResolver } from './bindings.ts';
-import { BindingError, SessionDeniedError, SessionResumeError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import { BindingError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
-import { checkMemoryScope, checkProviders, indexKnowledge, SessionSources } from './memory/sources.ts';
+import { checkProviders, indexKnowledge, recallable, SessionSources } from './memory/sources.ts';
 import type { Identity, KnowledgeIndex, KnowledgeIndexer, MemoryItem, MemoryRequest } from './memory/types.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
 import { connectRemote, type RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
-import { AgentSession, type TurnResult } from './session.ts';
+import { checkResumable, newSessionRecord } from './session-record.ts';
+import { AgentSession, TurnStore, type NativeSession, type SessionRuntime, type TurnResult } from './session.ts';
 import { MemorySessionStore } from './sessions/memory.ts';
 import { historyOf, transcript, TurnRecorder, type HistoryTurn } from './sessions/recorder.ts';
 import { SessionStoreError, type SessionStore, type TurnRecord } from './sessions/types.ts';
 import type { ResolvedAgent } from './types.ts';
 
 export { envSecrets, fillRemoteSecrets, validateParams, type SecretResolver } from './bindings.ts';
-export { AgentSession, type TurnResult } from './session.ts';
+export { AgentSession, type NativeSession, type TurnResult } from './session.ts';
 
 export interface AgentOptions {
   /** The harness to run on. */
@@ -63,6 +64,8 @@ export interface AgentOptions {
   redact?: ((turn: TurnRecord) => TurnRecord | Promise<TurnRecord>) | undefined;
   /** The clock memory retention is checked against. Default: the wall clock. */
   now?: () => Date;
+  /** The retention a stored session records when the agent file sets none: a crew's `session.retention`, for its members. */
+  sessionRetention?: string | undefined;
 }
 
 export interface SessionOptions {
@@ -205,15 +208,7 @@ export class Agent {
     const { plan } = prepared;
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params, resumed: false });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
-    await this.sessions.create({
-      id: plan.sessionId,
-      agent: this.definition.name,
-      params: plan.params,
-      ...(this.definition.hash !== undefined ? { agentHash: this.definition.hash } : {}),
-      ...(this.definition.lock !== undefined ? { lockHash: lockHash(this.definition.lock) } : {}),
-      ...(options.identity !== undefined ? { identity: options.identity } : {}),
-      ...(this.definition.session?.retention !== undefined ? { retention: this.definition.session.retention } : {}),
-    });
+    await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
     const harness = await this.adapter.createSession(plan);
     return this.#session(prepared, 0, false, harness);
   }
@@ -228,18 +223,7 @@ export class Agent {
     const stored = await this.sessions.load(id);
     if (!stored) throw new SessionStoreError('not-found', `no session ${id}`);
     const { session, turns } = stored;
-    if (session.agent !== this.definition.name) throw new SessionResumeError(id, `it belongs to agent "${session.agent}"`);
-    if (session.status === 'ended') throw new SessionResumeError(id, 'it has ended (an after_turn guard denied)');
-    if (!options.allowChanged) {
-      if (session.agentHash !== this.definition.hash) {
-        throw new SessionResumeError(id, 'the agent file changed since it started; pass allowChanged to resume it anyway');
-      }
-      const lock = this.definition.lock !== undefined ? lockHash(this.definition.lock) : undefined;
-      if (session.lockHash !== lock) throw new SessionResumeError(id, 'the lock changed since it started; pass allowChanged to resume it anyway');
-    }
-    if (options.identity !== undefined && JSON.stringify(sorted(options.identity)) !== JSON.stringify(sorted(session.identity ?? {}))) {
-      throw new SessionResumeError(id, 'the identity differs from the one it started with');
-    }
+    checkResumable(session, this.definition, options);
     const support = this.adapter.capabilities['sessions.resume'];
     if (support.support === 'unsupported') throw new UnsupportedFeatureError(this.adapter.id, [{ part: 'sessions.resume', pointer: '', message: support.note }]);
     const prepared = this.#prepare({ params: session.params, sessionId: id, identity: session.identity }, historyOf(turns));
@@ -251,15 +235,14 @@ export class Agent {
 
   /**
    * Every item the agent's memories hold for an owner, by memory: how a user sees what the
-   * agent remembers about them. A recall like any other: `after_recall` runs per memory, and a
-   * denied memory's items are withheld.
+   * agent remembers about them. A recall like any other: only items within the memory's retention
+   * (by the agent's clock), `after_recall` runs per memory, and a denied memory's items are withheld.
    */
   async memories(owner: MemoryOwner): Promise<Record<string, MemoryItem[]>> {
     const out: Record<string, MemoryItem[]> = {};
     const policy = this.#adminPolicy();
     for (const [name, request] of this.#owned(owner)) {
-      const items = await this.#options.handlers.getMemory(request.provider)!.list(request.request);
-      checkMemoryScope(name, request.provider, request.request.scope, items);
+      const items = recallable(name, request.provider, request.request, await this.#options.handlers.getMemory(request.provider)!.list(request.request), this.#options.now?.() ?? new Date());
       const decision = await policy.evaluate('after_recall', { items: items.map((item) => item.text), scope: request.request.scope.scope }, { memory: name });
       out[name] = decision.verdict === 'allow' ? items : [];
     }
@@ -306,24 +289,36 @@ export class Agent {
   }
 
   #session(prepared: Prepared, turns: number, resumed: boolean, harness: Awaited<ReturnType<HarnessAdapter['createSession']>>): AgentSession {
-    return new AgentSession(prepared.plan.sessionId, prepared.plan.policy, harness, {
-      store: this.sessions,
-      sources: prepared.sources,
-      recorder: prepared.recorder,
-      filled: prepared.filled,
-      redact: this.#options.redact,
-      turns,
-      resumed,
-    });
+    return new AgentSession(prepared.plan.sessionId, prepared.plan.policy, harness, this.#runtime(prepared, turns, resumed));
+  }
+
+  #runtime(prepared: Prepared, turns: number, resumed: boolean): SessionRuntime {
+    return { store: this.sessions, sources: prepared.sources, recorder: prepared.recorder, filled: prepared.filled, redact: this.#options.redact, turns, resumed };
   }
 
   /**
    * The session plan a harness would be given, without running any event or opening a
-   * session. A crew uses it to hand a delegate to its lead's harness as a native sub-agent;
-   * the caller then owns the plan's policy events.
+   * session. The caller then owns the plan's policy events.
    */
   plan(options: CrewSessionOptions = {}): SessionPlan {
     return this.#prepare(options, []).plan;
+  }
+
+  /**
+   * A session for the lead's harness to run as a native sub-agent (a crew delegate): its plan,
+   * and `start`, which stores the session like {@link startSession} does. The caller runs its
+   * session and turn events around each delegation and stores each delegation as a turn.
+   */
+  delegate(options: CrewSessionOptions = {}): NativeSession {
+    const prepared = this.#prepare(options, []);
+    const { plan } = prepared;
+    return {
+      plan,
+      start: async () => {
+        await this.sessions.create(newSessionRecord(this.definition, plan.sessionId, plan.params, options.identity, this.#options.sessionRetention));
+        return new TurnStore(plan.sessionId, this.#runtime(prepared, 0, false));
+      },
+    };
   }
 
   #prepare(options: CrewSessionOptions, history: HistoryTurn[]): Prepared {
@@ -487,13 +482,4 @@ export function deniedMessage(event: 'before_tool_call' | 'after_tool_call', rea
   return event === 'before_tool_call'
     ? `Tool call denied: ${reason ?? 'denied by policy'}`
     : `Tool result withheld: ${reason ?? 'denied by policy'}`;
-}
-
-/** The hash a session records of the lock its agent was held to. */
-function lockHash(lock: Lock): string {
-  return `sha256-${createHash('sha256').update(serializeLock(lock)).digest('hex')}`;
-}
-
-function sorted(identity: Identity): Record<string, string> {
-  return Object.fromEntries(Object.entries(identity).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b)));
 }

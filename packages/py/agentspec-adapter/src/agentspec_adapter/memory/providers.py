@@ -5,13 +5,16 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from ..clock import encode_component, epoch_ms, iso, utc_now
+from ..sessions.file import hold_lock
 from ..types import KnowledgeDocument
 from .lexical import passages, rank
 from .types import KnowledgeHit, KnowledgeRequest, MemoryItem, MemoryRequest, ScopeKey
@@ -86,15 +89,41 @@ class InMemoryMemoryProvider(_Extracting):
         return [item for memory, item in self._items if memory == request.memory and item.scope == request.scope]
 
 
-def _line(item: MemoryItem) -> str:
-    return json.dumps({"id": item.id, "text": item.text, "createdAt": item.created_at}, separators=(",", ":"), ensure_ascii=False) + "\n"
+def file_name(value: str) -> str:
+    """A file name for a memory name or scope id that no two values share, even on a case-insensitive file system.
+
+    Percent-encoded as JavaScript's `encodeURIComponent` does, with every upper-case letter
+    percent-encoded too, so `UserA` (`%55ser%41`) and `usera` never fold onto the same file.
+    """
+    return re.sub(r"%[0-9A-F]{2}|[A-Z]", lambda m: m.group(0) if len(m.group(0)) == 3 else f"%{ord(m.group(0)):02X}", encode_component(value))
+
+
+def _line(row: dict[str, Any]) -> str:
+    """One stored line: an item and the scope that owns it."""
+    out = {"id": row["id"], "text": row["text"], "createdAt": row["createdAt"]}
+    if "scope" in row:
+        out["scope"] = row["scope"]
+    return json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n"
+
+
+def _owned(row: dict[str, Any], scope: ScopeKey) -> bool:
+    stored = row.get("scope")
+    return isinstance(stored, dict) and stored.get("scope") == scope.scope and stored.get("id") == scope.id
+
+
+def _row_expired(row: dict[str, Any], retention_ms: int | None, now: float) -> bool:
+    return retention_ms is not None and now - epoch_ms(row["createdAt"]) > retention_ms
 
 
 class FileMemoryProvider(_Extracting):
-    """Keeps each memory's items for one scope id in a JSON Lines file, `<dir>/<memory>/<scope>/<id>.jsonl`.
+    """Keeps each memory's items for one scope id in a JSON Lines file, `<dir>/<memory>/<scope>/<id>.jsonl`, ranked lexically.
 
-    The id is percent-encoded; items are ranked lexically. Items past the memory's retention are
-    dropped whenever the file is written.
+    The memory name and the id are encoded with `file_name`, so no two scope ids share a file even
+    where the file system ignores case. Each line is `{"id","text","createdAt","scope":{"scope","id"}}`:
+    the owning scope is stored with the item and checked on every read, so a line of any other scope
+    (or none) is never returned, and `forget` deletes only the requested scope's lines. Every rewrite
+    (`forget`, and `remember` dropping items past the memory's retention before it appends) holds
+    `<file>.lock`, so a concurrent write can never bring back what was just forgotten.
     """
 
     def __init__(self, dir: str | os.PathLike[str], *, extract: ExtractFacts | None = None, now: Callable[[], datetime] | None = None) -> None:
@@ -103,52 +132,54 @@ class FileMemoryProvider(_Extracting):
 
     async def recall(self, request: MemoryRequest, query: str, limit: int) -> list[MemoryItem]:
         now = self._now().timestamp() * 1000
-        live = [item for item in self._read(request) if not _expired(item, request.retention_ms, now)]
+        live = [item for item in await self.list(request) if not _expired(item, request.retention_ms, now)]
         return [replace(r.item, score=r.score) for r in rank(query, live, lambda item: item.text, limit)]
 
     async def remember(self, request: MemoryRequest, text: str) -> MemoryItem:
         item = MemoryItem(str(uuid.uuid4()), text, iso(self._now()), request.scope)
         file = self._file(request)
         file.parent.mkdir(parents=True, exist_ok=True)
-        if request.retention_ms is not None:
-            now = self._now().timestamp() * 1000
-            items = self._read(request)
-            if any(_expired(old, request.retention_ms, now) for old in items):
-                self._write(request, [old for old in items if not _expired(old, request.retention_ms, now)])
-        with file.open("a", encoding="utf-8", newline="") as out:
-            out.write(_line(item))
+        async with hold_lock(file):
+            if request.retention_ms is not None:
+                now = self._now().timestamp() * 1000
+                rows = self._rows(file)
+
+                def stale(row: dict[str, Any]) -> bool:
+                    return _owned(row, request.scope) and _row_expired(row, request.retention_ms, now)
+
+                if any(stale(row) for row in rows):
+                    self._write(file, [row for row in rows if not stale(row)])
+            with file.open("a", encoding="utf-8", newline="") as out:
+                out.write(_line({"id": item.id, "text": item.text, "createdAt": item.created_at, "scope": {"scope": item.scope.scope, "id": item.scope.id}}))
         return item
 
     async def list(self, request: MemoryRequest) -> list[MemoryItem]:
-        return self._read(request)
+        rows = self._rows(self._file(request))
+        return [MemoryItem(row["id"], row["text"], row["createdAt"], request.scope) for row in rows if _owned(row, request.scope)]
 
     async def forget(self, request: MemoryRequest, ids: list[str] | None = None) -> int:
-        items = self._read(request)
-        keep = [] if ids is None else [item for item in items if item.id not in ids]
-        if len(keep) != len(items):
-            self._write(request, keep)
-        return len(items) - len(keep)
+        file = self._file(request)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        async with hold_lock(file):
+            rows = self._rows(file)
+            keep = [row for row in rows if not _owned(row, request.scope) or (ids is not None and row["id"] not in ids)]
+            if len(keep) != len(rows):
+                self._write(file, keep)
+            return len(rows) - len(keep)
 
     def _file(self, request: MemoryRequest) -> Path:
-        return self.dir / encode_component(request.memory) / request.scope.scope / f"{encode_component(request.scope.id)}.jsonl"
+        return self.dir / file_name(request.memory) / request.scope.scope / f"{file_name(request.scope.id)}.jsonl"
 
-    def _read(self, request: MemoryRequest) -> list[MemoryItem]:
+    def _rows(self, file: Path) -> list[dict[str, Any]]:
         try:
-            text = self._file(request).read_text(encoding="utf-8")
+            text = file.read_text(encoding="utf-8")
         except FileNotFoundError:
             return []
-        out: list[MemoryItem] = []
-        for line in text.split("\n"):
-            if line.strip() == "":
-                continue
-            value = json.loads(line)
-            out.append(MemoryItem(value["id"], value["text"], value["createdAt"], request.scope))
-        return out
+        return [json.loads(line) for line in text.split("\n") if line.strip() != ""]
 
-    def _write(self, request: MemoryRequest, items: list[MemoryItem]) -> None:
-        file = self._file(request)
-        temp = file.with_name(f"{file.name}.{os.getpid()}.tmp")
-        temp.write_text("".join(_line(item) for item in items), encoding="utf-8", newline="")
+    def _write(self, file: Path, rows: list[dict[str, Any]]) -> None:
+        temp = file.with_name(f"{file.name}.{uuid.uuid4().hex}.tmp")
+        temp.write_text("".join(_line(row) for row in rows), encoding="utf-8", newline="")
         os.replace(temp, file)
 
 

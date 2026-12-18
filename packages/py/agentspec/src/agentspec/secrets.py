@@ -12,7 +12,7 @@ from .locations import is_object, pointer
 
 @dataclass(frozen=True, slots=True)
 class SecretFinding:
-    code: Literal["literal-secret", "invalid-secret-placeholder"]
+    code: Literal["literal-secret", "invalid-secret-placeholder", "schema"]
     pointer: str
     message: str
 
@@ -29,6 +29,15 @@ _SENSITIVE_KEY = js_regex(
 #: Authentication scheme words allowed around a placeholder, e.g. `Bearer ${secret:X}`.
 _AUTH_SCHEMES = js_regex(r"\b(bearer|basic|token|digest)\b", ignore_case=True)
 _UNRESOLVED = js_regex(r"\$\{(?!secret:)[^}]*\}")
+
+#: Provider-settings keys that name where a provider lives: an endpoint, a host or a connection string.
+_ENDPOINT_KEY = js_regex(
+    r"(endpoint|url|dsn|connection|hostname|(?:^|[-_])(?:uri|host|conn)(?:$|[-_]))",
+    ignore_case=True,
+)
+#: A URL with a scheme: `https://…`, `postgres://…`, `mongodb+srv://…`.
+_SCHEME_URL = js_regex(r"\b[a-z][a-z0-9+.-]*:\/\/", ignore_case=True)
+_ENDPOINT_MESSAGE = "provider settings must not name an endpoint or connection string; the runtime binds the provider"
 
 #: Well-known credential shapes. The message names the shape, never the value.
 _TOKEN_PATTERNS = [
@@ -68,7 +77,7 @@ def _remote_agents(doc: Any) -> list[tuple[list[str | int], dict[str, Any]]]:
 def _credential_maps(doc: Any) -> list[tuple[list[str | int], str, dict[str, Any]]]:
     """The string maps whose values must keep credentials in placeholders.
 
-    MCP `headers` and `env`, remote agents' `headers`, and memory and knowledge `with`.
+    MCP `headers` and `env`, and remote agents' `headers`.
     """
     out: list[tuple[list[str | int], str, dict[str, Any]]] = []
     if not is_object(doc):
@@ -84,15 +93,61 @@ def _credential_maps(doc: Any) -> list[tuple[list[str | int], str, dict[str, Any
     for path, remote in _remote_agents(doc):
         if is_object(remote.get("headers")):
             out.append((path, "headers", remote["headers"]))
-    if doc.get("spec") != "crew/v1":
-        for block in ("memory", "knowledge"):
-            sources = doc.get(block)
-            if not is_object(sources):
-                continue
-            for name, source in sources.items():
-                if is_object(source) and is_object(source.get("with")):
-                    out.append(([block, name], "with", source["with"]))
     return out
+
+
+def _check_provider_settings(doc: Any, findings: list[SecretFinding]) -> None:
+    """Memory and knowledge provider settings (`memory.<name>.with`, `knowledge.<name>.with`), at any depth.
+
+    A key naming an endpoint, host or connection string, or a string holding a URL with a scheme, is a
+    `schema` error: the runtime binds the provider. A string under a credential-like key must be
+    `${secret:NAME}` placeholders only; any other `${...}` is an error.
+    """
+    if not is_object(doc) or doc.get("spec") == "crew/v1":
+        return
+    for block in ("memory", "knowledge"):
+        sources = doc.get(block)
+        if not is_object(sources):
+            continue
+        for name, source in sources.items():
+            if is_object(source) and is_object(source.get("with")):
+                _walk_settings(doc, source["with"], [block, name, "with"], "", findings)
+
+
+def _walk_settings(doc: Any, value: Any, path: list[str | int], key: str, findings: list[SecretFinding]) -> None:
+    """`key` is the nearest enclosing object key; array items inherit their array's key."""
+    if isinstance(value, list):
+        for i, item in enumerate(value):
+            _walk_settings(doc, item, [*path, i], key, findings)
+        return
+    if is_object(value):
+        for k, item in value.items():
+            if _ENDPOINT_KEY.search(str(k)):
+                findings.append(SecretFinding("schema", pointer([*path, k]), _ENDPOINT_MESSAGE))
+            else:
+                _walk_settings(doc, item, [*path, k], str(k), findings)
+        return
+    if not isinstance(value, str):
+        return
+    ptr = pointer(path)
+    unresolved = _UNRESOLVED.search(value)
+    if unresolved:
+        findings.append(
+            SecretFinding(
+                "invalid-secret-placeholder",
+                ptr,
+                f'"{unresolved.group(0)}" is not {_spec_of(doc)} placeholder; secrets are written ${{secret:NAME}}',
+            )
+        )
+    elif _SCHEME_URL.search(value):
+        findings.append(SecretFinding("schema", ptr, _ENDPOINT_MESSAGE))
+    elif _SENSITIVE_KEY.search(key) and js_trim(_AUTH_SCHEMES.sub("", _PLACEHOLDER.sub("", value))) != "":
+        if not any(f.pointer == ptr for f in findings):
+            findings.append(
+                SecretFinding(
+                    "literal-secret", ptr, f'with value for "{key}" holds a literal credential; use ${{secret:NAME}}'
+                )
+            )
 
 
 def find_secrets(doc: Any) -> list[SecretFinding]:
@@ -101,6 +156,8 @@ def find_secrets(doc: Any) -> list[SecretFinding]:
     Every string in the document is checked for well-known credential shapes; the
     values of MCP `headers` and `env` maps and of remote agents' `headers` must also keep
     credentials in placeholders, and a remote agent's `auth.bearer` must be placeholders only.
+    Memory and knowledge `with:` settings carry no endpoints or connection strings and keep
+    credentials in placeholders at any depth (`_check_provider_settings`).
     """
     findings: list[SecretFinding] = []
 
@@ -149,6 +206,8 @@ def find_secrets(doc: Any) -> list[SecretFinding]:
                         f'{section} value for "{key}" holds a literal credential; use ${{secret:NAME}}',
                     )
                 )
+
+    _check_provider_settings(doc, findings)
 
     # A remote agent's bearer token is a credential through and through: placeholders only.
     for path, remote in _remote_agents(doc):

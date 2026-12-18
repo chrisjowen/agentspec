@@ -5,6 +5,7 @@ import dataclasses
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,8 @@ from agentspec_adapter import (
     create_agent,
 )
 from agentspec_adapter.conformance import ScriptedModel, session_store_conformance_test, turn_record
-from agentspec_adapter.sessions.file import LOCK_REFRESH_S, hold_lock, read_lock
+from agentspec_adapter.sessions import file as file_store
+from agentspec_adapter.sessions.file import LOCK_STALE_S, hold_lock
 from reference_adapter import CAPABILITIES, ReferenceAdapter
 
 test_memory_store_conformance = session_store_conformance_test(MemorySessionStore)
@@ -37,6 +39,14 @@ def _open_file_store() -> FileSessionStore:
 test_file_store_conformance = session_store_conformance_test(_open_file_store, reopen=lambda: FileSessionStore(_file_dir["current"]))
 
 
+def _hold_lock_as(file: Path, token: str = "another-writer") -> Path:
+    """Take `<file>.lock` as another writer would: its directory, holding that writer's token."""
+    lock = Path(f"{file}.lock")
+    lock.mkdir()
+    (lock / token).touch()
+    return lock / token
+
+
 async def test_lays_sessions_out_one_line_per_turn(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
@@ -45,6 +55,21 @@ async def test_lays_sessions_out_one_line_per_turn(tmp_path: Path) -> None:
     assert len(lines) == 2
     assert json.loads(lines[0])["id"] == "s1"
     assert json.loads(lines[1])["index"] == 0
+    assert (tmp_path / "@ids" / "s1").read_text("utf-8") == "desk"
+
+
+async def test_reserves_an_id_across_agents_a_session_file_no_reservation_names_is_not_found_by_it(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    await store.create({"id": "s1", "agent": "desk", "params": {}})
+    (tmp_path / "other").mkdir()
+    header = {"version": 1, "id": "s1", "agent": "other", "params": {}, "createdAt": "2026-01-01T00:00:00.000Z"}
+    (tmp_path / "other" / "s1.jsonl").write_text(json.dumps(header) + "\n", encoding="utf-8")
+    await store.append_turn("s1", turn_record(0))
+    loaded = await store.load("s1")
+    assert loaded is not None and loaded.session["agent"] == "desk"
+    await store.delete("s1")
+    assert await store.load("s1") is None
+    assert (tmp_path / "other" / "s1.jsonl").exists()
 
 
 async def test_ignores_a_torn_last_line_and_the_next_turn_replaces_it(tmp_path: Path) -> None:
@@ -70,17 +95,41 @@ async def test_reports_a_damaged_line_in_the_middle_as_corrupt(tmp_path: Path) -
     assert caught.value.code == "corrupt"
 
 
+async def test_recovers_the_complete_turns_when_a_torn_last_line_stops_part_way_through_a_character(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    await store.create({"id": "s1", "agent": "desk", "params": {}})
+    await store.append_turn("s1", turn_record(0, input="café"))
+    torn = '{"version":1,"index":1,"input":"café'.encode()
+    with (tmp_path / "desk" / "s1.jsonl").open("ab") as out:
+        out.write(torn[:-1])
+    loaded = await store.load("s1")
+    assert loaded is not None and loaded.turns == [turn_record(0, input="café")]
+    await store.append_turn("s1", turn_record(1))
+    loaded = await store.load("s1")
+    assert loaded is not None and loaded.turns == [turn_record(0, input="café"), turn_record(1)]
+
+
+async def test_reports_a_complete_line_that_is_not_utf8_as_corrupt(tmp_path: Path) -> None:
+    store = FileSessionStore(tmp_path)
+    await store.create({"id": "s1", "agent": "desk", "params": {}})
+    with (tmp_path / "desk" / "s1.jsonl").open("ab") as out:
+        out.write(b'{"input":"caf\xff"}\n')
+    with pytest.raises(SessionStoreError) as caught:
+        await store.load("s1")
+    assert caught.value.code == "corrupt"
+
+
 async def test_delete_waits_for_the_lock_append_turn_holds(tmp_path: Path) -> None:
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
     file = tmp_path / "desk" / "s1.jsonl"
-    lock = Path(f"{file}.lock")
-    os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    token = _hold_lock_as(file)
     deleting = asyncio.create_task(store.delete(created["id"]))
     await asyncio.sleep(0.05)
     assert not deleting.done()
     assert file.exists()
-    lock.unlink()
+    token.unlink()
+    token.parent.rmdir()
     await deleting
     assert not file.exists()
 
@@ -89,55 +138,60 @@ async def test_append_turn_does_not_recreate_a_session_file_deleted_while_it_wai
     store = FileSessionStore(tmp_path)
     created = await store.create({"id": "s1", "agent": "desk", "params": {}})
     file = tmp_path / "desk" / "s1.jsonl"
-    lock = Path(f"{file}.lock")
-    os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    token = _hold_lock_as(file)
     appending = asyncio.create_task(store.append_turn(created["id"], turn_record(0)))
     await asyncio.sleep(0.05)
     file.unlink()
-    lock.unlink()
+    token.unlink()
+    token.parent.rmdir()
     with pytest.raises(SessionStoreError) as caught:
         await appending
     assert caught.value.code == "not-found"
     assert not file.exists()
 
 
-async def test_hold_lock_renews_the_locks_mtime_and_releases_only_if_it_still_holds_the_token(tmp_path: Path) -> None:
+async def test_hold_lock_lets_exactly_one_of_many_waiters_reclaim_a_stale_lock(tmp_path: Path) -> None:
+    file = tmp_path / "s1.jsonl"
+    stale = time.time() - LOCK_STALE_S - 5
+    os.utime(_hold_lock_as(file, "crashed-writer"), (stale, stale))
+    inside = most = 0
+    order: list[int] = []
+
+    async def write(i: int) -> None:
+        nonlocal inside, most
+        async with hold_lock(file):
+            inside += 1
+            most = max(most, inside)
+            await asyncio.sleep(0.02)
+            order.append(i)
+            inside -= 1
+
+    await asyncio.gather(*(write(i) for i in range(5)))
+    assert most == 1, "only one writer holds the lock at a time"
+    assert len(order) == 5
+    assert not Path(f"{file}.lock").exists(), "the last holder released the lock"
+    assert os.listdir(tmp_path) == [], "no staged lock is left behind"
+
+
+async def test_hold_lock_renews_while_the_critical_section_blocks_the_event_loop_and_releases_only_its_own_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_store, "LOCK_REFRESH_S", 0.1)
     file = tmp_path / "s1.jsonl"
     lock = Path(f"{file}.lock")
-    released = asyncio.Event()
-
-    async def hold() -> None:
-        await released.wait()
-
-    holding = asyncio.create_task(_hold_and_run(file, hold))
-    await asyncio.sleep(0.05)
-    owner_before = read_lock(str(lock))
-    assert owner_before
-    mtime_before = os.stat(lock).st_mtime
-    await asyncio.sleep(LOCK_REFRESH_S + 0.5)
-    assert read_lock(str(lock)) == owner_before, "the owner token must not change across a renewal"
-    assert os.stat(lock).st_mtime > mtime_before, "expected the lock's mtime to be refreshed while still held"
-
-    # Simulate another writer having reclaimed the lock (e.g. after judging it stale) while this call still thinks it holds it.
-    lock.unlink()
-    lock.write_text("another-writer", encoding="utf-8")
-    released.set()
-    await holding
-    assert lock.read_text(encoding="utf-8") == "another-writer", "release must not remove a lock that another writer now holds"
-
-
-async def _hold_and_run(file: Path, fn: Any) -> None:
     async with hold_lock(file):
-        await fn()
+        [owner] = os.listdir(lock)
+        mtime_before = os.stat(lock / owner).st_mtime
+        # Synchronous work, as append_turn and delete do: the event loop cannot run while it lasts.
+        time.sleep(0.5)
+        assert os.listdir(lock) == [owner], "the owner token must not change across a renewal"
+        assert os.stat(lock / owner).st_mtime > mtime_before, "expected the lock's token to be touched while the loop was blocked"
 
-
-async def test_drops_the_least_recently_updated_session_past_max_sessions() -> None:
-    store = MemorySessionStore(max_sessions=2)
-    await store.create({"id": "a", "agent": "x", "params": {}})
-    await store.create({"id": "b", "agent": "x", "params": {}})
-    await store.append_turn("a", turn_record(0))
-    await store.create({"id": "c", "agent": "x", "params": {}})
-    assert sorted(s["id"] for s in await store.list()) == ["a", "c"]
+        # Simulate another writer having reclaimed the lock (e.g. after judging it stale) while this call still thinks it holds it.
+        (lock / owner).unlink()
+        lock.rmdir()
+        _hold_lock_as(file)
+    assert os.listdir(lock) == ["another-writer"], "release must not remove a lock that another writer now holds"
 
 
 CONFIG = "spec: agent/v1\nname: desk\nprompt: Be helpful.\n"

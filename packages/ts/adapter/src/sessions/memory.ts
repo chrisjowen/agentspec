@@ -1,19 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { checkAppend, filterSessions, SessionStoreError, withTurns, type NewSession, type SessionFilter, type SessionRecord, type SessionStore, type StoredSession, type TurnRecord } from './types.ts';
 
-/**
- * Keeps sessions in process memory: the default, and for tests. Not durable. It holds at
- * most `maxSessions` (default 1000); creating one more drops the least recently updated.
- */
+/** Keeps sessions in process memory: the default, and for tests. Not durable. */
 export class MemorySessionStore implements SessionStore {
   readonly durable = false;
   readonly #sessions = new Map<string, StoredSession>();
   readonly #now: () => Date;
-  readonly #max: number;
 
-  constructor(options: { now?: () => Date; maxSessions?: number } = {}) {
+  constructor(options: { now?: () => Date } = {}) {
     this.#now = options.now ?? (() => new Date());
-    this.#max = options.maxSessions ?? 1000;
   }
 
   async create(session: NewSession): Promise<SessionRecord> {
@@ -22,7 +17,6 @@ export class MemorySessionStore implements SessionStore {
     const at = this.#now().toISOString();
     const record: SessionRecord = { ...structuredClone(session), version: 1, id, createdAt: at, updatedAt: at, status: 'active', turns: 0 };
     this.#sessions.set(id, { session: record, turns: [] });
-    while (this.#sessions.size > this.#max) this.#sessions.delete(this.#oldest());
     return structuredClone(record);
   }
 
@@ -32,13 +26,6 @@ export class MemorySessionStore implements SessionStore {
     if (checkAppend(id, stored.turns, turn) === 'retry') return;
     stored.turns.push(structuredClone(turn));
     stored.session = withTurns(stored.session, stored.turns);
-    // Map order is recency order: move the session to the end.
-    this.#sessions.delete(id);
-    this.#sessions.set(id, stored);
-  }
-
-  #oldest(): string {
-    return this.#sessions.keys().next().value!;
   }
 
   async load(id: string): Promise<StoredSession | undefined> {

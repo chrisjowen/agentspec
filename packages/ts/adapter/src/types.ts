@@ -179,7 +179,7 @@ export interface MemorySpec {
   provider: string;
   description?: string;
   scope: MemoryScope;
-  read: 'auto' | 'tool' | 'none';
+  read: 'auto' | 'tool';
   write: 'tool' | 'auto' | 'none';
   /** As written, e.g. `180d`. */
   retention?: string;

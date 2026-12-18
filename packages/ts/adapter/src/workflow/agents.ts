@@ -3,8 +3,11 @@ import { Agent, type AgentSession } from '../runtime.ts';
 import type { ResolvedAgent } from '../types.ts';
 import type { AgentContext, WorkflowCrewOptions } from './options.ts';
 
-/** Bind an agent to the harness the host gives for this context. */
-export async function bindAgent(agent: ResolvedAgent, context: AgentContext, options: WorkflowCrewOptions & { handlers: HandlerRegistry }): Promise<Agent> {
+/**
+ * Bind an agent to the harness the host gives for this context. `retention` is the crew's
+ * `session.retention`, which its sessions record when the agent file sets none of its own.
+ */
+export async function bindAgent(agent: ResolvedAgent, context: AgentContext, options: WorkflowCrewOptions & { handlers: HandlerRegistry }, retention: string | undefined): Promise<Agent> {
   return Agent.bind(agent, {
     adapter: typeof options.adapter === 'function' ? options.adapter(context) : options.adapter,
     handlers: options.handlers,
@@ -18,6 +21,7 @@ export async function bindAgent(agent: ResolvedAgent, context: AgentContext, opt
     observe: options.observe,
     instrumentation: options.instrumentation,
     sessions: options.sessions,
+    sessionRetention: retention,
   });
 }
 

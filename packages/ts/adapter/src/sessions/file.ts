@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { appendFile, mkdir, readdir, readFile, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, rm, rmdir, stat, truncate, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkAppend, filterSessions, SessionStoreError, withTurns, type NewSession, type SessionFilter, type SessionRecord, type SessionStore, type StoredSession, type TurnRecord } from './types.ts';
 
@@ -7,11 +7,16 @@ export const LOCK_STALE_MS = 30_000;
 export const LOCK_WAIT_MS = 10_000;
 export const LOCK_REFRESH_MS = 10_000;
 
+/** The folder of id reservations. `@` is always percent-encoded in an agent's folder name, so no agent's folder can be it. */
+const IDS = '@ids';
+
 /**
  * Keeps each session as a JSON Lines file, `<dir>/<agent>/<id>.jsonl` (names percent-encoded):
- * the first line is the session record, each further line one turn. A turn is one appended
- * line; writers take `<file>.lock` (created exclusively) around each append, so concurrent
- * processes keep turns in order. A last line cut short by a crash is ignored on load.
+ * the first line is the session record, each further line one turn. `<dir>/@ids/<id>`, created
+ * exclusively and holding the agent's name, reserves an id across agents, so two agents can never
+ * both take one id and a session is found without searching. A turn is one appended line; writers
+ * hold `<file>.lock` around each append, so concurrent processes keep turns in order. A last line
+ * cut short by a crash is ignored on load.
  */
 export class FileSessionStore implements SessionStore {
   readonly durable = true;
@@ -25,15 +30,23 @@ export class FileSessionStore implements SessionStore {
 
   async create(session: NewSession): Promise<SessionRecord> {
     const id = session.id ?? randomUUID();
-    if ((await this.#find(id)) !== undefined) throw new SessionStoreError('conflict', `session ${id} already exists`);
     const at = this.#now().toISOString();
     const { id: _ignored, ...rest } = session;
     const record: SessionRecord = { ...structuredClone(rest), version: 1, id, createdAt: at, updatedAt: at, status: 'active', turns: 0 };
-    await mkdir(join(this.dir, encodeURIComponent(session.agent)), { recursive: true });
+    await mkdir(join(this.dir, IDS), { recursive: true });
     try {
+      await writeFile(this.#reservation(id), session.agent, { flag: 'wx' });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new SessionStoreError('conflict', `session ${id} already exists`);
+      throw error;
+    }
+    try {
+      await mkdir(join(this.dir, encodeURIComponent(session.agent)), { recursive: true });
       await writeFile(this.#file(session.agent, id), `${JSON.stringify(header(record))}\n`, { flag: 'wx' });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new SessionStoreError('conflict', `session ${id} already exists`);
+      // Give the id back: no session was stored under it.
+      await rm(this.#reservation(id), { force: true });
       throw error;
     }
     return record;
@@ -49,21 +62,26 @@ export class FileSessionStore implements SessionStore {
       });
       if (checkAppend(id, stored.turns, turn) === 'retry') return;
       // Drop a torn last line before appending, so the new turn starts on a line of its own.
-      const text = await readFile(file, 'utf8');
-      if (!text.endsWith('\n')) await truncate(file, Buffer.byteLength(text.slice(0, text.lastIndexOf('\n') + 1)));
+      const data = await readFile(file);
+      if (data.at(-1) !== NEWLINE) await truncate(file, data.lastIndexOf(NEWLINE) + 1);
       await appendFile(file, `${JSON.stringify(turn)}\n`);
     });
   }
 
   async load(id: string): Promise<StoredSession | undefined> {
     const file = await this.#find(id);
-    return file === undefined ? undefined : readSession(file, id);
+    if (file === undefined) return undefined;
+    return readSession(file, id).catch((error) => {
+      // A reservation whose session was never written (a crash between the two) holds no session.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    });
   }
 
   async list(filter?: SessionFilter): Promise<SessionRecord[]> {
     const records: SessionRecord[] = [];
     for (const agent of await entries(this.dir)) {
-      if (filter?.agent !== undefined && agent !== encodeURIComponent(filter.agent)) continue;
+      if (agent === IDS || (filter?.agent !== undefined && agent !== encodeURIComponent(filter.agent))) continue;
       for (const name of await entries(join(this.dir, agent))) {
         if (!name.endsWith('.jsonl')) continue;
         records.push((await readSession(join(this.dir, agent, name), decodeURIComponent(name.slice(0, -'.jsonl'.length)))).session);
@@ -76,7 +94,11 @@ export class FileSessionStore implements SessionStore {
     const file = await this.#find(id);
     if (file === undefined) return;
     await withLock(file, async () => {
+      // Only this lock's holder frees a reservation naming this agent, so it is checked again here:
+      // another delete may have freed it, and another agent taken the id, while this one waited.
+      if ((await this.#find(id)) !== file) return;
       await rm(file, { force: true });
+      await rm(this.#reservation(id), { force: true });
     });
   }
 
@@ -84,15 +106,23 @@ export class FileSessionStore implements SessionStore {
     return join(this.dir, encodeURIComponent(agent), `${encodeURIComponent(id)}.jsonl`);
   }
 
+  #reservation(id: string): string {
+    return join(this.dir, IDS, encodeURIComponent(id));
+  }
+
+  /** The file of session `id`, from its reservation, or undefined when no agent holds the id. */
   async #find(id: string): Promise<string | undefined> {
-    const name = `${encodeURIComponent(id)}.jsonl`;
-    for (const agent of await entries(this.dir)) {
-      const file = join(this.dir, agent, name);
-      if (await exists(file)) return file;
+    try {
+      return this.#file(await readFile(this.#reservation(id), 'utf8'), id);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
     }
-    return undefined;
   }
 }
+
+const NEWLINE = 0x0a;
+const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 /** The fixed fields of a session record: what the first line of its file holds. */
 function header(record: SessionRecord): Omit<SessionRecord, 'updatedAt' | 'status' | 'turns'> {
@@ -101,16 +131,16 @@ function header(record: SessionRecord): Omit<SessionRecord, 'updatedAt' | 'statu
 }
 
 async function readSession(file: string, id: string): Promise<StoredSession> {
-  const text = await readFile(file, 'utf8');
-  const lines = text.split('\n');
-  // Everything before the last newline is complete; anything after it is a torn write.
-  const complete = lines.slice(0, -1).filter((line) => line.trim() !== '');
+  const data = await readFile(file);
+  // Everything before the last newline is complete; anything after it is a torn write, which may
+  // stop part-way through a character, so lines are split as bytes and only complete ones decoded.
   const parsed: unknown[] = [];
-  for (const [i, line] of complete.entries()) {
+  for (let start = 0, end = data.indexOf(NEWLINE), line = 1; end !== -1; start = end + 1, end = data.indexOf(NEWLINE, start), line++) {
     try {
-      parsed.push(JSON.parse(line));
+      const text = utf8.decode(data.subarray(start, end));
+      if (text.trim() !== '') parsed.push(JSON.parse(text));
     } catch {
-      throw new SessionStoreError('corrupt', `${file}: line ${i + 1} is not JSON`);
+      throw new SessionStoreError('corrupt', `${file}: line ${line} is not JSON`);
     }
   }
   const [first, ...turns] = parsed as [Omit<SessionRecord, 'updatedAt' | 'status' | 'turns'> | undefined, ...TurnRecord[]];
@@ -127,49 +157,76 @@ async function entries(dir: string): Promise<string[]> {
   }
 }
 
-async function exists(file: string): Promise<boolean> {
-  try {
-    await stat(file);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
+/** What renaming a staged lock into place fails with while another writer holds the lock. */
+const HELD = new Set(['EEXIST', 'ENOTEMPTY', 'EPERM', 'ENOTDIR']);
 
 /**
- * Run `fn` holding `<file>.lock`, written with a unique owner token and renewed on `LOCK_REFRESH_MS`
- * while held. A lock older than 30 seconds, with no renewal, is taken to be left by a crashed writer.
- * Released only if it still carries this call's own token, so a reclaimed lock is never torn down
- * from under its new holder.
+ * Run `fn` holding `<file>.lock`: a directory holding one file, named by its holder's unique token.
+ * A writer stages that directory under its own name and renames it into place, which only one
+ * writer can do, so a held lock always carries its token. The holder touches its token every
+ * `LOCK_REFRESH_MS`; a token untouched for `LOCK_STALE_MS` was left by a crashed writer, and a
+ * waiter reclaims the lock by deleting that token (which only one waiter can do, and never to a
+ * newer holder's token, which has another name) and then the empty directory. Release deletes only
+ * the caller's own token, so a lock reclaimed from a stalled holder is never torn down by it.
  */
 export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
   const owner = randomUUID();
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    try {
-      await writeFile(lock, owner, { flag: 'wx' });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const age = await stat(lock).then((s) => Date.now() - s.mtimeMs, () => 0);
-      if (age > LOCK_STALE_MS) await rm(lock, { force: true });
-      else if (Date.now() > deadline) throw new SessionStoreError('conflict', `${file} is locked by another writer`);
-      else await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+  const staged = `${lock}.${owner}`;
+  const token = join(lock, owner);
+  await mkdir(staged);
+  await writeFile(join(staged, owner), '');
+  try {
+    await acquire(file, lock, staged);
+  } catch (error) {
+    await rm(staged, { recursive: true, force: true });
+    throw error;
   }
   const refresh = setInterval(() => {
-    readFile(lock, 'utf8')
-      .then((current) => (current === owner ? utimes(lock, new Date(), new Date()) : undefined))
-      .catch(() => {});
+    const now = new Date();
+    utimes(token, now, now).catch(() => {});
   }, LOCK_REFRESH_MS);
   refresh.unref();
   try {
     return await fn();
   } finally {
     clearInterval(refresh);
-    const current = await readFile(lock, 'utf8').catch(() => undefined);
-    if (current === owner) await rm(lock, { force: true });
+    // Gone when the lock was reclaimed: then the lock is another writer's, and is left alone.
+    const released = await unlink(token).then(() => true, () => false);
+    // Fails, as it should, once another writer has renamed its own lock into place.
+    if (released) await rmdir(lock).catch(() => {});
   }
+}
+
+async function acquire(file: string, lock: string, staged: string): Promise<void> {
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      await rename(staged, lock);
+      return;
+    } catch (error) {
+      if (!HELD.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    }
+    const cleared = await reclaim(lock);
+    if (Date.now() > deadline) throw new SessionStoreError('conflict', `${file} is locked by another writer`);
+    if (!cleared) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** Clear what a crashed writer left in `lock`: a stale token, or an empty directory. True when the lock may now be free. */
+async function reclaim(lock: string): Promise<boolean> {
+  let tokens: string[];
+  try {
+    tokens = await readdir(lock);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+  let cleared = tokens.length === 0;
+  for (const name of tokens) {
+    const age = await stat(join(lock, name)).then((s) => Date.now() - s.mtimeMs, () => 0);
+    if (age > LOCK_STALE_MS && (await unlink(join(lock, name)).then(() => true, () => false))) cleared = true;
+  }
+  // A held lock is never empty, so this only ever removes a lock its holder has left.
+  if (cleared) await rmdir(lock).catch(() => {});
+  return cleared;
 }

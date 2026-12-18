@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any
 
 from agentspec import Diagnostic, FileContent, knowledge_validator, validate_issues
@@ -133,10 +133,11 @@ def resolve_knowledge(state: ResolveState, knowledge: Any) -> list[KnowledgeSpec
     return out
 
 
-def agent_hash(file: str | None, doc: Any) -> str:
-    """The content hash of the agent file, or of a document's canonical JSON when it did not come from disk."""
-    if file is not None:
-        data = Path(file).read_bytes()
+def agent_hash(source: bytes | None, doc: Any) -> str:
+    """The content hash of the agent file, from the very bytes that were parsed (never a second read,
+    which could see a newer file), or of a document's canonical JSON when it did not come from disk."""
+    if source is not None:
+        data = source
     else:
         data = json.dumps(_canonical(doc), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return f"sha256-{hashlib.sha256(data).hexdigest()}"

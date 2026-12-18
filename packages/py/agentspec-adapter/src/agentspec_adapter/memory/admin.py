@@ -6,9 +6,10 @@ import uuid
 from typing import TYPE_CHECKING
 
 from ..bindings import fill_deep
+from ..clock import utc_now
 from ..handlers import SessionInfo
 from ..policy import Policy
-from .sources import check_memory_scope
+from .sources import recallable
 from .types import Identity, MemoryItem, MemoryProvider, MemoryRequest, ScopeKey
 
 if TYPE_CHECKING:
@@ -25,13 +26,14 @@ class MemoryOwner(Identity, total=False):
 async def list_memories(agent: ResolvedAgent, options: AgentOptions, owner: MemoryOwner) -> dict[str, list[MemoryItem]]:
     """Every item the agent's memories hold for an owner, by memory.
 
-    A recall like any other: `after_recall` runs per memory, and a denied memory's items are withheld.
+    A recall like any other: only items within the memory's retention (by the agent's clock) are
+    shown, `after_recall` runs per memory, and a denied memory's items are withheld.
     """
     out: dict[str, list[MemoryItem]] = {}
     policy = _admin_policy(agent, options)
     for name, provider_name, provider, request in _owned(agent, options, owner):
-        items = await provider.list(request)
-        check_memory_scope(name, provider_name, request.scope, items)
+        now = options.now() if options.now is not None else utc_now()
+        items = recallable(name, provider_name, request, await provider.list(request), now)
         decision = await policy.evaluate("after_recall", {"items": [item.text for item in items], "scope": request.scope.scope}, memory=name)
         out[name] = items if decision.verdict == "allow" else []
     return out

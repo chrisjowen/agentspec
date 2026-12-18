@@ -50,6 +50,18 @@ export function checkMemoryScope(memoryName: string, providerName: string, scope
   }
 }
 
+/**
+ * What a recall may deliver of the items a provider returned for `request`: each checked to belong
+ * to the requested scope ({@link checkMemoryScope}), and none older than the memory's retention by
+ * `now`. Session recall and the administrative `memories()` both use it, so an expired item is
+ * never shown either way.
+ */
+export function recallable(memoryName: string, providerName: string, request: MemoryRequest, items: MemoryItem[], now: Date): MemoryItem[] {
+  checkMemoryScope(memoryName, providerName, request.scope, items);
+  const at = now.getTime();
+  return items.filter((item) => request.retentionMs === undefined || at - Date.parse(item.createdAt) <= request.retentionMs);
+}
+
 export interface SourcesContext {
   agent: ResolvedAgent;
   handlers: HandlerRegistry;
@@ -75,6 +87,8 @@ export class SessionSources {
   readonly #now: () => Date;
   /** Ids of memories written since the last {@link drainWrites}. */
   #written: string[] = [];
+  /** `write: auto` facts a guard refused, by memory, as notice lines for the next turn's input. */
+  #refused = new Map<string, string[]>();
 
   constructor(ctx: SourcesContext) {
     this.#ctx = ctx;
@@ -142,10 +156,13 @@ export class SessionSources {
   /**
    * The turn's input with what `read: auto` memories and `search: auto` sources recall for it,
    * memories then knowledge in written order, each in a section naming its source, ahead of
-   * the input. Recalled text never joins the system prompt.
+   * the input. Recalled text never joins the system prompt. Ahead of those, once, a
+   * `<memory-write-denied>` section per memory for each `write: auto` fact a guard refused
+   * since the last turn, so the model is told it was not stored.
    */
   async augment(input: string): Promise<string> {
-    const sections: string[] = [];
+    const sections = [...this.#refused].map(([name, lines]) => `<memory-write-denied source="memory:${name}">\n${lines.join('\n')}\n</memory-write-denied>`);
+    this.#refused = new Map();
     for (const memory of this.#ctx.agent.memory) {
       if (memory.read !== 'auto') continue;
       const result = await this.recall(memory, input, memory.topK);
@@ -159,12 +176,18 @@ export class SessionSources {
     return sections.length === 0 ? input : `${sections.join('\n')}\n\n${input}`;
   }
 
-  /** `write: auto`: ask each such memory's provider for the facts worth keeping, and write each one through the guards. */
+  /**
+   * `write: auto`: ask each such memory's provider for the facts worth keeping, and write each one
+   * through the guards. A refused fact is not stored; the model is told with the next turn's input.
+   */
   async extract(input: string, response: string): Promise<void> {
     for (const memory of this.#ctx.agent.memory) {
       if (memory.write !== 'auto') continue;
       const provider = this.#provider(memory);
-      for (const text of await provider.extract!({ ...this.#request(memory), input, response })) await this.remember(memory, text);
+      for (const text of await provider.extract!({ ...this.#request(memory), input, response })) {
+        const result = await this.remember(memory, text);
+        if (!result.ok) this.#refused.set(memory.name, [...(this.#refused.get(memory.name) ?? []), `- ${text}: ${result.reason}`]);
+      }
     }
   }
 
@@ -173,9 +196,7 @@ export class SessionSources {
     const request = this.#request(memory);
     limit = Math.max(0, limit);
     const items = await this.#provider(memory).recall({ ...request, query, limit });
-    checkMemoryScope(memory.name, memory.provider, request.scope, items);
-    const now = this.#now().getTime();
-    const kept = items.filter((item) => memory.retentionMs === undefined || now - Date.parse(item.createdAt) <= memory.retentionMs).slice(0, limit);
+    const kept = recallable(memory.name, memory.provider, request, items, this.#now()).slice(0, limit);
     const decision = await this.#ctx.policy.evaluate('after_recall', { query, items: kept.map((item) => item.text), scope: request.scope.scope }, { memory: memory.name });
     return decision.verdict === 'allow' ? { ok: true, value: kept } : { ok: false, reason: decision.reason ?? 'denied' };
   }

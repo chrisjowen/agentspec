@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import errno
 import json
 import os
+import shutil
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable
@@ -32,13 +35,18 @@ LOCK_STALE_S = 30.0
 LOCK_WAIT_S = 10.0
 LOCK_REFRESH_S = 10.0
 
+#: The folder of id reservations. `@` is always percent-encoded in an agent's folder name, so no agent's folder can be it.
+_IDS = "@ids"
+
 
 class FileSessionStore:
     """Keeps each session as a JSON Lines file, `<dir>/<agent>/<id>.jsonl` (names percent-encoded).
 
-    The first line is the session record, each further line one turn. A turn is one appended
-    line; writers take `<file>.lock` (created exclusively) around each append, so concurrent
-    processes keep turns in order. A last line cut short by a crash is ignored on load.
+    The first line is the session record, each further line one turn. `<dir>/@ids/<id>`, created
+    exclusively and holding the agent's name, reserves an id across agents, so two agents can never
+    both take one id and a session is found without searching. A turn is one appended line; writers
+    hold `<file>.lock` around each append, so concurrent processes keep turns in order. A last line
+    cut short by a crash is ignored on load.
     """
 
     durable = True
@@ -49,17 +57,25 @@ class FileSessionStore:
 
     async def create(self, session: NewSession) -> SessionRecord:
         id = session.get("id") or str(uuid.uuid4())
-        if self._find(id) is not None:
-            raise SessionStoreError("conflict", f"session {id} already exists")
         at = iso(self._now())
         rest = {k: copy.deepcopy(v) for k, v in session.items() if k != "id"}
         record: SessionRecord = {**rest, "version": 1, "id": id, "createdAt": at, "updatedAt": at, "status": "active", "turns": 0}
-        (self.dir / encode_component(session["agent"])).mkdir(parents=True, exist_ok=True)
+        (self.dir / _IDS).mkdir(parents=True, exist_ok=True)
         try:
+            with self._reservation(id).open("x", encoding="utf-8", newline="") as out:
+                out.write(session["agent"])
+        except FileExistsError:
+            raise SessionStoreError("conflict", f"session {id} already exists") from None
+        try:
+            (self.dir / encode_component(session["agent"])).mkdir(parents=True, exist_ok=True)
             with self._file(session["agent"], id).open("x", encoding="utf-8", newline="") as out:
                 out.write(dumps(_header(record)) + "\n")
         except FileExistsError:
             raise SessionStoreError("conflict", f"session {id} already exists") from None
+        except BaseException:
+            # Give the id back: no session was stored under it.
+            self._reservation(id).unlink(missing_ok=True)
+            raise
         return record
 
     async def append_turn(self, id: str, turn: TurnRecord) -> None:
@@ -82,12 +98,18 @@ class FileSessionStore:
 
     async def load(self, id: str) -> StoredSession | None:
         file = self._find(id)
-        return None if file is None else _read_session(file, id)
+        if file is None:
+            return None
+        try:
+            return _read_session(file, id)
+        except FileNotFoundError:
+            # A reservation whose session was never written (a crash between the two) holds no session.
+            return None
 
     async def list(self, *, agent: str | None = None, before: str | None = None, limit: int | None = None) -> list[SessionRecord]:
         records: list[SessionRecord] = []
         for folder in _entries(self.dir):
-            if agent is not None and folder != encode_component(agent):
+            if folder == _IDS or (agent is not None and folder != encode_component(agent)):
                 continue
             for name in _entries(self.dir / folder):
                 if name.endswith(".jsonl"):
@@ -99,18 +121,25 @@ class FileSessionStore:
         if file is None:
             return
         async with hold_lock(file):
+            # Only this lock's holder frees a reservation naming this agent, so it is checked again here:
+            # another delete may have freed it, and another agent taken the id, while this one waited.
+            if self._find(id) != file:
+                return
             file.unlink(missing_ok=True)
+            self._reservation(id).unlink(missing_ok=True)
 
     def _file(self, agent: str, id: str) -> Path:
         return self.dir / encode_component(agent) / f"{encode_component(id)}.jsonl"
 
+    def _reservation(self, id: str) -> Path:
+        return self.dir / _IDS / encode_component(id)
+
     def _find(self, id: str) -> Path | None:
-        name = f"{encode_component(id)}.jsonl"
-        for folder in _entries(self.dir):
-            file = self.dir / folder / name
-            if file.exists():
-                return file
-        return None
+        """The file of session `id`, from its reservation, or None when no agent holds the id."""
+        try:
+            return self._file(self._reservation(id).read_text(encoding="utf-8"), id)
+        except FileNotFoundError:
+            return None
 
 
 def _header(record: SessionRecord) -> dict[str, Any]:
@@ -119,13 +148,15 @@ def _header(record: SessionRecord) -> dict[str, Any]:
 
 
 def _read_session(file: Path, id: str) -> StoredSession:
-    lines = file.read_text(encoding="utf-8").split("\n")
-    # Everything before the last newline is complete; anything after it is a torn write.
-    complete = [line for line in lines[:-1] if line.strip() != ""]
+    data = file.read_bytes()
+    # Everything before the last newline is complete; anything after it is a torn write, which may
+    # stop part-way through a character, so lines are split as bytes and only complete ones decoded.
     parsed: list[Any] = []
-    for i, line in enumerate(complete):
+    for i, line in enumerate(data.split(b"\n")[:-1]):
         try:
-            parsed.append(json.loads(line))
+            text = line.decode("utf-8")
+            if text.strip() != "":
+                parsed.append(json.loads(text))
         except ValueError:
             raise SessionStoreError("corrupt", f"{file}: line {i + 1} is not JSON") from None
     first = parsed[0] if parsed else None
@@ -142,59 +173,95 @@ def _entries(directory: Path) -> list[str]:
         return []
 
 
-def read_lock(lock: str) -> str | None:
-    try:
-        with open(lock, encoding="utf-8") as current:
-            return current.read()
-    except FileNotFoundError:
-        return None
+#: What renaming a staged lock into place fails with while another writer holds the lock.
+_HELD = {errno.EEXIST, errno.ENOTEMPTY, errno.EPERM, errno.ENOTDIR}
 
 
 @contextlib.asynccontextmanager
 async def hold_lock(file: Path) -> AsyncIterator[None]:
-    """Hold `<file>.lock`, written with a unique owner token and renewed every `LOCK_REFRESH_S`
-    while held. A lock older than 30 seconds, with no renewal, is taken to be left by a crashed
-    writer. Released only if it still carries this call's own token, so a reclaimed lock is never
-    torn down from under its new holder.
+    """Hold `<file>.lock`: a directory holding one file, named by its holder's unique token.
+
+    A writer stages that directory under its own name and renames it into place, which only one
+    writer can do, so a held lock always carries its token. The holder touches its token every
+    `LOCK_REFRESH_S` from a thread of its own, so a critical section that blocks the event loop
+    keeps its lock; a token untouched for `LOCK_STALE_S` was left by a crashed writer, and a waiter
+    reclaims the lock by deleting that token (which only one waiter can do, and never to a newer
+    holder's token, which has another name) and then the empty directory. Release deletes only the
+    caller's own token, so a lock reclaimed from a stalled holder is never torn down by it.
     """
     lock = f"{file}.lock"
     owner = uuid.uuid4().hex
-    deadline = time.monotonic() + LOCK_WAIT_S
-    while True:
-        try:
-            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            try:
-                os.write(fd, owner.encode("utf-8"))
-            finally:
-                os.close(fd)
-            break
-        except FileExistsError:
-            try:
-                age = time.time() - os.stat(lock).st_mtime
-            except OSError:
-                age = 0.0
-            if age > LOCK_STALE_S:
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(lock)
-            elif time.monotonic() > deadline:
-                raise SessionStoreError("conflict", f"{file} is locked by another writer") from None
-            else:
-                await asyncio.sleep(0.01)
-
-    async def renew() -> None:
-        while True:
-            await asyncio.sleep(LOCK_REFRESH_S)
-            if read_lock(lock) == owner:
-                with contextlib.suppress(FileNotFoundError):
-                    os.utime(lock, None)
-
-    task = asyncio.ensure_future(renew())
+    staged = f"{lock}.{owner}"
+    token = os.path.join(lock, owner)
+    os.mkdir(staged)
+    open(os.path.join(staged, owner), "x").close()
+    try:
+        await _acquire(file, lock, staged)
+    except BaseException:
+        shutil.rmtree(staged, ignore_errors=True)
+        raise
+    stop = threading.Event()
+    renewer = threading.Thread(target=_renew, args=(token, stop), name=f"agentspec-lock-{owner}", daemon=True)
+    renewer.start()
     try:
         yield
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-        if read_lock(lock) == owner:
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(lock)
+        stop.set()
+        renewer.join()
+        _release(lock, token)
+
+
+def _renew(token: str, stop: threading.Event) -> None:
+    while not stop.wait(LOCK_REFRESH_S):
+        with contextlib.suppress(OSError):
+            os.utime(token, None)
+
+
+def _release(lock: str, token: str) -> None:
+    try:
+        os.remove(token)
+    except OSError:
+        # Gone when the lock was reclaimed: then the lock is another writer's, and is left alone.
+        return
+    # Fails, as it should, once another writer has renamed its own lock into place.
+    with contextlib.suppress(OSError):
+        os.rmdir(lock)
+
+
+async def _acquire(file: Path, lock: str, staged: str) -> None:
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        try:
+            os.rename(staged, lock)
+            return
+        except OSError as error:
+            if error.errno not in _HELD:
+                raise
+        cleared = _reclaim(lock)
+        if time.monotonic() > deadline:
+            raise SessionStoreError("conflict", f"{file} is locked by another writer")
+        if not cleared:
+            await asyncio.sleep(0.01)
+
+
+def _reclaim(lock: str) -> bool:
+    """Clear what a crashed writer left in `lock`: a stale token, or an empty directory. True when the lock may now be free."""
+    try:
+        tokens = os.listdir(lock)
+    except OSError as error:
+        return error.errno == errno.ENOENT
+    cleared = not tokens
+    for name in tokens:
+        try:
+            age = time.time() - os.stat(os.path.join(lock, name)).st_mtime
+        except OSError:
+            age = 0.0
+        if age > LOCK_STALE_S:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(lock, name))
+                cleared = True
+    # A held lock is never empty, so this only ever removes a lock its holder has left.
+    if cleared:
+        with contextlib.suppress(OSError):
+            os.rmdir(lock)
+    return cleared

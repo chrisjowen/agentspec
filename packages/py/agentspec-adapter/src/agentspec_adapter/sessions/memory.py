@@ -21,17 +21,12 @@ from .types import (
 
 
 class MemorySessionStore:
-    """Keeps sessions in process memory. Not durable.
-
-    It holds at most `max_sessions` (default 1000); creating one more drops the least recently updated.
-    """
+    """Keeps sessions in process memory. Not durable."""
 
     durable = False
 
-    def __init__(self, *, now: Callable[[], datetime] | None = None, max_sessions: int = 1000) -> None:
+    def __init__(self, *, now: Callable[[], datetime] | None = None) -> None:
         self._now = now or utc_now
-        self._max = max_sessions
-        #: Dict order is recency order: the least recently updated session first.
         self._sessions: dict[str, StoredSession] = {}
 
     async def create(self, session: NewSession) -> SessionRecord:
@@ -41,8 +36,6 @@ class MemorySessionStore:
         at = iso(self._now())
         record: SessionRecord = {**copy.deepcopy(session), "version": 1, "id": id, "createdAt": at, "updatedAt": at, "status": "active", "turns": 0}
         self._sessions[id] = StoredSession(record, [])
-        while len(self._sessions) > self._max:
-            del self._sessions[next(iter(self._sessions))]
         return copy.deepcopy(record)
 
     async def append_turn(self, id: str, turn: TurnRecord) -> None:
@@ -52,8 +45,6 @@ class MemorySessionStore:
         if check_append(id, stored.turns, turn) == "retry":
             return
         turns = [*stored.turns, copy.deepcopy(turn)]
-        # Move the session to the end: it is now the most recently updated.
-        del self._sessions[id]
         self._sessions[id] = StoredSession(with_turns(stored.session, turns), turns)
 
     async def load(self, id: str) -> StoredSession | None:

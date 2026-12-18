@@ -59,6 +59,17 @@ export function runSessionStoreConformance(target: SessionStoreTarget): void {
       await assert.rejects(store.create({ id: 'fixed id/1', agent: 'other', params: {} }), rejectsWith('conflict'));
     });
 
+    it('creates only one of two sessions given the same id at once, by different agents', async () => {
+      const store = await target.open();
+      const results = await Promise.allSettled(['alpha', 'beta'].map((agent) => store.create({ id: 'raced', agent, params: {} })));
+      const created = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+      assert.equal(created.length, 1, 'exactly one create succeeds');
+      assert.ok(results.some((r) => r.status === 'rejected' && rejectsWith('conflict')(r.reason)), 'the other is a conflict');
+      await store.appendTurn('raced', turnRecord(0));
+      assert.equal((await store.load('raced'))!.session.agent, created[0]!.agent);
+      assert.deepEqual((await store.list()).filter((s) => s.id === 'raced').map((s) => s.agent), [created[0]!.agent]);
+    });
+
     it('appends idempotently by turn index and refuses a turn out of order', async () => {
       const store = await target.open();
       const { id } = await store.create({ agent: 'desk', params: {} });
@@ -66,6 +77,19 @@ export function runSessionStoreConformance(target: SessionStoreTarget): void {
       await store.appendTurn(id, turnRecord(0));
       await assert.rejects(store.appendTurn(id, turnRecord(0, { output: 'different' })), rejectsWith('conflict'));
       await assert.rejects(store.appendTurn(id, turnRecord(2)), rejectsWith('conflict'));
+      assert.equal((await store.load(id))!.turns.length, 1);
+    });
+
+    it('takes a retried turn with its object members in another order as the same turn, but not reordered array items', async () => {
+      const store = await target.open();
+      const { id } = await store.create({ agent: 'desk', params: {} });
+      const call = { tool: 'look', args: { query: 'q', options: { limit: 2, tags: ['a', 'b'] } }, verdict: 'allow' as const };
+      await store.appendTurn(id, turnRecord(0, { toolCalls: [call] }));
+      const reordered = Object.fromEntries(Object.entries(turnRecord(0)).reverse()) as unknown as TurnRecord;
+      reordered.toolCalls = [{ verdict: 'allow', args: { options: { tags: ['a', 'b'], limit: 2 }, query: 'q' }, tool: 'look' }];
+      await store.appendTurn(id, reordered);
+      reordered.toolCalls = [{ ...call, args: { ...call.args, options: { limit: 2, tags: ['b', 'a'] } } }];
+      await assert.rejects(store.appendTurn(id, reordered), rejectsWith('conflict'));
       assert.equal((await store.load(id))!.turns.length, 1);
     });
 
@@ -105,6 +129,11 @@ export function runSessionStoreConformance(target: SessionStoreTarget): void {
       await store.delete(id);
       assert.equal(await store.load(id), undefined);
       assert.ok(!(await store.list()).some((s) => s.id === id));
+      // A deleted id is free again, for any agent.
+      await store.create({ id: 'reused', agent: 'desk', params: {} });
+      await store.delete('reused');
+      await store.create({ id: 'reused', agent: 'other', params: {} });
+      assert.equal((await store.load('reused'))!.session.agent, 'other');
     });
 
     it('keeps turns in order when they are appended at once', async () => {

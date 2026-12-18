@@ -30,6 +30,8 @@ export class ScriptedModel {
   readonly seen: string[] = [];
   /** System prompts the model was given. */
   readonly systemPrompts: string[] = [];
+  /** Prior exchanges a resumed session's model was given as messages (each input, then its output). */
+  readonly history: string[] = [];
   /** Skills the harness made visible to the model. */
   readonly skills = new Set<string>();
 
@@ -58,6 +60,11 @@ export class ScriptedModel {
 
   sawSystemPrompt(text: string): void {
     if (!this.systemPrompts.includes(text)) this.systemPrompts.push(text);
+  }
+
+  /** A harness seeded a session's model with a prior exchange. */
+  sawHistory(input: string, output: string): void {
+    this.history.push(input, output);
   }
 
   sawSkill(name: string): void {

@@ -532,8 +532,8 @@
           "enum": ["user", "agent", "crew", "tenant", "session"]
         },
         "read": {
-          "description": "auto: relevant memories are recalled into the turn before the model runs; tool: the model calls recall_<name>; none: never read. Default tool.",
-          "enum": ["auto", "tool", "none"]
+          "description": "auto: relevant memories are recalled into the turn before the model runs; tool: the model calls recall_<name>. Default tool.",
+          "enum": ["auto", "tool"]
         },
         "write": {
           "description": "tool: the model calls remember_<name>; auto: the runtime extracts facts after each turn; none: never written. Default none.",

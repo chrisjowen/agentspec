@@ -47,6 +47,8 @@ class ScriptedModel:
     seen: list[str] = field(default_factory=list)
     #: System prompts the model was given.
     system_prompts: list[str] = field(default_factory=list)
+    #: Prior exchanges a resumed session's model was given as messages (each input, then its output).
+    history: list[str] = field(default_factory=list)
     #: Skills the harness made visible to the model.
     skills: set[str] = field(default_factory=set)
 
@@ -80,6 +82,10 @@ class ScriptedModel:
     def saw_system_prompt(self, text: str) -> None:
         if text not in self.system_prompts:
             self.system_prompts.append(text)
+
+    def saw_history(self, text: str, output: str) -> None:
+        """A harness seeded a session's model with a prior exchange."""
+        self.history.extend([text, output])
 
     def saw_skill(self, name: str) -> None:
         self.skills.add(name)

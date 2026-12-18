@@ -36,7 +36,7 @@ Each entry under `memory` names one memory (`^[a-z][a-z0-9_]{0,47}$`), bound to 
 | --- | --- |
 | `provider` | Required. A memory provider the runtime registers. An unknown provider is a load error. |
 | `scope` | Required. `user`, `tenant`, `crew`, `agent` or `session`: whose memory it is. |
-| `read` | `auto` recalls relevant items into each turn; `tool` (the default) gives the model `recall_<name>(query, limit)`; `none` never reads. |
+| `read` | `auto` recalls relevant items into each turn; `tool` (the default) gives the model `recall_<name>(query, limit)`. |
 | `write` | `tool` gives the model `remember_<name>(text)`; `auto` asks the provider to extract facts after each turn; `none` (the default) never writes. |
 | `retention` | How long an item is kept, e.g. `12h` or `180d`. Enforced: older items are never recalled. |
 | `top_k` | At most this many items per recall (1–50, default 5). |
@@ -130,9 +130,13 @@ handlers:
 In the reference adapters a host registers them on the same registry as its handlers. `InMemoryMemoryProvider`, `FileMemoryProvider` and `InMemoryKnowledgeProvider` ship in the core packages; a provider over mem0, Docket, pgvector or an MCP server implements the small `MemoryProvider` or `KnowledgeProvider` interface:
 
 ```ts
+// Everything examples/memory-desk/config.yaml names: unregistered, the agent fails to load.
 const handlers = new HandlerRegistry()
-  .memory('mem0', myMem0Provider, { schema: { type: 'object', properties: { collection: { type: 'string' } } } })
-  .knowledge('docket', myDocketSearch);
+  .memory('mem0', myMem0Provider, { schema: { type: 'object', properties: { collection: { type: 'string' } } } }) // memory customer
+  .memory('docket', myDocketMemory)        // memory team_notes
+  .knowledge('docket', myDocketSearch)     // knowledge handbook
+  .guard('redact-pii', redactPii)          // before_memory_write on customer
+  .hook('audit-log', auditLog);            // after_recall
 const agent = await createAgent('examples/memory-desk/config.yaml', { adapter, handlers, sessions: new FileSessionStore('.sessions') });
 
 const session = await agent.startSession({ identity: { user: 'u-123', tenant: 'acme' } });

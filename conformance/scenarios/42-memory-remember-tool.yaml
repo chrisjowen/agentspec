@@ -4,7 +4,7 @@ agent:
   name: conformance
   prompt: Help the customer.
   memory:
-    customer: { provider: fake, scope: user, read: none, write: tool }
+    customer: { provider: fake, scope: user, read: tool, write: tool }
   hooks:
     before_memory_write: [{ handler: record }]
 session:

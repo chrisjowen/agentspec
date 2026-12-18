@@ -29,7 +29,11 @@ export interface SourceExpectations {
   /** Strings some input the harness was sent must contain (recalled memory and knowledge arrive with the input). */
   harness_inputs_contain?: string[];
   harness_inputs_do_not_contain?: string[];
-  /** Strings a resumed session must have shown the harness: in the history it was seeded with, or a system prompt. */
+  /**
+   * Strings a resumed session must have shown the model, as the fake model reports it received
+   * them: in the prior messages a native harness seeded it with, or in a system prompt (where the
+   * core puts the stored turns for a harness that resumes by emulation).
+   */
   history_seen?: string[];
   /** How many turns the store holds for the session afterwards. */
   stored_turns?: number;
@@ -42,7 +46,6 @@ export interface FakeSources {
   /** The session store for one agent instance: the same object every time for `memory`, reopened from disk for `file`. */
   store(): SessionStore;
   inputs: string[];
-  history: string[];
 }
 
 /**
@@ -77,11 +80,10 @@ export function registerFakeSources(handlers: HandlerRegistry, scenario: SourceS
     memory,
     store: () => (scenario.store === 'file' ? new FileSessionStore(dir) : shared),
     inputs: [],
-    history: [],
   };
 }
 
-/** The adapter, with every input its sessions are sent and every history they are seeded with recorded. */
+/** The adapter, with every input its sessions are sent recorded. */
 export function watchHarness(adapter: HarnessAdapter, sources: FakeSources): HarnessAdapter {
   return {
     id: adapter.id,
@@ -89,7 +91,6 @@ export function watchHarness(adapter: HarnessAdapter, sources: FakeSources): Har
     crew: adapter.crew,
     prepare: (agent) => adapter.prepare(agent),
     async createSession(plan) {
-      for (const turn of plan.history) sources.history.push(turn.input, turn.output);
       const session = await adapter.createSession(plan);
       return {
         send: (input) => {
@@ -102,7 +103,8 @@ export function watchHarness(adapter: HarnessAdapter, sources: FakeSources): Har
   };
 }
 
-export async function checkSourceExpectations(expected: SourceExpectations, sources: FakeSources, agent: Agent, sessionId: string, systemPrompts: string[]): Promise<void> {
+/** `shown` is everything the fake model reports it was given: prior messages and system prompts. */
+export async function checkSourceExpectations(expected: SourceExpectations, sources: FakeSources, agent: Agent, sessionId: string, shown: string[]): Promise<void> {
   if (expected.memory_stored) {
     assert.deepEqual(
       sources.memory.all().map((item) => `${item.memory}:${item.scope.scope}/${item.scope.id}: ${item.text}`),
@@ -113,8 +115,8 @@ export async function checkSourceExpectations(expected: SourceExpectations, sour
   const inputs = sources.inputs.join('\n---\n');
   for (const text of expected.harness_inputs_contain ?? []) assert.ok(inputs.includes(text), `an input to the harness should contain "${text}"; got:\n${inputs}`);
   for (const text of expected.harness_inputs_do_not_contain ?? []) assert.ok(!inputs.includes(text), `no input to the harness should contain "${text}"; got:\n${inputs}`);
-  const shown = [...sources.history, ...systemPrompts].join('\n');
-  for (const text of expected.history_seen ?? []) assert.ok(shown.includes(text), `the resumed session should have shown "${text}"; history and prompts:\n${shown}`);
+  const seen = shown.join('\n');
+  for (const text of expected.history_seen ?? []) assert.ok(seen.includes(text), `the resumed session should have shown "${text}"; the model was given:\n${seen}`);
   if (expected.stored_turns !== undefined || expected.stored_does_not_contain) {
     const stored = await agent.sessions.load(sessionId);
     assert.ok(stored, `session ${sessionId} should be stored`);

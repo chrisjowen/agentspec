@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SessionPlan } from '../src/adapter.ts';
+import { MemorySessionStore } from '../src/sessions/memory.ts';
 import type { AgentContext } from '../src/workflow/runtime.ts';
 import { crewOf, fakeHarness, humans, ITEMS, SUPERVISOR, TOOL } from './workflow-helpers.ts';
 
@@ -81,5 +82,43 @@ workflows:
     const sessions = seen.filter((c) => c.key !== '');
     assert.deepEqual(sessions.map((c) => [c.key, c.cwd]).sort(), [['a', '/tmp/a'], ['b', '/tmp/b']]);
     assert.ok(a.costUsd > 0);
+  });
+
+  it('never shares a session, or its crew memory identity, between two instances using the same template key', async () => {
+    const sessions = new MemorySessionStore();
+    const byPlan: string[] = [];
+    const crew = await crewOf(
+      `${SUPERVISOR}templates: { worker: { agent: file:./worker.yaml } }
+session: { durable: false, retention: 30d }
+commands:
+${ITEMS}workflows:
+  work:
+    key: "{{input.id}}"
+    stages:
+      - { id: one, do: template:worker, key: shared, prompt: "first {{input.id}}", as: one }
+      - { id: two, do: template:worker, key: shared, prompt: "second {{input.id}}", as: two }
+`,
+      {
+        sessions,
+        adapter: fakeHarness((input, plan) => {
+          byPlan.push(`${plan.sessionId} ${input}`);
+          return 'done';
+        }),
+      },
+    );
+    const [a, b] = await Promise.all([crew.run('work', { id: 'a' }), crew.run('work', { id: 'b' })]);
+    assert.equal(a.status, 'done', a.error);
+    assert.equal(b.status, 'done', b.error);
+    const stored = await sessions.list();
+    assert.equal(stored.length, 2, 'one session per instance');
+    assert.deepEqual(stored.map((s) => s.identity?.crew).sort(), ['test/work/a', 'test/work/b']);
+    for (const record of stored) {
+      const { turns } = (await sessions.load(record.id))!;
+      const id = record.identity!.crew!.slice(-1);
+      assert.deepEqual(turns.map((t) => t.input), [`first ${id}`, `second ${id}`], 'each instance talks only to its own session');
+      // The crew's session.retention, as the worker's own file sets none.
+      assert.equal(record.retention, '30d');
+    }
+    assert.equal(new Set(byPlan.map((line) => line.split(' ')[0])).size, 2);
   });
 });

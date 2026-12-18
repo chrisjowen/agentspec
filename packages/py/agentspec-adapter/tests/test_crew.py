@@ -11,10 +11,14 @@ from agentspec_adapter import (
     BindingError,
     CrewEvent,
     CrewLimitError,
+    GuardDecision,
+    HandlerRegistry,
     HarnessTurn,
     McpCallResult,
     McpTool,
+    MemorySessionStore,
     PatternRegistry,
+    PolicyEvent,
     RemoteAgentError,
     RemoteOptions,
     RemoteSpec,
@@ -390,3 +394,59 @@ async def test_crew_target_sees_a_members_otel_endpoint(tmp_path: Path) -> None:
     crew_target = next((t for t in seen if t.kind == "crew"), None)
     assert crew_target is not None, f"no crew target in {[t.kind for t in seen]}"
     assert crew_target.blocks["otel"]["endpoint"] == "${secret:OTLP_URL}"
+
+
+async def test_stores_a_native_delegates_session_and_each_delegation_with_the_crews_retention(tmp_path: Path) -> None:
+    (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: You are lead.\nsession: { retention: 1d }\n")
+    (tmp_path / "helper.yaml").write_text(
+        "spec: agent/v1\nname: helper\nprompt: You are helper.\n"
+        "hooks:\n  on_session_start: [{ handler: record }]\n  on_session_end: [{ handler: record }]\n"
+        "guards:\n  before_response: [{ handler: no-secret }]\n"
+    )
+    path = tmp_path / "crew.yaml"
+    crew_doc = {
+        "spec": "crew/v1",
+        "name": "test-crew",
+        "pattern": "orchestrator@1",
+        "members": {"lead": {"agent": "file:./lead.yaml"}, "helper": {"agent": "file:./helper.yaml"}},
+        "orchestrator": {"lead": "lead", "mode": "native"},
+        "session": {"retention": "7d"},
+    }
+    path.write_text(json.dumps(crew_doc))
+    model = ScriptedModel()
+    model.push(
+        [
+            {"tool_calls": [{"name": "helper", "args": {"prompt": "task one"}}]},
+            {"text": "answer one"},
+            {"tool_calls": [{"name": "helper", "args": {"prompt": "task two"}}]},
+            {"text": "the secret"},
+            {"text": "Done."},
+        ]
+    )
+    events: list[str] = []
+
+    def record(event: PolicyEvent, _config: dict[str, Any]) -> None:
+        events.append(f"{event.name} resumed={event.data.get('resumed')}")
+
+    def no_secret(event: PolicyEvent, _config: dict[str, Any]) -> GuardDecision:
+        return GuardDecision("deny", "no secrets") if "secret" in str(event.data.get("response") or "") else GuardDecision("allow")
+
+    handlers = HandlerRegistry().hook("record", record).guard("no-secret", no_secret)
+    sessions = MemorySessionStore()
+    crew = await create_crew(path, CostlyAdapter(model), registry=REGISTRY, handlers=handlers, sessions=sessions)
+    result = await crew.run("Go")
+    assert result.text == "Done."
+    assert events == ["on_session_start resumed=False", "on_session_end resumed=False"]
+    [helper] = await sessions.list(agent="helper")
+    assert helper.get("retention") == "7d", "the crew's retention, as the helper sets none"
+    stored = await sessions.load(helper["id"])
+    assert stored is not None
+    assert [(t["index"], t["input"], t["status"], t.get("output") or t.get("reason")) for t in stored.turns] == [
+        (0, "task one", "ok", "answer one"),
+        (1, "task two", "withheld", "no secrets"),
+    ]
+    [lead] = await sessions.list(agent="lead")
+    assert lead.get("retention") == "1d", "a member's own retention wins over the crew's"
+    assert helper.get("identity") == lead.get("identity") and (helper.get("identity") or {}).get("crew")
+    lead_turns = await sessions.load(lead["id"])
+    assert lead_turns is not None and lead_turns.turns[0].get("costUsd") == 0.75

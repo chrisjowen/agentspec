@@ -1,0 +1,27 @@
+description: A write-auto fact before_memory_write denies is not stored, and the model is told with the next turn's input, in a section naming the memory.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Help the customer.
+  memory:
+    notes: { provider: fake, scope: user, read: tool, write: auto }
+  guards:
+    before_memory_write:
+      - { handler: deny-on, with: { reason: no street addresses }, match: { memory: notes } }
+  hooks:
+    before_memory_write: [{ handler: record }]
+session:
+  identity: { user: u1 }
+turns:
+  - input: "remember: Lives at 1 Main Street.\nHello."
+    model:
+      - text: Hi.
+    expect: { status: ok, text: Hi. }
+  - input: What do you know about me?
+    model:
+      - text: Nothing kept.
+    expect: { status: ok, text: Nothing kept. }
+expect:
+  records: [before_memory_write:notes=deny]
+  memory_stored: []
+  harness_inputs_contain: ['<memory-write-denied source="memory:notes">', '- Lives at 1 Main Street.: no street addresses', 'What do you know about me?']

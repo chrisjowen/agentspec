@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { schemaIssues, validateKnowledgeSchema } from 'agentspec';
 import { decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
@@ -116,8 +115,11 @@ function canonical(value: unknown): unknown {
   return value;
 }
 
-/** The content hash of the agent file, or of a document's canonical JSON when it did not come from disk. */
-export async function agentHash(file: string | undefined, doc: unknown): Promise<string> {
-  const bytes = file !== undefined ? await readFile(file) : Buffer.from(JSON.stringify(canonical(doc)));
+/**
+ * The content hash of the agent file, from the very bytes that were parsed (never a second read,
+ * which could see a newer file), or of a document's canonical JSON when it did not come from disk.
+ */
+export function agentHash(source: Uint8Array | undefined, doc: unknown): string {
+  const bytes = source ?? Buffer.from(JSON.stringify(canonical(doc)));
   return `sha256-${createHash('sha256').update(bytes).digest('hex')}`;
 }

@@ -1,3 +1,4 @@
+import hashlib
 import shutil
 from pathlib import Path
 
@@ -119,3 +120,21 @@ def test_helpers_and_table() -> None:
     table = capability_table(CAPABILITIES)
     assert table.startswith("| Part | Support | How |\n| --- | --- | --- |\n| `prompt` / `prompt_ref` | native |")
     assert len(table.splitlines()) == 26
+
+
+def test_the_agent_hash_is_of_the_bytes_parsed_even_when_the_file_changes_while_references_resolve(tmp_path: Path) -> None:
+    text = "spec: agent/v1\nname: a\nprompt: Old.\ntools:\n  git:\n    use: toolsets://agentspec/git-readonly@1\n"
+    path = tmp_path / "config.yaml"
+    path.write_bytes(text.encode("utf-8"))
+    resolved: list[str] = []
+
+    class Changing:
+        def resolve(self, ref):  # type: ignore[no-untyped-def]
+            resolved.append(str(ref))
+            path.write_bytes(text.replace("Old.", "New.").encode("utf-8"))
+            return REGISTRY.resolve(ref)
+
+    agent = load_agent(path, registry=Changing())
+    assert resolved, "the file changed during resolution"
+    assert agent.prompt == "Old."
+    assert agent.hash == f"sha256-{hashlib.sha256(text.encode('utf-8')).hexdigest()}"

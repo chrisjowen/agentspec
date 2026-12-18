@@ -73,12 +73,38 @@ async def _keeps_a_given_id(store: SessionStore) -> None:
     await _rejects("conflict", store.create({"id": "fixed id/1", "agent": "other", "params": {}}))
 
 
+async def _creates_one_of_two_at_once(store: SessionStore) -> None:
+    results = await asyncio.gather(*(store.create({"id": "raced", "agent": agent, "params": {}}) for agent in ("alpha", "beta")), return_exceptions=True)
+    created = [r for r in results if not isinstance(r, BaseException)]
+    _check(len(created) == 1, f"exactly one create should succeed: {results}")
+    refused = [r for r in results if isinstance(r, BaseException)]
+    _check(all(isinstance(r, SessionStoreError) and r.code == "conflict" for r in refused), f"the other should be a conflict: {refused}")
+    await store.append_turn("raced", turn_record(0))
+    loaded = await store.load("raced")
+    _check(loaded is not None and loaded.session["agent"] == created[0]["agent"], "the session should be the one created")
+    listed = [s["agent"] for s in await store.list() if s["id"] == "raced"]
+    _check(listed == [created[0]["agent"]], f"exactly one session should be listed: {listed}")
+
+
 async def _appends_idempotently(store: SessionStore) -> None:
     id = (await store.create({"agent": "desk", "params": {}}))["id"]
     await store.append_turn(id, turn_record(0))
     await store.append_turn(id, turn_record(0))
     await _rejects("conflict", store.append_turn(id, turn_record(0, output="different")))
     await _rejects("conflict", store.append_turn(id, turn_record(2)))
+    loaded = await store.load(id)
+    _check(loaded is not None and len(loaded.turns) == 1, "exactly one turn should be stored")
+
+
+async def _retry_in_another_order(store: SessionStore) -> None:
+    id = (await store.create({"agent": "desk", "params": {}}))["id"]
+    call = {"tool": "look", "args": {"query": "q", "options": {"limit": 2, "tags": ["a", "b"]}}, "verdict": "allow"}
+    await store.append_turn(id, turn_record(0, toolCalls=[call]))
+    reordered: Any = dict(reversed(turn_record(0).items()))
+    reordered["toolCalls"] = [{"verdict": "allow", "args": {"options": {"tags": ["a", "b"], "limit": 2}, "query": "q"}, "tool": "look"}]
+    await store.append_turn(id, reordered)
+    reordered["toolCalls"] = [{**call, "args": {"query": "q", "options": {"limit": 2, "tags": ["b", "a"]}}}]
+    await _rejects("conflict", store.append_turn(id, reordered))
     loaded = await store.load(id)
     _check(loaded is not None and len(loaded.turns) == 1, "exactly one turn should be stored")
 
@@ -118,6 +144,12 @@ async def _deletes(store: SessionStore) -> None:
     await store.delete(id)
     _check(await store.load(id) is None, "a deleted session should not load")
     _check(not any(s["id"] == id for s in await store.list()), "a deleted session should not be listed")
+    # A deleted id is free again, for any agent.
+    await store.create({"id": "reused", "agent": "desk", "params": {}})
+    await store.delete("reused")
+    await store.create({"id": "reused", "agent": "other", "params": {}})
+    reused = await store.load("reused")
+    _check(reused is not None and reused.session["agent"] == "other", "a deleted id should be free for another agent")
 
 
 async def _concurrent_appends(store: SessionStore) -> None:
@@ -132,7 +164,9 @@ async def _concurrent_appends(store: SessionStore) -> None:
 _CASES: dict[str, Callable[[SessionStore], Awaitable[None]]] = {
     "creates a session and loads it with its turns in order": _creates_and_loads,
     "keeps a given id, and refuses a second session with it": _keeps_a_given_id,
+    "creates only one of two sessions given the same id at once, by different agents": _creates_one_of_two_at_once,
     "appends idempotently by turn index and refuses a turn out of order": _appends_idempotently,
+    "takes a retried turn with its object members in another order as the same turn, but not reordered array items": _retry_in_another_order,
     "refuses a turn for an unknown session and loads nothing for one": _unknown_session,
     "marks a session ended by its last turn": _marks_ended,
     "lists sessions newest first, by agent, before a time and up to a limit": _lists,

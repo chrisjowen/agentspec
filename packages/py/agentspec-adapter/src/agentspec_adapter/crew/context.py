@@ -321,21 +321,22 @@ class CrewContext:
 
     def native_subagent(self, from_: str, to: str, guard: Callable[[], str | None] | None = None) -> SubAgentPlan:
         """A local delegate for `from_`'s harness to run as a native sub-agent. The returned plan's
-        delegation gate runs the same crew guards and delegate events as the coordinated path."""
+        delegation gate runs the same crew guards and delegate events as the coordinated path, and
+        stores the delegate's session and each delegation as a turn, as a coordinated member's are."""
         member = self.member(to)
         spec = member.spec
         if spec.kind != "local":
             raise ValueError(f'member "{to}" is remote and cannot be a native sub-agent')
-        plan = self._run.agents[to].plan(
+        native = self._run.agents[to].delegate(
             spec.params,
             f"{self.run_id}:{to}{self._scope}",
             identity={"crew": self.run_id},
             prompt_append=spec.overrides.prompt_append,
             parent=SessionParent(self.run_id),
         )
-        delegate = NativeDelegate(to, plan.policy, plan.params)
+        delegate = NativeDelegate(to, native)
         self._native[to] = delegate
-        return SubAgentPlan(to, member.description, plan, Delegation(self, from_, to, delegate, guard))
+        return SubAgentPlan(to, member.description, native.plan, Delegation(self, from_, to, delegate, guard))
 
     async def finish(self, outcome: PatternOutcome) -> CrewResult:
         """Turn the pattern's outcome into the crew's result, asking a judge or a reporter when the crew says so."""

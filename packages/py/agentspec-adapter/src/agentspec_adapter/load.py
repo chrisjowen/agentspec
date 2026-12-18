@@ -71,7 +71,7 @@ def load_agent_document(
     lock: Lock | None = None,
 ) -> ResolvedAgent:
     """Load an agent from an already parsed document. `file:` references resolve from `base_dir`."""
-    return _resolve_document(doc, registry, handlers, lock, None, str(base_dir) if base_dir is not None else None, [])
+    return _resolve_document(doc, registry, handlers, lock, None, str(base_dir) if base_dir is not None else None, [], None)
 
 
 def _load(
@@ -86,11 +86,12 @@ def _load(
         raise AgentLoadError(
             file, [Diagnostic("invalid-reference", "", f"sub-agent cycle: {' → '.join([*stack, file])}")]
         )
+    # Read once: the hash a session records is of these bytes, the ones parsed.
     try:
-        text = path.read_text(encoding="utf-8")
+        source = path.read_bytes()
     except OSError as error:
         raise AgentLoadError(file, [Diagnostic("file-not-found", "", str(error))]) from error
-    parsed = parse_yaml(text)
+    parsed = parse_yaml(source.decode("utf-8"))
     if parsed.diagnostics:
         raise AgentLoadError(file, parsed.diagnostics)
 
@@ -105,7 +106,7 @@ def _load(
             except ValueError as error:
                 raise AgentLoadError(file, [Diagnostic("integrity-mismatch", "", f"{lock_file}: {error}")]) from error
     try:
-        return _resolve_document(parsed.value, registry, handlers, used, file, str(path.parent), [*stack, file])
+        return _resolve_document(parsed.value, registry, handlers, used, file, str(path.parent), [*stack, file], source)
     except AgentLoadError as error:
         if error.file != file:
             raise
@@ -124,6 +125,7 @@ def _resolve_document(
     file: str | None,
     base_dir: str | None,
     stack: list[str],
+    source: bytes | None,
 ) -> ResolvedAgent:
     validation = validate_agent(
         doc, base_dir=base_dir, registry=registry, handlers=handlers, lock=lock, ignore_evals=True
@@ -173,7 +175,7 @@ def _resolve_document(
         memory=memory,
         knowledge=knowledge,
         session=session_policy(doc["session"]) if isinstance(doc.get("session"), dict) else None,
-        hash=agent_hash(file, doc),
+        hash=agent_hash(source, doc),
         events=[*CORE_EVENTS, *(event for ext in extensions for event in ext.events)],
         path=file,
         version=doc.get("version") if isinstance(doc.get("version"), str) else None,

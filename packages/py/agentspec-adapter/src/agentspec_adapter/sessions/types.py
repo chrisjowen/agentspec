@@ -172,9 +172,22 @@ def check_append(id: str, turns: list[TurnRecord], turn: TurnRecord) -> Literal[
     index = turn["index"]
     if index == len(turns):
         return "append"
-    if 0 <= index < len(turns) and dumps(turns[index]) == dumps(turn):
+    if 0 <= index < len(turns) and same_json(turns[index], turn):
         return "retry"
     raise SessionStoreError("conflict", f"session {id} has {len(turns)} turns; cannot append turn {index}")
+
+
+def same_json(a: Any, b: Any) -> bool:
+    """Whether two JSON values are the same: object members in any order, array items in order, `true` never `1`."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if isinstance(a, dict) or isinstance(b, dict):
+        return isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys() and all(same_json(v, b[k]) for k, v in a.items())
+    if isinstance(a, list | tuple) or isinstance(b, list | tuple):
+        return isinstance(a, list | tuple) and isinstance(b, list | tuple) and len(a) == len(b) and all(map(same_json, a, b))
+    if isinstance(a, int | float) and isinstance(b, int | float):
+        return a == b
+    return type(a) is type(b) and a == b
 
 
 def filter_sessions(

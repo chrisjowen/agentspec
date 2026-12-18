@@ -32,7 +32,7 @@ export const referenceCapabilities: CapabilityMatrix = {
   extensions: native('Applied by the core.'),
   memory: native('Recall and remember tools and automatic recall, run by the core.'),
   knowledge: native('Search tools and automatic recall, run by the core.'),
-  'sessions.resume': native('Seeded with the stored turns.'),
+  'sessions.resume': native('Seeded with the stored turns: the model is given them as prior messages.'),
 };
 
 /** The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too. */
@@ -111,6 +111,8 @@ export function referenceAdapter(model: ScriptedModel): HarnessAdapter {
     async createSession(plan) {
       model.sawSystemPrompt(plan.prompt);
       for (const skill of plan.skills) model.sawSkill(skill.name);
+      // Native resume: the stored turns become the model's prior messages.
+      for (const turn of plan.history) model.sawHistory(turn.input, turn.output);
 
       return {
         send: async () => ({ text: await loop(model, plan, plan.tools, plan.gate) }),

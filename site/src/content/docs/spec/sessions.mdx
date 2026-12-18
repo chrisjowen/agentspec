@@ -32,8 +32,8 @@ interface SessionStore {
 
 | Store | Durable | Notes |
 | --- | --- | --- |
-| `MemorySessionStore` | no | The default. Keeps at most 1,000 sessions, dropping the least recently updated. |
-| `FileSessionStore` | yes | One JSON Lines file per session, `<dir>/<agent>/<id>.jsonl`: the session record, then one line per turn. Appends take a lock file, so concurrent processes keep turns in order, and a line cut short by a crash is ignored. |
+| `MemorySessionStore` | no | The default. Keeps every session until it is deleted or the process exits. |
+| `FileSessionStore` | yes | One JSON Lines file per session, `<dir>/<agent>/<id>.jsonl`: the session record, then one line per turn. `<dir>/@ids/<id>` reserves each id, so two agents can never both create a session with it. Appends take a lock, so concurrent processes keep turns in order, and a line cut short by a crash, even part-way through a character, is ignored. |
 
 Other backends (SQLite, Postgres, Redis, a durable-execution engine) are separate packages implementing the interface. `runSessionStoreConformance` from `@agentspec/adapter/conformance`, and `session_store_conformance_test` from `agentspec_adapter.conformance` in Python, run the same cases against any store.
 

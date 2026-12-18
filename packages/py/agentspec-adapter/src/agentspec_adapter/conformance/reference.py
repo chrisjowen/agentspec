@@ -15,7 +15,7 @@ CAPABILITIES = {
     **{part: (_none if part.startswith("mcp.") else _native) for part in CAPABILITY_PARTS},
     "memory": Capability("native", "Recall and remember tools and automatic recall, run by the core."),
     "knowledge": Capability("native", "Search tools and automatic recall, run by the core."),
-    "sessions.resume": Capability("native", "Seeded with the stored turns."),
+    "sessions.resume": Capability("native", "Seeded with the stored turns: the model is given them as prior messages."),
 }
 
 #: The reference harness runs crew delegates as its own sub-agents, so the core's native path is tested too.
@@ -96,4 +96,7 @@ class ReferenceAdapter:
         self.model.saw_system_prompt(plan.prompt)
         for skill in plan.skills:
             self.model.saw_skill(skill.name)
+        # Native resume: the stored turns become the model's prior messages.
+        for turn in plan.history:
+            self.model.saw_history(turn.input, turn.output)
         return ReferenceSession(self.model, plan)

@@ -1,6 +1,7 @@
 import type { Policy } from '../policy.ts';
 import type { RemoteConnection } from '../remote.ts';
 import type { AgentSession } from '../runtime.ts';
+import type { NativeSession, TurnStore } from '../session.ts';
 import type { Envelope, MemberReply, MemberSession, SessionEvent } from './types.ts';
 
 /** The text a sender is shown in place of a reply that did not come. */
@@ -67,36 +68,51 @@ export class RemoteMemberSession implements MemberSession {
 /**
  * A delegate the lead's harness runs as a native sub-agent. The harness runs the model;
  * this runs the delegate's own session and turn events around each delegation, as an
- * agent session would.
+ * agent session would, and stores the session and each delegation as a turn in the
+ * delegate agent's session store, like a coordinated member's.
  */
 export class NativeDelegate {
   readonly #name: string;
+  readonly #session: NativeSession;
   readonly #policy: Policy;
-  readonly #params: Record<string, unknown>;
   #state: 'new' | 'open' | 'refused' | 'ended' = 'new';
+  #turns: TurnStore | undefined;
+  /** When the delegation in flight began, for its stored turn. */
+  #at = '';
 
-  constructor(name: string, policy: Policy, params: Record<string, unknown>) {
+  constructor(name: string, session: NativeSession) {
     this.#name = name;
-    this.#policy = policy;
-    this.#params = params;
+    this.#session = session;
+    this.#policy = session.plan.policy;
   }
 
   async before(task: string): Promise<Exclude<MemberReply, { status: 'ok' }> | undefined> {
     if (this.#state === 'new') {
-      const start = await this.#policy.evaluate('on_session_start', { params: this.#params });
+      const start = await this.#policy.evaluate('on_session_start', { params: this.#session.plan.params, resumed: false });
       this.#state = start.verdict === 'deny' ? 'refused' : 'open';
       if (this.#state === 'refused') return { status: 'denied', reason: `on_session_start was denied${start.reason ? `: ${start.reason}` : ''}` };
+      this.#turns = await this.#session.start();
     }
     if (this.#state !== 'open') return { status: 'denied', reason: `${this.#name}'s session has ended` };
+    this.#at = new Date().toISOString();
     const before = await this.#policy.evaluate('before_turn', { input: task });
-    return before.verdict === 'deny' ? { status: 'denied', reason: before.reason ?? 'denied' } : undefined;
+    if (before.verdict === 'allow') return undefined;
+    const reason = before.reason ?? 'denied';
+    await this.#turns!.append(this.#at, task, { status: 'denied', event: 'before_turn', reason, ended: false });
+    return { status: 'denied', reason };
   }
 
   async after(task: string, text: string): Promise<MemberReply> {
     const response = await this.#policy.evaluate('before_response', { input: task, response: text });
     const after = await this.#policy.evaluate('after_turn', { input: task, response: response.verdict === 'allow' ? text : undefined });
     if (after.verdict === 'deny') this.#state = 'ended';
-    if (response.verdict === 'deny') return { status: 'withheld', reason: response.reason ?? 'withheld' };
+    const ended = this.#state === 'ended';
+    if (response.verdict === 'deny') {
+      const reason = response.reason ?? 'withheld';
+      await this.#turns!.append(this.#at, task, { status: 'withheld', event: 'before_response', reason, ended });
+      return { status: 'withheld', reason };
+    }
+    await this.#turns!.append(this.#at, task, { status: 'ok', text, ended });
     return { status: 'ok', text };
   }
 
@@ -104,6 +120,6 @@ export class NativeDelegate {
     if (this.#state === 'new' || this.#state === 'refused') return;
     const ended = this.#state === 'ended';
     this.#state = 'ended';
-    await this.#policy.evaluate('on_session_end', { reason: ended ? 'denied' : 'closed' });
+    await this.#policy.evaluate('on_session_end', { reason: ended ? 'denied' : 'closed', resumed: false });
   }
 }

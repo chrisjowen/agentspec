@@ -238,7 +238,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     finally:
         await session.close()
 
-    await check_source_expectations(expected, sources, agent, session.id, model.system_prompts)
+    await check_source_expectations(expected, sources, agent, session.id, [*model.history, *model.system_prompts])
     if "tool_runs" in expected:
         _check(runs == expected["tool_runs"], f"tool runs {runs}, expected {expected['tool_runs']}")
     if "records" in expected:

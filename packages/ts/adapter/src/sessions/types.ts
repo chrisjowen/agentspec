@@ -129,8 +129,24 @@ export function withTurns(session: SessionRecord, turns: readonly TurnRecord[]):
 export function checkAppend(id: string, turns: readonly TurnRecord[], turn: TurnRecord): 'append' | 'retry' {
   if (turn.index === turns.length) return 'append';
   const stored = turns[turn.index];
-  if (stored && JSON.stringify(stored) === JSON.stringify(turn)) return 'retry';
+  if (stored && sameJson(stored, turn)) return 'retry';
   throw new SessionStoreError('conflict', `session ${id} has ${turns.length} turns; cannot append turn ${turn.index}`);
+}
+
+/**
+ * Whether two JSON values are the same: object members in any order, array items in order, and a
+ * member set to `undefined` the same as one left out (as `JSON.stringify` writes them).
+ */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => sameJson(item, b[i]));
+  }
+  const members = (value: object) => Object.entries(value).filter(([, v]) => v !== undefined);
+  const left = members(a);
+  const right = new Map(members(b));
+  return left.length === right.size && left.every(([key, value]) => right.has(key) && sameJson(value, right.get(key)));
 }
 
 /** Apply a {@link SessionFilter} to session records. */

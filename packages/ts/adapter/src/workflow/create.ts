@@ -53,10 +53,10 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
   // Bind every member and template once now, so an agent its harness cannot carry fails here, before anything runs.
   const agents = new Map<string, Agent>();
   for (const member of crew.members) {
-    if (member.kind === 'local') agents.set(`agent:${member.name}`, await bindAgent(member.agent, { kind: 'member', name: member.name, key: '', workflow: '', agent: member.agent }, bound));
+    if (member.kind === 'local') agents.set(`agent:${member.name}`, await bindAgent(member.agent, { kind: 'member', name: member.name, key: '', workflow: '', agent: member.agent }, bound, crew.session?.retention));
   }
   for (const template of crew.templates) {
-    agents.set(`template:${template.name}`, await bindAgent(template.agent, { kind: 'template', name: template.name, key: '', workflow: '', agent: template.agent }, bound));
+    agents.set(`template:${template.name}`, await bindAgent(template.agent, { kind: 'template', name: template.name, key: '', workflow: '', agent: template.agent }, bound, crew.session?.retention));
   }
   // Agents get the instrumentation itself; the crew's own events go to its crew observer.
   const crewObserve = composeObservers(options.observe, bindInstrumentation(instrumentation, crewTarget));

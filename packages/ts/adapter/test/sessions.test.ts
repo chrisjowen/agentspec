@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { runSessionStoreConformance, turnRecord } from '../src/conformance/stores.ts';
@@ -8,13 +8,20 @@ import { referenceAdapter, referenceCapabilities } from '../src/conformance/refe
 import { ScriptedModel } from '../src/conformance/scripted.ts';
 import type { HarnessAdapter } from '../src/adapter.ts';
 import { createAgent } from '../src/runtime.ts';
-import { FileSessionStore, LOCK_REFRESH_MS, withLock } from '../src/sessions/file.ts';
+import { FileSessionStore, LOCK_REFRESH_MS, LOCK_STALE_MS, withLock } from '../src/sessions/file.ts';
 import { MemorySessionStore } from '../src/sessions/memory.ts';
 import { tempDir } from './helpers.ts';
 
 runSessionStoreConformance({ name: 'memory', open: () => new MemorySessionStore() });
 
 const fileDir = { current: '' };
+
+/** Take `<file>.lock` as another writer would: its directory, holding that writer's token. */
+async function holdLock(file: string, token = 'another-writer'): Promise<string> {
+  await mkdir(`${file}.lock`);
+  await writeFile(join(`${file}.lock`, token), '');
+  return join(`${file}.lock`, token);
+}
 runSessionStoreConformance({
   name: 'file',
   open: () => {
@@ -34,6 +41,20 @@ describe('FileSessionStore', () => {
     assert.equal(lines.length, 2);
     assert.equal(JSON.parse(lines[0]!).id, 's1');
     assert.equal(JSON.parse(lines[1]!).index, 0);
+    assert.equal(readFileSync(join(dir, '@ids', 's1'), 'utf8'), 'desk');
+  });
+
+  it('reserves an id across agents: a session file no reservation names is not found by it', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    await store.create({ id: 's1', agent: 'desk', params: {} });
+    await mkdir(join(dir, 'other'));
+    writeFileSync(join(dir, 'other', 's1.jsonl'), `${JSON.stringify({ version: 1, id: 's1', agent: 'other', params: {}, createdAt: '2026-01-01T00:00:00.000Z' })}\n`);
+    await store.appendTurn('s1', turnRecord(0));
+    assert.equal((await store.load('s1'))!.session.agent, 'desk');
+    await store.delete('s1');
+    assert.equal(await store.load('s1'), undefined);
+    assert.equal(existsSync(join(dir, 'other', 's1.jsonl')), true);
   });
 
   it('ignores a torn last line, and the next turn replaces it', async () => {
@@ -56,13 +77,32 @@ describe('FileSessionStore', () => {
     await assert.rejects(store.load('s1'), { name: 'SessionStoreError', code: 'corrupt' });
   });
 
+  it('recovers the complete turns when a torn last line stops part-way through a character', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
+    await store.appendTurn(id, turnRecord(0, { input: 'café' }));
+    const torn = Buffer.from('{"version":1,"index":1,"input":"café', 'utf8');
+    appendFileSync(join(dir, 'desk', 's1.jsonl'), torn.subarray(0, torn.length - 1));
+    assert.deepEqual((await store.load(id))!.turns, [turnRecord(0, { input: 'café' })]);
+    await store.appendTurn(id, turnRecord(1));
+    assert.deepEqual((await store.load(id))!.turns, [turnRecord(0, { input: 'café' }), turnRecord(1)]);
+  });
+
+  it('reports a complete line that is not UTF-8 as corrupt', async () => {
+    const dir = tempDir({});
+    const store = new FileSessionStore(dir);
+    await store.create({ id: 's1', agent: 'desk', params: {} });
+    appendFileSync(join(dir, 'desk', 's1.jsonl'), Buffer.from([...Buffer.from('{"input":"caf'), 0xff, ...Buffer.from('"}\n')]));
+    await assert.rejects(store.load('s1'), { name: 'SessionStoreError', code: 'corrupt' });
+  });
+
   it('delete waits for the lock appendTurn holds, so a write in flight cannot be deleted out from under it', async () => {
     const dir = tempDir({});
     const store = new FileSessionStore(dir);
     const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
     const file = join(dir, 'desk', 's1.jsonl');
-    const lock = `${file}.lock`;
-    await (await open(lock, 'wx')).close();
+    await holdLock(file);
     let done = false;
     const deleting = store.delete(id).then(() => {
       done = true;
@@ -70,7 +110,7 @@ describe('FileSessionStore', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(done, false);
     assert.equal(existsSync(file), true);
-    await rm(lock);
+    await rm(`${file}.lock`, { recursive: true });
     await deleting;
     assert.equal(done, true);
     assert.equal(existsSync(file), false);
@@ -81,14 +121,37 @@ describe('FileSessionStore', () => {
     const store = new FileSessionStore(dir);
     const { id } = await store.create({ id: 's1', agent: 'desk', params: {} });
     const file = join(dir, 'desk', 's1.jsonl');
-    const lock = `${file}.lock`;
-    await (await open(lock, 'wx')).close();
+    await holdLock(file);
     const appending = store.appendTurn(id, turnRecord(0));
     await new Promise((resolve) => setTimeout(resolve, 50));
     await rm(file);
-    await rm(lock);
+    await rm(`${file}.lock`, { recursive: true });
     await assert.rejects(appending, { name: 'SessionStoreError', code: 'not-found' });
     assert.equal(existsSync(file), false);
+  });
+
+  it('withLock lets exactly one of many waiters reclaim a stale lock, and never two hold it at once', async () => {
+    const dir = tempDir({});
+    const file = join(dir, 's1.jsonl');
+    const stale = new Date(Date.now() - LOCK_STALE_MS - 5_000);
+    await utimes(await holdLock(file, 'crashed-writer'), stale, stale);
+    let inside = 0;
+    let most = 0;
+    const order: number[] = [];
+    await Promise.all(
+      [0, 1, 2, 3, 4].map((i) =>
+        withLock(file, async () => {
+          most = Math.max(most, ++inside);
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          order.push(i);
+          inside--;
+        }),
+      ),
+    );
+    assert.equal(most, 1, 'only one writer holds the lock at a time');
+    assert.equal(order.length, 5);
+    assert.equal(existsSync(`${file}.lock`), false, 'the last holder released the lock');
+    assert.deepEqual((await readdir(dir)).sort(), [], 'no staged lock is left behind');
   });
 
   it(
@@ -103,32 +166,21 @@ describe('FileSessionStore', () => {
       });
       const holding = withLock(file, () => held);
       await new Promise((resolve) => setTimeout(resolve, 50));
-      const ownerBefore = await readFile(lock, 'utf8');
-      assert.ok(ownerBefore.length > 0);
-      const mtimeBefore = (await stat(lock)).mtimeMs;
+      const [owner] = await readdir(lock);
+      assert.ok(owner);
+      const mtimeBefore = (await stat(join(lock, owner))).mtimeMs;
       await new Promise((resolve) => setTimeout(resolve, LOCK_REFRESH_MS + 500));
-      assert.equal(await readFile(lock, 'utf8'), ownerBefore, 'the owner token must not change across a renewal');
-      assert.ok((await stat(lock)).mtimeMs > mtimeBefore, "expected the lock's mtime to be refreshed while still held");
+      assert.deepEqual(await readdir(lock), [owner], 'the owner token must not change across a renewal');
+      assert.ok((await stat(join(lock, owner))).mtimeMs > mtimeBefore, "expected the lock's token to be touched while still held");
 
       // Simulate another writer having reclaimed the lock (e.g. after judging it stale) while this call still thinks it holds it.
-      await rm(lock, { force: true });
-      await writeFile(lock, 'another-writer', { flag: 'wx' });
+      await rm(lock, { recursive: true });
+      await holdLock(file);
       release();
       await holding;
-      assert.equal(await readFile(lock, 'utf8'), 'another-writer', 'release must not remove a lock that another writer now holds');
+      assert.deepEqual(await readdir(lock), ['another-writer'], 'release must not remove a lock that another writer now holds');
     },
   );
-});
-
-describe('MemorySessionStore', () => {
-  it('drops the least recently updated session past maxSessions', async () => {
-    const store = new MemorySessionStore({ maxSessions: 2 });
-    await store.create({ id: 'a', agent: 'x', params: {} });
-    await store.create({ id: 'b', agent: 'x', params: {} });
-    await store.appendTurn('a', turnRecord(0));
-    await store.create({ id: 'c', agent: 'x', params: {} });
-    assert.deepEqual((await store.list()).map((s) => s.id).sort(), ['a', 'c']);
-  });
 });
 
 describe('resuming sessions', () => {

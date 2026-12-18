@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { KnowledgeDocument } from '../types.ts';
+import { withLock } from '../sessions/file.ts';
 import { passages, rank } from './lexical.ts';
 import type { KnowledgeHit, KnowledgeProvider, MemoryItem, MemoryProvider, MemoryRequest, ScopeKey } from './types.ts';
 
 const sameScope = (a: ScopeKey, b: ScopeKey) => a.scope === b.scope && a.id === b.id;
-const expired = (item: MemoryItem, retentionMs: number | undefined, now: number) => retentionMs !== undefined && now - Date.parse(item.createdAt) > retentionMs;
+const expired = (item: { createdAt: string }, retentionMs: number | undefined, now: number) => retentionMs !== undefined && now - Date.parse(item.createdAt) > retentionMs;
 
 export interface MemoryProviderOptions {
   /** For `write: auto`: the facts worth keeping from a finished turn. Without it the provider cannot back `write: auto`. */
@@ -73,10 +74,32 @@ function strip(item: MemoryItem & { memory: string }): MemoryItem {
   return { id: item.id, text: item.text, createdAt: item.createdAt, scope: { ...item.scope } };
 }
 
+/** One stored line: an item and the scope that owns it. */
+interface Row {
+  id: string;
+  text: string;
+  createdAt: string;
+  scope?: ScopeKey;
+}
+
+/**
+ * A file name for a memory name or scope id that no two values share, even on a case-insensitive
+ * file system: percent-encoded as `encodeURIComponent` does, with every upper-case letter
+ * percent-encoded too, so `UserA` (`%55ser%41`) and `usera` never fold onto the same file.
+ */
+export function fileName(value: string): string {
+  return encodeURIComponent(value).replace(/%[0-9A-F]{2}|[A-Z]/g, (match) => (match.length === 3 ? match : `%${match.charCodeAt(0).toString(16).toUpperCase()}`));
+}
+
 /**
  * Keeps each memory's items for one scope id in a JSON Lines file,
- * `<dir>/<memory>/<scope>/<id>.jsonl` (the id percent-encoded), ranked lexically. Items past
- * the memory's retention are dropped whenever the file is written.
+ * `<dir>/<memory>/<scope>/<id>.jsonl`, ranked lexically. The memory name and the id are encoded
+ * with {@link fileName}, so no two scope ids share a file even where the file system ignores case.
+ * Each line is `{"id","text","createdAt","scope":{"scope","id"}}`: the owning scope is stored with
+ * the item and checked on every read, so a line of any other scope (or none) is never returned,
+ * and `forget` deletes only the requested scope's lines. Every rewrite (`forget`, and `remember`
+ * dropping items past the memory's retention before it appends) holds `<file>.lock`, so a
+ * concurrent write can never bring back what was just forgotten.
  */
 export class FileMemoryProvider implements MemoryProvider {
   readonly dir: string;
@@ -92,7 +115,7 @@ export class FileMemoryProvider implements MemoryProvider {
 
   async recall(request: MemoryRequest & { query: string; limit: number }): Promise<MemoryItem[]> {
     const now = this.#now().getTime();
-    const live = (await this.#read(request)).filter((item) => !expired(item, request.retentionMs, now));
+    const live = (await this.list(request)).filter((item) => !expired(item, request.retentionMs, now));
     return rank(request.query, live, (item) => item.text, request.limit).map(({ item, score }) => ({ ...item, score }));
   }
 
@@ -100,48 +123,54 @@ export class FileMemoryProvider implements MemoryProvider {
     const item: MemoryItem = { id: randomUUID(), text: request.text, createdAt: this.#now().toISOString(), scope: { ...request.scope } };
     const file = this.#file(request);
     await mkdir(dirname(file), { recursive: true });
-    if (request.retentionMs !== undefined) {
-      const now = this.#now().getTime();
-      const items = await this.#read(request);
-      if (items.some((old) => expired(old, request.retentionMs, now))) await this.#write(request, items.filter((old) => !expired(old, request.retentionMs, now)));
-    }
-    await appendFile(file, `${JSON.stringify({ id: item.id, text: item.text, createdAt: item.createdAt })}\n`);
+    await withLock(file, async () => {
+      if (request.retentionMs !== undefined) {
+        const now = this.#now().getTime();
+        const rows = await this.#rows(file);
+        const stale = (row: Row) => owned(row, request.scope) && expired(row, request.retentionMs, now);
+        if (rows.some(stale)) await this.#write(file, rows.filter((row) => !stale(row)));
+      }
+      await appendFile(file, line(item));
+    });
     return item;
   }
 
   async list(request: MemoryRequest): Promise<MemoryItem[]> {
-    return this.#read(request);
+    return (await this.#rows(this.#file(request))).filter((row) => owned(row, request.scope)).map((row) => ({ id: row.id, text: row.text, createdAt: row.createdAt, scope: { ...request.scope } }));
   }
 
   async forget(request: MemoryRequest & { ids?: string[] }): Promise<number> {
-    const items = await this.#read(request);
-    const keep = request.ids === undefined ? [] : items.filter((item) => !request.ids!.includes(item.id));
-    if (keep.length !== items.length) await this.#write(request, keep);
-    return items.length - keep.length;
+    const file = this.#file(request);
+    await mkdir(dirname(file), { recursive: true });
+    return withLock(file, async () => {
+      const rows = await this.#rows(file);
+      const keep = rows.filter((row) => !owned(row, request.scope) || (request.ids !== undefined && !request.ids.includes(row.id)));
+      if (keep.length !== rows.length) await this.#write(file, keep);
+      return rows.length - keep.length;
+    });
   }
 
   #file(request: MemoryRequest): string {
-    return join(this.dir, encodeURIComponent(request.memory), request.scope.scope, `${encodeURIComponent(request.scope.id)}.jsonl`);
+    return join(this.dir, fileName(request.memory), request.scope.scope, `${fileName(request.scope.id)}.jsonl`);
   }
 
-  async #read(request: MemoryRequest): Promise<MemoryItem[]> {
+  async #rows(file: string): Promise<Row[]> {
     let text: string;
     try {
-      text = await readFile(this.#file(request), 'utf8');
+      text = await readFile(file, 'utf8');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
     }
     return text
       .split('\n')
-      .filter((line) => line.trim() !== '')
-      .map((line) => ({ ...(JSON.parse(line) as Omit<MemoryItem, 'scope'>), scope: { ...request.scope } }));
+      .filter((row) => row.trim() !== '')
+      .map((row) => JSON.parse(row) as Row);
   }
 
-  async #write(request: MemoryRequest, items: MemoryItem[]): Promise<void> {
-    const file = this.#file(request);
-    const temp = `${file}.${process.pid}.tmp`;
-    await writeFile(temp, items.map((item) => `${JSON.stringify({ id: item.id, text: item.text, createdAt: item.createdAt })}\n`).join(''));
+  async #write(file: string, rows: Row[]): Promise<void> {
+    const temp = `${file}.${randomUUID()}.tmp`;
+    await writeFile(temp, rows.map(line).join(''));
     await rename(temp, file);
   }
 
@@ -149,6 +178,9 @@ export class FileMemoryProvider implements MemoryProvider {
     return this.#options.now?.() ?? new Date();
   }
 }
+
+const owned = (row: Row, scope: ScopeKey) => row.scope !== undefined && sameScope(row.scope, scope);
+const line = (row: Row) => `${JSON.stringify({ id: row.id, text: row.text, createdAt: row.createdAt, scope: row.scope })}\n`;
 
 /** A live knowledge store held in process memory, by source name: for tests, examples and the conformance suite. */
 export class InMemoryKnowledgeProvider implements KnowledgeProvider {

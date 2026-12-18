@@ -133,6 +133,8 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           instrumentation,
           remote: options.remote,
           sessions: options.sessions,
+          // A member whose own file sets no session retention takes the crew's.
+          sessionRetention: crew.session?.retention,
         });
         agents.set(spec.name, agent);
         adapters.set(spec.name, adapter);

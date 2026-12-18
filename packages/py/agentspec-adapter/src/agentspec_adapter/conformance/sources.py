@@ -49,9 +49,8 @@ class FakeSources:
     store_kind: str
     directory: str
     shared: MemorySessionStore = field(default_factory=MemorySessionStore)
-    #: Every input the harness sessions were sent, and every history turn they were seeded with.
+    #: Every input the harness sessions were sent.
     inputs: list[str] = field(default_factory=list)
-    history: list[str] = field(default_factory=list)
 
     def store(self) -> SessionStore:
         """The session store for one agent instance: the same object every time for `memory`, reopened from disk for `file`."""
@@ -85,7 +84,7 @@ class _WatchedSession:
 
 
 class _WatchedAdapter:
-    """The adapter, with every input its sessions are sent and every history they are seeded with recorded."""
+    """The adapter, with every input its sessions are sent recorded."""
 
     def __init__(self, adapter: HarnessAdapter, sources: FakeSources) -> None:
         self._adapter = adapter
@@ -98,8 +97,6 @@ class _WatchedAdapter:
         self._adapter.prepare(agent)
 
     async def create_session(self, plan: SessionPlan) -> _WatchedSession:
-        for turn in plan.history:
-            self._sources.history.extend([turn.input, turn.output])
         return _WatchedSession(await self._adapter.create_session(plan), self._sources)
 
 
@@ -107,7 +104,13 @@ def watch_harness(adapter: HarnessAdapter, sources: FakeSources) -> HarnessAdapt
     return _WatchedAdapter(adapter, sources)  # type: ignore[return-value]
 
 
-async def check_source_expectations(expected: dict[str, Any], sources: FakeSources, agent: Agent, session_id: str, system_prompts: list[str]) -> None:
+async def check_source_expectations(expected: dict[str, Any], sources: FakeSources, agent: Agent, session_id: str, shown: list[str]) -> None:
+    """`shown` is everything the fake model reports it was given: prior messages and system prompts.
+
+    `history_seen` holds against it, so a harness that drops the stored turns of a resumed session
+    fails: a native one must give them to the model as messages, an emulated one gets them in its
+    system prompt from the core.
+    """
     if "memory_stored" in expected:
         stored = [f"{memory}:{item.scope.scope}/{item.scope.id}: {item.text}" for memory, item in sources.memory.all()]
         _check(stored == expected["memory_stored"], f"memory stored {stored}, expected {expected['memory_stored']}")
@@ -116,9 +119,9 @@ async def check_source_expectations(expected: dict[str, Any], sources: FakeSourc
         _check(text in inputs, f"an input to the harness should contain {text!r}; got:\n{inputs}")
     for text in expected.get("harness_inputs_do_not_contain") or []:
         _check(text not in inputs, f"no input to the harness should contain {text!r}; got:\n{inputs}")
-    shown = "\n".join([*sources.history, *system_prompts])
+    seen = "\n".join(shown)
     for text in expected.get("history_seen") or []:
-        _check(text in shown, f"the resumed session should have shown {text!r}; history and prompts:\n{shown}")
+        _check(text in seen, f"the resumed session should have shown {text!r}; the model was given:\n{seen}")
     if "stored_turns" in expected or expected.get("stored_does_not_contain"):
         loaded = await agent.sessions.load(session_id)
         _check(loaded is not None, f"session {session_id} should be stored")

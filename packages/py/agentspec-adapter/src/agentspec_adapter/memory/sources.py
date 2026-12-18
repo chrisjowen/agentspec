@@ -72,6 +72,18 @@ def check_memory_scope(memory_name: str, provider_name: str, scope: ScopeKey, it
             raise MemoryScopeError(memory_name, f'provider "{provider_name}" returned an item from outside the requested {scope.scope} scope')
 
 
+def recallable(memory_name: str, provider_name: str, request: MemoryRequest, items: list[MemoryItem], now: datetime) -> list[MemoryItem]:
+    """What a recall may deliver of the items a provider returned for `request`.
+
+    Each is checked to belong to the requested scope (`check_memory_scope`), and none older than
+    the memory's retention by `now` is kept. Session recall and the administrative `list_memories`
+    both use it, so an expired item is never shown either way.
+    """
+    check_memory_scope(memory_name, provider_name, request.scope, items)
+    at = now.timestamp() * 1000
+    return [item for item in items if request.retention_ms is None or at - epoch_ms(item.created_at) <= request.retention_ms]
+
+
 @dataclass(frozen=True, slots=True)
 class Outcome(Generic[T]):
     """What a recall, write or search came to: the value, or why a guard refused it."""
@@ -138,6 +150,8 @@ class SessionSources:
         self._scopes = {memory.name: scope_key(memory, identity, agent.name, session_id) for memory in agent.memory}
         #: Ids of memories written since the last drain_writes.
         self._written: list[str] = []
+        #: `write: auto` facts a guard refused, by memory, as notice lines for the next turn's input.
+        self._refused: dict[str, list[str]] = {}
 
     def tools(self) -> list[BoundTool]:
         """`recall_<name>`, `remember_<name>` and `search_<name>`, as the agent's blocks ask for them."""
@@ -184,9 +198,14 @@ class SessionSources:
         """The turn's input with what `read: auto` memories and `search: auto` sources recall for it.
 
         Memories then knowledge in written order, each in a section naming its source, ahead of
-        the input. Recalled text never joins the system prompt.
+        the input. Recalled text never joins the system prompt. Ahead of those, once, a
+        `<memory-write-denied>` section per memory for each `write: auto` fact a guard refused
+        since the last turn, so the model is told it was not stored.
         """
-        sections: list[str] = []
+        sections = [
+            f'<memory-write-denied source="memory:{name}">\n' + "\n".join(lines) + "\n</memory-write-denied>" for name, lines in self._refused.items()
+        ]
+        self._refused = {}
         for memory in self._agent.memory:
             if memory.read != "auto":
                 continue
@@ -202,22 +221,25 @@ class SessionSources:
         return text if not sections else "\n".join(sections) + "\n\n" + text
 
     async def extract(self, text: str, response: str) -> None:
-        """`write: auto`: ask each such memory's provider for the facts worth keeping, and write each one through the guards."""
+        """`write: auto`: ask each such memory's provider for the facts worth keeping, and write each one through the guards.
+
+        A refused fact is not stored; the model is told with the next turn's input.
+        """
         for memory in self._agent.memory:
             if memory.write != "auto":
                 continue
             extract = self._provider(memory).extract  # type: ignore[attr-defined]  # checked by check_providers
             for fact in await extract(self._request(memory), text, response):
-                await self.remember(memory, fact)
+                result = await self.remember(memory, fact)
+                if not result.ok:
+                    self._refused.setdefault(memory.name, []).append(f"- {fact}: {result.reason}")
 
     async def recall(self, memory: MemorySpec, query: str, limit: int) -> Outcome[list[MemoryItem]]:
         """Recall from one memory: its own scope only, within its retention, through `after_recall`."""
         request = self._request(memory)
         limit = max(0, limit)
         items = await self._provider(memory).recall(request, query, limit)
-        check_memory_scope(memory.name, memory.provider, request.scope, items)
-        now = self._now().timestamp() * 1000
-        kept = [item for item in items if memory.retention_ms is None or now - epoch_ms(item.created_at) <= memory.retention_ms][:limit]
+        kept = recallable(memory.name, memory.provider, request, items, self._now())[:limit]
         decision = await self._policy.evaluate(
             "after_recall", {"query": query, "items": [item.text for item in kept], "scope": request.scope.scope}, memory=memory.name
         )

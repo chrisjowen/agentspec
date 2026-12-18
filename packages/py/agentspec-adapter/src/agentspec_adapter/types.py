@@ -178,7 +178,7 @@ class MemorySpec:
     #: The memory provider the runtime registers under this name.
     provider: str
     scope: MemoryScope
-    read: Literal["auto", "tool", "none"] = "tool"
+    read: Literal["auto", "tool"] = "tool"
     write: Literal["tool", "auto", "none"] = "none"
     #: At most this many memories per recall (default 5).
     top_k: int = 5

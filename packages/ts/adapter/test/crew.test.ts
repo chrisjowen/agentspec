@@ -14,6 +14,7 @@ import { HandlerRegistry } from '../src/handlers.ts';
 import type { Instrumentation, InstrumentedTarget } from '../src/instrumentation.ts';
 import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
+import { MemorySessionStore } from '../src/sessions/memory.ts';
 import { referenceAdapter } from './reference-adapter.ts';
 
 const registry = new DirectoryRegistry(join(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'agentspec' });
@@ -284,6 +285,65 @@ describe('crews', () => {
     await new Promise((r) => setTimeout(r, 300));
     assert.ok(model.seen.some((s) => s.includes("[helper: message denied: the crew's run has ended]")), model.seen.join('\n'));
     assert.equal(model.systemPrompts.includes('You are helper.'), false);
+  });
+});
+
+describe('member sessions', () => {
+  it("stores a native delegate's session and each delegation as a turn, with the crew's retention unless the member sets its own", async () => {
+    const model = new ScriptedModel();
+    model.push([
+      { tool_calls: [{ name: 'helper', args: { prompt: 'task one' } }] },
+      { text: 'answer one' },
+      { tool_calls: [{ name: 'helper', args: { prompt: 'task two' } }] },
+      { text: 'the secret' },
+      { text: 'Done.' },
+    ]);
+    const path = crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead', mode: 'native' },
+        session: { retention: '7d' },
+      },
+      {
+        'lead.yaml': `${agentFile('lead')}session: { retention: 1d }\n`,
+        'helper.yaml': `${agentFile('helper')}hooks:\n  on_session_start: [{ handler: record }]\n  on_session_end: [{ handler: record }]\nguards:\n  before_response: [{ handler: no-secret }]\n`,
+      },
+    );
+    const events: string[] = [];
+    const handlers = new HandlerRegistry()
+      .hook('record', (e) => {
+        events.push(`${e.name} resumed=${String(e.data.resumed)}`);
+      })
+      .guard('no-secret', (e) => (String(e.data.response ?? '').includes('secret') ? { verdict: 'deny', reason: 'no secrets' } : 'allow'));
+    const sessions = new MemorySessionStore();
+    const adapter = referenceAdapter(model);
+    const reported = { ...adapter, async createSession(plan: Parameters<typeof adapter.createSession>[0]) {
+      const session = await adapter.createSession(plan);
+      return { ...session, send: async (input: string) => ({ ...(await session.send(input)), costUsd: 0.25 }) };
+    } };
+    const crew = await createCrew(path, { adapter: reported, registry, handlers, sessions });
+    const result = await crew.run('Go');
+    assert.equal(result.text, 'Done.');
+    assert.deepEqual(events, ['on_session_start resumed=false', 'on_session_end resumed=false']);
+    const [helper] = await sessions.list({ agent: 'helper' });
+    assert.ok(helper, 'the native delegate has a stored session');
+    assert.equal(helper.retention, '7d', "the crew's retention, as the helper sets none");
+    const { turns } = (await sessions.load(helper.id))!;
+    assert.deepEqual(
+      turns.map((t) => [t.index, t.input, t.status, t.output ?? t.reason]),
+      [
+        [0, 'task one', 'ok', 'answer one'],
+        [1, 'task two', 'withheld', 'no secrets'],
+      ],
+    );
+    const [lead] = await sessions.list({ agent: 'lead' });
+    assert.equal(lead?.retention, '1d', "a member's own retention wins over the crew's");
+    assert.ok(helper.identity?.crew && helper.identity.crew === lead?.identity?.crew, 'the delegate shares the run\'s crew identity');
+    // The lead's harness reported a cost: it is kept on its stored turn.
+    assert.equal((await sessions.load(lead!.id))!.turns[0]?.costUsd, 0.25);
   });
 });
 

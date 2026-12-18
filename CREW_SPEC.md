@@ -341,7 +341,7 @@ A run's result has a status (`ok`, or `no-decision` when a vote decided nothing 
 
 ### 10.1 Sessions and memory
 
-`session` takes the keys of an agent's `session` block (`agent/v1` §6.8): `durable: true` requires the runtime to keep every local member's session in a durable session store, and a runtime MUST refuse to run the crew on one that is not. A member whose own agent file asks for durable sessions is held to the same rule. A crew instance links its members' sessions: in the reference runtime a member's session id is `<run id>:<member>`.
+`session` takes the keys of an agent's `session` block (`agent/v1` §6.8): `durable: true` requires the runtime to keep every local member's session in a durable session store, and a runtime MUST refuse to run the crew on one that is not. A member whose own agent file asks for durable sessions is held to the same rule. A crew instance links its members' sessions: in the reference runtime a member's session id is `<run id>:<member>`. A member's stored session records the crew's `session.retention` when the member's agent file sets none; a member's own `session.retention` takes precedence. A delegate run as a native sub-agent is persisted like a coordinated member: its session is created in the same SessionStore, each delegation is stored as a turn whose input is the task, and its `on_session_start`/`on_session_end` carry `resumed: false`.
 
 A member's `crew`-scoped memory (`agent/v1` §6.6.1) is bound to the crew run, so the members of one run share it, and no run sees another's. It gives members shared notes without free peer messaging: messages stay coordinated by the pattern (§8), and every read and write still passes the member's own `before_memory_write` and `after_recall` guards.
 
