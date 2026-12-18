@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# The HTTP registry conformance agent: two parts from the remote registry "remote" (served by
+# fixtures/registry-server.mjs over parts/) and one from the local directory registry "local".
+spec: agent/v1
+name: remote-registry-conformance
+prompt_ref: prompts://remote/greeting@1
+skills:
+  - skills://remote/code-review@1.4
+  - skills://local/house@1

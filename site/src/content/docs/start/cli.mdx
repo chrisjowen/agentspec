@@ -44,6 +44,7 @@ agentspec lock <config.yaml> [options] [--check | --update]
 | --- | --- |
 | `--registry <dir>` | A stub registry directory laid out as `<kind>/<registry>/<name>/<version>/`. Needed to resolve extensions and to lock registry references. |
 | `--default-registry <name>` | The registry that bare references such as `persona@1` resolve against. Needs `--registry`. |
+| `--registries <file>` | A registries file mapping registry names to directories (`dir:`) and remote HTTP registries (`url:`, with an optional `token: { secret: NAME }` read from the environment). Replaces `--registry` and `--default-registry`; set `default:` in the file instead. |
 | `--handlers <file>` | The runtime's `handlers/v1` catalogue. Without it, handler names are not checked, and the output says so. |
 | `--json` | Print results as JSON (`validate`). |
 | `--check` | Fail if the lock file is missing or out of date (`lock`). |
@@ -126,6 +127,6 @@ if not result.valid:
   </TabItem>
 </Tabs>
 
-Registry lookups go through the `RegistryResolver` interface: `resolve(ref)` returns `{ version, url, content, integrity }`. `DirectoryRegistry` and `MemoryRegistry` are stub implementations for tests and examples; implement the interface to plug in a real registry. `file:` references always resolve through `FileResolver`, which enforces containment.
+Registry lookups go through the `RegistryResolver` interface: `resolve(ref)` returns `{ version, url, content, integrity }`. `HttpRegistry` resolves from a remote registry over HTTP, and `RegistryChain` routes each registry name to its own resolver. `DirectoryRegistry` and `MemoryRegistry` are stub implementations for tests and examples; implement the interface to plug in any other registry. `file:` references always resolve through `FileResolver`, which enforces containment.
 
 The Python port has a few documented edge-case differences: it reports only the first YAML syntax error, loads explicit YAML 1.1 tags such as `!!timestamp` as strings, cannot compile schema patterns that use JavaScript-only regex features such as `\p{L}`, and turns integers above 2^53 into floats.

@@ -69,6 +69,17 @@ How a registry is reached and queried is outside the specification. Given a kind
 
 The repository's `DirectoryRegistry` lays parts out on disk as `<kind>/<registry>/<name>/<version>/`, for example `registry/skills/skillhub/code-review/1.4.2/SKILL.md`. `MemoryRegistry` holds them in memory. Both are stubs for tests and examples; implement the `RegistryResolver` interface to plug in a real registry.
 
+`HttpRegistry` reaches a remote registry over a small HTTP profile (SPEC.md §9.6.1): `<base>/<kind>/<registry>/<name>/index.json` lists each version with its content hash and files, and `<base>/<kind>/<registry>/<name>/<version>/<path>` serves one file. The client picks the version, downloads the files, rejects content whose hash differs from the index, and caches each version locally, so a locked agent resolves offline once fetched. A server can be plain static files.
+
+`RegistryChain` sends each reference to the resolver for its registry name, so one agent can mix registries. The reference CLI reads the chain from a registries file (`--registries`; it is not an agent file, so the validator does not check it here). A registry's token is only ever named as a secret:
+
+```yaml title="registries.yaml" check=skip
+default: agentspec
+registries:
+  agentspec: { dir: ./registry }
+  acme: { url: https://registry.acme.dev/, token: { secret: ACME_REGISTRY_TOKEN } }
+```
+
 ## The lock file
 
 Resolving an agent file's references writes a lock file next to it with the same base name and the extension `.lock`: `config.yaml` locks into `config.lock`. Same agent file plus same lock file means the same parts.

@@ -26,7 +26,9 @@ export type ResolveErrorCode =
   | 'no-registry'
   | 'no-default-registry'
   | 'no-base-dir'
-  | 'integrity-mismatch';
+  | 'integrity-mismatch'
+  | 'unknown-registry'
+  | 'registry-error';
 
 export class ResolveError extends Error {
   readonly code: ResolveErrorCode;
@@ -39,7 +41,8 @@ export class ResolveError extends Error {
 
 /**
  * Resolves registry references. Implement this to plug in a real registry;
- * `DirectoryRegistry` and `MemoryRegistry` are the stub implementations shipped here.
+ * `HttpRegistry` reaches a remote one, `RegistryChain` routes registry names to resolvers,
+ * and `DirectoryRegistry` and `MemoryRegistry` are the stub implementations shipped here.
  */
 export interface RegistryResolver {
   resolve(ref: RegistryReference): Promise<Resolved>;
@@ -77,7 +80,8 @@ export interface RegistryOptions {
   defaultRegistry?: string;
 }
 
-function registryOf(ref: RegistryReference, options: RegistryOptions): string {
+/** The registry a reference resolves against: its own, or the default for a bare reference. */
+export function registryOf(ref: RegistryReference, options: RegistryOptions): string {
   const registry = ref.registry ?? options.defaultRegistry;
   if (registry === undefined) {
     throw new ResolveError('no-default-registry', `${ref.raw} is a bare reference but no default registry is configured`);

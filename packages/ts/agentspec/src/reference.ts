@@ -165,6 +165,11 @@ export function compareVersions(a: string, b: string): number {
   return comparePrerelease(x.prerelease, y.prerelease);
 }
 
+/** Whether a version constraint names exactly one version (`1.4.2`, `1.4.2-rc.1`) rather than a range. */
+export function isExactVersion(constraint: string | undefined): boolean {
+  return constraint !== undefined && parseSemVer(constraint) !== undefined;
+}
+
 /**
  * Whether an exact version satisfies a reference's version constraint.
  * No constraint matches any release; `1` matches 1.x.y; `1.4` matches 1.4.y;

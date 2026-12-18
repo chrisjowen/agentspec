@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import type { Diagnostic } from './diagnostics.ts';
 import { parseHandlerCatalog, type HandlerCatalog } from './handlers.ts';
 import { createLock, parseLock, serializeLock, type Lock } from './lock.ts';
+import { registryChainFrom } from './registry-chain.ts';
 import { DirectoryRegistry, type RegistryResolver } from './resolver.ts';
 import { validateDocument, validateFile, type ValidationResult } from './validate.ts';
 import { parseYaml } from './yaml.ts';
@@ -18,6 +19,8 @@ Usage:
 Options:
   --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
   --default-registry <name> registry for bare references such as persona@1 or committee@1
+  --registries <file>       registries file mapping registry names to directories and remote
+                            registries (tokens named as secrets, read from the environment)
   --handlers <file>         handlers/v1 catalogue of the runtime's hook/guard handlers
   --json                    print results as JSON (validate)
   --check                   fail if the lock file is missing or out of date (lock)
@@ -32,6 +35,7 @@ class UsageError extends Error {}
 interface Options {
   registry?: string | undefined;
   'default-registry'?: string | undefined;
+  registries?: string | undefined;
   handlers?: string | undefined;
   json?: boolean | undefined;
   check?: boolean | undefined;
@@ -40,6 +44,18 @@ interface Options {
 }
 
 function registryFrom(options: Options): RegistryResolver | undefined {
+  if (options.registries !== undefined) {
+    if (options.registry !== undefined || options['default-registry'] !== undefined) {
+      throw new UsageError('--registries replaces --registry and --default-registry (set `default:` in the registries file)');
+    }
+    const parsed = parseYaml(readText(options.registries));
+    if (parsed.diagnostics.length > 0) throw new UsageError(`${options.registries}: ${parsed.diagnostics[0]!.message}`);
+    try {
+      return registryChainFrom(parsed.value, { baseDir: dirname(resolve(options.registries)) });
+    } catch (error) {
+      throw new UsageError(`${options.registries}: ${(error as Error).message}`);
+    }
+  }
   if (options.registry === undefined) {
     if (options['default-registry'] !== undefined) throw new UsageError('--default-registry needs --registry');
     return undefined;
@@ -159,6 +175,7 @@ async function main(argv: string[]): Promise<number> {
       options: {
         registry: { type: 'string' },
         'default-registry': { type: 'string' },
+        registries: { type: 'string' },
         handlers: { type: 'string' },
         json: { type: 'boolean' },
         check: { type: 'boolean' },
