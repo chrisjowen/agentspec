@@ -1,12 +1,15 @@
-import { fileParts, type FilePart, type Part, type TurnInput } from '../media.ts';
+import { MediaError } from '../errors.ts';
+import { decodeBase64, fileParts, type FilePart, type Part, type TurnInput } from '../media.ts';
 import type { Attachment, Envelope } from './types.ts';
 
 /** Whether an attachment's content is text rather than base64. */
 const isText = (mediaType: string): boolean => mediaType.toLowerCase().startsWith('text/');
 
-/** An attachment as a file part: `text/*` content is text, anything else base64. */
+/** An attachment as a file part: `text/*` content is text, anything else base64 (invalid base64 refuses the message). */
 export function attachmentToPart(attachment: Attachment): FilePart {
-  const data = isText(attachment.mediaType) ? new TextEncoder().encode(attachment.content) : new Uint8Array(Buffer.from(attachment.content, 'base64'));
+  if (isText(attachment.mediaType)) return { type: 'file', media_type: attachment.mediaType, data: new TextEncoder().encode(attachment.content), name: attachment.name };
+  const data = decodeBase64(attachment.content);
+  if (!data) throw new MediaError([`attachment "${attachment.name}": invalid base64 content`]);
   return { type: 'file', media_type: attachment.mediaType, data, name: attachment.name };
 }
 

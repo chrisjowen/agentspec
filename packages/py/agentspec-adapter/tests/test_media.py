@@ -82,6 +82,8 @@ def test_parts_helpers() -> None:
     with pytest.raises(MediaError, match="<bytes>"):
         normalise_input([FilePart("image/png", data=b"x", url="https://x")])
     assert is_parts([TextPart("a"), PNG]) and not is_parts([]) and not is_parts(["a"]) and not is_parts({"type": "text"})
+    assert not is_parts([FilePart("image/png")]), "neither data nor url"
+    assert not is_parts([FilePart("image/png", data=b"x", url="https://x")]), "both data and url"
     parts = [TextPart("a"), PNG, TextPart("b")]
     assert text_of(parts) == "a\nb"
     assert part_info(PNG) == {"type": "file", "media_type": "image/png", "size": 4, "name": "dot.png"}

@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from claude_agent_sdk import ClaudeAgentOptions
 
+from agentspec import DirectoryRegistry
 from agentspec_adapter import (
     BindingError,
     FilePart,
@@ -15,6 +16,7 @@ from agentspec_adapter import (
     TextPart,
     ToolContext,
     create_agent,
+    create_crew,
 )
 from agentspec_adapter.conformance import CONFORMANCE_DIR, ScriptedModel
 from agentspec_claude_agent_sdk import ClaudeAgentSdkAdapter
@@ -113,6 +115,48 @@ async def test_fails_a_tool_call_whose_result_has_a_file_other_than_an_image_so_
     assert (await agent.run("report")).status == "ok"
     assert any("carries only" in text for text in script.seen), script.seen
     assert script.media == []
+
+
+async def test_a_delegates_own_tool_result_is_checked_against_the_delegates_own_io_input(tmp_path: Path) -> None:
+    """The lead carries no images; the delegate it runs as a native sub-agent does. The delegate's
+    own tool returns one: it must reach the delegate's model, checked against the delegate's own
+    io.input, not the lead's (which would wrongly refuse it)."""
+    script = ScriptedModel()
+    script.push(
+        [
+            {"tool_calls": [{"name": "snapper", "args": {"prompt": "take a photo"}}]},
+            {"tool_calls": [{"name": "snap", "args": {}}]},
+            {"text": "here is the photo"},
+            {"text": "final answer"},
+        ]
+    )
+
+    def snap(_args: dict[str, Any], _ctx: ToolContext) -> list[FilePart]:
+        return [FilePart("image/png", data=b"\x89PNG\r\n\x1a\n", name="x.png")]
+
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents/lead.yaml").write_text("spec: agent/v1\nname: lead\ndescription: Leads.\nprompt: You are the lead.\n", encoding="utf-8")
+    (tmp_path / "agents/snapper.yaml").write_text(
+        "spec: agent/v1\nname: snapper\ndescription: Takes photos.\nprompt: You are the snapper.\n"
+        "io: { input: { image: true } }\ntools:\n  snap: { type: function, description: Take a photo. }\n",
+        encoding="utf-8",
+    )
+    crew_path = tmp_path / "crew.yaml"
+    crew_path.write_text(
+        "spec: crew/v1\nname: delegate-io-crew\npattern: orchestrator@1\n"
+        "members:\n  lead: { agent: file:./agents/lead.yaml }\n  snapper: { agent: file:./agents/snapper.yaml }\n"
+        "orchestrator: { lead: lead }\n",
+        encoding="utf-8",
+    )
+    registry = DirectoryRegistry(CONFORMANCE_DIR.parent / "registry", default_registry="agentspec")
+    crew = await create_crew(crew_path, scripted_claude_adapter(script), tools={"snap": snap}, registry=registry)
+    try:
+        result = await crew.run("take a photo of the office")
+    finally:
+        await crew.close()
+    assert result.status == "ok"
+    assert "image/png" in script.media
+    assert not any("does not accept" in text for text in script.seen), script.seen
 
 
 async def test_refuses_an_mcp_image_the_agent_io_input_does_not_accept_and_tells_the_model(tmp_path: Path) -> None:

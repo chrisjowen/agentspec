@@ -105,7 +105,9 @@ def resolve_io(io: Any) -> IoSpec:
 def _is_part(value: Any) -> bool:
     if isinstance(value, TextPart):
         return isinstance(value.text, str)
-    return isinstance(value, FilePart) and isinstance(value.media_type, str) and (isinstance(value.data, bytes) or isinstance(value.url, str))
+    if not isinstance(value, FilePart) or not isinstance(value.media_type, str):
+        return False
+    return isinstance(value.data, bytes) != isinstance(value.url, str)
 
 
 def is_parts(value: Any) -> bool:
@@ -252,10 +254,11 @@ def parts_to_json(parts: Sequence[Part]) -> list[dict[str, Any]]:
     return out
 
 
-_BASE64 = re.compile(r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?")
+# No repeated groups: a backtracking pattern overflows the stack on inputs of a few megabytes.
+_BASE64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 
 
 def decode_base64(text: str) -> bytes | None:
     """Strictly decode base64; None when it is not valid base64."""
     compact = re.sub(r"\s+", "", text)
-    return base64.b64decode(compact) if _BASE64.fullmatch(compact) else None
+    return base64.b64decode(compact) if len(compact) % 4 == 0 and _BASE64.fullmatch(compact) else None

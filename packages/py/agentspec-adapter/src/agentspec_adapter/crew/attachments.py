@@ -5,7 +5,8 @@ from __future__ import annotations
 import base64
 from collections.abc import Sequence
 
-from ..media import FilePart, Part, TextPart, TurnInput, file_parts
+from ..errors import MediaError
+from ..media import FilePart, Part, TextPart, TurnInput, decode_base64, file_parts
 from .types import Attachment, Envelope
 
 
@@ -14,8 +15,12 @@ def _is_text(media_type: str) -> bool:
 
 
 def attachment_to_part(attachment: Attachment) -> FilePart:
-    """An attachment as a file part: ``text/*`` content is text, anything else base64."""
-    data = attachment.content.encode() if _is_text(attachment.media_type) else base64.b64decode(attachment.content)
+    """An attachment as a file part: ``text/*`` content is text, anything else base64 (invalid base64 refuses the message)."""
+    if _is_text(attachment.media_type):
+        return FilePart(attachment.media_type, data=attachment.content.encode(), name=attachment.name)
+    data = decode_base64(attachment.content)
+    if data is None:
+        raise MediaError([f'attachment "{attachment.name}": invalid base64 content'])
     return FilePart(attachment.media_type, data=data, name=attachment.name)
 
 

@@ -120,13 +120,18 @@ export class Playground {
     await Promise.allSettled([...this.#sessions.keys()].map((id) => this.close(id)));
   }
 
+  /** Whether a turn could start right now: checked before buffering a turn's body, so an over-cap request is refused without reading it. */
+  turnsAvailable(): boolean {
+    return this.#activeTurns < (this.#options.maxActiveTurns ?? 3);
+  }
+
   /**
    * Run one turn, unless too many are running already. `params` (a starter prompt's) apply when
    * the agent's session starts, so only on its first turn. `files` are already held to the
    * upload limits.
    */
   async turn(session: PlaygroundSession, text: string, emit: (event: StreamEvent) => void, options: { params?: Record<string, unknown> | undefined; files?: FilePart[] } = {}): Promise<void> {
-    if (this.#activeTurns >= (this.#options.maxActiveTurns ?? 3)) throw new RequestError('the playground is busy; try again in a minute', 503);
+    if (!this.turnsAvailable()) throw new RequestError('the playground is busy; try again in a minute', 503);
     this.#activeTurns++;
     try {
       await session.turn(text, emit, options);

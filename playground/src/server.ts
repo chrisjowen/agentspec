@@ -120,6 +120,9 @@ async function handle(playground: Playground, options: { live: boolean }, req: I
     return send(res, 200, { answered: true });
   }
   if (method === 'POST' && parts.length === 3 && parts[2] === 'turns') {
+    // Checked before buffering the (up to 17 MB) body, so a request that cannot run yet is refused without being read.
+    if (session.busy) throw new RequestError('a turn is already running in this session', 409);
+    if (!playground.turnsAvailable()) throw new RequestError('the playground is busy; try again in a minute', 503);
     const body = await readJson(req, LIMITS.turnBodyBytes);
     // A starter prompt is an ordinary user turn: its prompt is the text, and its params (if any)
     // are the agent's params, validated when the agent's session starts.

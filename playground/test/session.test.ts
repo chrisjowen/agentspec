@@ -34,7 +34,7 @@ let script: ScriptedModel;
 /** Deep Agents on a scripted model: the runner's whole path, offline. */
 const scripted: AdapterFactory = () => new DeepAgentsAdapter({ model: new ScriptedChatModel(script), onNotice: () => {} });
 
-function playground(options: { adapters?: AdapterFactory; ledger?: Ledger; askTimeoutMs?: number } = {}): Playground {
+function playground(options: { adapters?: AdapterFactory; ledger?: Ledger; askTimeoutMs?: number; maxActiveTurns?: number } = {}): Playground {
   return new Playground({
     proxy,
     ledger: options.ledger ?? new Ledger({ capUsd: 10 }),
@@ -43,6 +43,7 @@ function playground(options: { adapters?: AdapterFactory; ledger?: Ledger; askTi
     adapters: options.adapters ?? liveAdapter,
     workRoot: mkdtempSync(join(tmpdir(), 'playground-test-')),
     askTimeoutMs: options.askTimeoutMs ?? 5_000,
+    ...(options.maxActiveTurns !== undefined ? { maxActiveTurns: options.maxActiveTurns } : {}),
   });
 }
 
@@ -225,6 +226,22 @@ describe('sessions', () => {
     await assert.rejects(pg.turn(session!, 'x'.repeat(5000), () => {}), /limited to 4000/);
     ledger.record(1);
     await assert.rejects(pg.turn(session!, 'hi', () => {}), (e: unknown) => e instanceof RequestError && e.status === 402);
+    await pg.closeAll();
+  });
+
+  it('caps concurrent turns and reports it through turnsAvailable(), checked before a turn runs', async () => {
+    script = new ScriptedModel();
+    script.push([{ text: 'first' }, { text: 'second' }]);
+    const pg = playground({ adapters: scripted, maxActiveTurns: 1 });
+    const { session: a } = await pg.create(request(SUPPORT, 'config.yaml', 'deepagents'));
+    const { session: b } = await pg.create(request(SUPPORT, 'config.yaml', 'deepagents'));
+    assert.ok(a && b, 'both sessions should open');
+    assert.equal(pg.turnsAvailable(), true);
+    const first = pg.turn(a!, 'hi', () => {});
+    assert.equal(pg.turnsAvailable(), false);
+    await assert.rejects(pg.turn(b!, 'hi', () => {}), (e: unknown) => e instanceof RequestError && e.status === 503);
+    await first;
+    assert.equal(pg.turnsAvailable(), true);
     await pg.closeAll();
   });
 

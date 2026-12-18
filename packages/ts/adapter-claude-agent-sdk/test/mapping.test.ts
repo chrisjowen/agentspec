@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
-import { BindingError, createAgent, HandlerRegistry, MediaError } from '@agentspec/adapter';
+import { BindingError, createAgent, createCrew, HandlerRegistry, MediaError } from '@agentspec/adapter';
 import { CONFORMANCE_DIR, ScriptedModel } from '@agentspec/adapter/conformance';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { DirectoryRegistry } from 'agentspec';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ClaudeAgentSdkAdapter } from '../src/index.ts';
 import { CRASH_TOOL, fakeClaudeCode, scriptedClaudeAdapter } from '../src/testing.ts';
+
+const REGISTRY_DIR = resolve(CONFORMANCE_DIR, '../registry');
 
 function agentFile(yaml: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'agentspec-claude-'));
@@ -114,5 +117,45 @@ describe('Claude Agent SDK options', () => {
     assert.ok(script.seen.some((text) => text.includes('io.input')), script.seen.join('\n'));
     assert.deepEqual(script.media, []);
     assert.deepEqual(results, [true]);
+  });
+
+  it("checks a crew delegate's own tool result against the delegate's own io.input, not the lead's", async () => {
+    // The lead carries no images; the delegate it runs as a native sub-agent does. The delegate's own
+    // tool returns one: it must reach the delegate's model, not be wrongly refused against the lead's io.
+    const script = new ScriptedModel();
+    script.push([
+      { tool_calls: [{ name: 'snapper', args: { prompt: 'take a photo' } }] },
+      { tool_calls: [{ name: 'snap', args: {} }] },
+      { text: 'here is the photo' },
+      { text: 'final answer' },
+    ]);
+    const dir = mkdtempSync(join(tmpdir(), 'agentspec-claude-crew-'));
+    mkdirSync(join(dir, 'agents'));
+    writeFileSync(join(dir, 'agents/lead.yaml'), 'spec: agent/v1\nname: lead\ndescription: Leads.\nprompt: You are the lead.\n');
+    writeFileSync(
+      join(dir, 'agents/snapper.yaml'),
+      'spec: agent/v1\nname: snapper\ndescription: Takes photos.\nprompt: You are the snapper.\n' +
+        'io: { input: { image: true } }\ntools:\n  snap: { type: function, description: Take a photo. }\n',
+    );
+    writeFileSync(
+      join(dir, 'crew.yaml'),
+      'spec: crew/v1\nname: delegate-io-crew\npattern: orchestrator@1\n' +
+        'members:\n  lead: { agent: file:./agents/lead.yaml }\n  snapper: { agent: file:./agents/snapper.yaml }\n' +
+        'orchestrator: { lead: lead }\n',
+    );
+    const tools = { snap: () => [{ type: 'file' as const, media_type: 'image/png', data: new Uint8Array([0x89, 0x50, 0x4e, 0x47]), name: 'x.png' }] };
+    const crew = await createCrew(join(dir, 'crew.yaml'), {
+      adapter: scriptedClaudeAdapter(script),
+      tools,
+      registry: new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'agentspec' }),
+    });
+    try {
+      const result = await crew.run('take a photo of the office');
+      assert.equal(result.status, 'ok');
+      assert.ok(script.media.includes('image/png'), script.media.join(', '));
+      assert.ok(!script.seen.some((text) => text.includes('does not accept')), script.seen.join('\n'));
+    } finally {
+      await crew.close();
+    }
   });
 });

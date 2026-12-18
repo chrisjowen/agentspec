@@ -13,6 +13,7 @@ import {
   type CrewCapabilities,
   type HarnessAdapter,
   type HarnessSession,
+  type IoDirection,
   MediaError,
   type ModelOption,
   type ModelPreferences,
@@ -206,6 +207,8 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
 
     const allowLists = new Map(plan.mcp.map((s) => [s.name, s.tools]));
     const subagents = new Map(plan.subagents.map((s) => [s.name, s]));
+    /** What a tool result may carry: the calling session's io.input (a delegate's own, for its tools). */
+    const accepts = (owner: string | undefined): IoDirection => ({ ...(owner !== undefined ? subagents.get(owner)!.plan.agent.io.input : plan.agent.io.input), text: true });
     /**
      * Which session a tool call belongs to and how guards name it. A crew delegate's tools
      * are `<delegate>__<tool>` on the in-process server and are gated by the delegate's
@@ -246,14 +249,14 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     };
     const post: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PostToolUse') return {};
-      const { info, gate, sub } = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+      const { info, gate, owner, sub } = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
       const response = input.tool_response as { content?: unknown; isError?: boolean } | null | undefined;
       let isError = response?.isError === true;
       let text = contentText(response?.content ?? input.tool_response);
       let replaced = false;
       // Images an MCP server returns reach the model only if io.input accepts them.
       let parts: Part[] = responseFiles(responseBlocks(input.tool_response) ?? []);
-      const refused = checkParts({ ...plan.agent.io.input, text: true }, parts, `tool "${info.tool}" result (io.input)`);
+      const refused = checkParts(accepts(owner), parts, `tool "${info.tool}" result (io.input)`);
       if (refused.length > 0) {
         text = `error: ${new MediaError(refused).message}`;
         isError = replaced = true;

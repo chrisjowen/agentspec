@@ -104,11 +104,11 @@ export function sentMedia(sent: Attachment[]): string {
   return `<div class="media">${sent.map((a) => (modalityOf(a.type) === 'image' ? `<img src="${esc(a.url)}" alt="${esc(a.name)}">` : `<span class="file">${esc(a.name)} · ${size(a.size)}</span>`)).join('')}</div>`;
 }
 
-function blobUrl(part: Json): { url: string; bytes: number } {
+function blobUrl(part: Json, type: string): { url: string; bytes: number } {
   const bin = atob(String(part.data ?? ''));
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return { url: URL.createObjectURL(new Blob([bytes], { type: part.media_type })), bytes: bytes.length };
+  return { url: URL.createObjectURL(new Blob([bytes], { type })), bytes: bytes.length };
 }
 
 /** A reply's file parts: images inline, audio and video with players, anything else as a download. */
@@ -116,10 +116,12 @@ export function replyMedia(parts: Json[] | undefined): string {
   const files = (parts ?? []).filter((p) => p?.type === 'file' && typeof p.data === 'string' && typeof p.media_type === 'string');
   if (files.length === 0) return '';
   const items = files.map((p) => {
-    const { url, bytes } = blobUrl(p);
-    const name = String(p.name ?? `${modalityOf(p.media_type)}.${String(p.media_type).split('/')[1]?.replace(/[^a-z0-9]/g, '') || 'bin'}`);
+    const modality = modalityOf(p.media_type);
+    // Only image/audio/video render inline; anything else downloads as an opaque blob, never as the agent-supplied media type, so it cannot be opened as same-origin HTML/script content.
+    const { url, bytes } = blobUrl(p, modality === 'file' ? 'application/octet-stream' : p.media_type);
+    const name = String(p.name ?? `${modality}.${String(p.media_type).split('/')[1]?.replace(/[^a-z0-9]/g, '') || 'bin'}`);
     const caption = `<figcaption>${esc(name)} · ${esc(p.media_type)} · ${size(bytes)}</figcaption>`;
-    switch (modalityOf(p.media_type)) {
+    switch (modality) {
       case 'image':
         return `<figure><img src="${esc(url)}" alt="${esc(name)}">${caption}</figure>`;
       case 'audio':

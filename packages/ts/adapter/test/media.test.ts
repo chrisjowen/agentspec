@@ -6,7 +6,7 @@ import { ScriptedModel, startFakeRemote, type FakeRemote } from '../src/conforma
 import { attachmentToPart, partToAttachment } from '../src/crew/attachments.ts';
 import { LocalMemberSession } from '../src/crew/sessions.ts';
 import { MediaError, ParamsError, UnsupportedFeatureError } from '../src/errors.ts';
-import { decodeBase64, mediaMatches, modalityOf, normaliseInput, parseBytes, partsFromJson, partsToJson, resolveIo, type FilePart } from '../src/media.ts';
+import { decodeBase64, isParts, mediaMatches, modalityOf, normaliseInput, parseBytes, partsFromJson, partsToJson, resolveIo, type FilePart } from '../src/media.ts';
 import { connectRemote } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
 import { referenceAdapter } from './reference-adapter.ts';
@@ -59,6 +59,9 @@ describe('media helpers', () => {
     assert.equal(decodeBase64('not base64!'), undefined);
     assert.equal(decodeBase64('iVBORw='), undefined);
     assert.equal(decodeBase64('A'.repeat(8_000_000))?.byteLength, 6_000_000);
+    assert.ok(isParts([png()]));
+    assert.ok(!isParts([{ type: 'file', media_type: 'image/png' }]), 'neither data nor url');
+    assert.ok(!isParts([{ type: 'file', media_type: 'image/png', data: PNG, url: 'https://x.example/a.png' }]), 'both data and url');
   });
 });
 
@@ -105,9 +108,19 @@ describe('crew attachments', () => {
     assert.deepEqual(part, png('dot.png'));
     assert.deepEqual(partToAttachment(part, 0), { name: 'dot.png', mediaType: 'image/png', content: 'iVBORw==' });
     assert.deepEqual(attachmentToPart({ name: 'n.txt', mediaType: 'text/plain', content: 'hi' }).data, new TextEncoder().encode('hi'));
+    assert.throws(() => attachmentToPart({ name: 'bad.png', mediaType: 'image/png', content: 'not base64!' }), MediaError);
   });
 
   const envelope = { id: 'm1', from: 'lead', to: 'artist', visibility: 'crew' as const, content: 'look at this', attachments: [{ name: 'dot.png', mediaType: 'image/png', content: 'iVBORw==' }] };
+
+  it('refuses a message with a malformed base64 attachment, like other media errors', async () => {
+    const { agent } = await agentWith('io: { input: { image: true } }\n');
+    const member = new LocalMemberSession('artist', await agent.startSession());
+    const reply = await member.send({ ...envelope, attachments: [{ name: 'bad.png', mediaType: 'image/png', content: 'not base64!' }] });
+    assert.equal(reply.status, 'denied');
+    assert.match(reply.status === 'denied' ? reply.reason : '', /invalid base64/);
+    await member.stop();
+  });
 
   it('delivers attachments as file parts and returns the reply files as attachments', async () => {
     const { model, agent } = await agentWith('io: { input: { image: true }, output: { image: true } }\n');

@@ -96,7 +96,8 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 function isPart(value: unknown): value is Part {
   if (!isObject(value)) return false;
   if (value.type === 'text') return typeof value.text === 'string';
-  return value.type === 'file' && typeof value.media_type === 'string' && (value.data instanceof Uint8Array || typeof value.url === 'string');
+  if (value.type !== 'file' || typeof value.media_type !== 'string') return false;
+  return (value.data instanceof Uint8Array) !== (typeof value.url === 'string');
 }
 
 /** Whether a tool's return value is parts (a non-empty array of text and file parts) rather than a value to send as JSON. */
