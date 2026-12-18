@@ -14,7 +14,10 @@ tasks:
   typecheck:
     command: tsc --noEmit -p tsconfig.scripts.json
     deps: ['~:sync']
-    inputs: ['scripts/**/*', 'src/lib/**/*', 'tsconfig.scripts.json', '/tsconfig.base.json']
+    inputs: ['scripts/**/*', 'src/lib/**/*', 'test/**/*', 'tsconfig.scripts.json', '/tsconfig.base.json']
+  test:
+    script: node --test "test/**/*.test.ts"
+    inputs: ['src/lib/**/*', 'test/**/*']
   build:
     command: astro build
     deps: ['~:sync']
@@ -34,4 +37,4 @@ tasks:
     preset: server
   check:
     command: noop
-    deps: ['~:typecheck', '~:build', '~:check-examples']
+    deps: ['~:typecheck', '~:test', '~:build', '~:check-examples']
