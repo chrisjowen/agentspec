@@ -24,7 +24,7 @@ class PolicySource(Protocol):
 
 
 #: The event fields `match:` can narrow on: the Match attribute and the PolicyEvent attribute.
-_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "component")
+_MATCH_KEYS = ("tool", "mcp", "skill", "from_", "to", "component", "media")
 
 
 def glob_match(glob: str, name: str) -> bool:
@@ -36,7 +36,8 @@ def glob_match(glob: str, name: str) -> bool:
 def matches(match: Match | None, event: PolicyEvent) -> bool:
     """An entry runs only if every key its `match` gives matches; a key the event does not involve never matches.
 
-    `component` holds a whole UI tree's components and matches if any does.
+    `component` holds a whole UI tree's components, and `media` the event's file parts' media types;
+    each matches if any of its values does.
     """
     if match is None:
         return True
@@ -149,8 +150,9 @@ class Policy:
         from_: str | None = None,
         to: str | None = None,
         component: list[str] | None = None,
+        media: list[str] | None = None,
     ) -> Decision:
-        """Evaluate guards and run hooks for one event."""
+        """Evaluate guards and run hooks for one event. `media` is the media types of the event's file parts."""
         event = PolicyEvent(
             name=name,
             data=data or {},
@@ -161,6 +163,7 @@ class Policy:
             from_=from_,
             to=to,
             component=component,
+            media=media,
         )
         trace = PolicyTrace(event, Decision("allow"))
         trace.decision = decision = await self._guards(event, self.agent.guards.get(name, []), trace)

@@ -1,0 +1,15 @@
+description: A response with audio comes back as parts; result text holds only the text parts.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Answer by voice.
+  io: { output: { audio: { types: [audio/mpeg] } } }
+  hooks:
+    before_response: [{ handler: record, match: { media: audio/* } }]
+turns:
+  - input: say hello
+    model:
+      - parts: [{ type: text, text: Here you go. }, { type: file, media_type: audio/mpeg, data: SUQz, name: hello.mp3 }]
+    expect: { status: ok, text: Here you go., parts: [audio/mpeg] }
+expect:
+  records: [before_response=allow]

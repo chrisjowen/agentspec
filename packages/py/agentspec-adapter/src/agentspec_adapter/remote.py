@@ -21,7 +21,7 @@ from .remote_base import (
     RemoteReply,
 )
 from .remote_http import _HttpConnection
-from .remote_mcp import TASK_ARGUMENTS, _McpConnection, task_argument
+from .remote_mcp import TASK_ARGUMENTS, _McpConnection, mcp_files, task_argument
 from .types import RemoteSpec
 
 __all__ = [
@@ -36,6 +36,7 @@ __all__ = [
     "RemoteOptions",
     "RemoteReply",
     "connect_remote",
+    "mcp_files",
     "task_argument",
 ]
 

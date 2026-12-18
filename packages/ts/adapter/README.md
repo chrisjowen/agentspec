@@ -86,6 +86,46 @@ descriptions, MCP headers, handler `with:`) and drops the tools, sub-agents, MCP
 servers, skills and optional guards whose `when:` does not hold, so the harness
 only ever sees the session's view. `renderPrompt` still runs, after the templates.
 
+## Media
+
+An agent that declares `io` (agent/v1 §5.5) takes and gives more than text. A turn is
+a string or a list of **message parts**, each text or a file with a media type, and an
+`ok` result has the whole response as `parts` beside the joined `text`:
+
+```ts
+const result = await session.turn([
+  { type: 'text', text: 'Is this covered?' },
+  { type: 'file', media_type: 'image/jpeg', data: photoBytes, name: 'bumper.jpg' },
+]);
+if (result.status === 'ok') {
+  for (const part of result.parts) if (part.type === 'file' && part.media_type.startsWith('audio/')) play(part.data!);
+}
+```
+
+- **Load time.** Each modality `io` declares needs the harness's `io.input.*` or
+  `io.output.*` capability; the core checks this itself and throws
+  `UnsupportedFeatureError` rather than letting a harness drop media.
+- **Each turn.** A part outside `io.input` (modality, `types`, `max_bytes`,
+  `max_parts`) throws `MediaError` before any event runs. `before_turn` and
+  `before_response` get `parts` (media type, size, name, URL: never bytes) and
+  `match: { media }` narrows guards to them. A response with a part outside
+  `io.output` comes back `withheld` with `event: 'io'`. An audio-only response has
+  `text: ''`.
+- **URL parts** are fetched by the host's `fetchMedia(url, part)` option, after the
+  `before_turn` guards have seen the URL. Without it a URL part throws `MediaError`.
+- **Tools.** A tool implementation may return parts. Each file part of a tool result
+  is held to `io.input`, since the model reads it; a refused part fails the call and
+  the model is told. Sub-agent tools return the sub-agent's parts, and remote agents
+  return A2A file parts or HTTP `parts`. Arguments declared with `contentMediaType`
+  and `contentEncoding: base64` show up as `parts` in `before_tool_call`.
+- **File params** (`contentMediaType`) accept base64, a URL, or a `FilePart`, and are
+  described, never inlined, to `renderPrompt`, extension appliers and guards.
+- **Crews.** A message's `attachments` reach the member as file parts after its text,
+  and the file parts of its answer come back as the reply's attachments.
+
+`partsFromJson` and `partsToJson` convert to and from the JSON form (`data` as base64)
+used on the wire.
+
 ## Crews
 
 `createCrew` loads a `crew/v1` file ([`CREW_SPEC.md`](../../../CREW_SPEC.md)) and runs it on the same adapters:
@@ -194,6 +234,11 @@ export const myHarness: HarnessAdapter = {
   },
 };
 ```
+
+A harness that carries media declares the `io.*` rows it supports, implements
+`sendParts(parts)` for turns with files, returns `parts` in its `HarnessTurn` when the
+model answers with files, calls `tool.invokeParts(args)` instead of `invoke`, and
+passes a tool result's parts to `plan.gate.after(call, text, isError, parts)`.
 
 `capabilityTable(capabilities)` renders the matrix for your README. Every adapter
 in this repository has a test that keeps its README in step with that table.

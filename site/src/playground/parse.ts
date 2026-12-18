@@ -1,6 +1,7 @@
 import { parse as parseYaml } from 'yaml';
 import type { Json } from './types.ts';
 import { P, S } from './state.ts';
+import { ioNeeds } from './io.ts';
 
 /* ===================================================================== local reading of the files */
 
@@ -38,6 +39,7 @@ export function usedParts(): Set<string> {
     if (d.hooks?.before_tool_call || d.hooks?.after_tool_call || d.guards?.before_tool_call || d.guards?.after_tool_call || d.tools) used.add('`before_tool_call`, `after_tool_call`');
     if (JSON.stringify(d.guards ?? {}).includes('ask-on')) used.add('guard verdict `ask`');
     if (d.extensions) used.add('extension blocks');
+    for (const need of ioNeeds(d)) used.add(need.label);
   }
   return used;
 }

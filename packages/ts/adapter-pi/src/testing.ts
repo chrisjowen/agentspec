@@ -6,9 +6,10 @@ import { mcpToolName, PiAdapter, type PiAdapterOptions } from './index.ts';
 /**
  * A Pi adapter whose model is Pi's faux provider answering from a {@link ScriptedModel}:
  * the fake model backend used by the conformance suite and the examples' offline mode.
+ * It records the media types of the images in the user messages and tool results it is shown.
  */
 export function scriptedPiAdapter(script: ScriptedModel, options: PiAdapterOptions = {}): PiAdapter {
-  const faux = fauxProvider({ provider: 'agentspec-faux', models: [{ id: 'scripted' }] });
+  const faux = fauxProvider({ provider: 'agentspec-faux', models: [{ id: 'scripted', input: ['text', 'image'] }] });
   const seen = new Set<string>();
   const respond: FauxResponseFactory = (context) => {
     for (const message of context.messages) {
@@ -20,6 +21,11 @@ export function scriptedPiAdapter(script: ScriptedModel, options: PiAdapterOptio
       if (message.role === 'toolResult' && !seen.has(message.toolCallId)) {
         seen.add(message.toolCallId);
         script.sawToolResult(message.content.map((c) => (c.type === 'text' ? c.text : `[${c.type}]`)).join('\n'));
+        for (const c of message.content) if (c.type === 'image') script.sawMedia(c.mimeType);
+      }
+      if (message.role === 'user' && typeof message.content !== 'string' && !seen.has(`user:${message.timestamp}`)) {
+        seen.add(`user:${message.timestamp}`);
+        for (const c of message.content) if (c.type === 'image') script.sawMedia(c.mimeType);
       }
     }
     faux.appendResponses([respond]);
@@ -43,6 +49,8 @@ export function scriptedPiAdapter(script: ScriptedModel, options: PiAdapterOptio
       return runtime;
     },
     onNotice: () => {},
+    // Scripted images are a few placeholder bytes, which Pi's resizer cannot decode.
+    autoResizeImages: false,
     ...options,
   });
 }

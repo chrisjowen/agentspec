@@ -29,6 +29,7 @@ from agentspec import (
 from agentspec.content import content_file
 
 from .errors import AgentLoadError
+from .media import resolve_io
 from .output_load import resolve_output
 from .specs import conditional, handler_entry, model_preferences, remote_spec, server_spec, skill_front_matter
 from .types import (
@@ -203,6 +204,7 @@ def _resolve_document(
         output=output,
         lock=lock,
         metadata=dict(doc["metadata"]) if isinstance(doc.get("metadata"), dict) else None,
+        io=resolve_io(doc.get("io")),
     )
 
 

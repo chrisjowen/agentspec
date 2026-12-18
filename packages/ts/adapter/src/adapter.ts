@@ -1,4 +1,5 @@
 import type { CapabilityMatrix } from './capabilities.ts';
+import type { Part } from './media.ts';
 import type { CrewCapabilities } from './crew/types.ts';
 import type { OutputPlan } from './output.ts';
 import type { Policy } from './policy.ts';
@@ -12,7 +13,10 @@ export interface ToolContext {
   signal?: AbortSignal | undefined;
 }
 
-/** A host implementation of a function tool. Its return value is sent to the model (strings as-is, anything else as JSON). */
+/**
+ * A host implementation of a function tool. Its return value is sent to the model: strings
+ * as-is, an array of message parts (text and files) as parts, anything else as JSON.
+ */
 export type ToolImplementation = (args: Record<string, unknown>, context: ToolContext) => unknown;
 
 /** A tool ready for a harness: its declaration plus a bound implementation. Guards are not applied here; the adapter applies them where its harness intercepts tool calls. */
@@ -24,7 +28,10 @@ export interface BoundTool {
   kind: 'function' | 'agent';
   /** For an MCP server's tool bound as a function (an eval double): the server's key, which the gate reports as the call's `mcp`. */
   mcp?: string;
+  /** The result as text. Throws `MediaError` if the result has file parts: a harness that carries media calls `invokeParts`. */
   invoke(args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
+  /** The result as message parts, every file part already checked against the agent's `io.input`. */
+  invokeParts(args: Record<string, unknown>, signal?: AbortSignal): Promise<Part[]>;
 }
 
 /**
@@ -57,8 +64,8 @@ export interface SubAgentPlan {
 export interface ToolCallGate {
   /** `before_tool_call`: returns the decision; on deny the call must not run and the model is told why. */
   before(call: ToolCallInfo): Promise<{ allowed: boolean; reason?: string }>;
-  /** `after_tool_call`: returns the decision; on deny the result is withheld from the model. */
-  after(call: ToolCallInfo, result: string, isError: boolean): Promise<{ allowed: boolean; reason?: string }>;
+  /** `after_tool_call`: returns the decision; on deny the result is withheld from the model. `parts` are the result's message parts, when it has files. */
+  after(call: ToolCallInfo, result: string, isError: boolean, parts?: Part[]): Promise<{ allowed: boolean; reason?: string }>;
 }
 
 export interface ToolCallInfo {
@@ -112,6 +119,8 @@ export interface TokenUsage {
 /** What a harness returns for one user turn. */
 export interface HarnessTurn {
   text: string;
+  /** The response as message parts, when it has files (agent/v1 §5.5); `text` is then its text parts joined. */
+  parts?: Part[];
   /** What the turn cost, for adapters that declare `crew.cost_reporting`. */
   costUsd?: number;
   /** The model and tokens the turn used, when the harness reports them. Telemetry and run tracking read it. */
@@ -126,6 +135,8 @@ export interface HarnessTurn {
 /** One running harness session. */
 export interface HarnessSession {
   send(input: string): Promise<HarnessTurn>;
+  /** A turn with file parts, in order. Required of a harness that declares any `io.input` flag. */
+  sendParts?(input: Part[]): Promise<HarnessTurn>;
   close(): Promise<void>;
 }
 

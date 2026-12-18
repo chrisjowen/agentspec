@@ -26,6 +26,19 @@ Install the provider you use: `agentspec-deepagents[anthropic]` or `agentspec-de
 Each session uses an in-memory checkpointer and its session id as the thread id. MCP servers
 connect through `langchain-mcp-adapters`.
 
+## Media
+
+Deep Agents carries every `io` modality as LangChain standard content blocks (`image`,
+`audio`, `video`, `file`, with `base64` data and a `mime_type`). A turn with files is one user
+message of text and media blocks, in order; a final AI message with media blocks comes back
+as `result.parts`. A tool result with files is a `ToolMessage` of content blocks: function,
+sub-agent and remote tools build it from their parts, and MCP results arrive that way from
+`langchain-mcp-adapters` (MCP `image` content and blob resources; it does not convert MCP
+`audio` content yet, so such a call fails and the model is told). The guard middleware passes
+every tool result's files to `after_tool_call` and refuses any outside `io.input`, built-ins
+and MCP tools included, so the model is told rather than shown them. Whether the model accepts
+a modality is the provider's business: the harness carries it either way.
+
 ## Capability matrix
 
 <!-- capabilities:start -->
@@ -54,6 +67,14 @@ connect through `langchain-mcp-adapters`.
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 | `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
 | `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
+| io: image input | native | Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results. |
+| io: audio input | native | Sent as a standard `audio` content block; the chosen model must accept audio. MCP `audio` content fails the call (`langchain-mcp-adapters` does not convert it). |
+| io: video input | native | Sent as a standard `video` content block; the chosen model must accept video. |
+| io: file input | native | Sent as a standard `file` content block (for example a PDF); the chosen model must accept the type. |
+| io: image output | native | Read from the final AI message's standard `image` content blocks. |
+| io: audio output | native | Read from the final AI message's standard `audio` content blocks. |
+| io: video output | native | Read from the final AI message's standard `video` content blocks. |
+| io: file output | native | Read from the final AI message's standard `file` content blocks. |
 <!-- capabilities:end -->
 
 ## Crews

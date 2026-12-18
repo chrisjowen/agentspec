@@ -22,6 +22,7 @@ from .scripted import (
     ScriptStep,
     scenario_files,
     start_fake_remote,
+    step_parts,
 )
 
 __all__ = [
@@ -46,4 +47,5 @@ __all__ = [
     "run_scenario",
     "scenario_files",
     "start_fake_remote",
+    "step_parts",
 ]

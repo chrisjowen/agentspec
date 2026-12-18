@@ -44,10 +44,10 @@ export interface Envelope {
   replyTo?: string;
 }
 
-/** A member's answer to one message. */
+/** A member's answer to one message. `attachments` are the file parts of its answer. */
 export type MemberReply =
-  /** `output` is the member's validated structured output (its declared `output`, or a remote agent's data part); `ui` its ui@1 tree. */
-  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent }
+  /** `output` is the member's validated structured output (its declared `output`, or a remote agent's data part); `ui` its ui@1 tree; `attachments` the file parts of its answer. */
+  | { status: 'ok'; text: string; costUsd?: number; output?: unknown; ui?: UiEvent; attachments?: Attachment[] }
   /** The crew's or the member's own guards stopped the message or its answer, or the answer did not match its declared output. */
   | { status: 'denied' | 'withheld'; reason: string };
 

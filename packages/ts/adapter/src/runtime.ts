@@ -1,19 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Lock, RegistryResolver } from 'agentspec';
-import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, SubAgentPlan, TokenUsage, ToolCallGate, ToolImplementation } from './adapter.ts';
-import type { Support } from './capabilities.ts';
-import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
+import type { BoundTool, HarnessAdapter, HarnessSession, HarnessTurn, SessionPlan, SubAgentPlan, TokenUsage, ToolImplementation } from './adapter.ts';
+import { IO_PARTS, unsupportedIssues, type Support } from './capabilities.ts';
+import { BindingError, MediaError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation, type Instrumentation } from './instrumentation.ts';
 import { loadAgent } from './load.ts';
+import { checkParts, fetchParts, fileParts, mediaOf, normaliseInput, textOf, type MediaFetcher, type Part, type TurnInput } from './media.ts';
+import { describeParams, validateParams } from './params.ts';
 import { answer, produce, sessionOutput, type SessionOutput } from './output.ts';
 import { Policy, type Approver, type HookFailure, type PolicyObserver } from './policy.ts';
-import { connectRemote, type RemoteOptions } from './remote.ts';
+import type { RemoteOptions } from './remote.ts';
 import { agentForSession } from './session-agent.ts';
-import type { McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
+import { bindTools, toolGate } from './tools.ts';
+import type { IoSpec, McpServerSpec, RemoteSpec, ResolvedAgent } from './types.ts';
 import type { UiEvent } from './ui.ts';
+
+export { deniedMessage, toText } from './tools.ts';
+export { validateParams } from './params.ts';
 
 /** Looks up a secret by name. Returns undefined when the secret is not available. */
 export type SecretResolver = (name: string) => string | undefined;
@@ -52,6 +57,11 @@ export interface AgentOptions {
   lock?: Lock | false | undefined;
   /** How remote agents (`type: agent` tools with `remote:`) are reached: a fetch, an MCP client. */
   remote?: RemoteOptions | undefined;
+  /**
+   * Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without
+   * one, a URL part in a turn or a tool result is refused with `MediaError`.
+   */
+  fetchMedia?: MediaFetcher | undefined;
 }
 
 export interface SessionOptions {
@@ -72,9 +82,11 @@ export interface CrewSessionOptions extends SessionOptions {
 }
 
 export type TurnResult =
+  /** `text` is the response's text parts joined; `parts` is the whole response, in order. */
   | {
       status: 'ok';
       text: string;
+      parts: Part[];
       ended: boolean;
       costUsd?: number;
       usage?: TokenUsage;
@@ -98,8 +110,8 @@ export type TurnResult =
     }
   /** A `before_turn` guard denied the input; the harness never saw it. */
   | { status: 'denied'; event: 'before_turn'; reason: string; ended: boolean }
-  /** A `before_response` guard withheld the response. */
-  | { status: 'withheld'; event: 'before_response'; reason: string; ended: boolean };
+  /** A `before_response` guard withheld the response, or (`io`) it had a part outside `io.output`. */
+  | { status: 'withheld'; event: 'before_response' | 'io'; reason: string; ended: boolean };
 
 /**
  * Load (if given a path), validate and bind an agent to a harness. Fails before any
@@ -157,6 +169,9 @@ export class Agent {
         }
       }
     }
+    // The core enforces io itself, so no adapter can drop media it cannot carry.
+    const io = unsupportedIssues(definition, options.adapter.capabilities).filter((issue) => (IO_PARTS as readonly string[]).includes(issue.part));
+    issues.push(...io);
     if (issues.length > 0) throw new UnsupportedFeatureError(options.adapter.id, issues);
 
     const missing = definition.tools.filter((t) => t.kind === 'function' && !options.tools?.[t.name] && !options.doubles?.[t.name]).map((t) => t.name);
@@ -192,7 +207,7 @@ export class Agent {
     const start = await plan.policy.evaluate('on_session_start', { params: plan.params });
     if (start.verdict === 'deny') throw new SessionDeniedError('on_session_start', start.reason);
     const harness = await this.adapter.createSession(plan);
-    return new AgentSession(plan.sessionId, plan.policy, harness, output);
+    return new AgentSession(plan.sessionId, plan.policy, harness, output, { io: this.definition.io, harness: this.adapter.id, fetchMedia: this.#options.fetchMedia });
   }
 
   /**
@@ -213,27 +228,30 @@ export class Agent {
    */
   plan(options: CrewSessionOptions = {}, output: SessionOutput | undefined = this.sessionOutput()): SessionPlan {
     const params = validateParams(this.definition, options.params ?? {});
+    // File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
+    const described = describeParams(this.definition, params, options.params ?? {});
     // Templates filled and when: applied once, here: the harness only ever sees this view.
-    const definition = agentForSession(this.definition, params, this.#options.handlers.catalog());
+    const definition = agentForSession(this.definition, described, this.#options.handlers.catalog());
     const sessionId = options.sessionId ?? randomUUID();
-    const session = { id: sessionId, agent: definition.name, params, ...(options.parent ? { parent: options.parent } : {}) };
+    const session = { id: sessionId, agent: definition.name, params: described, ...(options.parent ? { parent: options.parent } : {}) };
     const policy = new Policy(definition, session, {
       handlers: this.#options.handlers,
       approve: this.#options.approve,
       onHookError: this.#options.onHookError,
       observe: this.#observe,
     });
-    const prompt = [this.#prompt(definition, params), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    const prompt = [this.#prompt(definition, described), options.promptAppend, output?.prompt].filter(Boolean).join('\n\n');
+    const tools = [...this.#tools(definition, sessionId, params), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])];
     return {
       agent: definition,
       sessionId,
       prompt,
       model: definition.model,
       params,
-      tools: [...this.#tools(definition, sessionId, params), ...(options.tools ?? []), ...(output?.tool ? [output.tool] : [])],
+      tools,
       mcp: definition.mcp.map((server) => fillSecrets(structuredClone(server), this.#options.secrets ?? envSecrets)),
       skills: definition.skills,
-      gate: gate(policy),
+      gate: toolGate(policy, tools),
       policy,
       subagents: options.subagents ?? [],
       ...(output ? { output: output.plan } : {}),
@@ -241,7 +259,7 @@ export class Agent {
   }
 
   /** Run one prompt in a fresh session and close it. */
-  async run(input: string, options: SessionOptions = {}): Promise<TurnResult> {
+  async run(input: TurnInput, options: SessionOptions = {}): Promise<TurnResult> {
     const session = await this.startSession(options);
     try {
       return await session.turn(input);
@@ -264,63 +282,38 @@ export class Agent {
   }
 
   #tools(definition: ResolvedAgent, sessionId: string, params: Record<string, unknown>): BoundTool[] {
-    return definition.tools.map((tool): BoundTool => {
-      const double = this.#options.doubles?.[tool.name];
-      if (tool.kind === 'function' || double) {
-        const impl = double ?? this.#options.tools![tool.name]!;
-        return {
-          name: tool.name,
-          description: tool.description,
-          parameters: tool.kind === 'function' ? tool.parameters : { type: 'object', properties: { prompt: { type: 'string', description: 'The task.' } }, required: ['prompt'] },
-          kind: tool.kind === 'function' ? 'function' : 'agent',
-          ...(tool.kind === 'function' && tool.mcp !== undefined ? { mcp: tool.mcp } : {}),
-          invoke: async (args, signal) => toText(await impl(args, { sessionId, agent: this.definition.name, params, signal })),
-        };
-      }
-      if (tool.kind === 'remote') {
-        const spec = fillRemoteSecrets(structuredClone(tool.remote), this.#options.secrets ?? envSecrets, `remote agent tool "${tool.name}"`);
-        const remoteOptions = this.#options.remote;
-        return {
-          name: tool.name,
-          description: tool.description,
-          kind: 'agent',
-          parameters: { type: 'object', properties: { prompt: { type: 'string', description: 'The task for the remote agent.' } }, required: ['prompt'] },
-          invoke: async (args, signal) => {
-            // Each call is a fresh conversation with the remote agent, like a sub-agent tool.
-            const connection = await connectRemote(spec, remoteOptions);
-            try {
-              const reply = await connection.send(String(args.prompt ?? ''), { signal });
-              return reply.output !== undefined ? JSON.stringify(reply.output) : reply.text;
-            } finally {
-              await connection.close();
-            }
-          },
-        };
-      }
-      const sub = this.#subAgents.get(tool.name)!;
-      const subParams = Object.keys(tool.agent.params).length > 0;
-      return {
-        name: tool.name,
-        description: tool.description,
-        kind: 'agent',
-        parameters: {
-          type: 'object',
-          properties: {
-            prompt: { type: 'string', description: 'The task for the sub-agent.' },
-            ...(subParams ? { params: { type: 'object', properties: tool.agent.params } } : {}),
-          },
-          required: ['prompt'],
-        },
-        invoke: async (args) => {
-          const params = (args.params as Record<string, unknown> | undefined) ?? {};
-          const result = await sub.run(String(args.prompt ?? ''), { params, parent: { id: sessionId, tool: tool.name } });
-          if (result.status !== 'ok') return `[sub-agent ${tool.name}: ${result.reason}]`;
-          // A sub-agent's declared output is its tool result, as JSON.
-          return result.output !== undefined ? JSON.stringify(result.output) : result.text;
-        },
-      };
+    const secrets = this.#options.secrets ?? envSecrets;
+    const remotes = new Map<string, RemoteSpec>();
+    for (const tool of definition.tools) {
+      if (tool.kind === 'remote') remotes.set(tool.name, fillRemoteSecrets(structuredClone(tool.remote), secrets, `remote agent tool "${tool.name}"`));
+    }
+    return bindTools(definition.tools, {
+      agent: this.definition.name,
+      sessionId,
+      params,
+      io: this.definition.io,
+      implementations: this.#options.tools ?? {},
+      remotes,
+      remote: this.#options.remote,
+      fetchMedia: this.#options.fetchMedia,
+      doubles: this.#options.doubles,
+      runSubAgent: async (name, prompt, subParams) => {
+        const result = await this.#subAgents.get(name)!.run(prompt, { params: subParams, parent: { id: sessionId, tool: name } });
+        if (result.status !== 'ok') return [{ type: 'text', text: `[sub-agent ${name}: ${result.reason}]` }];
+        if (result.output === undefined) return result.parts;
+        // A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+        return [{ type: 'text', text: JSON.stringify(result.output) }, ...fileParts(result.parts)];
+      },
     });
   }
+}
+
+/** What a session holds its turns to. */
+interface TurnRules {
+  io: IoSpec;
+  /** The adapter id, for errors. */
+  harness: string;
+  fetchMedia?: MediaFetcher | undefined;
 }
 
 export class AgentSession {
@@ -332,11 +325,20 @@ export class AgentSession {
   #closed = false;
   #answers = 0;
 
-  constructor(id: string, policy: Policy, harness: HarnessSession, output?: SessionOutput) {
+  readonly #rules: TurnRules;
+
+  constructor(
+    id: string,
+    policy: Policy,
+    harness: HarnessSession,
+    output?: SessionOutput,
+    rules: TurnRules = { io: { input: { text: true }, output: { text: true } }, harness: 'harness' },
+  ) {
     this.id = id;
     this.policy = policy;
     this.#harness = harness;
     this.#output = output;
+    this.#rules = rules;
   }
 
   /** True once an `after_turn` guard has denied: no further turns run. */
@@ -344,14 +346,37 @@ export class AgentSession {
     return this.#ended;
   }
 
-  /** Process one user turn through `before_turn`, the harness, `before_response` and `after_turn`. */
-  async turn(input: string): Promise<TurnResult> {
+  /**
+   * Process one user turn through `before_turn`, the harness, `before_response` and `after_turn`.
+   * A part outside `io.input` throws `MediaError` before anything runs (agent/v1 §5.5).
+   */
+  async turn(input: TurnInput): Promise<TurnResult> {
     if (this.#ended || this.#closed) throw new SessionDeniedError('after_turn', 'the session has ended');
-    const before = await this.policy.evaluate('before_turn', { input });
+    const where = 'turn input (io.input)';
+    let parts = normaliseInput(input);
+    const refused = checkParts(this.#rules.io.input, parts, where);
+    if (refused.length > 0) throw new MediaError(refused);
+    const text = textOf(parts);
+    const sent = mediaOf(parts);
+    const before = await this.policy.evaluate('before_turn', { input: text, ...sent.data }, sent.media ? { media: sent.media } : {});
     if (before.verdict === 'deny') return { status: 'denied', event: 'before_turn', reason: before.reason ?? 'denied', ended: false };
 
-    const turn = await this.#harness.send(input);
-    let shaped: Awaited<ReturnType<typeof answer>> = { text: turn.text };
+    // URL parts are fetched only now, after the guards have seen them, and checked again.
+    const fetched = await fetchParts(parts, this.#rules.fetchMedia, where);
+    if (fetched !== parts) {
+      const oversized = checkParts(this.#rules.io.input, fetched, where);
+      if (oversized.length > 0) throw new MediaError(oversized);
+      parts = fetched;
+    }
+    const turn = fileParts(parts).length > 0 ? await this.#sendParts(parts) : await this.#harness.send(text);
+    let responseParts: Part[] = turn.parts ?? [{ type: 'text', text: turn.text }];
+    const outside = checkParts(this.#rules.io.output, responseParts, 'response (io.output)');
+    if (outside.length > 0) {
+      await this.#afterTurn(text, undefined, turn.costUsd, turn.usage);
+      return { status: 'withheld', event: 'io', reason: outside.join('; '), ended: this.#ended };
+    }
+
+    let shaped: Awaited<ReturnType<typeof answer>> = { text: textOf(responseParts) };
     let costUsd = turn.costUsd;
     const usage = turn.usage;
     if (this.#output) {
@@ -370,25 +395,45 @@ export class AgentSession {
           ...(usage !== undefined ? { usage } : {}),
         };
       }
-      shaped = await answer(this.#output.spec, produced, this.policy, input, `${this.id}:ui:${++this.#answers}`);
+      const finalParts = produced.parts ?? [{ type: 'text', text: produced.text }];
+      const outsideFinal = checkParts(this.#rules.io.output, finalParts, 'response (io.output)');
+      if (outsideFinal.length > 0) {
+        await this.#afterTurn(text, undefined, costUsd, usage);
+        return { status: 'withheld', event: 'io', reason: outsideFinal.join('; '), ended: this.#ended };
+      }
+      shaped = await answer(this.#output.spec, produced, this.policy, text, `${this.id}:ui:${++this.#answers}`);
+      // The declared output's text stands in for the text parts; any files the accepted turn carried stay.
+      responseParts = [{ type: 'text', text: shaped.text }, ...fileParts(finalParts)];
     }
-    const { text } = shaped;
+    const responseText = shaped.text;
     const extra = { ...(shaped.output !== undefined ? { output: shaped.output } : {}), ...(shaped.ui ? { ui: shaped.ui } : {}) };
     const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
-    const response = await this.policy.evaluate('before_response', { input, response: text, ...extra });
-    const after = await this.policy.evaluate('after_turn', { input, response: response.verdict === 'allow' ? text : undefined, ...spent });
-    if (after.verdict === 'deny') this.#ended = true;
+    const out = mediaOf(responseParts);
+    const response = await this.policy.evaluate('before_response', { input: text, response: responseText, ...extra, ...out.data }, out.media ? { media: out.media } : {});
+    await this.#afterTurn(text, response.verdict === 'allow' ? responseText : undefined, costUsd, usage);
     if (response.verdict === 'deny') {
       return { status: 'withheld', event: 'before_response', reason: response.reason ?? 'withheld', ended: this.#ended };
     }
     return {
       status: 'ok',
-      text,
+      text: responseText,
+      parts: responseParts,
       ended: this.#ended,
       ...spent,
       ...extra,
       ...(shaped.uiWithheld !== undefined ? { uiWithheld: shaped.uiWithheld } : {}),
     };
+  }
+
+  async #afterTurn(input: string, response: string | undefined, costUsd?: number, usage?: TokenUsage): Promise<void> {
+    const spent = { ...(costUsd !== undefined ? { costUsd } : {}), ...(usage !== undefined ? { usage } : {}) };
+    const after = await this.policy.evaluate('after_turn', { input, response, ...spent });
+    if (after.verdict === 'deny') this.#ended = true;
+  }
+
+  #sendParts(parts: Part[]): Promise<HarnessTurn> {
+    if (!this.#harness.sendParts) throw new MediaError([`${this.#rules.harness}: this harness session cannot take file parts (no sendParts)`]);
+    return this.#harness.sendParts(parts);
   }
 
   /** Fire an extension-defined event (the runtime cannot know when those happen). Returns the guards' decision. */
@@ -403,34 +448,6 @@ export class AgentSession {
     await this.#harness.close();
     await this.policy.evaluate('on_session_end', { reason: this.#ended ? 'denied' : 'closed' });
   }
-}
-
-function gate(policy: Policy): ToolCallGate {
-  const subject = (call: { tool: string; mcp?: string }) => (call.mcp !== undefined ? { tool: call.tool, mcp: call.mcp } : { tool: call.tool });
-  return {
-    async before(call) {
-      const d = await policy.evaluate('before_tool_call', { args: call.args }, subject(call));
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-    async after(call, result, isError) {
-      const d = await policy.evaluate('after_tool_call', { args: call.args, result, isError }, subject(call));
-      return d.verdict === 'allow' ? { allowed: true } : { allowed: false, reason: d.reason ?? 'denied' };
-    },
-  };
-}
-
-/** Text a tool result is sent to the model as. */
-export function toText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (value === undefined) return '';
-  return JSON.stringify(value);
-}
-
-/** The message a model receives in place of a denied call or withheld result. */
-export function deniedMessage(event: 'before_tool_call' | 'after_tool_call', reason: string | undefined): string {
-  return event === 'before_tool_call'
-    ? `Tool call denied: ${reason ?? 'denied by policy'}`
-    : `Tool result withheld: ${reason ?? 'denied by policy'}`;
 }
 
 export const envSecrets: SecretResolver = (name) => process.env[name];
@@ -465,31 +482,4 @@ function fillSecrets(server: McpServerSpec, secrets: SecretResolver): McpServerS
     for (const key of Object.keys(server.env)) server.env[key] = fill(server.env[key]!, secrets, where);
   }
   return server;
-}
-
-const ajv = new Ajv2020({ allErrors: true, strict: false, useDefaults: true, validateFormats: false });
-
-/**
- * Validate supplied params against the agent's `params` schemas, applying defaults.
- * A param without a `default` is required; params the agent does not declare are rejected.
- */
-export function validateParams(agent: ResolvedAgent, supplied: Record<string, unknown>): Record<string, unknown> {
-  const declared = agent.params;
-  const problems: string[] = [];
-  const params: Record<string, unknown> = {};
-  for (const key of Object.keys(supplied)) if (!Object.hasOwn(declared, key)) problems.push(`unknown param "${key}"`);
-  for (const [key, schema] of Object.entries(declared)) {
-    if (Object.hasOwn(supplied, key)) params[key] = supplied[key];
-    else if (Object.hasOwn(schema, 'default')) params[key] = structuredClone(schema.default);
-    else {
-      problems.push(`param "${key}" is required`);
-      continue;
-    }
-    const validate = ajv.compile(schema);
-    if (!validate(params[key])) {
-      for (const e of validate.errors ?? []) problems.push(`param "${key}"${e.instancePath}: ${e.message ?? 'is invalid'}`);
-    }
-  }
-  if (problems.length > 0) throw new ParamsError(problems);
-  return params;
 }

@@ -7,10 +7,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import DelegationResult, GateDecision
+from ..errors import MediaError
 from ..output import UNSET, Produced, SessionOutput, answer, output_errors
 from ..policy import Policy
 from ..remote import RemoteConnection, RemoteReply
 from ..runtime import AgentSession
+from .attachments import attachments_of, message_input
 from .types import Envelope, MemberReply, SessionEvent
 
 if TYPE_CHECKING:
@@ -40,9 +42,13 @@ class Delegation:
             return GateDecision(False, message_refused(self.to, MemberReply("denied", reason=limit)))
         envelope = context._envelope(self.from_, self.to, task, visibility="private")
         context._run.messages += 1
-        decision = await context._run.policy.evaluate("before_message", {"message": envelope}, from_=envelope.from_, to=envelope.to)
+        decision = await context._run.policy.evaluate(
+            "before_message", {"message": envelope}, from_=envelope.from_, to=envelope.to
+        )
         if decision.verdict == "deny":
-            return GateDecision(False, message_refused(self.to, MemberReply("denied", reason=decision.reason or "denied")))
+            return GateDecision(
+                False, message_refused(self.to, MemberReply("denied", reason=decision.reason or "denied"))
+            )
         context._record(envelope)
         refused = await self.delegate.before(task)
         if refused is not None:
@@ -70,9 +76,20 @@ class LocalMemberSession:
     async def send(self, message: Envelope) -> MemberReply:
         if self._session.ended:
             return MemberReply("denied", reason=f"{self.member}'s session has ended")
-        result = await self._session.turn(message.content)
+        try:
+            result = await self._session.turn(message_input(message))
+        except MediaError as error:
+            # An attachment outside the member's io.input refuses the message, like a guard would.
+            return MemberReply("denied", reason=str(error))
         if result.status == "ok":
-            return MemberReply("ok", text=result.text or "", cost_usd=result.cost_usd, output=result.output, ui=result.ui)
+            return MemberReply(
+                "ok",
+                text=result.text or "",
+                cost_usd=result.cost_usd,
+                output=result.output,
+                ui=result.ui,
+                attachments=attachments_of(result.parts),
+            )
         if result.status == "invalid":
             # An answer that never matched the member's declared output is withheld like a denied response.
             return MemberReply("withheld", reason=f"{result.code}: {result.reason}")
@@ -97,7 +114,7 @@ def reply_events(reply: MemberReply) -> list[SessionEvent]:
 
 
 def _remote_reply(reply: RemoteReply) -> MemberReply:
-    return MemberReply("ok", text=reply.text, output=reply.output)
+    return MemberReply("ok", text=reply.text, output=reply.output, attachments=attachments_of(reply.parts))
 
 
 class RemoteMemberSession:
@@ -109,13 +126,13 @@ class RemoteMemberSession:
         self._context_id: str | None = None
 
     async def send(self, message: Envelope) -> MemberReply:
-        reply = await self._connection.send(message.content, context_id=self._context_id)
+        reply = await self._connection.send(message_input(message), context_id=self._context_id)
         if reply.context_id:
             self._context_id = reply.context_id
         return _remote_reply(reply)
 
     async def stream(self, message: Envelope) -> AsyncIterator[SessionEvent]:
-        async for event in self._connection.stream(message.content, context_id=self._context_id):
+        async for event in self._connection.stream(message_input(message), context_id=self._context_id):
             if event.type == "delta":
                 yield SessionEvent("delta", text=event.text)
             elif event.reply is not None:
@@ -145,7 +162,9 @@ class NativeDelegate:
             start = await self._policy.evaluate("on_session_start", {"params": self._params})
             self._state = "refused" if start.verdict == "deny" else "open"
             if self._state == "refused":
-                return MemberReply("denied", reason=f"on_session_start was denied{f': {start.reason}' if start.reason else ''}")
+                return MemberReply(
+                    "denied", reason=f"on_session_start was denied{f': {start.reason}' if start.reason else ''}"
+                )
         if self._state != "open":
             return MemberReply("denied", reason=f"{self._name}'s session has ended")
         before = await self._policy.evaluate("before_turn", {"input": task})
@@ -164,7 +183,9 @@ class NativeDelegate:
             if errors:
                 return MemberReply("withheld", reason=f"output-invalid: {'; '.join(errors)}")
             self._answers += 1
-            shaped = await answer(spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}")
+            shaped = await answer(
+                spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}"
+            )
             text, output, ui = shaped.text, shaped.output, shaped.ui
         extra: dict[str, Any] = {}
         if output is not UNSET:
@@ -172,7 +193,9 @@ class NativeDelegate:
         if ui is not None:
             extra["ui"] = ui
         response = await self._policy.evaluate("before_response", {"input": task, "response": text, **extra})
-        after = await self._policy.evaluate("after_turn", {"input": task, "response": text if response.verdict == "allow" else None})
+        after = await self._policy.evaluate(
+            "after_turn", {"input": task, "response": text if response.verdict == "allow" else None}
+        )
         if after.verdict == "deny":
             self._state = "ended"
         if response.verdict == "deny":

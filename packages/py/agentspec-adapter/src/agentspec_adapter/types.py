@@ -122,7 +122,8 @@ class SkillSpec:
 
 @dataclass(slots=True)
 class Match:
-    """`match:` with every value normalised to a list of globs. `from_` (`from:`) and `to` are crew/v1's; `component` is ui@1's."""
+    """`match:` with every value normalised to a list of globs. `from_` (`from:`) and `to` are crew/v1's; `component` is
+    ui@1's; `media` matches file parts' media types."""
 
     tool: list[str] | None = None
     mcp: list[str] | None = None
@@ -130,6 +131,8 @@ class Match:
     from_: list[str] | None = None
     to: list[str] | None = None
     component: list[str] | None = None
+    #: Media types of the event's file parts (agent/v1 §5.5).
+    media: list[str] | None = None
 
 
 @dataclass(slots=True)
@@ -213,6 +216,35 @@ OutputSpec: TypeAlias = JsonOutputSpec | UiOutputSpec
 
 
 @dataclass(slots=True)
+class ModalitySpec:
+    """One modality of `io` after parsing: `true` is `ModalitySpec()`."""
+
+    #: Media type patterns, e.g. `image/png` or `audio/*`; None means any of the modality.
+    types: list[str] | None = None
+    max_bytes: int | None = None
+    max_parts: int | None = None
+
+
+@dataclass(slots=True)
+class IoDirection:
+    """One direction of `io`. A modality that is None is not carried."""
+
+    text: bool = True
+    image: ModalitySpec | None = None
+    audio: ModalitySpec | None = None
+    video: ModalitySpec | None = None
+    file: ModalitySpec | None = None
+
+
+@dataclass(slots=True)
+class IoSpec:
+    """`io:` after parsing, with defaults applied: absent means text in, text out."""
+
+    input: IoDirection = field(default_factory=IoDirection)
+    output: IoDirection = field(default_factory=IoDirection)
+
+
+@dataclass(slots=True)
 class ResolvedAgent:
     """An agent/v1 file after validation and resolution.
 
@@ -242,3 +274,5 @@ class ResolvedAgent:
     prompt_ref: str | None = None
     #: Catalogue metadata, for galleries and A2A cards. A runtime never lets it change behaviour.
     metadata: Metadata | None = None
+    #: What a session accepts and produces (agent/v1 §5.4).
+    io: IoSpec = field(default_factory=IoSpec)

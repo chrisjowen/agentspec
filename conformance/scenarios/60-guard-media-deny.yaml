@@ -1,0 +1,18 @@
+description: A before_turn guard matched on media type denies an audio turn and lets a text turn through.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Listen.
+  io: { input: { audio: true } }
+  guards:
+    before_turn: [{ handler: deny-on, with: { reason: no audio today }, match: { media: audio/* } }]
+turns:
+  - input: listen
+    parts: [{ type: file, media_type: audio/mpeg, data: SUQz }]
+    expect: { status: denied, reason_contains: no audio today }
+  - input: just text
+    model:
+      - text: Heard you.
+    expect: { status: ok, text: Heard you. }
+expect:
+  model_calls: 1

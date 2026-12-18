@@ -1,4 +1,4 @@
-import type { PolicyTrace } from '@agentspec/adapter';
+import type { PolicyTrace, WirePart } from '@agentspec/adapter';
 import type { RegistryResolver } from 'agentspec';
 import type { Catalogue } from './catalogue.ts';
 import type { AdapterFactory, HarnessId } from './harness.ts';
@@ -51,7 +51,12 @@ export type StreamEvent =
   | { type: 'sandbox'; at: number; tool: string; reason: string }
   | ({ type: 'kest'; at: number } & KestEntryView)
   | { type: 'kest-lineage'; at: number; lineage: string; entries: number; chainTip: string; trust: number; taints: string[]; signer: string; verified: boolean; error?: string }
-  | { type: 'reply'; at: number; status: string; text: string; reason?: string; decision?: string; votes?: Record<string, string | null>; ended?: boolean; output?: unknown; uiWithheld?: string; errors?: string[] }
+  /**
+   * The turn's answer. `parts` (wire form, base64 `data`) only when the reply carries files. `event`
+   * says what stopped it: `before_turn`, `before_response`, or `io` (status `refused`: a part outside
+   * `io.input`; status `withheld`: a part outside `io.output`).
+   */
+  | { type: 'reply'; at: number; status: string; text: string; parts?: WirePart[]; event?: string; reason?: string; decision?: string; votes?: Record<string, string | null>; ended?: boolean; output?: unknown; uiWithheld?: string; errors?: string[] }
   /** A ui@1 tree, passed through unchanged, before the reply that carries it. `member` for a crew member's. */
   | { type: 'ui'; at: number; agent: string; member?: string; id: string; library: string; payload: unknown; fallback?: string; fallbackType?: string }
   | { type: 'error'; at: number; message: string }

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   assertSupported,
   BindingError,
+  checkParts,
   deniedMessage,
   materializeSkills,
   selectModel,
@@ -12,8 +13,11 @@ import {
   type CrewCapabilities,
   type HarnessAdapter,
   type HarnessSession,
+  type IoDirection,
+  MediaError,
   type ModelOption,
   type ModelPreferences,
+  type Part,
   type ResolvedAgent,
   type SessionPlan,
   type SubAgentPlan,
@@ -33,6 +37,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { contentText, mcpContent, responseBlocks, responseFiles, userContent } from './media.ts';
 
 export const HARNESS = 'claude-agent-sdk';
 
@@ -92,6 +97,14 @@ export const capabilities: CapabilityMatrix = {
   extensions: { support: 'emulated', note: 'Applied by the core (prompt appliers).' },
   'output.json': { support: 'emulated', note: 'The core adds a `respond` tool whose parameters are the schema, then validates the value and retries.' },
   'output.ui': { support: 'emulated', note: 'The core adds a `respond` tool for the ui@1 library\'s tree; the tree reaches the host unchanged.' },
+  'io.input.image': { support: 'native', note: 'JPEG, PNG, GIF and WebP as `image` blocks in the user message; tool results return them as MCP `image` content.' },
+  'io.input.audio': { support: 'unsupported', note: 'Claude Code passes no audio to the model.' },
+  'io.input.video': { support: 'unsupported', note: 'Claude Code passes no video to the model.' },
+  'io.input.file': { support: 'native', note: 'PDF and text files as `document` blocks in the user message; tool results carry images only.' },
+  'io.output.image': { support: 'unsupported', note: 'Claude Code answers with text only.' },
+  'io.output.audio': { support: 'unsupported', note: 'Claude Code answers with text only.' },
+  'io.output.video': { support: 'unsupported', note: 'Claude Code answers with text only.' },
+  'io.output.file': { support: 'unsupported', note: 'Claude Code answers with text only.' },
 };
 
 /**
@@ -119,14 +132,7 @@ export function mcpToolName(server: string, toolName: string): string {
   return `mcp__${server}__${toolName}`;
 }
 
-const textOf = (content: unknown): string =>
-  Array.isArray(content)
-    ? content.map((c) => (typeof c?.text === 'string' ? c.text : JSON.stringify(c))).join('\n')
-    : typeof content === 'string'
-      ? content
-      : JSON.stringify(content);
-
-/** An MCP server, in process, that lists the bound tools with their exact JSON Schemas. */
+/** An MCP server, in process, that lists the bound tools with their exact JSON Schemas. Images in a result are MCP `image` content. */
 export function toolsServer(tools: readonly BoundTool[]): Server {
   const server = new Server({ name: TOOLS_SERVER, version: '0.1.0' }, { capabilities: { tools: {} } });
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -136,7 +142,7 @@ export function toolsServer(tools: readonly BoundTool[]): Server {
     const bound = tools.find((t) => t.name === request.params.name);
     if (!bound) return { content: [{ type: 'text', text: `unknown tool ${request.params.name}` }], isError: true };
     try {
-      return { content: [{ type: 'text', text: await bound.invoke((request.params.arguments ?? {}) as Record<string, unknown>) }] };
+      return { content: mcpContent(bound.name, await bound.invokeParts((request.params.arguments ?? {}) as Record<string, unknown>)) as never };
     } catch (error) {
       return { content: [{ type: 'text', text: `error: ${(error as Error).message}` }], isError: true };
     }
@@ -150,8 +156,8 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   #wake: (() => void) | undefined;
   #closed = false;
 
-  push(text: string): void {
-    this.#items.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null } as SDKUserMessage);
+  push(content: SDKUserMessage['message']['content']): void {
+    this.#items.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null } as SDKUserMessage);
     this.#wake?.();
   }
 
@@ -203,6 +209,8 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
 
     const allowLists = new Map(plan.mcp.map((s) => [s.name, s.tools]));
     const subagents = new Map(plan.subagents.map((s) => [s.name, s]));
+    /** What a tool result may carry: the calling session's io.input (a delegate's own, for its tools). */
+    const accepts = (owner: string | undefined): IoDirection => ({ ...(owner !== undefined ? subagents.get(owner)!.plan.agent.io.input : plan.agent.io.input), text: true });
     /**
      * Which session a tool call belongs to and how guards name it. A crew delegate's tools
      * are `<delegate>__<tool>` on the in-process server and are gated by the delegate's
@@ -243,18 +251,26 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     };
     const post: HookCallback = async (input) => {
       if (input.hook_event_name !== 'PostToolUse') return {};
-      const { info, gate, sub } = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
+      const { info, gate, owner, sub } = describe(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>);
       const response = input.tool_response as { content?: unknown; isError?: boolean } | null | undefined;
       let isError = response?.isError === true;
-      let text = textOf(response?.content ?? input.tool_response);
+      let text = contentText(response?.content ?? input.tool_response);
       let replaced = false;
+      // Images an MCP server returns reach the model only if io.input accepts them.
+      let parts: Part[] = responseFiles(responseBlocks(input.tool_response) ?? []);
+      const refused = checkParts(accepts(owner), parts, `tool "${info.tool}" result (io.input)`);
+      if (refused.length > 0) {
+        text = `error: ${new MediaError(refused).message}`;
+        isError = replaced = true;
+        parts = [];
+      }
       if (sub) {
         const after = await sub.delegation.after(String(info.args.prompt ?? ''), text);
         replaced = after.text !== text;
         text = after.text;
         isError = isError || !after.allowed;
       }
-      const decision = await gate.after(info, text, isError);
+      const decision = await gate.after(info, text, isError, parts);
       if (decision.allowed && !replaced) return {};
       const replacement = decision.allowed ? text : deniedMessage('after_tool_call', decision.reason);
       return {
@@ -347,18 +363,20 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
     }
 
     const messages: AsyncIterator<SDKMessage> = q[Symbol.asyncIterator]();
+    const turn = async (input: SDKUserMessage['message']['content']) => {
+      inbox.push(input);
+      while (true) {
+        const next = await messages.next();
+        if (next.done) throw new Error(`${HARNESS}: Claude Code ended the session before answering`);
+        const message = next.value;
+        if (message.type !== 'result') continue;
+        if (message.subtype === 'success') return { text: message.result, costUsd: message.total_cost_usd };
+        throw new Error(`${HARNESS}: ${message.subtype}: ${(message.errors ?? []).join('; ')}`);
+      }
+    };
     return {
-      async send(input: string) {
-        inbox.push(input);
-        while (true) {
-          const next = await messages.next();
-          if (next.done) throw new Error(`${HARNESS}: Claude Code ended the session before answering`);
-          const message = next.value;
-          if (message.type !== 'result') continue;
-          if (message.subtype === 'success') return { text: message.result, costUsd: message.total_cost_usd };
-          throw new Error(`${HARNESS}: ${message.subtype}: ${(message.errors ?? []).join('; ')}`);
-        }
-      },
+      send: (input: string) => turn(input),
+      sendParts: async (parts: Part[]) => turn(userContent(parts) as never),
       close: cleanup,
     };
   }

@@ -2,31 +2,25 @@
 
 from __future__ import annotations
 
-import copy
 import os
+import re
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
-
-from jsonschema import Draft202012Validator
 
 from agentspec import Lock, RegistryResolver
 
 from .adapter import (
     UNSET,
     BoundTool,
-    GateDecision,
     HarnessAdapter,
-    HarnessSession,
     SessionPlan,
     SubAgentPlan,
-    TokenUsage,
-    ToolCallInfo,
     ToolImplementation,
 )
-from .capabilities import Support
-from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
+from .capabilities import IO_PARTS, Support, unsupported_issues
+from .errors import BindingError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
 from .instrumentation import (
@@ -38,13 +32,19 @@ from .instrumentation import (
     resolve_instrumentation,
 )
 from .load import AUTO, load_agent
-from .output import Answer, SessionOutput, answer, harness_turn, produce, session_output
-from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
+from .media import MediaFetcher, Part, TextPart, TurnInput
+from .output import SessionOutput, json_text, session_output
+from .params import describe_params
+from .params import validate_params as validate_params
+from .policy import Approver, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions
+from .session import AgentSession as AgentSession
+from .session import TurnResult as TurnResult
 from .session_agent import agent_for_session
-from .tool_binding import bind_tools, fill_remote_secrets, fill_secrets
-from .types import ResolvedAgent
-from .ui import UiEvent
+from .tools import ToolBinding, bind_tools, tool_gate
+from .tools import denied_message as denied_message
+from .tools import to_text as to_text
+from .types import McpServerSpec, RemoteSpec, ResolvedAgent
 
 #: Looks up a secret by name; None when the secret is not available.
 SecretResolver = Callable[[str], "str | None"]
@@ -53,73 +53,44 @@ SecretResolver = Callable[[str], "str | None"]
 _NEW_OUTPUT: Any = object()
 
 
-@dataclass(frozen=True, slots=True)
-class TurnResult:
-    #: `ok`; `denied` when a before_turn guard denied the input; `withheld` when a before_response guard withheld
-    #: the response; `invalid` (event `output`, code `output-invalid`) when the answer did not match the declared
-    #: output after every retry, so nothing of it is delivered.
-    status: Literal["ok", "denied", "withheld", "invalid"]
-    text: str | None = None
-    event: str | None = None
-    reason: str | None = None
-    #: True once an after_turn guard has denied: no further turns run.
-    ended: bool = False
-    #: What the turn cost, when the harness reports it (`ok` and `invalid` turns).
-    cost_usd: float | None = None
-    #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
-    usage: TokenUsage | None = None
-    #: The answer's validated value, for an agent that declares an `output` (§5.4): typed JSON, or a ui@1 component tree.
-    #: `UNSET` (the default) when the turn has no output at all; `None` is a legitimate JSON `null`.
-    output: Any = UNSET
-    #: For kind ui: the tree as the `ui` stream event, next to its text fallback.
-    ui: UiEvent | None = None
-    #: For kind ui: why an `after_ui` guard withheld the tree; `text` carries the fallback instead.
-    ui_withheld: str | None = None
-    #: `output-invalid` for an `invalid` turn.
-    code: str | None = None
-    #: For an `invalid` turn: why the last answer did not match the declared output.
-    errors: list[str] | None = None
+_PLACEHOLDER = re.compile(r"\$\{secret:([A-Z][A-Z0-9_]*)\}")
 
 
-def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
-    """The message a model receives in place of a denied call or withheld result."""
-    reason = reason or "denied by policy"
-    return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
+def _fill(value: str, secrets: SecretResolver, where: str) -> str:
+    def sub(match: re.Match[str]) -> str:
+        secret = secrets(match.group(1))
+        if secret is None:
+            raise BindingError(f"secret {match.group(1)} (used by {where}) is not available")
+        return secret
+
+    return _PLACEHOLDER.sub(sub, value)
 
 
-def validate_params(agent: ResolvedAgent, supplied: dict[str, Any]) -> dict[str, Any]:
-    """Validate supplied params, applying defaults. A param without a `default` is required; undeclared params are rejected."""
-    problems = [f'unknown param "{key}"' for key in supplied if key not in agent.params]
-    params: dict[str, Any] = {}
-    for key, schema in agent.params.items():
-        if key in supplied:
-            params[key] = supplied[key]
-        elif "default" in schema:
-            params[key] = copy.deepcopy(schema["default"])
-        else:
-            problems.append(f'param "{key}" is required')
-            continue
-        for error in Draft202012Validator(schema).iter_errors(params[key]):
-            where = "".join(f"/{p}" for p in error.absolute_path)
-            problems.append(f'param "{key}"{where}: {error.message}')
-    if problems:
-        raise ParamsError(problems)
-    return params
-
-
-@dataclass(slots=True)
-class _Gate:
-    policy: Policy
-
-    async def before(self, call: ToolCallInfo) -> GateDecision:
-        d = await self.policy.evaluate("before_tool_call", {"args": call.args}, tool=call.tool, mcp=call.mcp)
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
-
-    async def after(self, call: ToolCallInfo, result: str, is_error: bool) -> GateDecision:
-        d = await self.policy.evaluate(
-            "after_tool_call", {"args": call.args, "result": result, "is_error": is_error}, tool=call.tool, mcp=call.mcp
+def _fill_secrets(server: McpServerSpec, secrets: SecretResolver) -> McpServerSpec:
+    where = f'mcp server "{server.name}"'
+    if server.transport == "http":
+        return replace(
+            server,
+            url=_fill(server.url or "", secrets, where),
+            headers={k: _fill(v, secrets, where) for k, v in server.headers.items()},
         )
-        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
+    return replace(
+        server,
+        command=_fill(server.command or "", secrets, where),
+        args=[_fill(a, secrets, where) for a in server.args],
+        env={k: _fill(v, secrets, where) for k, v in server.env.items()},
+    )
+
+
+def fill_remote_secrets(remote: RemoteSpec, secrets: SecretResolver, where: str) -> RemoteSpec:
+    """A copy of a remote agent's spec with its `${secret:NAME}` placeholders filled."""
+    return replace(
+        remote,
+        card=_fill(remote.card, secrets, where) if remote.card is not None else None,
+        url=_fill(remote.url, secrets, where) if remote.url is not None else None,
+        bearer=_fill(remote.bearer, secrets, where) if remote.bearer is not None else None,
+        headers={k: _fill(v, secrets, where) for k, v in remote.headers.items()},
+    )
 
 
 @dataclass
@@ -150,6 +121,9 @@ class AgentOptions:
     observe: PolicyObserver | None = None
     #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
     instrumentation: list[Instrumentation] = field(default_factory=list)
+    #: Fetches URL parts (agent/v1 §5.5), after `before_turn` guards have seen the URL. Without one, a
+    #: URL part in a turn or a tool result is refused with MediaError.
+    fetch_media: MediaFetcher | None = None
 
 
 async def create_agent(
@@ -170,6 +144,7 @@ async def create_agent(
     remote: RemoteOptions | None = None,
     observe: PolicyObserver | None = None,
     instrumentation: list[Instrumentation] | Literal[False] | None = None,
+    fetch_media: MediaFetcher | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
@@ -193,6 +168,7 @@ async def create_agent(
         on_hook_error=on_hook_error,
         remote=remote,
         observe=observe,
+        fetch_media=fetch_media,
     )
     definition = (
         source
@@ -234,6 +210,8 @@ class Agent:
             for key in ext.blocks
             if key not in appliers and key not in options.ignore_extensions
         ]
+        # The core enforces io itself, so no adapter can drop media it cannot carry.
+        issues.extend(issue for issue in unsupported_issues(definition, options.adapter.capabilities) if issue.part in IO_PARTS)
         if issues:
             raise UnsupportedFeatureError(options.adapter.id, issues)
         missing = [
@@ -246,7 +224,7 @@ class Agent:
                 f"no implementation for tool{'s' if len(missing) > 1 else ''} {', '.join(repr(m) for m in missing)}"
             )
         for server in definition.mcp:
-            fill_secrets(server, options.secrets)
+            _fill_secrets(server, options.secrets)
         for tool in definition.tools:
             if tool.kind == "remote" and tool.name not in options.doubles:
                 fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
@@ -290,7 +268,15 @@ class Agent:
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
         harness = await self.adapter.create_session(plan)
-        return AgentSession(plan.session_id, plan.policy, harness, output)
+        return AgentSession(
+            plan.session_id,
+            plan.policy,
+            harness,
+            output,
+            io=self.definition.io,
+            harness_id=self.adapter.id,
+            fetch_media=self._options.fetch_media,
+        )
 
     def session_output(self, support: Support | None = None) -> SessionOutput | None:
         """How one session of this agent produces its declared output: natively, or by the generated
@@ -325,39 +311,45 @@ class Agent:
         (by default a fresh `session_output()`); its `respond` tool and prompt are added.
         """
         out = self.session_output() if output is _NEW_OUTPUT else output
-        params = validate_params(self.definition, params or {})
+        supplied = params or {}
+        params = validate_params(self.definition, supplied)
+        # File params are described, never inlined, wherever params reach text or guards (SPEC.md §5.1).
+        described = describe_params(self.definition, params, supplied)
         # Templates filled and when: applied once, here: the harness only ever sees this view.
-        definition = agent_for_session(self.definition, params, self._options.handlers.catalog())
+        definition = agent_for_session(self.definition, described, self._options.handlers.catalog())
         session_id = session_id or str(uuid.uuid4())
         policy = Policy(
             definition,
-            SessionInfo(session_id, definition.name, params, parent),
+            SessionInfo(session_id, definition.name, described, parent),
             self._options.handlers,
             self._options.approve,
             self._options.on_hook_error,
             observe=self._observe,
         )
-        prompt = "\n\n".join(p for p in (self._prompt(definition, params), prompt_append, out.prompt if out else None) if p)
+        prompt = "\n\n".join(p for p in (self._prompt(definition, described), prompt_append, out.prompt if out else None) if p)
+        bound = [*self._tools(definition, session_id, params), *(tools or []), *([out.tool] if out and out.tool else [])]
         return SessionPlan(
             agent=definition,
             session_id=session_id,
             prompt=prompt,
             model=definition.model,
             params=params,
-            tools=[*self._tools(definition, session_id, params), *(tools or []), *([out.tool] if out and out.tool else [])],
-            mcp=[fill_secrets(server, self._options.secrets) for server in definition.mcp],
+            tools=bound,
+            mcp=[_fill_secrets(server, self._options.secrets) for server in definition.mcp],
             skills=definition.skills,
-            gate=_Gate(policy),
+            gate=tool_gate(policy, bound),
             policy=policy,
             subagents=list(subagents or []),
             output=out.plan if out else None,
         )
 
-    async def run(self, text: str, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None) -> TurnResult:
-        """Run one prompt in a fresh session and close it."""
+    async def run(
+        self, input: TurnInput, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None
+    ) -> TurnResult:
+        """Run one prompt (text, or message parts) in a fresh session and close it."""
         session = await self.start_session(params, parent=parent)
         try:
-            return await session.turn(text)
+            return await session.turn(input)
         finally:
             await session.close()
 
@@ -375,105 +367,35 @@ class Agent:
         return "\n\n".join(parts)
 
     def _tools(self, definition: ResolvedAgent, session_id: str, params: dict[str, Any]) -> list[BoundTool]:
+        remotes = {
+            tool.name: fill_remote_secrets(tool.remote, self._options.secrets, f'remote agent tool "{tool.name}"')
+            for tool in definition.tools
+            if tool.kind == "remote" and tool.name not in self._options.doubles
+        }
+
+        async def run_sub_agent(name: str, prompt: str, sub_params: dict[str, Any]) -> list[Part]:
+            result = await self._sub_agents[name].run(prompt, sub_params, parent=SessionParent(session_id, name))
+            if result.status != "ok":
+                return [TextPart(f"[sub-agent {name}: {result.reason}]")]
+            parts = list(result.parts) if result.parts is not None else [TextPart(result.text or "")]
+            if result.output is UNSET:
+                return parts
+            # A sub-agent's declared output is its tool result, as JSON, with any files it returned.
+            return [TextPart(json_text(result.output)), *(p for p in parts if not isinstance(p, TextPart))]
+
         return bind_tools(
-            definition,
-            session_id,
-            params,
-            agent_name=self.definition.name,
-            options=self._options,
-            sub_agents=self._sub_agents,
+            definition.tools,
+            ToolBinding(
+                agent=self.definition.name,
+                session_id=session_id,
+                params=params,
+                io=self.definition.io,
+                implementations=self._options.tools,
+                run_sub_agent=run_sub_agent,
+                remotes=remotes,
+                remote=self._options.remote,
+                fetch_media=self._options.fetch_media,
+                doubles=self._options.doubles,
+            ),
         )
 
-
-class AgentSession:
-    """One session: turns pass through before_turn, the harness, before_response and after_turn."""
-
-    def __init__(self, session_id: str, policy: Policy, harness: HarnessSession, output: SessionOutput | None = None) -> None:
-        self.id = session_id
-        self.policy = policy
-        self._harness = harness
-        self._output = output
-        self._ended = False
-        self._closed = False
-        self._answers = 0
-
-    @property
-    def ended(self) -> bool:
-        """True once an after_turn guard has denied: no further turns run."""
-        return self._ended
-
-    async def turn(self, text: str) -> TurnResult:
-        if self._ended or self._closed:
-            raise SessionDeniedError("after_turn", "the session has ended")
-        before = await self.policy.evaluate("before_turn", {"input": text})
-        if before.verdict == "deny":
-            return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
-        turn = harness_turn(await self._harness.send(text))
-        shaped, cost, usage = Answer(turn.text), turn.cost_usd, turn.usage
-        if self._output is not None:
-            produced = await produce(self._output, self._harness, turn)
-            cost = produced.cost_usd
-            if produced.errors:
-                retries = self._output.spec.retries
-                reason = f"the answer did not match the declared output after {retries + 1} attempt{'s' if retries else ''}: {'; '.join(produced.errors)}"
-                return TurnResult(
-                    "invalid",
-                    event="output",
-                    reason=reason,
-                    ended=self._ended,
-                    cost_usd=cost,
-                    usage=usage,
-                    code="output-invalid",
-                    errors=produced.errors,
-                )
-            self._answers += 1
-            shaped = await answer(self._output.spec, produced, self.policy, text, f"{self.id}:ui:{self._answers}")
-        response = shaped.text
-        extra: dict[str, Any] = {}
-        if shaped.output is not UNSET:
-            extra["output"] = shaped.output
-        if shaped.ui is not None:
-            extra["ui"] = shaped.ui
-        spent: dict[str, Any] = {}
-        if cost is not None:
-            spent["cost_usd"] = cost
-        if usage is not None:
-            spent["usage"] = usage
-        decision = await self.policy.evaluate("before_response", {"input": text, "response": response, **extra})
-        after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
-        )
-        if after.verdict == "deny":
-            self._ended = True
-        if decision.verdict == "deny":
-            return TurnResult("withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended)
-        return TurnResult(
-            "ok",
-            text=response,
-            ended=self._ended,
-            cost_usd=cost,
-            usage=usage,
-            output=shaped.output,
-            ui=shaped.ui,
-            ui_withheld=shaped.ui_withheld,
-        )
-
-    async def dispatch(
-        self,
-        event: str,
-        data: dict[str, Any] | None = None,
-        *,
-        tool: str | None = None,
-        mcp: str | None = None,
-        skill: str | None = None,
-    ) -> Decision:
-        """Fire an extension-defined event. Returns the guards' decision."""
-        return await self.policy.evaluate(event, data or {}, tool=tool, mcp=mcp, skill=skill)
-
-    async def close(self) -> None:
-        """Close the harness session and run `on_session_end`."""
-        if self._closed:
-            return
-        self._closed = True
-        await self._harness.close()
-        await self.policy.evaluate("on_session_end", {"reason": "denied" if self._ended else "closed"})

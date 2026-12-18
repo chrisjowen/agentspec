@@ -12,9 +12,10 @@ export function scrollLog(): void {
   l.scrollTop = l.scrollHeight;
 }
 
-export function addUser(text: string): void {
+/** The visitor's message; `media` is the HTML for the files sent with it. */
+export function addUser(text: string, media = ''): void {
   $('log').querySelector('.empty')?.remove();
-  $('log').insertAdjacentHTML('beforeend', `<div class="msg user"><div class="bubble">${esc(text)}</div></div>`);
+  $('log').insertAdjacentHTML('beforeend', `<div class="msg user"><div class="bubble">${text ? esc(text) : ''}${media}</div></div>`);
   scrollLog();
 }
 

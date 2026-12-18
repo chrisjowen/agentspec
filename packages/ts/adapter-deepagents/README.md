@@ -28,6 +28,18 @@ Each session builds a deep agent with an in-memory checkpointer and uses its ses
 as the thread id, so turns share history. Deep Agents' built-in tools (todos,
 filesystem, `task`) stay available, and the guards gate them too.
 
+## Media
+
+Deep Agents carries every `io` modality as LangChain standard content blocks (`image`,
+`audio`, `video`, `file`, with base64 data and a MIME type). A turn with files is one user
+message of text and media blocks, in order; a final AI message with media blocks comes back
+as `result.parts`. A tool result with files is a `ToolMessage` of content blocks: function,
+sub-agent and remote tools build it from their parts, and MCP results arrive that way from
+`@langchain/mcp-adapters` (MCP `image`, `audio` and blob resources). The guard middleware
+passes every tool result's files to `after_tool_call` and refuses any outside `io.input`,
+built-ins and MCP tools included, so the model is told rather than shown them. Whether the
+model accepts a modality is the provider's business: the harness carries it either way.
+
 ## Capability matrix
 
 <!-- capabilities:start -->
@@ -56,6 +68,14 @@ filesystem, `task`) stay available, and the guards gate them too.
 | extension blocks | emulated | Applied by the core (prompt appliers). |
 | `output` (`kind: json`) | emulated | The core adds a `respond` tool whose parameters are the schema, then validates the value and retries. |
 | `output` (`kind: ui`, ui@1) | emulated | The core adds a `respond` tool for the ui@1 library's tree; the tree reaches the host unchanged. |
+| io: image input | native | Sent as a LangChain standard `image` content block (base64 and MIME type), in turns and tool results. |
+| io: audio input | native | Sent as a standard `audio` content block; the chosen model must accept audio. |
+| io: video input | native | Sent as a standard `video` content block; the chosen model must accept video. |
+| io: file input | native | Sent as a standard `file` content block (for example a PDF); the chosen model must accept the type. |
+| io: image output | native | Read from the final AI message's standard `image` content blocks. |
+| io: audio output | native | Read from the final AI message's standard `audio` content blocks. |
+| io: video output | native | Read from the final AI message's standard `video` content blocks. |
+| io: file output | native | Read from the final AI message's standard `file` content blocks. |
 <!-- capabilities:end -->
 
 ## Crews

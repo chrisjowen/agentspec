@@ -1,0 +1,273 @@
+---
+title: Images, audio and files
+description: Declare the media an agent accepts and produces with the io block, send and receive message parts, and see how capability flags, guards, tools, file params and crews handle images, audio, video and files.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+An agent can take and give more than text: photos, voice notes, video, PDFs and other files. The agent file declares which **modalities** a session accepts and produces in an `io` block. At run time a message is a list of **message parts**, each text or a file with a media type. Every harness adapter publishes a capability flag for each modality it can carry, and a runtime refuses to load an agent whose `io` the harness cannot honour rather than drop the media.
+
+`io` is part of core `agent/v1`, added as a minor, additive change. An agent without it behaves exactly as before: text in, text out.
+
+## The `io` block
+
+```yaml
+spec: agent/v1
+name: claims-assistant
+prompt: Assess the damage in the customer's photos and answer by voice when asked.
+io:
+  input:
+    text: true
+    image: { types: [image/png, image/jpeg], max_bytes: 10mb, max_parts: 5 }
+    audio: { types: [audio/*] }
+  output:
+    text: true
+    audio: { types: [audio/mpeg] }
+params:
+  policy_document:
+    type: string
+    contentMediaType: application/pdf
+    contentEncoding: base64
+tools:
+  estimate_repair:
+    type: function
+    description: Estimate a repair from a photo.
+    parameters:
+      type: object
+      properties:
+        photo: { type: string, contentMediaType: "image/*", contentEncoding: base64 }
+      required: [photo]
+    when: "params.policy_document != null"
+```
+
+`io.input` is what a session accepts from the user; `io.output` is what its responses may contain. Each direction takes `text` (a boolean, default `true`) and any of the modalities `image`, `audio`, `video` and `file`. A modality is:
+
+- `true`: any media type of that modality;
+- `false`, or absent: not carried;
+- a mapping with any of `types`, `max_bytes` and `max_parts`.
+
+An absent `io` means text in and text out. An absent `io.input` or `io.output` means text only in that direction. The complete agent is in the repository as [`examples/claims-assistant`](/reference/examples/#claims-assistant).
+
+## Modalities and media types
+
+A file part's modality comes from its media type:
+
+| Media type | Modality |
+| --- | --- |
+| `image/*` | `image` |
+| `audio/*` | `audio` |
+| `video/*` | `video` |
+| anything else, such as `application/pdf` or `text/csv` | `file` |
+
+`types` narrows a modality to a list of media type patterns: `type/subtype` exactly, or `type/*` for a whole top-level type, in lower case. A pattern under `image`, `audio` or `video` must name that top-level type, and a pattern under `file` must not name one of them. The validator reports anything else as `io`:
+
+```yaml expect=io
+io:
+  input:
+    image: { types: [image/png, application/pdf] }
+```
+
+PDFs, spreadsheets and other documents go under `file`:
+
+```yaml
+io:
+  input:
+    file: { types: [application/pdf, text/csv] }
+```
+
+## Limits
+
+| Key | Meaning |
+| --- | --- |
+| `types` | Media type patterns accepted. |
+| `max_bytes` | The largest part, in bytes: an integer, or a number with `b`, `kb`, `mb` or `gb`. Units are decimal, so `1kb` is 1,000 bytes and `10mb` is 10,000,000. |
+| `max_parts` | The most parts of this modality in one message: a turn's input, a response, or one tool result. |
+
+The runtime enforces the file's limits. A host may enforce stricter ones of its own; the [playground](/playground/), for instance, takes at most 4 files of 5 MB each per turn.
+
+## Message parts
+
+A turn's input and its result are lists of parts, in order. A plain string is still valid as shorthand for one text part, so existing hosts keep working. In JSON (the playground, HTTP remote agents and the conformance scenarios) a part is:
+
+```json
+[
+  { "type": "text", "text": "Is this covered?" },
+  { "type": "file", "media_type": "image/jpeg", "data": "<base64>", "name": "bumper.jpg" },
+  { "type": "file", "media_type": "image/png", "url": "https://example.com/photo.png" }
+]
+```
+
+A file part has a `media_type` and exactly one of `data` (the bytes; base64 in JSON) and `url`, and may have a `name`. In the adapters:
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+const result = await session.turn([
+  { type: 'text', text: 'Is this covered?' },
+  { type: 'file', media_type: 'image/jpeg', data: photoBytes, name: 'bumper.jpg' },
+]);
+if (result.status === 'ok') {
+  console.log(result.text); // the text parts, joined with newlines
+  for (const part of result.parts) if (part.type === 'file' && part.media_type.startsWith('audio/')) play(part.data);
+}
+// session.turn('plain text') still works.
+```
+
+`partsFromJson` and `partsToJson` convert between parts and their JSON form.
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+from agentspec_adapter import FilePart, TextPart
+
+result = await session.turn([
+    TextPart("Is this covered?"),
+    FilePart("image/jpeg", data=photo_bytes, name="bumper.jpg"),
+])
+if result.status == "ok":
+    print(result.text)  # the text parts, joined with newlines
+    for part in result.parts:
+        if isinstance(part, FilePart) and part.media_type.startswith("audio/"):
+            play(part.data)
+```
+
+`parts_from_json` and `parts_to_json` convert between parts and their JSON form.
+
+  </TabItem>
+</Tabs>
+
+`result.text` is the response's text parts joined with newlines. A response that is audio only has an empty `text`, and the audio in `result.parts`. A text-only response has `parts` of one text part, and `text` exactly as before.
+
+## Capability flags
+
+Each adapter's capability matrix has eight `io` rows, one per modality and direction: `io.input.image`, `io.input.audio`, `io.input.video`, `io.input.file`, and the same four for `io.output`. Each is `native` or `unsupported`. An adapter never emulates a modality: it does not transcribe audio for a text-only model or caption an image. Turning speech into text is a tool's job.
+
+Text needs no flag. Every other modality an agent declares, in either direction, needs its flag. Loading an agent whose `io` names a modality the harness cannot carry fails with `UnsupportedFeatureError`, before any session starts, and the adapter core checks this itself, so no adapter can forget to. The [comparison of every adapter](/harnesses/overview/#every-part-every-adapter) shows each harness's `io` rows, read from the adapters' READMEs.
+
+## Refused turns and withheld responses
+
+The runtime checks every turn against `io.input` before anything runs: a modality it does not accept, a media type no pattern matches, a part over `max_bytes`, more parts than `max_parts`, or text when `text: false`. Any problem throws `MediaError` (it lists them all), and the harness never sees the turn.
+
+A response with a part outside `io.output` is never delivered. The turn's result is `withheld` with event `io` and the reason, and `after_turn` still runs, with no response.
+
+## Tools and media
+
+A function tool declares a file argument the way a param declares a file: a property with `contentMediaType` and `contentEncoding: base64`.
+
+```yaml
+tools:
+  transcribe:
+    type: function
+    description: Transcribe a voice note.
+    parameters:
+      type: object
+      properties:
+        audio: { type: string, contentMediaType: "audio/*", contentEncoding: base64 }
+      required: [audio]
+```
+
+The arguments reach the implementation unchanged, as base64. A tool implementation may return parts instead of text, and those parts reach the model:
+
+<Tabs syncKey="lang">
+  <TabItem label="TypeScript">
+
+```ts
+const agent = await createAgent('config.yaml', {
+  adapter,
+  tools: {
+    snapshot: async () => [
+      { type: 'text', text: 'snapshot taken' },
+      { type: 'file', media_type: 'image/png', data: await camera.capture(), name: 'snapshot.png' },
+    ],
+  },
+});
+```
+
+  </TabItem>
+  <TabItem label="Python">
+
+```python
+async def snapshot(args, ctx):
+    return [TextPart("snapshot taken"), FilePart("image/png", data=await camera.capture(), name="snapshot.png")]
+
+agent = await create_agent("config.yaml", adapter, tools={"snapshot": snapshot})
+```
+
+  </TabItem>
+</Tabs>
+
+Every file part in a tool result is checked against the agent's `io.input`, because the model reads tool results. A part outside it makes the call an error ("tool snapshot returned image/png, which io.input does not accept"), so the model is told rather than silently losing the media.
+
+Media also comes from other kinds of tool:
+
+- **MCP.** An MCP tool's `image` and `audio` content, and `resource` blobs, become file parts.
+- **Sub-agents.** An agent tool returns the sub-agent's response parts.
+- **Remote agents.** A2A `file` parts (bytes or a URI, with a MIME type and name) and the `parts` of a plain HTTP agent's JSON reply become file parts.
+
+## File params
+
+A param whose schema has `contentMediaType` is a file param:
+
+```yaml
+params:
+  policy_document: { type: string, contentMediaType: application/pdf, contentEncoding: base64 }
+  photo: { type: string, contentMediaType: "image/*", format: uri }
+```
+
+With `contentEncoding: base64` the value is the file's bytes in base64; without it, the value is a URL. A host may also supply a file part, whose media type must match `contentMediaType`. Bad base64 is a `ParamsError` when the session starts.
+
+Templates, `when:` conditions, the prompt renderer, extension appliers and guards never see the bytes: each file param reaches them as a description, `{ type: file, media_type, size }` (with `name` when the host gave one, or `url` for a URL). So `{{params.policy_document.size}}` reads its size, `when: { path: params.photo.media_type, equals: image/png }` its type, and `when: "params.policy_document != null"` whether one was given. A hole that names the file param itself, `{{params.policy_document}}`, is an `io` error: it would put the file into text. Tool implementations get the value itself. See [Params](/spec/params/#file-params).
+
+## Guards see media, never bytes
+
+Hooks and guards see a file part as its media type, size, name and URL, and never its bytes:
+
+```json
+{ "type": "file", "media_type": "image/jpeg", "size": 48213, "name": "bumper.jpg" }
+```
+
+Events that carry file parts list them under `parts` in their data: `before_turn`, `before_response`, `after_tool_call`, and `before_tool_call` for a tool with file arguments. `match: { media: … }` narrows an entry to events with file parts of a matching media type; an event with no file parts does not match.
+
+```yaml
+guards:
+  before_turn:
+    - handler: deny-on
+      match: { media: "video/*" }
+hooks:
+  after_tool_call:
+    - handler: audit-log
+      match: { media: ["image/*", "audio/*"] }
+```
+
+## URL parts
+
+A runtime never fetches a URL on the model's behalf. A URL part is resolved by the host, through the `fetchMedia` option of `createAgent` (`fetch_media` in Python), and only after the `before_turn` guards have seen the URL. The fetched bytes are held to `max_bytes` again. Without a fetcher, a URL part is refused with `MediaError`. Adapters and harnesses only ever receive parts with bytes.
+
+```ts
+const agent = await createAgent('config.yaml', {
+  adapter,
+  fetchMedia: async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer()),
+});
+```
+
+## Crews
+
+A crew message's `attachments` (name, media type and content) become file parts: a member receives them after the message's text, in order, held to its own `io.input`, and the file parts of its answer come back as the reply's attachments. A pattern can so pass a photo from one member to another. See [Messages](/crews/messages/#attachments).
+
+## Cost
+
+Media tokens are included in the `costUsd` the harness reports for a turn. There is no separate media cost: a crew's `budget_usd` and the playground's daily cap count them like any other token.
+
+## Decisions
+
+The design settled these questions:
+
+- **Core, not an extension.** `io` is core `agent/v1`, because every runtime must enforce it.
+- **Bytes and URLs.** The API accepts both. The host resolves URLs (`fetchMedia`), after guards have seen them; adapters receive bytes only.
+- **Limits.** The agent file may declare `types`, `max_bytes` and `max_parts`, and the runtime enforces them. A host may be stricter.
+- **No emulation.** A flag is `native` or `unsupported`. Speech-to-text, captioning and the like are tools.
+- **Audio-only responses.** `result.text` is the text parts joined; audio-only means `text` is empty and the audio is in `parts`.
+- **Named modalities.** `image`, `audio`, `video` and `file` are the primary axis, narrowed by media type patterns.
+- **Cost.** Media tokens are part of the harness's `costUsd`.

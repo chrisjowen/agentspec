@@ -2,7 +2,9 @@ import { compileForeignSchema } from 'agentspec';
 import type { ValidateFunction } from 'ajv/dist/2020.js';
 import type { BoundTool, HarnessSession, HarnessTurn } from './adapter.ts';
 import type { Support } from './capabilities.ts';
+import type { Part } from './media.ts';
 import type { Policy } from './policy.ts';
+import { textTool } from './tools.ts';
 import type { JsonSchema, OutputSpec } from './types.ts';
 import { libraryGuide, treeComponents, treeFallback, uiProblems, type UiEvent } from './ui.ts';
 
@@ -116,7 +118,7 @@ export function sessionOutput(spec: OutputSpec, support: Support): SessionOutput
   const plan: OutputPlan = { kind: spec.kind, schema: valueSchema(spec), require: spec.require, emulated };
   if (!emulated) return { spec, plan, slot };
   const { parameters, wrapped } = respondParameters(spec);
-  const tool: BoundTool = {
+  const tool: BoundTool = textTool({
     name: RESPOND_TOOL,
     description: spec.kind === 'ui' ? 'Give your answer as a UI component tree. Its arguments are the root node.' : 'Give your answer. Its arguments are the answer, matching the declared schema.',
     parameters,
@@ -125,7 +127,7 @@ export function sessionOutput(spec: OutputSpec, support: Support): SessionOutput
       slot.put(wrapped ? args.value : args);
       return 'Answer recorded.';
     },
-  };
+  });
   const how = wrapped ? `with the answer in its \`value\` argument` : 'with the answer as its arguments';
   const lines = [`Give every answer by calling the \`${RESPOND_TOOL}\` tool once, ${how}; it must match the tool's schema. Then reply with a short plain-text summary.`];
   if (spec.kind === 'ui') lines.push(`The answer is a UI component tree. ${libraryGuide(spec.library.manifest)}`, 'A component the library\'s schema accepts but that is not listed is allowed too.');
@@ -146,6 +148,8 @@ export interface Produced {
   /** Empty when `value` is valid (or absent and not required). */
   errors: string[];
   costUsd?: number;
+  /** The accepted turn's message parts, when it has files (agent/v1 §5.5). */
+  parts?: Part[];
 }
 
 /**
@@ -158,7 +162,9 @@ export async function produce(output: SessionOutput, harness: HarnessSession, fi
   for (let attempt = 0; ; attempt++) {
     const value = turn.output !== undefined ? turn.output : output.slot.take();
     const errors = value === undefined ? (output.spec.require ? ['no answer was given in the declared output'] : []) : outputErrors(output.spec, value);
-    if (errors.length === 0 || attempt >= output.spec.retries) return { text: turn.text, value, errors, ...(cost !== undefined ? { costUsd: cost } : {}) };
+    if (errors.length === 0 || attempt >= output.spec.retries) {
+      return { text: turn.text, value, errors, ...(turn.parts !== undefined ? { parts: turn.parts } : {}), ...(cost !== undefined ? { costUsd: cost } : {}) };
+    }
     turn = await harness.send(retryMessage(output, errors));
     if (turn.costUsd !== undefined) cost = (cost ?? 0) + turn.costUsd;
   }

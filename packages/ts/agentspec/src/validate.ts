@@ -20,6 +20,7 @@ import { parseReference, type Reference } from './reference.ts';
 import { ResolveError, type RegistryResolver } from './resolver.ts';
 import { compileForeignSchema, schemaIssues, validateAgentSchema } from './schemas.ts';
 import { findSecrets } from './secrets.ts';
+import { ioIssues } from './io.ts';
 import { validateCrew, type PatternInfo } from './crew.ts';
 import { validateCrewV2 } from './crew-v2.ts';
 import { badEvalsPointers, besideDiagnostics, validateEvals } from './evals.ts';
@@ -233,6 +234,9 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
 
   // Templates and when: conditions.
   checkAgentTemplates(doc, add);
+
+  // Media (io and file params).
+  for (const issue of ioIssues(doc)) add('io', issue.pointer, issue.message);
 
   // Secrets.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);

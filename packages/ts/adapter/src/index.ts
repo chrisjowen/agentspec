@@ -16,6 +16,7 @@ export {
   assertSupported,
   CAPABILITY_PARTS,
   capabilityTable,
+  IO_PARTS,
   crewCapabilityTable,
   partsUsed,
   unsupportedIssues,
@@ -28,6 +29,7 @@ export {
   AgentLoadError,
   BindingError,
   CrewLimitError,
+  MediaError,
   ParamsError,
   SessionDeniedError,
   UnsupportedFeatureError,
@@ -110,10 +112,39 @@ export {
 } from './runtime.ts';
 export { materializeSkills } from './skills.ts';
 export { agentCard, localize, type AgentCard, type AgentCardOptions } from './a2a-card.ts';
+export {
+  checkParts,
+  decodeBase64,
+  fetchParts,
+  fileParts,
+  isParts,
+  mediaMatches,
+  mediaOf,
+  modalityOf,
+  MODALITIES,
+  normaliseInput,
+  parseBytes,
+  partInfo,
+  partsFromJson,
+  partsToJson,
+  resolveIo,
+  textOf,
+  type FilePart,
+  type MediaFetcher,
+  type Modality,
+  type Part,
+  type PartInfo,
+  type TextPart,
+  type TurnInput,
+  type WirePart,
+} from './media.ts';
+export { describeParams } from './params.ts';
+export { boundTool, fileArguments, textTool, toolGate } from './tools.ts';
 export type * from './types.ts';
 export { Crew, createCrew, type CrewEvent, type CrewMember, type CrewOptions, type CrewResult, type CrewRunOptions } from './crew/runtime.ts';
 export { CrewContext, type CrewRun, type Outgoing } from './crew/context.ts';
 export { messageRefused, replyEvents } from './crew/sessions.ts';
+export { attachmentsOf, attachmentToPart, messageInput, partToAttachment } from './crew/attachments.ts';
 export { loadCrew, type LoadCrewOptions } from './crew/load.ts';
 export type { CapabilityRequirement, PatternCheck, PatternCheckContext, PatternOutcome, PatternRunner, PatternStrategy } from './crew/strategy.ts';
 export { importPatternPackage, patternPackage, PatternRegistry, registerPattern, standardPatterns, type PatternRegistryOptions } from './crew/registry.ts';
@@ -121,7 +152,7 @@ export { blockOf, crewViews, parseChoice, typedChoice, unitMembers, unitOf, view
 export type { HumanChannel, HumanRequest } from './human.ts';
 export { NO_CREW_CAPABILITIES } from './crew/types.ts';
 export type * from './crew/types.ts';
-export { connectRemote, RemoteAgentError, taskArgument, type CallOptions, type McpToolClient, type RemoteConnection, type RemoteEvent, type RemoteOptions, type RemoteReply } from './remote.ts';
+export { connectRemote, mcpFiles, RemoteAgentError, taskArgument, type CallOptions, type McpToolClient, type RemoteConnection, type RemoteEvent, type RemoteOptions, type RemoteReply } from './remote.ts';
 export { WorkflowCrew } from './workflow/runtime.ts';
 export { createWorkflowCrew } from './workflow/create.ts';
 export { decideGate, gatePrompt, parseVerdict, typedVerdict, type GateHost } from './workflow/gates.ts';

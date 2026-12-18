@@ -9,14 +9,17 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import PrivateAttr
 
-from agentspec_adapter.conformance import ScriptedModel
+from agentspec_adapter.conformance import ScriptedModel, step_parts
 
 from . import TASK_TOOL, mcp_tool_name
+from .media import MEDIA_BLOCKS, to_blocks
 
 
-def _text(content: Any) -> str:
+def _text(content: Any, blocks: list[Any]) -> str:
     if isinstance(content, str):
         return content
+    if any(block.get("type") in MEDIA_BLOCKS for block in blocks):
+        return "\n".join(str(block["text"]) for block in blocks if block.get("type") == "text")
     if isinstance(content, list) and all(isinstance(block, dict) and "text" in block for block in content):
         return "".join(str(block["text"]) for block in content)
     return str(content)
@@ -29,7 +32,8 @@ def _tool_name(tool: Any) -> str:
 
 
 class ScriptedChatModel(BaseChatModel):
-    """Answers from the script and records the system prompt and every tool result it is shown.
+    """Answers from the script and records the system prompt, every tool result and the media types
+    of the standard media blocks it is shown. A scripted step with parts is an AI message of content blocks.
 
     A scripted call to a tool the agent does not have, when it has deepagents' `task` tool, is a
     delegation to the sub-agent of that name.
@@ -56,14 +60,19 @@ class ScriptedChatModel(BaseChatModel):
     def _generate(self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
         script: ScriptedModel = self.script
         for message in messages:
-            text = _text(message.content)
+            blocks = message.content_blocks if isinstance(message.content, list) else []
+            text = _text(message.content, blocks)
             if message.type == "system":
                 script.saw_system_prompt(text)
-            elif message.type == "tool":
-                call_id = getattr(message, "tool_call_id", "")
-                if call_id not in self._seen:
-                    self._seen.add(call_id)
-                    script.saw_tool_result(text)
+            seen_id = getattr(message, "tool_call_id", "") if message.type == "tool" else message.id if message.type == "human" else None
+            if seen_id is None or seen_id in self._seen:
+                continue
+            self._seen.add(seen_id)
+            if message.type == "tool":
+                script.saw_tool_result(text)
+            for block in blocks:
+                if block.get("type") in MEDIA_BLOCKS:
+                    script.saw_media(str(block.get("mime_type")))
         step = script.next()
         if step.tool_calls:
             names = self.tool_names
@@ -79,6 +88,8 @@ class ScriptedChatModel(BaseChatModel):
                     }
                 )
             message = AIMessage(content="", tool_calls=calls)
+        elif step.parts is not None:
+            message = AIMessage(content=to_blocks(step_parts(step)))  # type: ignore[arg-type]
         else:
             message = AIMessage(content=step.text or "")
         return ChatResult(generations=[ChatGeneration(message=message)])

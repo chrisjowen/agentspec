@@ -1,0 +1,208 @@
+"""Binding an agent's tools for a session, and the gate that reports their calls to its guards and hooks."""
+
+from __future__ import annotations
+
+import inspect
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from .adapter import UNSET, BoundTool, GateDecision, ToolCallGate, ToolCallInfo, ToolContext, ToolImplementation
+from .errors import MediaError
+from .media import (
+    MediaFetcher,
+    Part,
+    PartInfo,
+    TextPart,
+    check_parts,
+    decode_base64,
+    fetch_parts,
+    file_parts,
+    is_parts,
+    media_of,
+    text_of,
+)
+from .output import json_text
+from .policy import Policy
+from .remote import RemoteOptions, connect_remote
+from .types import IoDirection, IoSpec, JsonSchema, RemoteSpec, ToolSpec
+
+
+def to_text(value: Any) -> str:
+    """Text a tool result is sent to the model as."""
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return ""
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def denied_message(event: Literal["before_tool_call", "after_tool_call"], reason: str | None) -> str:
+    """The message a model receives in place of a denied call or withheld result."""
+    reason = reason or "denied by policy"
+    return f"Tool call denied: {reason}" if event == "before_tool_call" else f"Tool result withheld: {reason}"
+
+
+async def _maybe_await(value: Any) -> Any:
+    return await value if inspect.isawaitable(value) else value
+
+
+@dataclass(slots=True)
+class ToolBinding:
+    """What a session's tools are bound with."""
+
+    agent: str
+    session_id: str
+    params: dict[str, Any]
+    io: IoSpec
+    implementations: dict[str, ToolImplementation]
+    #: Run a sub-agent tool in a fresh session: (tool name, prompt, params) -> the answer's parts.
+    run_sub_agent: Callable[[str, str, dict[str, Any]], Awaitable[list[Part]]]
+    #: Remote agent specs with their secrets filled, by tool name.
+    remotes: dict[str, RemoteSpec] = field(default_factory=dict)
+    remote: RemoteOptions | None = None
+    fetch_media: MediaFetcher | None = None
+    #: Stand-ins for tools by name, function, agent or remote alike, used instead of the implementation,
+    #: sub-agent or remote agent (eval doubles).
+    doubles: dict[str, ToolImplementation] = field(default_factory=dict)
+
+
+def bound_tool(
+    name: str,
+    description: str,
+    parameters: JsonSchema,
+    kind: str,
+    run: Callable[[dict[str, Any]], Awaitable[list[Part]]],
+    io: IoSpec,
+    fetch_media: MediaFetcher | None = None,
+    mcp: str | None = None,
+) -> BoundTool:
+    """A bound tool from what it runs.
+
+    Every file part of its result is checked against the agent's `io.input` (the model reads tool
+    results); a refused part makes the call fail, so the model is told rather than silently losing it.
+    """
+    where = f'tool "{name}" result (io.input)'
+    accepts = IoDirection(True, io.input.image, io.input.audio, io.input.video, io.input.file)
+
+    async def invoke_parts(args: dict[str, Any]) -> list[Part]:
+        parts = await fetch_parts(await run(args), fetch_media, where)
+        problems = check_parts(accepts, parts, where)
+        if problems:
+            raise MediaError(problems)
+        return parts
+
+    async def invoke(args: dict[str, Any]) -> str:
+        parts = await invoke_parts(args)
+        if file_parts(parts):
+            raise MediaError([f'tool "{name}" returned media; this harness must call invoke_parts to carry it'])
+        return text_of(parts)
+
+    return BoundTool(name, description, parameters, kind, invoke, mcp, invoke_parts=invoke_parts)
+
+
+def text_tool(name: str, description: str, parameters: JsonSchema, kind: str, invoke: Callable[[dict[str, Any]], Awaitable[str]]) -> BoundTool:
+    """A tool whose result is always text, as a BoundTool."""
+
+    async def invoke_parts(args: dict[str, Any]) -> list[Part]:
+        return [TextPart(await invoke(args))]
+
+    return BoundTool(name, description, parameters, kind, invoke, invoke_parts=invoke_parts)
+
+
+def _as_parts(value: Any) -> list[Part]:
+    return list(value) if is_parts(value) else [TextPart(to_text(value))]
+
+
+def bind_tools(tools: list[ToolSpec], binding: ToolBinding) -> list[BoundTool]:
+    """Bind an agent's tools to their implementations: function tools, sub-agents and remote agents."""
+    bound: list[BoundTool] = []
+    for tool in tools:
+        double = binding.doubles.get(tool.name)
+        if tool.kind == "function" or double is not None:
+            impl = double if double is not None else binding.implementations[tool.name]
+            context = ToolContext(binding.session_id, binding.agent, binding.params)
+            parameters = (
+                tool.parameters
+                if tool.kind == "function"
+                else {"type": "object", "properties": {"prompt": {"type": "string", "description": "The task."}}, "required": ["prompt"]}
+            )
+
+            async def run_function(args: dict[str, Any], impl: ToolImplementation = impl, context: ToolContext = context) -> list[Part]:
+                return _as_parts(await _maybe_await(impl(args, context)))
+
+            kind = "function" if tool.kind == "function" else "agent"
+            mcp = tool.mcp if tool.kind == "function" else None
+            bound.append(bound_tool(tool.name, tool.description, parameters, kind, run_function, binding.io, binding.fetch_media, mcp))
+        elif tool.kind == "remote":
+            spec = binding.remotes[tool.name]
+
+            async def call_remote(args: dict[str, Any], spec: RemoteSpec = spec) -> list[Part]:
+                # Each call is a fresh conversation with the remote agent, like a sub-agent tool.
+                connection = await connect_remote(spec, binding.remote)
+                try:
+                    reply = await connection.send(str(args.get("prompt", "")))
+                    parts = list(reply.parts) if reply.parts is not None else [TextPart(reply.text)]
+                    if reply.output is UNSET:
+                        return parts
+                    # A remote agent's structured output is its tool result, as JSON, with any files it returned.
+                    return [TextPart(json_text(reply.output)), *(p for p in parts if not isinstance(p, TextPart))]
+                finally:
+                    await connection.close()
+
+            parameters = {"type": "object", "properties": {"prompt": {"type": "string", "description": "The task for the remote agent."}}, "required": ["prompt"]}
+            bound.append(bound_tool(tool.name, tool.description, parameters, "agent", call_remote, binding.io, binding.fetch_media))
+        else:
+            properties: dict[str, Any] = {"prompt": {"type": "string", "description": "The task for the sub-agent."}}
+            if tool.agent.params:
+                properties["params"] = {"type": "object", "properties": tool.agent.params}
+
+            async def run_sub(args: dict[str, Any], name: str = tool.name) -> list[Part]:
+                return await binding.run_sub_agent(name, str(args.get("prompt", "")), args.get("params") or {})
+
+            parameters = {"type": "object", "properties": properties, "required": ["prompt"]}
+            bound.append(bound_tool(tool.name, tool.description, parameters, "agent", run_sub, binding.io, binding.fetch_media))
+    return bound
+
+
+def file_arguments(parameters: JsonSchema | None, args: dict[str, Any]) -> list[PartInfo]:
+    """The file arguments of a call: top-level properties declared with `contentMediaType` and `contentEncoding: base64`."""
+    properties = (parameters or {}).get("properties") or {}
+    files: list[PartInfo] = []
+    for name, schema in properties.items():
+        value = args.get(name)
+        if not isinstance(schema, dict) or not isinstance(schema.get("contentMediaType"), str) or schema.get("contentEncoding") != "base64" or not isinstance(value, str):
+            continue
+        info: PartInfo = {"type": "file", "media_type": schema["contentMediaType"]}
+        decoded = decode_base64(value)
+        if decoded is not None:
+            info["size"] = len(decoded)
+        info["name"] = name
+        files.append(info)
+    return files
+
+
+@dataclass(slots=True)
+class _Gate:
+    policy: Policy
+    tools: list[BoundTool]
+
+    async def before(self, call: ToolCallInfo) -> GateDecision:
+        declared = next((t for t in self.tools if t.name == call.tool), None) if call.mcp is None else None
+        files = file_arguments(declared.parameters if declared is not None else None, call.args)
+        data: dict[str, Any] = {"args": call.args, **({"parts": files} if files else {})}
+        media = [f["media_type"] for f in files] or None
+        d = await self.policy.evaluate("before_tool_call", data, tool=call.tool, mcp=call.mcp, media=media)
+        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
+
+    async def after(self, call: ToolCallInfo, result: str, is_error: bool, parts: list[Part] | None = None) -> GateDecision:
+        extra, media = media_of(parts or [])
+        data = {"args": call.args, "result": result, "is_error": is_error, **extra}
+        d = await self.policy.evaluate("after_tool_call", data, tool=call.tool, mcp=call.mcp, media=media)
+        return GateDecision(True) if d.verdict == "allow" else GateDecision(False, d.reason or "denied")
+
+
+def tool_gate(policy: Policy, tools: list[BoundTool]) -> ToolCallGate:
+    """Report tool calls to the session's guards and hooks, with the file parts each call carries."""
+    return _Gate(policy, tools)
