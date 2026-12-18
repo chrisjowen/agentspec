@@ -85,7 +85,8 @@ export class ModelFallback {
   /** Every switch in the session, in order. */
   readonly switches: ModelSwitch[] = [];
   #turnSwitches = 0;
-  #retries = 0;
+  /** Consecutive-failure count per rule (keyed by index into `prefs.fallback`), so one rule's retries never borrow another's budget. */
+  #retries = new Map<number, number>();
   #tried = new Set<string>();
 
   constructor(prefs: ModelPreferences | undefined, policy: Policy, tools: boolean) {
@@ -97,7 +98,7 @@ export class ModelFallback {
   /** Start a turn: retries and the families tried so far start again. */
   beginTurn(): void {
     this.#turnSwitches = this.switches.length;
-    this.#retries = 0;
+    this.#retries = new Map();
     this.#tried = new Set(this.current !== undefined ? [this.current] : []);
   }
 
@@ -106,17 +107,19 @@ export class ModelFallback {
     return this.switches.slice(this.#turnSwitches);
   }
 
-  /** A model call succeeded: the retry count starts again. */
+  /** A model call succeeded: every rule's retry count starts again. */
   succeeded(): void {
-    this.#retries = 0;
+    this.#retries = new Map();
   }
 
   /** Decide what follows a failed model call. */
   async failed(error: ModelError, serves: Serves): Promise<FallbackDecision> {
-    const rule = this.#prefs?.fallback?.find((r) => r.on.includes(error.errorClass));
+    const index = this.#prefs?.fallback?.findIndex((r) => r.on.includes(error.errorClass)) ?? -1;
+    const rule = index >= 0 ? this.#prefs?.fallback?.[index] : undefined;
     if (!rule) return { action: 'fail', error };
-    if (this.#retries < rule.after) {
-      this.#retries++;
+    const retries = this.#retries.get(index) ?? 0;
+    if (retries < rule.after) {
+      this.#retries.set(index, retries + 1);
       return { action: 'retry' };
     }
     for (const family of rule.to) {
@@ -129,7 +132,7 @@ export class ModelFallback {
       if (decision.verdict === 'deny') return { action: 'fail', error };
       this.switches.push({ from, to: family, reason: error.errorClass });
       this.current = family;
-      this.#retries = 0;
+      this.#retries.delete(index);
       return { action: 'switch', to: next };
     }
     return { action: 'fail', error };

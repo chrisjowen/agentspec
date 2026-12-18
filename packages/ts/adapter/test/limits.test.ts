@@ -84,6 +84,14 @@ describe('limits in the runtime', () => {
     assert.throws(() => agent.plan({ limits: { budget_usd: 1 } }), UnsupportedFeatureError);
   });
 
+  it('a crew override tightens the agent limits', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: a\nprompt: Hi.\nlimits: { max_turns: 5, max_steps: 3 }\n' });
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()) });
+    const plan = agent.plan({ limits: { max_turns: 9, max_steps: 1, max_tool_calls: 2 } });
+    assert.ok(plan.limits.spec !== undefined);
+    assert.deepEqual(plan.limits.spec?.caps, { max_turns: 5, max_steps: 1, max_tool_calls: 2 });
+  });
+
   it('counts a sub-agent\'s spend even when its own before_response guard withholds the answer', async () => {
     const dir = tempDir({
       'config.yaml': [

@@ -1,0 +1,50 @@
+description: Once `max_compactions` is reached, a further breach fails with `context_exceeded` instead of compacting again; model fallback answers it with a larger family.
+models:
+  small: { context_window: 1000 }
+  large: { context_window: 1000000 }
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: You answer briefly.
+  model:
+    prefer: [small]
+    context:
+      strategy: compact
+      at: 80%
+      keep: { first_turns: 1, last_turns: 1 }
+      max_compactions: 1
+    fallback:
+      - on: [context_exceeded]
+        to: [large]
+        after: 0
+  hooks:
+    before_compaction: [{ handler: record }]
+    after_compaction: [{ handler: record }]
+    on_model_switch: [{ handler: record }]
+turns:
+  - input: Turn one input.
+    model:
+      - text: Turn one answer.
+        usage: { input: 100 }
+    expect: { status: ok }
+  - input: Turn two input.
+    model:
+      - text: Turn two answer.
+        usage: { input: 900 }
+    expect: { status: ok }
+  - input: Turn three input.
+    model:
+      - text: '[summary]'
+      - text: Turn three answer.
+        usage: { input: 900 }
+    expect: { status: ok, text: Turn three answer. }
+  - input: Turn four input.
+    model:
+      - text: Turn four answer.
+    expect:
+      status: ok
+      text: Turn four answer.
+      model: large
+      switches: [{ from: small, to: large, reason: context_exceeded }]
+expect:
+  records: [before_compaction=allow, after_compaction=allow, on_model_switch=allow]

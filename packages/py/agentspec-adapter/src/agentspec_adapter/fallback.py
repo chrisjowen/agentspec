@@ -120,13 +120,14 @@ class ModelFallback:
     #: Every switch in the session, in order.
     switches: list[ModelSwitch] = field(default_factory=list)
     _turn_switches: int = 0
-    _retries: int = 0
+    #: Consecutive-failure count per rule (keyed by index into `prefs.fallback`), so one rule's retries never borrow another's budget.
+    _retries: dict[int, int] = field(default_factory=dict)
     _tried: set[str] = field(default_factory=set)
 
     def begin_turn(self) -> None:
         """Start a turn: retries and the families tried so far start again."""
         self._turn_switches = len(self.switches)
-        self._retries = 0
+        self._retries = {}
         self._tried = {self.current} if self.current is not None else set()
 
     @property
@@ -135,17 +136,18 @@ class ModelFallback:
         return self.switches[self._turn_switches :]
 
     def succeeded(self) -> None:
-        """A model call succeeded: the retry count starts again."""
-        self._retries = 0
+        """A model call succeeded: every rule's retry count starts again."""
+        self._retries = {}
 
     async def failed(self, error: ModelError, serves: Serves) -> FallbackDecision:
         """Decide what follows a failed model call."""
         rules = (self.prefs.fallback if self.prefs is not None else None) or []
-        rule = next((r for r in rules if error.error_class in r.on), None)
+        index, rule = next(((i, r) for i, r in enumerate(rules) if error.error_class in r.on), (-1, None))
         if rule is None:
             return FallbackDecision("fail", error=error)
-        if self._retries < rule.after:
-            self._retries += 1
+        retries = self._retries.get(index, 0)
+        if retries < rule.after:
+            self._retries[index] = retries + 1
             return FallbackDecision("retry")
         for family in rule.to:
             if family in self._tried:
@@ -160,6 +162,6 @@ class ModelFallback:
                 return FallbackDecision("fail", error=error)
             self.switches.append(ModelSwitch(from_, family, error.error_class))
             self.current = family
-            self._retries = 0
+            self._retries.pop(index, None)
             return FallbackDecision("switch", to=candidate)
         return FallbackDecision("fail", error=error)

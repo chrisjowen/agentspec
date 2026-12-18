@@ -69,8 +69,9 @@ interface Conversation {
 }
 
 /** One scripted model call, under the session's context policy, limits and fallback. */
-async function call(model: ScriptedModel, plan: SessionPlan, convo: Conversation, serves: Serves): Promise<ScriptStep> {
+async function call(model: ScriptedModel, plan: SessionPlan, convo: Conversation, serves: Serves, signal?: AbortSignal): Promise<ScriptStep> {
   for (;;) {
+    if (signal?.aborted) throw signal.reason ?? new Error('aborted');
     const current = plan.fallback.current;
     const window = current !== undefined ? model.families?.[current]?.context_window : undefined;
     try {
@@ -111,9 +112,9 @@ async function answer(model: ScriptedModel, plan: SessionPlan, convo: Conversati
  * Run the model/tool loop over a set of tools until the model answers. A call naming a
  * native sub-agent runs that sub-agent's own loop, its delegation reported to the crew.
  */
-async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly BoundTool[], gate: ToolCallGate, convo: Conversation, serves: Serves): Promise<string> {
+async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly BoundTool[], gate: ToolCallGate, convo: Conversation, serves: Serves, signal?: AbortSignal): Promise<string> {
   for (let i = 0; i < 25; i++) {
-    const step = await call(model, plan, convo, serves);
+    const step = await call(model, plan, convo, serves, signal);
     if (!step.tool_calls) return step.text ?? '';
     for (const call of step.tool_calls) {
       const sub = plan.subagents.find((s) => s.name === call.name);
@@ -141,7 +142,7 @@ async function loop(model: ScriptedModel, plan: SessionPlan, tools: readonly Bou
           model.sawSystemPrompt(sub.plan.prompt);
           const subConvo = newConversation();
           try {
-            const answer = await loop(model, sub.plan, sub.plan.tools, sub.plan.gate, subConvo, servesFrom(model));
+            const answer = await loop(model, sub.plan, sub.plan.tools, sub.plan.gate, subConvo, servesFrom(model), signal);
             const after = await sub.delegation.after(task, answer);
             result = after.text;
             isError = !after.allowed;
@@ -195,11 +196,11 @@ export function referenceAdapter(model: ScriptedModel): HarnessAdapter {
       if (first) plan.fallback.current = first;
       const convo = newConversation();
       return {
-        send: async (input) => {
+        send: async (input, options) => {
           convo.turn++;
           convo.costUsd = 0;
           convo.history.push({ kind: 'user', text: input, turn: convo.turn });
-          const text = await loop(model, plan, plan.tools, plan.gate, convo, serves);
+          const text = await loop(model, plan, plan.tools, plan.gate, convo, serves, options?.signal);
           convo.history.push({ kind: 'assistant', text, turn: convo.turn });
           return { text, ...(convo.costUsd > 0 ? { costUsd: convo.costUsd } : {}) };
         },
