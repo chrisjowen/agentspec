@@ -166,6 +166,7 @@ async function resolveDocument(
   const resolved: ResolvedAgent = {
     name: String(agent.name),
     prompt: prompt ?? '',
+    ...(typeof agent.prompt_ref === 'string' ? { promptRef: agent.prompt_ref } : {}),
     params: (isObject(agent.params) ? agent.params : {}) as Record<string, JsonSchema>,
     tools,
     mcp,

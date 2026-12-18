@@ -24,15 +24,24 @@ from .adapter import (
     HarnessTurn,
     SessionPlan,
     SubAgentPlan,
+    TokenUsage,
     ToolCallInfo,
     ToolContext,
     ToolImplementation,
 )
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
-from .handlers import HandlerRegistry, SessionInfo
+from .handlers import HandlerRegistry, SessionInfo, SessionParent
+from .instrumentation import (
+    Instrumentation,
+    InstrumentedTarget,
+    agent_blocks,
+    bind_instrumentation,
+    compose_observers,
+    resolve_instrumentation,
+)
 from .load import AUTO, load_agent
-from .policy import Approver, Decision, HookFailure, Policy
+from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions, connect_remote
 from .session_agent import agent_for_session
 from .types import McpServerSpec, RemoteSpec, ResolvedAgent
@@ -52,6 +61,8 @@ class TurnResult:
     ended: bool = False
     #: What the turn cost, when the harness reports it (`ok` turns only).
     cost_usd: float | None = None
+    #: The model and tokens the turn used, when the harness reports them (`ok` turns only).
+    usage: TokenUsage | None = None
 
 
 def to_text(value: Any) -> str:
@@ -169,6 +180,10 @@ class AgentOptions:
     on_hook_error: Callable[[HookFailure], None] | None = None
     #: How remote agents (`type: agent` tools with `remote:`) are reached: an HTTP client, an MCP client.
     remote: RemoteOptions | None = None
+    #: Sees every event the agent's sessions evaluate (and its sub-agents'), with each guard's verdict and each hook run.
+    observe: PolicyObserver | None = None
+    #: Telemetry and run tracking for every session, already resolved (see `create_agent`).
+    instrumentation: list[Instrumentation] = field(default_factory=list)
 
 
 async def create_agent(
@@ -186,11 +201,17 @@ async def create_agent(
     registry: RegistryResolver | None = None,
     lock: Lock | bool | str = AUTO,
     remote: RemoteOptions | None = None,
+    observe: PolicyObserver | None = None,
+    instrumentation: list[Instrumentation] | Literal[False] | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
     Fails before any session starts if the file is invalid, a handler, tool implementation or secret
     is missing, or the harness cannot carry a part the agent uses.
+
+    `instrumentation` is telemetry and run tracking for every session. By default `agentspec_otel`
+    is attached when an OTLP endpoint is configured and `agentspec_mlops` when the file has an
+    `mlops` block (see `default_instrumentation`); `False` turns both off.
     """
     options = AgentOptions(
         adapter=adapter,
@@ -203,12 +224,14 @@ async def create_agent(
         render_prompt=render_prompt,
         on_hook_error=on_hook_error,
         remote=remote,
+        observe=observe,
     )
     definition = (
         source
         if isinstance(source, ResolvedAgent)
         else load_agent(source, registry=registry, handlers=options.handlers.catalog(), lock=lock)
     )
+    options.instrumentation = resolve_instrumentation(instrumentation, agent_blocks(definition))
     return Agent.bind(definition, options)
 
 
@@ -221,12 +244,14 @@ class Agent:
         options: AgentOptions,
         sub_agents: dict[str, Agent],
         appliers: dict[str, ExtensionApplier],
+        observe: PolicyObserver | None = None,
     ) -> None:
         self.definition = definition
         self.adapter = options.adapter
         self._options = options
         self._sub_agents = sub_agents
         self._appliers = appliers
+        self._observe = observe
 
     @classmethod
     def bind(cls, definition: ResolvedAgent, options: AgentOptions) -> Agent:
@@ -254,8 +279,18 @@ class Agent:
             if tool.kind == "remote":
                 fill_remote_secrets(tool.remote, options.secrets, f'remote agent tool "{tool.name}"')
         options.adapter.prepare(definition)
+        target = InstrumentedTarget(
+            kind="agent",
+            name=definition.name,
+            secrets=options.secrets,
+            blocks={k: v for ext in definition.extensions for k, v in ext.blocks.items()},
+            version=definition.version,
+            agent=definition,
+            lock=definition.lock,
+        )
+        instrumented = bind_instrumentation(options.instrumentation, target)
         sub_agents = {t.name: cls.bind(t.agent, options) for t in definition.tools if t.kind == "agent"}
-        return cls(definition, options, sub_agents, appliers)
+        return cls(definition, options, sub_agents, appliers, compose_observers(options.observe, instrumented))
 
     async def start_session(
         self,
@@ -265,12 +300,13 @@ class Agent:
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
+        parent: SessionParent | None = None,
     ) -> AgentSession:
         """Validate params, run `on_session_start`, then open the harness session.
 
         The keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents)
+        plan = self.plan(params, session_id, prompt_append=prompt_append, tools=tools, subagents=subagents, parent=parent)
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params})
         if start.verdict == "deny":
             raise SessionDeniedError("on_session_start", start.reason)
@@ -285,6 +321,7 @@ class Agent:
         prompt_append: str | None = None,
         tools: list[BoundTool] | None = None,
         subagents: list[SubAgentPlan] | None = None,
+        parent: SessionParent | None = None,
     ) -> SessionPlan:
         """The session plan a harness would be given, without running any event or opening a session.
 
@@ -292,7 +329,8 @@ class Agent:
         then owns the plan's policy events. `prompt_append` is appended to the prompt (a member's
         `overrides.prompt_append`); `tools` are extra tools, such as a lead's delegate tools, that
         pass through the agent's tool guards like its own; `subagents` are delegates for the
-        harness to run as native sub-agents.
+        harness to run as native sub-agents; `parent` is the session or crew run this one is
+        started from, for telemetry.
         """
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
@@ -300,10 +338,11 @@ class Agent:
         session_id = session_id or str(uuid.uuid4())
         policy = Policy(
             definition,
-            SessionInfo(session_id, definition.name, params),
+            SessionInfo(session_id, definition.name, params, parent),
             self._options.handlers,
             self._options.approve,
             self._options.on_hook_error,
+            observe=self._observe,
         )
         prompt = self._prompt(definition, params)
         return SessionPlan(
@@ -320,9 +359,9 @@ class Agent:
             subagents=list(subagents or []),
         )
 
-    async def run(self, text: str, params: dict[str, Any] | None = None) -> TurnResult:
+    async def run(self, text: str, params: dict[str, Any] | None = None, *, parent: SessionParent | None = None) -> TurnResult:
         """Run one prompt in a fresh session and close it."""
-        session = await self.start_session(params)
+        session = await self.start_session(params, parent=parent)
         try:
             return await session.turn(text)
         finally:
@@ -378,7 +417,7 @@ class Agent:
                 properties["params"] = {"type": "object", "properties": tool.agent.params}
 
             async def run_sub(args: dict[str, Any], sub: Agent = sub, name: str = tool.name) -> str:
-                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {})
+                result = await sub.run(str(args.get("prompt", "")), args.get("params") or {}, parent=SessionParent(session_id, name))
                 return (result.text or "") if result.status == "ok" else f"[sub-agent {name}: {result.reason}]"
 
             bound.append(
@@ -415,10 +454,15 @@ class AgentSession:
         if before.verdict == "deny":
             return TurnResult("denied", event="before_turn", reason=before.reason or "denied")
         sent = await self._harness.send(text)
-        response, cost = (sent.text, sent.cost_usd) if isinstance(sent, HarnessTurn) else (sent, None)
+        response, cost, usage = (sent.text, sent.cost_usd, sent.usage) if isinstance(sent, HarnessTurn) else (sent, None, None)
         decision = await self.policy.evaluate("before_response", {"input": text, "response": response})
+        spent: dict[str, Any] = {}
+        if cost is not None:
+            spent["cost_usd"] = cost
+        if usage is not None:
+            spent["usage"] = usage
         after = await self.policy.evaluate(
-            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None}
+            "after_turn", {"input": text, "response": response if decision.verdict == "allow" else None, **spent}
         )
         if after.verdict == "deny":
             self._ended = True
@@ -426,7 +470,7 @@ class AgentSession:
             return TurnResult(
                 "withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended
             )
-        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost)
+        return TurnResult("ok", text=response, ended=self._ended, cost_usd=cost, usage=usage)
 
     async def dispatch(
         self,

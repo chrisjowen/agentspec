@@ -162,4 +162,6 @@ Nothing is implied. The adapter core ships appliers for the two sample extension
 | `persona@1` | `persona` | "You speak as …", then the tone, traits, locale and greeting. |
 | `emoji@1` | `emoji` | How freely to use emoji, which to prefer and avoid, and how many per message. |
 
+Two bundled extensions add nothing to the prompt. Their blocks configure instrumentation the adapter core attaches by itself: [`otel@1`](/integrations/otel/) (OpenTelemetry traces, metrics and logs, on whenever an OTLP endpoint is configured) and [`mlops@1`](/integrations/mlops/) (each run, its scores and the prompt and model versions that produced it, tracked in MLflow, Langfuse or Weights & Biases).
+
 Every adapter marks extension blocks as emulated (applied by the core) and extension-defined events as emulated (fired by the host with `session.dispatch`).

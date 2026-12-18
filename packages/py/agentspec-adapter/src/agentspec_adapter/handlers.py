@@ -23,12 +23,24 @@ class GuardDecision:
 GuardResult: TypeAlias = Verdict | GuardDecision
 
 
+@dataclass(frozen=True, slots=True)
+class SessionParent:
+    """The session or crew run a session was started from."""
+
+    #: The parent session's id, or the crew run's.
+    id: str
+    #: The parent's tool call that started this session, for a sub-agent.
+    tool: str | None = None
+
+
 @dataclass(slots=True)
 class SessionInfo:
     id: str
     #: The agent's name, or the crew's for crew events.
     agent: str
     params: dict[str, Any]
+    #: What this session runs inside: the crew run for a member, or the session and tool call for a sub-agent. Telemetry nests spans by it.
+    parent: SessionParent | None = None
 
 
 @dataclass(slots=True)
@@ -77,15 +89,21 @@ class HandlerRegistry:
 
     _handlers: dict[str, _Registered] = field(default_factory=dict)
 
-    def guard(self, name: str, handler: GuardHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+    def guard(
+        self, name: str, handler: GuardHandler, *, description: str | None = None, schema: dict[str, Any] | None = None
+    ) -> HandlerRegistry:
         self._entry(name, description, schema).guard = handler
         return self
 
-    def hook(self, name: str, handler: HookHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+    def hook(
+        self, name: str, handler: HookHandler, *, description: str | None = None, schema: dict[str, Any] | None = None
+    ) -> HandlerRegistry:
         self._entry(name, description, schema).hook = handler
         return self
 
-    def gate(self, name: str, handler: GateHandler, *, description: str | None = None, schema: dict[str, Any] | None = None) -> HandlerRegistry:
+    def gate(
+        self, name: str, handler: GateHandler, *, description: str | None = None, schema: dict[str, Any] | None = None
+    ) -> HandlerRegistry:
         """Register a gate decider (human@1's `handler:<name>`)."""
         self._entry(name, description, schema).gate = handler
         return self
@@ -106,7 +124,13 @@ class HandlerRegistry:
         """The handlers/v1 catalogue for validation."""
         catalog: HandlerCatalog = {}
         for name, entry in self._handlers.items():
-            info: HandlerInfo = {"kinds": [kind for kind, fn in (("hook", entry.hook), ("guard", entry.guard), ("gate", entry.gate)) if fn is not None]}
+            info: HandlerInfo = {
+                "kinds": [
+                    kind
+                    for kind, fn in (("hook", entry.hook), ("guard", entry.guard), ("gate", entry.gate))
+                    if fn is not None
+                ]
+            }
             if entry.description is not None:
                 info["description"] = entry.description
             if entry.schema is not None:

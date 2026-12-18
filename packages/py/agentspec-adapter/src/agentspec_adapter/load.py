@@ -183,6 +183,7 @@ def _resolve_document(
     return ResolvedAgent(
         name=str(doc["name"]),
         prompt=prompt or "",
+        prompt_ref=doc["prompt_ref"] if isinstance(doc.get("prompt_ref"), str) else None,
         params=dict(doc.get("params") or {}),
         tools=tools,
         mcp=mcp,

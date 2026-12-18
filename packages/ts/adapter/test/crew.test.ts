@@ -11,6 +11,7 @@ import { PatternRegistry, registerPattern, standardPatterns } from '../src/crew/
 import { createCrew, type CrewEvent } from '../src/crew/runtime.ts';
 import { CrewLimitError, UnsupportedFeatureError } from '../src/errors.ts';
 import { HandlerRegistry } from '../src/handlers.ts';
+import type { Instrumentation, InstrumentedTarget } from '../src/instrumentation.ts';
 import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
 import { referenceAdapter } from './reference-adapter.ts';
@@ -283,5 +284,26 @@ describe('crews', () => {
     await new Promise((r) => setTimeout(r, 300));
     assert.ok(model.seen.some((s) => s.includes("[helper: message denied: the crew's run has ended]")), model.seen.join('\n'));
     assert.equal(model.systemPrompts.includes('You are helper.'), false);
+  });
+});
+
+describe('crew instrumentation', () => {
+  it("binds the crew's own target with the endpoint a member's otel block configures, so crew spans export to the same place", async () => {
+    const seen: InstrumentedTarget[] = [];
+    const probe: Instrumentation = { name: 'probe', bind: (target) => void seen.push(target) };
+    const path = crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead' },
+      },
+      { 'lead.yaml': `${agentFile('lead')}extensions: [otel@1]\notel:\n  endpoint: "\${secret:OTLP_URL}"\n`, 'helper.yaml': agentFile('helper') },
+    );
+    await createCrew(path, { adapter: referenceAdapter(new ScriptedModel()), registry, instrumentation: [probe], secrets: () => 'http://localhost:4318' });
+    const crewTarget = seen.find((t) => t.kind === 'crew');
+    assert.ok(crewTarget, `no crew target in ${seen.map((t) => t.kind).join(', ')}`);
+    assert.equal((crewTarget!.blocks.otel as { endpoint?: string }).endpoint, '${secret:OTLP_URL}');
   });
 });

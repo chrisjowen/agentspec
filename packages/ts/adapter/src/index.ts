@@ -6,6 +6,7 @@ export type {
   HarnessTurn,
   SessionPlan,
   SubAgentPlan,
+  TokenUsage,
   ToolCallGate,
   ToolCallInfo,
   ToolContext,
@@ -32,7 +33,18 @@ export {
   UnsupportedFeatureError,
   type UnsupportedIssue,
 } from './errors.ts';
-export { defaultExtensionAppliers, emojiApplier, personaApplier, type ExtensionApplier, type ExtensionEffect } from './extensions.ts';
+export { defaultExtensionAppliers, emojiApplier, instrumentationApplier, personaApplier, type ExtensionApplier, type ExtensionEffect } from './extensions.ts';
+export {
+  agentBlocks,
+  bindInstrumentation,
+  composeObservers,
+  defaultInstrumentation,
+  INSTRUMENTATION_PACKAGES,
+  otelWanted,
+  resolveInstrumentation,
+  type Instrumentation,
+  type InstrumentedTarget,
+} from './instrumentation.ts';
 export {
   HandlerRegistry,
   type GateDecision,
@@ -45,6 +57,7 @@ export {
   type HookHandler,
   type PolicyEvent,
   type SessionInfo,
+  type SessionParent,
   type Verdict,
 } from './handlers.ts';
 export { agentForSession } from './session-agent.ts';

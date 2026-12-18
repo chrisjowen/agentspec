@@ -449,7 +449,16 @@ Rules:
 - Each block's `schema` MUST be a valid JSON Schema. An extension SHOULD close its objects (`additionalProperties: false`) so typos in its block are caught.
 - Event names MUST match `^[a-z][a-z0-9_]*$`. An extension that adds an event documents when it fires and what a `deny` means.
 
-This repository ships two sample extensions, [`persona@1`](registry/ext/agentspec/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/agentspec/emoji/1.0.0/extension.yaml).
+This repository ships two sample extensions, [`persona@1`](registry/ext/agentspec/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/agentspec/emoji/1.0.0/extension.yaml), and the bundled extensions of §8.3.
+
+### 8.3 Bundled extensions (informative)
+
+Two extensions describe what most runtimes want to know about every agent, and this repository's runtimes act on them by default:
+
+- [`otel@1`](registry/ext/agentspec/otel/1.0.0/extension.yaml): OpenTelemetry traces, metrics and logs for every session, turn, model call, tool call, guard check and crew step, named and attributed by the OpenTelemetry semantic conventions for generative AI (`invoke_agent`, `chat`, `execute_tool`, `gen_ai.usage.input_tokens` and so on), so any collector or dashboard reads them. Telemetry is on whenever an OTLP endpoint is configured, by the OpenTelemetry environment variables or by the block's `endpoint`, and is a no-op otherwise; the `otel:` block only tunes it (service name, protocol, signals, sampling, resource attributes, and whether prompt and response content is recorded, off by default).
+- [`mlops@1`](registry/ext/agentspec/mlops/1.0.0/extension.yaml): each run (a session) is recorded as an experiment run, with its params, token use, cost and outcome, its evaluation scores, and which prompt and model version produced it: the prompt's content hash and its locked integrity (§12.3), the lock file's hash, the preferred models and the model the harness reported. The `mlops:` block names an exporter (`mlflow`, `langfuse`, `wandb` or one the runtime registers) and the evaluators to score each run with; it never carries a tracking server's address or credentials, which the runtime holds.
+
+Endpoints and headers in an `otel:` block are `${secret:NAME}` placeholders only (§10). A runtime that cannot honour a declared `mlops:` block (no such exporter, an evaluator it does not have, a missing credential) refuses to bind the agent rather than run it untracked.
 
 ## 9. References
 

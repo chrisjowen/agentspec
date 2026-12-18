@@ -178,3 +178,5 @@ class ResolvedAgent:
     description: str | None = None
     model: ModelPreferences | None = None
     lock: Lock | None = None
+    #: The `prompt_ref` the prompt was read from, when the file gives one.
+    prompt_ref: str | None = None

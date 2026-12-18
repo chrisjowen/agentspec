@@ -36,8 +36,16 @@ export const emojiApplier: ExtensionApplier = (block) => {
   return { prompt: lines.join('\n') };
 };
 
+/**
+ * Applier for the bundled `otel@1` and `mlops@1` extensions. Their blocks configure the
+ * instrumentation (see instrumentation.ts) and add nothing to the prompt.
+ */
+export const instrumentationApplier: ExtensionApplier = () => ({});
+
 /** Appliers for the extensions this repository ships, keyed by block. */
 export const defaultExtensionAppliers: Record<string, ExtensionApplier> = {
   persona: personaApplier,
   emoji: emojiApplier,
+  otel: instrumentationApplier,
+  mlops: instrumentationApplier,
 };

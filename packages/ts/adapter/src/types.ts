@@ -152,6 +152,8 @@ export interface ResolvedAgent {
   version?: string;
   description?: string;
   prompt: string;
+  /** The `prompt_ref` the prompt was read from, when the file gives one. */
+  promptRef?: string;
   model?: ModelPreferences;
   params: Record<string, JsonSchema>;
   tools: ToolSpec[];

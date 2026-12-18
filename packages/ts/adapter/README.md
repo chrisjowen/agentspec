@@ -70,6 +70,13 @@ Each session then runs the agent/v1 events around the harness:
   `PolicyTrace`: the event and its data, each guard's verdict, the approver's answer,
   the final decision and each hook run. Events nobody watches are reported too, so a
   host can trace a whole session (or crew run) without adding handlers to the file.
+- `instrumentation` attaches telemetry and run tracking to every agent, sub-agent,
+  crew member and crew bound. By default the core loads
+  [`@agentspec/otel`](../otel) whenever an OTLP endpoint is configured and
+  [`@agentspec/mlops`](../mlops) whenever a file has an `mlops` block (the bundled
+  `otel@1` and `mlops@1` extensions); `instrumentation: false` turns both off. A
+  harness that knows the model and tokens of a turn returns them as `usage` with its
+  text, and they reach `after_turn` (and the telemetry) with `costUsd`.
 
 Params are validated with JSON Schema when the session starts, and defaults are
 applied. A param without a `default` is required. Params reach tool

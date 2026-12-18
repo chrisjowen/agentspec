@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import BoundTool, HarnessAdapter, SubAgentPlan
-from ..handlers import HandlerRegistry
+from ..handlers import HandlerRegistry, SessionParent
 from ..human import HumanChannel
 from ..policy import Decision, Policy
 from ..remote import RemoteConnection
@@ -104,7 +104,9 @@ class CrewContext:
             raise KeyError(f'crew "{self.crew.name}" has no member "{name}"')
         return member
 
-    async def emit(self, event: str, data: dict[str, Any] | None = None, *, from_: str | None = None, to: str | None = None) -> Decision:
+    async def emit(
+        self, event: str, data: dict[str, Any] | None = None, *, from_: str | None = None, to: str | None = None
+    ) -> Decision:
         """Fire a crew event (`on_round_end`, `before_vote` or one of the pattern's own) and return the guards' decision."""
         return await self._run.policy.evaluate(event, data or {}, from_=from_, to=to)
 
@@ -113,7 +115,11 @@ class CrewContext:
         visibility = self.member(member).spec.overrides.visibility
         if visibility == "none":
             return []
-        return [m for m in self.transcript if m.from_ == member or m.to == member or (visibility == "transcript" and m.visibility == "crew")]
+        return [
+            m
+            for m in self.transcript
+            if m.from_ == member or m.to == member or (visibility == "transcript" and m.visibility == "crew")
+        ]
 
     async def run_nested(self, spec: dict[str, Any], input: str) -> PatternOutcome:
         """Run a nested pattern (composition) on an input: its strategy, in a child context whose
@@ -129,7 +135,9 @@ class CrewContext:
         finally:
             await child.stop_all()
 
-    async def run_unit(self, value: Any, input: str, *, round: int | None = None, visibility: Literal["crew", "private"] = "crew") -> PatternOutcome:
+    async def run_unit(
+        self, value: Any, input: str, *, round: int | None = None, visibility: Literal["crew", "private"] = "crew"
+    ) -> PatternOutcome:
         """Run one unit of a composite pattern on an input: its own fresh child context sends a
         member the input (from the coordinator) and its answer is the outcome, or a nested
         pattern runs with `run_nested` — either way the unit starts with no standing memory of a
@@ -144,21 +152,27 @@ class CrewContext:
         self._run.nested_runs += 1
         child = CrewContext(self._run, self.crew, input, f"{self._scope}:{self._run.nested_runs}")
         try:
-            reply = await child.send(from_="coordinator", to=unit.member, content=input, round=round, visibility=visibility)
+            reply = await child.send(
+                from_="coordinator", to=unit.member, content=input, round=round, visibility=visibility
+            )
             if reply.status == "ok":
                 return PatternOutcome("ok", answer=reply.text)
             return PatternOutcome("no-decision", answer=message_refused(unit.member, reply))
         finally:
             await child.stop_all()
 
-    async def start(self, name: str, *, tools: list[BoundTool] | None = None, subagents: list[SubAgentPlan] | None = None) -> None:
+    async def start(
+        self, name: str, *, tools: list[BoundTool] | None = None, subagents: list[SubAgentPlan] | None = None
+    ) -> None:
         """Start a local member's session with crew additions (a lead's delegate tools or native
         sub-agents). Members a pattern does not start this way start on their first message."""
         if name in self._sessions:
             raise RuntimeError(f'member "{name}" already has a session')
         self._sessions[name] = await self._open(name, tools=tools, subagents=subagents)
 
-    async def _open(self, name: str, *, tools: list[BoundTool] | None = None, subagents: list[SubAgentPlan] | None = None) -> MemberSession:
+    async def _open(
+        self, name: str, *, tools: list[BoundTool] | None = None, subagents: list[SubAgentPlan] | None = None
+    ) -> MemberSession:
         member = self.member(name)
         spec = member.spec
         if spec.kind == "remote":
@@ -169,6 +183,7 @@ class CrewContext:
             prompt_append=spec.overrides.prompt_append,
             tools=tools,
             subagents=subagents,
+            parent=SessionParent(self.run_id),
         )
         return LocalMemberSession(name, session)
 
@@ -201,8 +216,25 @@ class CrewContext:
             return f"the crew's budget ({limits.budget_usd:g} USD) is spent"
         return None
 
-    def _envelope(self, from_: str, to: str, content: str, *, round: int | None = None, visibility: Literal["crew", "private"] = "crew", reply_to: str | None = None) -> Envelope:
-        return Envelope(id=str(uuid.uuid4()), from_=from_, to=to, content=content, visibility=visibility, round=round, reply_to=reply_to)
+    def _envelope(
+        self,
+        from_: str,
+        to: str,
+        content: str,
+        *,
+        round: int | None = None,
+        visibility: Literal["crew", "private"] = "crew",
+        reply_to: str | None = None,
+    ) -> Envelope:
+        return Envelope(
+            id=str(uuid.uuid4()),
+            from_=from_,
+            to=to,
+            content=content,
+            visibility=visibility,
+            round=round,
+            reply_to=reply_to,
+        )
 
     def _record(self, envelope: Envelope) -> None:
         self._run.transcript.append(envelope)
@@ -225,7 +257,9 @@ class CrewContext:
             return MemberReply("denied", reason=limit)
         envelope = self._envelope(from_, to, content, round=round, visibility=visibility, reply_to=reply_to)
         self._run.messages += 1
-        before = await self._run.policy.evaluate("before_message", {"message": envelope}, from_=envelope.from_, to=envelope.to)
+        before = await self._run.policy.evaluate(
+            "before_message", {"message": envelope}, from_=envelope.from_, to=envelope.to
+        )
         if before.verdict == "deny":
             return MemberReply("denied", reason=before.reason or "denied")
         self._record(envelope)
@@ -249,8 +283,17 @@ class CrewContext:
         if reply.status != "ok":
             return reply
         self._run.cost_usd += reply.cost_usd or 0
-        answer = self._envelope(envelope.to, envelope.from_, reply.text, visibility=envelope.visibility, reply_to=envelope.id, round=envelope.round)
-        after = await self._run.policy.evaluate("after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to)
+        answer = self._envelope(
+            envelope.to,
+            envelope.from_,
+            reply.text,
+            visibility=envelope.visibility,
+            reply_to=envelope.id,
+            round=envelope.round,
+        )
+        after = await self._run.policy.evaluate(
+            "after_message", {"message": envelope, "reply": answer}, from_=answer.from_, to=answer.to
+        )
         if after.verdict == "deny":
             return MemberReply("withheld", reason=after.reason or "withheld")
         self._record(answer)
@@ -268,7 +311,11 @@ class CrewContext:
             reply = await self.send(from_=from_, to=to, content=str(args.get("prompt", "")), visibility="private")
             return reply.text if reply.status == "ok" else message_refused(to, reply)
 
-        parameters = {"type": "object", "properties": {"prompt": {"type": "string", "description": f"The task for {to}."}}, "required": ["prompt"]}
+        parameters = {
+            "type": "object",
+            "properties": {"prompt": {"type": "string", "description": f"The task for {to}."}},
+            "required": ["prompt"],
+        }
         return BoundTool(to, member.description, parameters, "agent", invoke)
 
     def native_subagent(self, from_: str, to: str, guard: Callable[[], str | None] | None = None) -> SubAgentPlan:
@@ -278,7 +325,12 @@ class CrewContext:
         spec = member.spec
         if spec.kind != "local":
             raise ValueError(f'member "{to}" is remote and cannot be a native sub-agent')
-        plan = self._run.agents[to].plan(spec.params, f"{self.run_id}:{to}{self._scope}", prompt_append=spec.overrides.prompt_append)
+        plan = self._run.agents[to].plan(
+            spec.params,
+            f"{self.run_id}:{to}{self._scope}",
+            prompt_append=spec.overrides.prompt_append,
+            parent=SessionParent(self.run_id),
+        )
         delegate = NativeDelegate(to, plan.policy, plan.params)
         self._native[to] = delegate
         return SubAgentPlan(to, member.description, plan, Delegation(self, from_, to, delegate, guard))
@@ -287,7 +339,10 @@ class CrewContext:
         """Turn the pattern's outcome into the crew's result, asking a judge or a reporter when the crew says so."""
         by, judge, report_by = self.crew.outcome.by, self.crew.outcome.judge, self.crew.outcome.report_by
         if by == "judge":
-            text = await self._ask(judge or "", f"{self.input}\n\nJudge the discussion below and give the crew's answer to the question above.\n\n{self._transcript_text()}")
+            text = await self._ask(
+                judge or "",
+                f"{self.input}\n\nJudge the discussion below and give the crew's answer to the question above.\n\n{self._transcript_text()}",
+            )
         elif by == "last":
             text = next((m.content for m in reversed(self.transcript) if m.reply_to is not None), outcome.answer or "")
         elif by == "vote":
@@ -301,8 +356,13 @@ class CrewContext:
                 decided = "\n\nThe crew reached no decision."
             else:
                 decided = ""
-            text = await self._ask(report_by, f"{self.input}\n\nWrite the crew's final answer for the user.{decided}\n\nThe answer so far:\n{text}\n\n{self._transcript_text()}")
-        return CrewResult(outcome.status, text, list(self.transcript), self.cost_usd, outcome.decision, outcome.votes, outcome.outputs)
+            text = await self._ask(
+                report_by,
+                f"{self.input}\n\nWrite the crew's final answer for the user.{decided}\n\nThe answer so far:\n{text}\n\n{self._transcript_text()}",
+            )
+        return CrewResult(
+            outcome.status, text, list(self.transcript), self.cost_usd, outcome.decision, outcome.votes, outcome.outputs
+        )
 
     async def _ask(self, member: str, content: str) -> str:
         reply = await self.send(from_="coordinator", to=member, content=content, visibility="private")
