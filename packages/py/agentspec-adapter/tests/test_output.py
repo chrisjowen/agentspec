@@ -37,7 +37,7 @@ class _NativeSession:
 
     async def send(self, text: str) -> HarnessTurn:
         self._inputs.append(text)
-        return HarnessTurn("answered", output=self._values.pop(0) if self._values else None)
+        return HarnessTurn("answered", output=self._values.pop(0)) if self._values else HarnessTurn("answered")
 
     async def close(self) -> None:
         pass
@@ -105,14 +105,25 @@ async def test_an_invalid_answer_fails_closed_after_its_retries(tmp_path: Path) 
 
 
 async def test_a_legitimate_null_answer_from_the_respond_tool_validates_instead_of_counting_as_no_answer(tmp_path: Path) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def capture(event: Any, _config: dict[str, Any]) -> GuardDecision:
+        seen.append(dict(event.data))
+        return GuardDecision("allow")
+
+    handlers = HandlerRegistry().guard("capture", capture)
     config = tmp_path / "config.yaml"
-    config.write_text("spec: agent/v1\nname: a\nprompt: Review.\noutput:\n  schema: { type: [object, 'null'] }\n", encoding="utf-8")
+    config.write_text(
+        "spec: agent/v1\nname: a\nprompt: Review.\noutput:\n  schema: { type: [object, 'null'] }\nguards:\n  before_response: [{ handler: capture }]\n",
+        encoding="utf-8",
+    )
     model = ScriptedModel()
     model.push([{"tool_calls": [{"name": "respond", "args": {"value": None}}]}, {"text": "Done."}])
-    agent = await create_agent(config, ReferenceAdapter(model))
+    agent = await create_agent(config, ReferenceAdapter(model), handlers=handlers)
     result = await agent.run("hi")
     assert result.status == "ok"
     assert result.output is None
+    assert "output" in seen[0] and seen[0]["output"] is None
 
 
 def test_inlines_local_references_leaving_deep_recursion_open() -> None:

@@ -152,7 +152,7 @@ class NativeDelegate:
         return MemberReply("denied", reason=before.reason or "denied") if before.verdict == "deny" else None
 
     async def after(self, task: str, result: str) -> MemberReply:
-        text, output, ui = result, None, None
+        text, output, ui = result, UNSET, None
         if self._output is not None:
             # The harness ran the delegate, so there is no retry: an answer that does not match its declared output is withheld.
             spec = self._output.spec
@@ -166,14 +166,18 @@ class NativeDelegate:
             self._answers += 1
             shaped = await answer(spec, Produced(text, value, errors), self._policy, task, f"{self._name}:ui:{self._answers}")
             text, output, ui = shaped.text, shaped.output, shaped.ui
-        extra = {k: v for k, v in (("output", output), ("ui", ui)) if v is not None}
+        extra: dict[str, Any] = {}
+        if output is not UNSET:
+            extra["output"] = output
+        if ui is not None:
+            extra["ui"] = ui
         response = await self._policy.evaluate("before_response", {"input": task, "response": text, **extra})
         after = await self._policy.evaluate("after_turn", {"input": task, "response": text if response.verdict == "allow" else None})
         if after.verdict == "deny":
             self._state = "ended"
         if response.verdict == "deny":
             return MemberReply("withheld", reason=response.reason or "withheld")
-        return MemberReply("ok", text=text, output=output, ui=ui)
+        return MemberReply("ok", text=text, output=output if output is not UNSET else None, ui=ui)
 
     async def stop(self) -> None:
         if self._state in ("new", "refused"):

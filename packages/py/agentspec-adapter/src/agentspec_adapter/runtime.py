@@ -14,6 +14,7 @@ from jsonschema import Draft202012Validator
 from agentspec import Lock, RegistryResolver
 
 from .adapter import (
+    UNSET,
     BoundTool,
     GateDecision,
     HarnessAdapter,
@@ -427,7 +428,11 @@ class AgentSession:
             self._answers += 1
             shaped = await answer(self._output.spec, produced, self.policy, text, f"{self.id}:ui:{self._answers}")
         response = shaped.text
-        extra: dict[str, Any] = {k: v for k, v in (("output", shaped.output), ("ui", shaped.ui)) if v is not None}
+        extra: dict[str, Any] = {}
+        if shaped.output is not UNSET:
+            extra["output"] = shaped.output
+        if shaped.ui is not None:
+            extra["ui"] = shaped.ui
         spent: dict[str, Any] = {}
         if cost is not None:
             spent["cost_usd"] = cost
@@ -441,13 +446,14 @@ class AgentSession:
             self._ended = True
         if decision.verdict == "deny":
             return TurnResult("withheld", event="before_response", reason=decision.reason or "withheld", ended=self._ended)
+        output = shaped.output if shaped.output is not UNSET else None
         return TurnResult(
             "ok",
             text=response,
             ended=self._ended,
             cost_usd=cost,
             usage=usage,
-            output=shaped.output,
+            output=output,
             ui=shaped.ui,
             ui_withheld=shaped.ui_withheld,
         )

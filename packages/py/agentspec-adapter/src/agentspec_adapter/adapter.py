@@ -14,6 +14,10 @@ if TYPE_CHECKING:
     from .crew.types import CrewCapabilities
     from .output import OutputPlan
 
+#: Distinguishes "no value was given" from a value that is legitimately JSON `null`, for fields
+#: (`HarnessTurn.output`, `Answer.output`) a bare `None` default cannot tell apart from a null answer.
+UNSET: Any = object()
+
 
 @dataclass(frozen=True, slots=True)
 class ToolContext:
@@ -157,7 +161,8 @@ class HarnessTurn:
     usage: TokenUsage | None = None
     #: The answer's structured value, from a harness with native structured output (`output.json`
     #: or `output.ui` declared `native`). The runtime validates it; an adapter never repairs it.
-    output: Any = None
+    #: `UNSET` (the default) when the adapter did not produce one; `None` is a legitimate JSON `null`.
+    output: Any = UNSET
 
 
 class HarnessSession(Protocol):

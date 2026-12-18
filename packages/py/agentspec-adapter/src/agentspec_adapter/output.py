@@ -12,7 +12,7 @@ from jsonschema.protocols import Validator
 from agentspec import compile_foreign_schema
 from agentspec.schemas import validate_issues
 
-from .adapter import BoundTool, HarnessSession, HarnessTurn
+from .adapter import UNSET, BoundTool, HarnessSession, HarnessTurn
 from .capabilities import Support
 from .policy import Policy
 from .types import JsonSchema, OutputSpec
@@ -94,10 +94,6 @@ def _respond_parameters(spec: OutputSpec) -> tuple[JsonSchema, bool]:
     if schema.get("type") == "object" or spec.kind == "ui":
         return {**schema, "type": "object"}, False
     return {"type": "object", "properties": {"value": schema}, "required": ["value"]}, True
-
-
-#: Distinguishes "no value was given" from a value that is legitimately JSON `null`.
-UNSET: Any = object()
 
 
 class OutputSlot:
@@ -187,7 +183,7 @@ async def produce(output: SessionOutput, harness: HarnessSession, first: Harness
     cost = first.cost_usd
     attempt = 0
     while True:
-        value = turn.output if turn.output is not None else output.slot.take()
+        value = turn.output if turn.output is not UNSET else output.slot.take()
         if value is UNSET:
             errors = ["no answer was given in the declared output"] if output.spec.require else []
         else:
@@ -205,7 +201,7 @@ class Answer:
     """A valid answer, ready for `before_response`: its text, its value and, for kind ui, its `ui` event (unless after_ui withheld it)."""
 
     text: str
-    output: Any = None
+    output: Any = UNSET
     ui: UiEvent | None = None
     #: Why an after_ui guard withheld the tree; the user gets the text fallback instead.
     ui_withheld: str | None = None
