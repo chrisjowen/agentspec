@@ -103,6 +103,25 @@ def _inside(root: str, path: str) -> bool:
     return rel == "." or (not rel.startswith(f"..{os.sep}") and rel != ".." and not os.path.isabs(rel))
 
 
+def _deepest_cwd(root: str, boundaries: list[WorkspaceSpec]) -> str:
+    """The session's working directory: the most specific `cwd` among the boundaries.
+
+    A crew or parent's narrower `cwd` takes effect even when the agent's own workspace also
+    sets one (a crew can narrow a member's `cwd`, never widen it, agent/v1 §6.6). Ties
+    (including no boundary setting one at all) favour the later, more specific grant.
+    """
+    deepest = root
+    depth = 0
+    for b in boundaries:
+        candidate = os.path.normpath(os.path.join(root, normalize_path(b.cwd) or "."))
+        rel = os.path.relpath(candidate, root)
+        candidate_depth = 0 if rel == "." else len(rel.split(os.sep))
+        if candidate_depth >= depth:
+            deepest = candidate
+            depth = candidate_depth
+    return deepest
+
+
 class WorkspaceGuard:
     """A workspace as one session enforces it.
 
@@ -117,8 +136,7 @@ class WorkspaceGuard:
         self.boundaries = boundaries
         #: `required` when any boundary requires it.
         self.required = any(b.enforce == "required" for b in boundaries)
-        own = boundaries[0].cwd if boundaries else "."
-        self.cwd = os.path.normpath(os.path.join(self.root, normalize_path(own) or "."))
+        self.cwd = _deepest_cwd(self.root, boundaries)
 
     def targets(self, args: dict[str, Any], described: ToolArguments | None) -> CallTargets:
         """The paths and URLs a call's arguments name, by the tool's ToolArguments."""

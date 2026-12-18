@@ -89,7 +89,11 @@ def secret_needs(agent: ResolvedAgent, tool_secrets: dict[str, list[str]] | None
         for name in (tool_secrets or {}).get(tool.name, []):
             if agent.secrets_declared and name not in agent.secrets:
                 raise BindingError(f'tool "{tool.name}" needs secret {name}, which {agent.name} does not declare under secrets')
-            needs.setdefault(name, _Need(False, {})).users[tool.part] = None
+            need = needs.setdefault(name, _Need(False, {}))
+            # A declared file's used_by is the least-exposure boundary: the registry cannot grant a tool a secret used_by does not name.
+            if agent.secrets_declared and tool.part not in need.users:
+                raise BindingError(f'tool "{tool.name}" needs secret {name}, but {agent.name}\'s secrets.{name}.used_by does not name {tool.part}; add it to used_by')
+            need.users[tool.part] = None
     return needs
 
 

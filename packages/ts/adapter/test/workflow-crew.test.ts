@@ -1,10 +1,39 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SessionPlan } from '../src/adapter.ts';
+import { ScriptedModel } from '../src/conformance/scripted.ts';
 import type { AgentContext } from '../src/workflow/runtime.ts';
+import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
 import { crewOf, fakeHarness, humans, ITEMS, SUPERVISOR, TOOL } from './workflow-helpers.ts';
 
 describe('crew/v2 supervisor@1 and triggers', () => {
+  it("refuses at load time a member override's workspace a harness cannot enforce, even when the member declares none itself", async () => {
+    const noFs = {
+      ...referenceAdapter(new ScriptedModel()),
+      capabilities: { ...referenceCapabilities, 'workspace.fs': { support: 'unsupported' as const, note: 'This harness has no filesystem sandbox.' } },
+    };
+    await assert.rejects(
+      crewOf(`${SUPERVISOR}members: { helper: { agent: file:./worker.yaml, overrides: { workspace: { write: ["out/**"] } } } }\ncommands:\n${ITEMS}workflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`, {
+        adapter: noFs,
+      }),
+      /workspace\.fs at \/members\/helper\/overrides\/workspace: This harness has no filesystem sandbox\./,
+    );
+  });
+
+  it("refuses at load time a template's workspace a harness cannot enforce, even when its agent declares none itself", async () => {
+    const noFs = {
+      ...referenceAdapter(new ScriptedModel()),
+      capabilities: { ...referenceCapabilities, 'workspace.fs': { support: 'unsupported' as const, note: 'This harness has no filesystem sandbox.' } },
+    };
+    await assert.rejects(
+      crewOf(`${SUPERVISOR}templates: { worker: { agent: file:./worker.yaml, max: 1, isolation: none, overrides: { workspace: { write: ["out/**"] } } } }\ncommands:\n${ITEMS}workflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`, {
+        adapter: noFs,
+      }),
+      /workspace\.fs at \/templates\/worker\/workspace: This harness has no filesystem sandbox\./,
+    );
+  });
+
+
   it('dispatches each new item once, up to max_in_flight', async () => {
     const people = humans();
     const crew = await crewOf(

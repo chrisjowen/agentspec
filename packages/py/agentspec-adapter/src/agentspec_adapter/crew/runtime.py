@@ -13,6 +13,7 @@ from typing import Any, Literal
 from agentspec import Lock, RegistryResolver
 
 from ..adapter import HarnessAdapter, ToolImplementation
+from ..capabilities import override_workspace_issues
 from ..errors import BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from ..extensions import ExtensionApplier
 from ..handlers import HandlerRegistry, SessionInfo
@@ -119,6 +120,9 @@ async def create_crew(
     bound_adapters: dict[str, HarnessAdapter] = {}
     connections: dict[str, RemoteConnection] = {}
     members: list[CrewMember] = []
+    # Capabilities: a member's own workspace (checked by Agent.bind), its crew override's (checked here, since
+    # Agent.bind does not see it), the pattern's, the budget's, then whatever the runner asks for given the block.
+    issues: list[UnsupportedIssue] = []
     try:
         for spec in crew.members:
             if spec.kind == "local":
@@ -141,6 +145,11 @@ async def create_crew(
                         instrumentation=instruments,
                     ),
                 )
+                if spec.overrides.workspace is not None:
+                    issues.extend(
+                        UnsupportedIssue(i.part, f"/members/{spec.name}/overrides/workspace", i.message)
+                        for i in override_workspace_issues(spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities)
+                    )
                 bound_adapters[spec.name] = member_adapter
                 members.append(
                     CrewMember(
@@ -171,9 +180,6 @@ async def create_crew(
                         spec.role,
                     )
                 )
-
-        # Capabilities: the pattern's, the budget's, then whatever the runner asks for given the block.
-        issues: list[UnsupportedIssue] = []
 
         def need(capability: str, names: list[str], pointer: str, why: str) -> None:
             for member in members:

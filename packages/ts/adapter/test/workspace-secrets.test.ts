@@ -46,6 +46,16 @@ describe('workspace guard', () => {
     assert.equal(new WorkspaceGuard(tempDir({}), [bounds({ enforce: 'best_effort' })]).check('Bash', { paths: [], urls: [] }, shell), undefined);
   });
 
+  it("takes the cwd of a crew or parent override over the agent's own, even when both set one", () => {
+    const guard = new WorkspaceGuard(tempDir({}), [bounds({ cwd: 'app', write: ['**'] }), bounds({ cwd: 'app/sandbox', write: ['**'] })]);
+    assert.deepEqual(guard.targets({ path: 'secrets.json' }, writes).paths, [{ path: 'app/sandbox/secrets.json', access: 'write' }]);
+  });
+
+  it("takes a parent override's cwd when the agent itself declares none", () => {
+    const guard = new WorkspaceGuard(tempDir({}), [bounds({ write: ['**'] }), bounds({ cwd: 'sandbox', write: ['**'] })]);
+    assert.deepEqual(guard.targets({ path: 'secrets.json' }, writes).paths, [{ path: 'sandbox/secrets.json', access: 'write' }]);
+  });
+
   it('reads path and URL arguments from a function tool schema', () => {
     const args = argumentsOf({
       type: 'object',
@@ -102,6 +112,61 @@ describe('secrets', () => {
       createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(new ScriptedModel()), tools: { refund: () => 'ok' }, toolSecrets: { refund: ['STRIPE_KEY'] } }),
       /tool "refund" needs secret STRIPE_KEY, which a does not declare/,
     );
+  });
+
+  it("refuses a registry-published secret need for a tool used_by does not name", async () => {
+    const dir = tempDir({
+      'config.yaml':
+        'spec: agent/v1\nname: a\nprompt: a\ntools: { refund_order: { type: function, description: Refund. }, charge: { type: function, description: Charge. } }\nsecrets: { STRIPE_API_KEY: { description: x, used_by: [tools.refund_order] } }\n',
+    });
+    await assert.rejects(
+      createAgent(join(dir, 'config.yaml'), {
+        adapter: referenceAdapter(new ScriptedModel()),
+        tools: { refund_order: () => 'ok', charge: () => 'ok' },
+        toolSecrets: { refund_order: ['STRIPE_API_KEY'], charge: ['STRIPE_API_KEY'] },
+      }),
+      /tool "charge" needs secret STRIPE_API_KEY, but a's secrets\.STRIPE_API_KEY\.used_by does not name tools\.charge; add it to used_by/,
+    );
+  });
+
+  it('exposes a registry-published secret to the tool used_by names', async () => {
+    const dir = tempDir({
+      'config.yaml': 'spec: agent/v1\nname: a\nprompt: a\ntools: { refund_order: { type: function, description: Refund. } }\nsecrets: { STRIPE_API_KEY: { description: x, used_by: [tools.refund_order] } }\n',
+    });
+    let seen: string | undefined;
+    const agent = await createAgent(join(dir, 'config.yaml'), {
+      adapter: referenceAdapter(new ScriptedModel()),
+      tools: {
+        refund_order: (_args, ctx) => {
+          seen = ctx.secrets?.STRIPE_API_KEY;
+          return 'ok';
+        },
+      },
+      toolSecrets: { refund_order: ['STRIPE_API_KEY'] },
+      secrets: (name) => (name === 'STRIPE_API_KEY' ? 'sk_test' : undefined),
+    });
+    const tool = agent.plan().tools.find((t) => t.name === 'refund_order')!;
+    await tool.invoke({});
+    assert.equal(seen, 'sk_test');
+  });
+
+  it('keeps today\'s behaviour for an undeclared file: a registry need alone exposes the secret', async () => {
+    const dir = tempDir({ 'config.yaml': 'spec: agent/v1\nname: a\nprompt: a\ntools: { refund_order: { type: function, description: Refund. } }\n' });
+    let seen: string | undefined;
+    const agent = await createAgent(join(dir, 'config.yaml'), {
+      adapter: referenceAdapter(new ScriptedModel()),
+      tools: {
+        refund_order: (_args, ctx) => {
+          seen = ctx.secrets?.STRIPE_API_KEY;
+          return 'ok';
+        },
+      },
+      toolSecrets: { refund_order: ['STRIPE_API_KEY'] },
+      secrets: (name) => (name === 'STRIPE_API_KEY' ? 'sk_test' : undefined),
+    });
+    const tool = agent.plan().tools.find((t) => t.name === 'refund_order')!;
+    await tool.invoke({});
+    assert.equal(seen, 'sk_test');
   });
 
   it('lists missing environment values with missing secrets', async () => {

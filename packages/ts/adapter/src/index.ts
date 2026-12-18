@@ -17,6 +17,7 @@ export {
   CAPABILITY_PARTS,
   capabilityTable,
   crewCapabilityTable,
+  overrideWorkspaceIssues,
   partsUsed,
   unsupportedIssues,
   workspaceNotices,

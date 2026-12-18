@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CrewCapability, Lock, RegistryResolver } from 'agentspec';
 import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
+import { overrideWorkspaceIssues } from '../capabilities.ts';
 import { BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from '../errors.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import { HandlerRegistry } from '../handlers.ts';
@@ -117,6 +118,8 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
   // Pre-flight: the crew's own secrets and every local member's, all missing ones at once, before anything connects.
   const local = crew.members.flatMap((m) => (m.kind === 'local' ? [{ name: m.name, agent: m.agent }] : []));
   assertCrewPreflight(crew, local, { secrets: options.secrets ?? envSecrets, environment: options.environment ?? ((name) => process.env[name]) });
+  // Capabilities: a member's own workspace (checked by Agent.bind), its crew override's (checked here, since Agent.bind does not see it), the pattern's, the budget's, then whatever the runner asks for given the block.
+  const issues: UnsupportedIssue[] = [];
   try {
     for (const spec of crew.members) {
       if (spec.kind === 'local') {
@@ -136,6 +139,14 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           instrumentation,
           remote: options.remote,
         });
+        if (spec.overrides.workspace) {
+          issues.push(
+            ...overrideWorkspaceIssues(spec.agent.mcp, spec.overrides.workspace, adapter.capabilities).map((issue) => ({
+              ...issue,
+              pointer: `/members/${spec.name}/overrides/workspace`,
+            })),
+          );
+        }
         agents.set(spec.name, agent);
         adapters.set(spec.name, adapter);
         members.push({ name: spec.name, ...(spec.role ? { role: spec.role } : {}), description: spec.description, kind: 'local', capabilities: adapter.crew, runsOn: adapter.id, spec });
@@ -148,8 +159,6 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
       }
     }
 
-    // Capabilities: the pattern's, the budget's, then whatever the runner asks for given the block.
-    const issues: UnsupportedIssue[] = [];
     const need = (capability: CrewCapability, names: string[], pointer: string, why: string) => {
       for (const member of members.filter((m) => names.includes(m.name))) {
         if (!member.capabilities[capability]) {

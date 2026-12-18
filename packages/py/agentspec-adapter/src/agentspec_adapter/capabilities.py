@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, TypeAlias
 from agentspec import CREW_CAPABILITIES
 
 from .errors import UnsupportedFeatureError, UnsupportedIssue
-from .types import ResolvedAgent
+from .types import McpServerSpec, ResolvedAgent, WorkspaceSpec
 
 if TYPE_CHECKING:
     from .crew.types import CrewCapabilities
@@ -160,17 +160,15 @@ def parts_used(agent: ResolvedAgent) -> list[tuple[str, str]]:
     return used
 
 
-def _workspace_gaps(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
+def _workspace_gaps(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
     """Where a workspace cannot be enforced at the strength it asks for.
 
     An unsupported workspace part, and a local MCP server when the harness only emulates the
     boundary (the emulated guard sees tool calls, not what a server process does on its own).
     """
-    if agent.workspace is None:
-        return []
     gaps = [UnsupportedIssue(part, "/workspace", matrix[part].note) for part in _WORKSPACE_PARTS if matrix[part].support == "unsupported"]
     emulated = [part for part in _WORKSPACE_PARTS if matrix[part].support == "emulated"]
-    for server in agent.mcp:
+    for server in mcp:
         if server.transport == "stdio" and emulated:
             gaps.append(
                 UnsupportedIssue(emulated[0], f"/mcp/{server.name}", "a local MCP server's own file and network access is outside the emulated workspace guard")
@@ -186,7 +184,7 @@ def unsupported_issues(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[U
         if part not in _WORKSPACE_PARTS and matrix[part].support == "unsupported"
     ]
     if agent.workspace is not None and agent.workspace.enforce == "required":
-        issues.extend(_workspace_gaps(agent, matrix))
+        issues.extend(_workspace_gaps(agent.mcp, matrix))
     return issues
 
 
@@ -194,7 +192,18 @@ def workspace_notices(agent: ResolvedAgent, matrix: CapabilityMatrix) -> list[Un
     """What a `best_effort` workspace leaves unenforced on this harness, for the operator (agent/v1 §6.6)."""
     if agent.workspace is None or agent.workspace.enforce != "best_effort":
         return []
-    return [UnsupportedIssue(g.part, g.pointer, f"not enforced: {g.message}") for g in _workspace_gaps(agent, matrix)]
+    return [UnsupportedIssue(g.part, g.pointer, f"not enforced: {g.message}") for g in _workspace_gaps(agent.mcp, matrix)]
+
+
+def override_workspace_issues(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], override: WorkspaceSpec, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
+    """Where a crew or parent's `overrides.workspace` cannot be enforced on a member's harness.
+
+    Its `enforce` (default `required`) can ask for a strength the member's own workspace (if
+    any) does not already require: this is the same refusal a `required` workspace gets at bind
+    time, so a crew cannot grant a member a boundary the harness cannot actually hold it to
+    (agent/v1 §6.6).
+    """
+    return _workspace_gaps(mcp, matrix) if override.enforce == "required" else []
 
 
 def assert_supported(harness: str, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: list[UnsupportedIssue] | None = None) -> None:

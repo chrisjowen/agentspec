@@ -1,7 +1,7 @@
 import { CREW_CAPABILITIES } from 'agentspec';
 import type { CrewCapabilities } from './crew/types.ts';
 import { UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
-import type { ResolvedAgent } from './types.ts';
+import type { McpServerSpec, ResolvedAgent, WorkspaceSpec } from './types.ts';
 
 /** How a harness carries one part of agent/v1. */
 export type Support = 'native' | 'emulated' | 'unsupported';
@@ -141,15 +141,14 @@ export function partsUsed(agent: ResolvedAgent): { part: CapabilityPart; pointer
  * part, and a local MCP server when the harness only emulates the boundary (the emulated
  * guard sees tool calls, not what a server process does on its own).
  */
-function workspaceGaps(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
-  if (!agent.workspace) return [];
+function workspaceGaps(mcp: readonly McpServerSpec[], matrix: CapabilityMatrix): UnsupportedIssue[] {
   const gaps: UnsupportedIssue[] = WORKSPACE_PARTS.filter((part) => matrix[part].support === 'unsupported').map((part) => ({
     part,
     pointer: '/workspace',
     message: matrix[part].note,
   }));
   const emulated = WORKSPACE_PARTS.filter((part) => matrix[part].support === 'emulated');
-  for (const server of agent.mcp) {
+  for (const server of mcp) {
     if (server.transport !== 'stdio' || emulated.length === 0) continue;
     gaps.push({ part: emulated[0]!, pointer: `/mcp/${server.name}`, message: "a local MCP server's own file and network access is outside the emulated workspace guard" });
   }
@@ -163,13 +162,23 @@ export function unsupportedIssues(agent: ResolvedAgent, matrix: CapabilityMatrix
     ...partsUsed(agent)
       .filter(({ part }) => !workspace.includes(part) && matrix[part].support === 'unsupported')
       .map(({ part, pointer }) => ({ part, pointer, message: matrix[part].note })),
-    ...(agent.workspace?.enforce === 'required' ? workspaceGaps(agent, matrix) : []),
+    ...(agent.workspace?.enforce === 'required' ? workspaceGaps(agent.mcp, matrix) : []),
   ];
 }
 
 /** What a `best_effort` workspace leaves unenforced on this harness, for the operator (agent/v1 §6.6). */
 export function workspaceNotices(agent: ResolvedAgent, matrix: CapabilityMatrix): UnsupportedIssue[] {
-  return agent.workspace?.enforce === 'best_effort' ? workspaceGaps(agent, matrix).map((gap) => ({ ...gap, message: `not enforced: ${gap.message}` })) : [];
+  return agent.workspace?.enforce === 'best_effort' ? workspaceGaps(agent.mcp, matrix).map((gap) => ({ ...gap, message: `not enforced: ${gap.message}` })) : [];
+}
+
+/**
+ * Where a crew or parent's `overrides.workspace` cannot be enforced on a member's harness, when
+ * its `enforce` (default `required`) asks for a strength the member's own workspace (if any)
+ * does not already require: the same refusal a `required` workspace gets at bind time, so a
+ * crew cannot grant a member a boundary the harness cannot actually hold it to (agent/v1 §6.6).
+ */
+export function overrideWorkspaceIssues(mcp: readonly McpServerSpec[], override: WorkspaceSpec, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  return override.enforce === 'required' ? workspaceGaps(mcp, matrix) : [];
 }
 
 /** Throw {@link UnsupportedFeatureError} if the agent uses anything the harness cannot carry. */

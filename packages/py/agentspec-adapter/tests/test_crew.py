@@ -9,6 +9,7 @@ import pytest
 from agentspec import DirectoryRegistry
 from agentspec_adapter import (
     BindingError,
+    Capability,
     CrewEvent,
     CrewLimitError,
     HarnessTurn,
@@ -19,6 +20,7 @@ from agentspec_adapter import (
     RemoteOptions,
     RemoteSpec,
     SessionPlan,
+    UnsupportedFeatureError,
     connect_remote,
     create_crew,
     crew_capability_table,
@@ -30,7 +32,7 @@ from agentspec_adapter import (
     task_argument,
 )
 from agentspec_adapter.conformance import REGISTRY_DIR, ScriptedModel, start_fake_remote
-from reference_adapter import CREW, ReferenceAdapter, ReferenceSession
+from reference_adapter import CAPABILITIES, CREW, ReferenceAdapter, ReferenceSession
 
 REGISTRY = DirectoryRegistry(REGISTRY_DIR, default_registry="agentspec")
 
@@ -113,6 +115,24 @@ def write_crew(tmp_path: Path, crew: dict[str, Any], agents: dict[str, str]) -> 
     path = tmp_path / "crew.yaml"
     path.write_text(json.dumps({"spec": "crew/v1", "name": "test-crew", **crew}), encoding="utf-8")
     return path
+
+
+async def test_refuses_at_load_time_a_crew_overrides_workspace_the_member_cannot_enforce(tmp_path: Path) -> None:
+    path = write_crew(
+        tmp_path,
+        {
+            "pattern": "committee@1",
+            "members": {"a": {"agent": "file:./a.yaml", "overrides": {"workspace": {"write": ["out/**"]}}}},
+            "outcome": {"by": "last"},
+        },
+        {"a": "A."},
+    )
+
+    class NoFs(ReferenceAdapter):
+        capabilities = {**CAPABILITIES, "workspace.fs": Capability("unsupported", "This harness has no filesystem sandbox.")}
+
+    with pytest.raises(UnsupportedFeatureError, match=r"workspace\.fs at /members/a/overrides/workspace: This harness has no filesystem sandbox\."):
+        await create_crew(path, NoFs(ScriptedModel()), registry=REGISTRY)
 
 
 class SlowAdapter(ReferenceAdapter):

@@ -64,6 +64,18 @@ def test_denies_an_unbounded_tool_only_while_required(tmp_path: Path) -> None:
     assert WorkspaceGuard(tmp_path, [bounds(enforce="best_effort")]).check("Bash", CallTargets(), shell) is None
 
 
+def test_takes_the_cwd_of_an_override_over_the_agents_own(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path, [bounds(cwd="app", write=["**"]), bounds(cwd="app/sandbox", write=["**"])])
+    targets = guard.targets({"path": "secrets.json"}, WRITES)
+    assert [(t.path, t.access) for t in targets.paths] == [("app/sandbox/secrets.json", "write")]
+
+
+def test_takes_a_parent_overrides_cwd_when_the_agent_declares_none(tmp_path: Path) -> None:
+    guard = WorkspaceGuard(tmp_path, [bounds(write=["**"]), bounds(cwd="sandbox", write=["**"])])
+    targets = guard.targets({"path": "secrets.json"}, WRITES)
+    assert [(t.path, t.access) for t in targets.paths] == [("sandbox/secrets.json", "write")]
+
+
 def test_reads_path_and_url_arguments_from_a_schema() -> None:
     args = arguments_of(
         {
@@ -125,6 +137,63 @@ async def test_refuses_a_tool_binding_whose_secret_a_declared_file_leaves_out(tm
         await create_agent(
             tmp_path / "config.yaml", ReferenceAdapter(ScriptedModel()), tools={"refund": lambda *_: "ok"}, tool_secrets={"refund": ["STRIPE_KEY"]}
         )
+
+
+async def test_refuses_a_registry_published_secret_need_for_a_tool_used_by_does_not_name(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "spec: agent/v1\nname: a\nprompt: a\n"
+        "tools: { refund_order: { type: function, description: Refund. }, charge: { type: function, description: Charge. } }\n"
+        "secrets: { STRIPE_API_KEY: { description: x, used_by: [tools.refund_order] } }\n"
+    )
+    with pytest.raises(BindingError, match=r"tool \"charge\" needs secret STRIPE_API_KEY, but a's secrets\.STRIPE_API_KEY\.used_by does not name tools\.charge; add it to used_by"):
+        await create_agent(
+            tmp_path / "config.yaml",
+            ReferenceAdapter(ScriptedModel()),
+            tools={"refund_order": lambda *_: "ok", "charge": lambda *_: "ok"},
+            tool_secrets={"refund_order": ["STRIPE_API_KEY"], "charge": ["STRIPE_API_KEY"]},
+        )
+
+
+async def test_exposes_a_registry_published_secret_to_the_tool_used_by_names(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text(
+        "spec: agent/v1\nname: a\nprompt: a\ntools: { refund_order: { type: function, description: Refund. } }\nsecrets: { STRIPE_API_KEY: { description: x, used_by: [tools.refund_order] } }\n"
+    )
+    seen: dict[str, str | None] = {"key": None}
+
+    def refund_order(_args: dict, ctx: object) -> str:
+        seen["key"] = ctx.secrets.get("STRIPE_API_KEY")  # type: ignore[attr-defined]
+        return "ok"
+
+    agent = await create_agent(
+        tmp_path / "config.yaml",
+        ReferenceAdapter(ScriptedModel()),
+        tools={"refund_order": refund_order},
+        tool_secrets={"refund_order": ["STRIPE_API_KEY"]},
+        secrets=lambda name: "sk_test" if name == "STRIPE_API_KEY" else None,
+    )
+    tool = next(t for t in agent.plan().tools if t.name == "refund_order")
+    await tool.invoke({})
+    assert seen["key"] == "sk_test"
+
+
+async def test_keeps_todays_behaviour_for_an_undeclared_file(tmp_path: Path) -> None:
+    (tmp_path / "config.yaml").write_text("spec: agent/v1\nname: a\nprompt: a\ntools: { refund_order: { type: function, description: Refund. } }\n")
+    seen: dict[str, str | None] = {"key": None}
+
+    def refund_order(_args: dict, ctx: object) -> str:
+        seen["key"] = ctx.secrets.get("STRIPE_API_KEY")  # type: ignore[attr-defined]
+        return "ok"
+
+    agent = await create_agent(
+        tmp_path / "config.yaml",
+        ReferenceAdapter(ScriptedModel()),
+        tools={"refund_order": refund_order},
+        tool_secrets={"refund_order": ["STRIPE_API_KEY"]},
+        secrets=lambda name: "sk_test" if name == "STRIPE_API_KEY" else None,
+    )
+    tool = next(t for t in agent.plan().tools if t.name == "refund_order")
+    await tool.invoke({})
+    assert seen["key"] == "sk_test"
 
 
 async def test_lists_missing_environment_values_with_missing_secrets(tmp_path: Path) -> None:
