@@ -22,9 +22,10 @@ from agentspec_adapter import (
     tree_fallback,
     typed_choice,
 )
+from agentspec_adapter.conformance import ScriptedModel
 from agentspec_pattern_loop import Until, meets
 from agentspec_pattern_review import verdict_of
-from reference_adapter import CAPABILITIES, CREW
+from reference_adapter import CAPABILITIES, CREW, ReferenceAdapter
 
 VERDICT = "output:\n  schema: { type: object, required: [verdict], properties: { verdict: { enum: [pass, fail] }, note: { type: string } } }\n"
 
@@ -101,6 +102,17 @@ async def test_an_invalid_answer_fails_closed_after_its_retries(tmp_path: Path) 
     result = await agent.run("review")
     assert (result.status, result.event, result.code) == ("invalid", "output", "output-invalid")
     assert result.reason is not None and result.reason.startswith("the answer did not match the declared output after 2 attempts: ")
+
+
+async def test_a_legitimate_null_answer_from_the_respond_tool_validates_instead_of_counting_as_no_answer(tmp_path: Path) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text("spec: agent/v1\nname: a\nprompt: Review.\noutput:\n  schema: { type: [object, 'null'] }\n", encoding="utf-8")
+    model = ScriptedModel()
+    model.push([{"tool_calls": [{"name": "respond", "args": {"value": None}}]}, {"text": "Done."}])
+    agent = await create_agent(config, ReferenceAdapter(model))
+    result = await agent.run("hi")
+    assert result.status == "ok"
+    assert result.output is None
 
 
 def test_inlines_local_references_leaving_deep_recursion_open() -> None:

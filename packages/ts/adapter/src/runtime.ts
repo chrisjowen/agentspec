@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Lock, RegistryResolver } from 'agentspec';
 import type { BoundTool, HarnessAdapter, HarnessSession, SessionPlan, SubAgentPlan, TokenUsage, ToolCallGate, ToolImplementation } from './adapter.ts';
+import type { Support } from './capabilities.ts';
 import { BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from './errors.ts';
 import { defaultExtensionAppliers, type ExtensionApplier } from './extensions.ts';
 import { HandlerRegistry, type SessionParent } from './handlers.ts';
@@ -194,10 +195,15 @@ export class Agent {
     return new AgentSession(plan.sessionId, plan.policy, harness, output);
   }
 
-  /** How one session of this agent produces its declared output: natively, or by the generated `respond` tool. */
-  sessionOutput(): SessionOutput | undefined {
+  /**
+   * How one session of this agent produces its declared output: natively, or by the generated
+   * `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+   * must always use the emulated path (a native sub-agent's `DelegationGate` has no channel for
+   * a native structured value).
+   */
+  sessionOutput(support?: Support): SessionOutput | undefined {
     const spec = this.definition.output;
-    return spec ? sessionOutput(spec, this.adapter.capabilities[spec.kind === 'ui' ? 'output.ui' : 'output.json'].support) : undefined;
+    return spec ? sessionOutput(spec, support ?? this.adapter.capabilities[spec.kind === 'ui' ? 'output.ui' : 'output.json'].support) : undefined;
   }
 
   /**

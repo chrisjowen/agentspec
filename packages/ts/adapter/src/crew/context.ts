@@ -277,13 +277,18 @@ export class CrewContext {
   /**
    * A local delegate for `from`'s harness to run as a native sub-agent. The returned plan's
    * delegation gate runs the same crew guards and delegate events as the coordinated path.
+   *
+   * The delegate always produces its declared output through the emulated `respond` tool, even
+   * when its own adapter declares `output.json`/`output.ui` native: `DelegationGate.after` only
+   * carries text back from the harness's native-sub-agent interception point, so there is no
+   * channel for a native structured value to reach validation.
    */
   nativeSubagent(from: string, to: string, guard?: () => string | undefined): SubAgentPlan {
     const member = this.member(to);
     if (member.spec.kind !== 'local') throw new Error(`member "${to}" is remote and cannot be a native sub-agent`);
     const spec: LocalMemberSpec = member.spec;
     const agent = this.#run.agents.get(to)!;
-    const output = agent.sessionOutput();
+    const output = agent.sessionOutput('emulated');
     const plan = agent.plan(
       {
         params: spec.params,

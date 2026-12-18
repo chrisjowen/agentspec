@@ -9,6 +9,7 @@ import pytest
 from agentspec import DirectoryRegistry
 from agentspec_adapter import (
     BindingError,
+    Capability,
     CrewEvent,
     CrewLimitError,
     HarnessTurn,
@@ -30,7 +31,7 @@ from agentspec_adapter import (
     task_argument,
 )
 from agentspec_adapter.conformance import REGISTRY_DIR, ScriptedModel, start_fake_remote
-from reference_adapter import CREW, ReferenceAdapter, ReferenceSession
+from reference_adapter import CAPABILITIES, CREW, ReferenceAdapter, ReferenceSession
 
 REGISTRY = DirectoryRegistry(REGISTRY_DIR, default_registry="agentspec")
 
@@ -175,6 +176,43 @@ async def test_a_crew_past_its_timeout_starts_no_further_delegate(tmp_path: Path
     with pytest.raises(CrewLimitError, match="timeout"):
         await crew.run("go")
     assert "Helper." not in model.system_prompts
+
+
+class NativeOutputAdapter(ReferenceAdapter):
+    """Declares `output.json` native, to check a native sub-agent still uses the emulated `respond` tool."""
+
+    capabilities = {**CAPABILITIES, "output.json": Capability("native", "native, for this test")}
+
+
+async def test_native_subagent_always_uses_the_emulated_respond_tool_even_when_its_adapter_declares_output_native(tmp_path: Path) -> None:
+    (tmp_path / "lead.yaml").write_text("spec: agent/v1\nname: lead\nprompt: Lead.\n", encoding="utf-8")
+    (tmp_path / "helper.yaml").write_text(
+        "spec: agent/v1\nname: helper\nprompt: Helper.\noutput:\n  schema: { type: object, required: [verdict], properties: { verdict: { type: string } } }\n",
+        encoding="utf-8",
+    )
+    path = write_crew(
+        tmp_path,
+        {
+            "pattern": "orchestrator@1",
+            "members": {"lead": {"agent": "file:./lead.yaml"}, "helper": {"agent": "file:./helper.yaml"}},
+            "orchestrator": {"lead": "lead"},
+        },
+        {},
+    )
+    model = ScriptedModel()
+    model.push(
+        [
+            {"tool_calls": [{"name": "helper", "args": {"prompt": "task"}}]},
+            {"tool_calls": [{"name": "respond", "args": {"verdict": "ok"}}]},
+            {"text": "Helper answered."},
+            {"text": "Done."},
+        ]
+    )
+    crew = await create_crew(path, NativeOutputAdapter(model), registry=REGISTRY)
+    result = await crew.run("go")
+    assert result.text == "Done."
+    assert any("Helper answered." in s for s in model.seen), model.seen
+    assert not any("withheld" in s for s in model.seen), model.seen
 
 
 class CostlyAdapter(ReferenceAdapter):

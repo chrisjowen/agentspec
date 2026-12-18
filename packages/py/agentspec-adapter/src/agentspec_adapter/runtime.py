@@ -24,6 +24,7 @@ from .adapter import (
     ToolCallInfo,
     ToolImplementation,
 )
+from .capabilities import Support
 from .errors import BindingError, ParamsError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from .extensions import DEFAULT_EXTENSION_APPLIERS, ExtensionApplier
 from .handlers import HandlerRegistry, SessionInfo, SessionParent
@@ -289,12 +290,16 @@ class Agent:
         harness = await self.adapter.create_session(plan)
         return AgentSession(plan.session_id, plan.policy, harness, output)
 
-    def session_output(self) -> SessionOutput | None:
-        """How one session of this agent produces its declared output: natively, or by the generated `respond` tool."""
+    def session_output(self, support: Support | None = None) -> SessionOutput | None:
+        """How one session of this agent produces its declared output: natively, or by the generated
+        `respond` tool. `support` overrides the adapter's own declared capability, for callers that
+        must always use the emulated path (a native sub-agent's delegation gate has no channel for
+        a native structured value)."""
         spec = self.definition.output
         if spec is None:
             return None
-        return session_output(spec, self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support)
+        resolved = support if support is not None else self.adapter.capabilities["output.ui" if spec.kind == "ui" else "output.json"].support
+        return session_output(spec, resolved)
 
     def plan(
         self,

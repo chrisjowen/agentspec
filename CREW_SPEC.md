@@ -371,6 +371,8 @@ A harness adapter declares what it can do for a crew, and a remote member's capa
 
 **Unsupported means refused, at load time.** When a crew needs a capability a member lacks (because the pattern's manifest `requires` it, because the block asks for it, such as `committee.parallel` or `orchestrator.mode: native`, or because of `limits.budget_usd`), the runtime MUST refuse to load the crew, naming each member and capability. It MUST NOT degrade silently, for example by running a parallel committee one voter at a time.
 
+**`native_subagents` and declared output.** A member run as the lead's harness's own native sub-agent (`native_subagents`) always produces its declared output through the emulated `respond` tool (§5.4), even when its own adapter declares `output.json`/`output.ui` native: the native-sub-agent interception point carries only text back to the lead, with no channel for a native structured value. The runtime MUST NOT drop or withhold the member's answer because of this; it validates the `respond` tool's value as it would any other declared output.
+
 ## 13. References, lock and secrets
 
 The reference syntax, versions, integrity pins and `file:` containment are those of `agent/v1` §9, with two more kinds:

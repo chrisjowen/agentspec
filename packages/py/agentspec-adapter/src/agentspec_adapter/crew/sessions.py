@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from ..adapter import DelegationResult, GateDecision
-from ..output import Produced, SessionOutput, answer, output_errors
+from ..output import UNSET, Produced, SessionOutput, answer, output_errors
 from ..policy import Policy
 from ..remote import RemoteConnection, RemoteReply
 from ..runtime import AgentSession
@@ -157,7 +157,7 @@ class NativeDelegate:
             # The harness ran the delegate, so there is no retry: an answer that does not match its declared output is withheld.
             spec = self._output.spec
             value = self._output.slot.take()
-            if value is None:
+            if value is UNSET:
                 errors = ["no answer was given in the declared output"] if spec.require else []
             else:
                 errors = output_errors(spec, value)

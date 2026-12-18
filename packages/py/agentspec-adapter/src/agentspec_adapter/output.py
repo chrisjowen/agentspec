@@ -96,22 +96,23 @@ def _respond_parameters(spec: OutputSpec) -> tuple[JsonSchema, bool]:
     return {"type": "object", "properties": {"value": schema}, "required": ["value"]}, True
 
 
+#: Distinguishes "no value was given" from a value that is legitimately JSON `null`.
+UNSET: Any = object()
+
+
 class OutputSlot:
     """Holds the value the `respond` tool received during one turn."""
 
     def __init__(self) -> None:
-        self._value: Any = None
-        self._set = False
+        self._value: Any = UNSET
 
     def put(self, value: Any) -> None:
         self._value = value
-        self._set = True
 
     def take(self) -> Any:
-        """The value given since the last take, if any (None otherwise)."""
-        value = self._value if self._set else None
-        self._value = None
-        self._set = False
+        """The value given since the last take, or UNSET when none was."""
+        value = self._value
+        self._value = UNSET
         return value
 
 
@@ -187,7 +188,7 @@ async def produce(output: SessionOutput, harness: HarnessSession, first: Harness
     attempt = 0
     while True:
         value = turn.output if turn.output is not None else output.slot.take()
-        if value is None:
+        if value is UNSET:
             errors = ["no answer was given in the declared output"] if output.spec.require else []
         else:
             errors = output_errors(output.spec, value)
@@ -231,7 +232,7 @@ def json_text(value: Any) -> str:
 async def answer(spec: OutputSpec, produced: Produced, policy: Policy, input: str, id: str) -> Answer:
     """Shape a validated value into the answer: its text, and for a ui tree the `after_ui` guards and the `ui` event."""
     own = produced.text.strip()
-    if produced.value is None:
+    if produced.value is UNSET:
         return Answer(produced.text)
     if spec.kind == "json":
         typed = _text_at(produced.value, spec.text) if spec.text is not None else None

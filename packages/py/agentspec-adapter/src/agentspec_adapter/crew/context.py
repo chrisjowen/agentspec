@@ -324,13 +324,18 @@ class CrewContext:
 
     def native_subagent(self, from_: str, to: str, guard: Callable[[], str | None] | None = None) -> SubAgentPlan:
         """A local delegate for `from_`'s harness to run as a native sub-agent. The returned plan's
-        delegation gate runs the same crew guards and delegate events as the coordinated path."""
+        delegation gate runs the same crew guards and delegate events as the coordinated path.
+
+        The delegate always produces its declared output through the emulated `respond` tool, even
+        when its own adapter declares `output.json`/`output.ui` native: the delegation gate's
+        `after` only carries text back from the harness's native-sub-agent interception point, so
+        there is no channel for a native structured value to reach validation."""
         member = self.member(to)
         spec = member.spec
         if spec.kind != "local":
             raise ValueError(f'member "{to}" is remote and cannot be a native sub-agent')
         agent = self._run.agents[to]
-        output = agent.session_output()
+        output = agent.session_output(support="emulated")
         plan = agent.plan(
             spec.params,
             f"{self.run_id}:{to}{self._scope}",

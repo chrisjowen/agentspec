@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DirectoryRegistry } from 'agentspec';
 import { stringify } from 'yaml';
+import type { HarnessAdapter } from '../src/adapter.ts';
 import { CONFORMANCE_DIR, ScriptedModel, startFakeRemote, type FakeRemote } from '../src/conformance/index.ts';
 import { loadCrew } from '../src/crew/load.ts';
 import { PatternRegistry, registerPattern, standardPatterns } from '../src/crew/registry.ts';
@@ -14,7 +15,7 @@ import { HandlerRegistry } from '../src/handlers.ts';
 import type { Instrumentation, InstrumentedTarget } from '../src/instrumentation.ts';
 import { connectRemote, RemoteAgentError, taskArgument, type McpToolClient } from '../src/remote.ts';
 import { createAgent } from '../src/runtime.ts';
-import { referenceAdapter } from './reference-adapter.ts';
+import { referenceAdapter, referenceCapabilities } from './reference-adapter.ts';
 
 const registry = new DirectoryRegistry(join(CONFORMANCE_DIR, '../registry'), { defaultRegistry: 'agentspec' });
 
@@ -217,6 +218,36 @@ describe('crews', () => {
     const result = await crew.run('Go');
     assert.equal(result.text, 'Gave up.');
     assert.ok(model.seen.some((s) => s.includes("[helper: message denied: the crew's message limit (1) is reached]")), model.seen.join('\n'));
+  });
+
+  it('always uses the emulated respond tool for a native sub-agent, even when its adapter declares output.json native', async () => {
+    const model = new ScriptedModel();
+    model.push([
+      { tool_calls: [{ name: 'helper', args: { prompt: 'task' } }] },
+      { tool_calls: [{ name: 'respond', args: { verdict: 'ok' } }] },
+      { text: 'Helper answered.' },
+      { text: 'Done.' },
+    ]);
+    const base = referenceAdapter(model);
+    const nativeOutput: HarnessAdapter = { ...base, capabilities: { ...referenceCapabilities, 'output.json': { support: 'native', note: 'native, for this test' } } };
+    const path = crewDir(
+      {
+        spec: 'crew/v1',
+        name: 'test-crew',
+        pattern: 'orchestrator@1',
+        members: { lead: { agent: 'file:./lead.yaml' }, helper: { agent: 'file:./helper.yaml' } },
+        orchestrator: { lead: 'lead' },
+      },
+      {
+        'lead.yaml': agentFile('lead'),
+        'helper.yaml': `${agentFile('helper')}output:\n  schema: { type: object, required: [verdict], properties: { verdict: { type: string } } }\n`,
+      },
+    );
+    const crew = await createCrew(path, { adapter: nativeOutput, registry });
+    const result = await crew.run('Go');
+    assert.equal(result.text, 'Done.');
+    assert.ok(model.seen.some((s) => s.includes('Helper answered.')), model.seen.join('\n'));
+    assert.ok(!model.seen.some((s) => s.includes('withheld')), model.seen.join('\n'));
   });
 
   it('stops a run at its timeout and still ends every session', async () => {
