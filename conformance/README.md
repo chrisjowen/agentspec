@@ -105,3 +105,30 @@ The runner applies one more rule: when the crew asks for a capability the adapte
 (`limits.budget_usd` needs `cost_reporting`, `committee.parallel` needs
 `parallel_sessions`, `orchestrator.mode: native` needs `native_subagents`), the scenario
 must fail at load time with `UnsupportedFeatureError`.
+
+## Registry cases
+
+[`registry/`](registry) is the conformance suite for the HTTP registry profile
+(SPEC.md §9.6.1), run by `HttpRegistry` in both languages
+(`packages/ts/agentspec/test/http-registry.test.ts` and
+`packages/py/agentspec/tests/test_http_registry.py`).
+[`fixtures/registry-server.mjs`](fixtures/registry-server.mjs) is the reference server: it
+serves any directory in the `DirectoryRegistry` layout (`<kind>/<registry>/<name>/<version>/`)
+over the profile, serves a part's static `index.json` instead when there is one, requires a
+bearer token when the `REGISTRY_TOKEN` environment variable is set, and answers `/_received`
+with the requests it was sent. Run it over the repository's example registry with
+`node conformance/fixtures/registry-server.mjs registry`.
+
+- `registry/parts/` is served as the registry `remote`: `skills://remote/code-review` has
+  1.3.0, 1.4.2 (a tree with a nested file) and 2.0.0-rc.1; `prompts://remote/greeting` has
+  1.0.0; `skills://remote/tampered` has a static index that lists the wrong hash.
+- `registry/local/` is a directory registry `local`, for resolver chains.
+- `registry/agent.yaml` uses both; locking it through a chain of the two must write
+  `registry/agent.lock` byte for byte.
+
+Each implementation checks: resolving to the exact version, canonical URL and content;
+version constraints (§9.3, including pre-releases); rejecting content whose hash differs from
+the index; serving a cached version again without downloading it (and an exact version with no
+request at all); the byte-identical lock file; the bearer token coming from a named secret
+(never a literal, never in a URL, never in an error message); and an unknown registry name
+failing with `unknown-registry`.

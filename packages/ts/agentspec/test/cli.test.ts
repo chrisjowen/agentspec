@@ -70,3 +70,21 @@ describe('cli', () => {
     assert.match(stderr, /file-escape/);
   });
 });
+
+describe('cli --registries', () => {
+  it('locks through a registries file and rejects a literal token', () => {
+    const fixture = join(ROOT, 'conformance/registry');
+    const dir = tempDir({ 'agent.yaml': readFileSync(join(fixture, 'agent.yaml'), 'utf8') });
+    const registries = join(dir, 'registries.yaml');
+    writeFileSync(registries, `registries:\n  remote: { dir: ${JSON.stringify(join(fixture, 'parts'))} }\n  local: { dir: ${JSON.stringify(join(fixture, 'local'))} }\n`);
+    const { status, stderr } = cli('lock', join(dir, 'agent.yaml'), '--registries', registries);
+    assert.equal(status, 0, stderr);
+    assert.equal(readFileSync(join(dir, 'agent.lock'), 'utf8'), readFileSync(join(fixture, 'agent.lock'), 'utf8'));
+
+    assert.equal(cli('lock', join(dir, 'agent.yaml'), '--registries', registries, '--registry', 'registry').status, 2);
+    writeFileSync(registries, 'registries:\n  remote: { url: "https://registry.example", token: "abc" }\n');
+    const literal = cli('lock', join(dir, 'agent.yaml'), '--registries', registries);
+    assert.equal(literal.status, 2);
+    assert.match(literal.stderr, /never written literally/);
+  });
+});

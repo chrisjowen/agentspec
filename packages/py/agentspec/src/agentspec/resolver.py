@@ -31,6 +31,8 @@ ResolveErrorCode: TypeAlias = Literal[
     "no-default-registry",
     "no-base-dir",
     "integrity-mismatch",
+    "unknown-registry",
+    "registry-error",
 ]
 
 
@@ -45,8 +47,9 @@ class ResolveError(Exception):
 class RegistryResolver(Protocol):
     """Resolves registry references.
 
-    Implement this to plug in a real registry; DirectoryRegistry and MemoryRegistry are
-    the stub implementations shipped here. Raise ResolveError for anything that does not resolve.
+    Implement this to plug in a real registry; HttpRegistry reaches a remote one, RegistryChain
+    routes registry names to resolvers, and DirectoryRegistry and MemoryRegistry are the stub
+    implementations shipped here. Raise ResolveError for anything that does not resolve.
     """
 
     def resolve(self, ref: RegistryReference) -> Resolved: ...
@@ -74,7 +77,8 @@ class FileResolver:
         return Resolved(url=f"file:{ref.path}", content=content, integrity=integrity_of(content))
 
 
-def _registry_of(ref: RegistryReference, default_registry: str | None) -> str:
+def registry_of(ref: RegistryReference, default_registry: str | None) -> str:
+    """The registry a reference resolves against: its own, or the default for a bare reference."""
     registry = ref.registry if ref.registry is not None else default_registry
     if registry is None:
         raise ResolveError(
@@ -95,7 +99,7 @@ class DirectoryRegistry:
         self.default_registry = default_registry
 
     def resolve(self, ref: RegistryReference) -> Resolved:
-        registry = _registry_of(ref, self.default_registry)
+        registry = registry_of(ref, self.default_registry)
         part_dir = os.path.join(self.root, ref.kind, registry, ref.name)
         try:
             with os.scandir(part_dir) as entries:
@@ -136,7 +140,7 @@ class MemoryRegistry:
         self.default_registry = default_registry
 
     def resolve(self, ref: RegistryReference) -> Resolved:
-        registry = _registry_of(ref, self.default_registry)
+        registry = registry_of(ref, self.default_registry)
         key = f"{ref.kind}://{registry}/{ref.name}"
         versions = self.entries.get(key)
         if versions is None:

@@ -4,6 +4,7 @@ from .content import Content, FileContent, TreeContent, integrity_of
 from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, validate_crew
 from .diagnostics import Diagnostic, DiagnosticCode
 from .handlers import HandlerCatalog, HandlerInfo, HandlerKind, ParsedHandlerCatalog, parse_handler_catalog
+from .http_registry import HttpRegistry, SecretResolver, env_secrets
 from .locations import (
     CORE_EVENTS,
     CORE_KEYS,
@@ -24,10 +25,13 @@ from .reference import (
     RegistryReference,
     canonical_reference,
     compare_versions,
+    is_exact_version,
     parse_reference,
     satisfies,
     select_version,
 )
+from .registry_cache import RegistryCache, default_cache_dir
+from .registry_chain import RegistryChain, registry_chain_from
 from .resolver import (
     DirectoryRegistry,
     FileResolver,
@@ -73,6 +77,7 @@ __all__ = [
     "HandlerCatalog",
     "HandlerInfo",
     "HandlerKind",
+    "HttpRegistry",
     "Lock",
     "LockEntry",
     "LockResult",
@@ -87,6 +92,8 @@ __all__ = [
     "Reference",
     "ReferenceParseError",
     "ReferenceSite",
+    "RegistryCache",
+    "RegistryChain",
     "RegistryKind",
     "RegistryReference",
     "RegistryResolver",
@@ -96,6 +103,7 @@ __all__ = [
     "SchemaCompileError",
     "SchemaIssue",
     "SecretFinding",
+    "SecretResolver",
     "TreeContent",
     "ValidationResult",
     "agent_schema",
@@ -104,16 +112,20 @@ __all__ = [
     "create_lock",
     "crew_reference_sites",
     "crew_schema",
+    "default_cache_dir",
+    "env_secrets",
     "extension_schema",
     "find_secrets",
     "handlers_schema",
     "integrity_of",
+    "is_exact_version",
     "parse_handler_catalog",
     "parse_lock",
     "parse_reference",
     "parse_yaml",
     "pattern_schema",
     "reference_sites",
+    "registry_chain_from",
     "resolve_pinned",
     "resolve_reference",
     "satisfies",

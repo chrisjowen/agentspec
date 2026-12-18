@@ -91,3 +91,22 @@ def test_refuses_to_lock_an_invalid_config(temp_dir) -> None:
     run = cli("lock", str(d / "config.yaml"))
     assert run.status == 1
     assert "file-escape" in run.stderr
+
+
+def test_locks_through_a_registries_file_and_rejects_a_literal_token(temp_dir) -> None:
+    fixture = ROOT / "conformance" / "registry"
+    d = temp_dir({"agent.yaml": (fixture / "agent.yaml").read_text(encoding="utf-8")})
+    registries = d / "registries.yaml"
+    registries.write_text(
+        f"registries:\n  remote: {{ dir: {json.dumps(str(fixture / 'parts'))} }}\n"
+        f"  local: {{ dir: {json.dumps(str(fixture / 'local'))} }}\n"
+    )
+    run = cli("lock", str(d / "agent.yaml"), "--registries", str(registries))
+    assert run.status == 0, run.stderr
+    assert (d / "agent.lock").read_text(encoding="utf-8") == (fixture / "agent.lock").read_text(encoding="utf-8")
+
+    assert cli("lock", str(d / "agent.yaml"), "--registries", str(registries), "--registry", "registry").status == 2
+    registries.write_text('registries:\n  remote: { url: "https://registry.example", token: "abc" }\n')
+    literal = cli("lock", str(d / "agent.yaml"), "--registries", str(registries))
+    assert literal.status == 2
+    assert "never written literally" in literal.stderr

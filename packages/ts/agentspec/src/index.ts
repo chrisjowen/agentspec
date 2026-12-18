@@ -19,6 +19,7 @@ export {
 export {
   canonicalReference,
   compareVersions,
+  isExactVersion,
   parseReference,
   REGISTRY_KINDS,
   satisfies,
@@ -30,6 +31,9 @@ export {
   type RegistryKind,
   type RegistryReference,
 } from './reference.ts';
+export { envSecrets, HttpRegistry, type HttpRegistryOptions, type SecretResolver } from './http-registry.ts';
+export { defaultCacheDir, RegistryCache } from './registry-cache.ts';
+export { RegistryChain, registryChainFrom, type RegistriesConfig, type RegistryChainFromOptions, type RegistryChainOptions } from './registry-chain.ts';
 export { contentFile, integrityOf, type Content } from './content.ts';
 export { parseHandlerCatalog, type HandlerCatalog, type HandlerInfo, type HandlerKind } from './handlers.ts';
 export { findSecrets, type SecretFinding } from './secrets.ts';

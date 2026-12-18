@@ -220,6 +220,11 @@ def compare_versions(a: str, b: str) -> int:
     return _compare_prerelease(x.prerelease, y.prerelease)
 
 
+def is_exact_version(constraint: str | None) -> bool:
+    """Whether a version constraint names exactly one version (`1.4.2`, `1.4.2-rc.1`) rather than a range."""
+    return constraint is not None and _parse_semver(constraint) is not None
+
+
 def satisfies(version: str, constraint: str | None) -> bool:
     """Whether an exact version satisfies a reference's version constraint.
 

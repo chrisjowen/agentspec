@@ -440,7 +440,47 @@ A `file:` reference to something that does not exist MUST be rejected.
 
 ### 9.6 Registries
 
-How a registry is reached and queried is outside this specification. A registry MUST, given a kind, registry name, part name and version constraint, either return the exact version and content of one part or fail. The URI shape above is the whole contract between agent files and registries; this repository's `DirectoryRegistry` and `MemoryRegistry` are stub implementations of it for testing and examples.
+How a registry is reached and queried is outside this specification. A registry MUST, given a kind, registry name, part name and version constraint, either return the exact version and content of one part or fail. The URI shape above is the whole contract between agent files and registries; this repository's `DirectoryRegistry` and `MemoryRegistry` are stub implementations of it for testing and examples, and its `HttpRegistry` implements the HTTP profile below.
+
+#### 9.6.1 HTTP registry profile (informative)
+
+This profile is one way to serve a registry over HTTP. It is not required, and it adds nothing to the contract above; it exists so that independent clients and servers can interoperate. A server can be plain static files.
+
+Given a base URL `<base>` (ending in `/`), a part `<kind>://<registry>/<name>` lives under `<base><kind>/<registry>/<name>/`, each segment percent-encoded:
+
+- `GET …/index.json` lists the part's versions. A `404` means the part does not exist.
+
+  ```json
+  {
+    "versions": {
+      "1.4.2": { "type": "tree", "integrity": "sha256-…", "files": ["SKILL.md", "notes/checklist.md"] },
+      "1.0.0": { "type": "file", "integrity": "sha256-…", "files": ["prompt.md"] }
+    }
+  }
+  ```
+
+  `type` is `tree` for a directory or `file` for a single file (then `files` has exactly one entry). `integrity` is the version's content hash (§9.7). Each entry of `files` is a `/`-separated relative path with no empty, `.` or `..` segments.
+- `GET …/<version>/<path>` returns the bytes of one file of one version.
+
+A client:
+
+1. selects the highest version in the index that matches the reference's constraint (§9.3); none is a not-found error;
+2. downloads every listed file and MUST reject the part when its content hash differs from the index's `integrity`, before the lock file (§12.3) or a `#sha256-` pin (§9.4) is consulted;
+3. MAY cache a version's content locally and serve it without a request, as published versions are immutable; it MUST re-hash cached content and treat a mismatch as a miss. A client that caches exact versions resolves a locked agent without the network once its parts are fetched;
+4. records the canonical reference `<kind>://<registry>/<name>@<version>` as the lock entry's `url`, so the lock file does not depend on which server or mirror served the part.
+
+When a registry needs authentication, the client sends `Authorization: Bearer <token>`. The token is taken from the runtime's secret store by name (§10); it is never written in an agent file, a registries file or a registry URL, and the client SHOULD NOT forward it across a redirect.
+
+A runtime that reaches several registries routes each reference by its registry name: a *resolver chain* maps registry names to resolvers (an HTTP registry, a directory, anything else) and sends bare references to its default registry; a reference to a registry with no resolver is an error. The reference CLI reads such a chain from a registries file:
+
+```yaml
+default: agentspec
+registries:
+  agentspec: { dir: ./registry }
+  acme: { url: https://registry.acme.dev/, token: { secret: ACME_REGISTRY_TOKEN } }
+```
+
+[`conformance/registry`](conformance/registry) holds a reference server and the cases both reference implementations pass.
 
 ### 9.7 Content hash
 

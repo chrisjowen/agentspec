@@ -1,0 +1,24 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "prompts://remote/greeting@1": {
+      "integrity": "sha256-a5fd9ca98561792387862133af682390afb343299047c4b49c8a975898a393f2",
+      "kind": "prompts",
+      "url": "prompts://remote/greeting@1.0.0",
+      "version": "1.0.0"
+    },
+    "skills://local/house@1": {
+      "integrity": "sha256-bcba293c1ae004d3c3d21ef0d0365b860ae5d2a976eeba4c45d357d367ab0582",
+      "kind": "skills",
+      "url": "skills://local/house@1.0.0",
+      "version": "1.0.0"
+    },
+    "skills://remote/code-review@1.4": {
+      "integrity": "sha256-de6d470ab41f9bc3701087303e091ee781a3df3979b6ce4a05332d7488563a98",
+      "kind": "skills",
+      "url": "skills://remote/code-review@1.4.2",
+      "version": "1.4.2"
+    }
+  },
+  "spec": "agent/v1"
+}

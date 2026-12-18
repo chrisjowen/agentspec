@@ -170,6 +170,7 @@ npx agentspec lock examples/reviewer/config.yaml --registry registry --check
 | --- | --- |
 | `--registry <dir>` | Stub registry directory laid out as `<kind>/<registry>/<name>/<version>/`. |
 | `--default-registry <name>` | Registry for bare references such as `persona@1`. |
+| `--registries <file>` | Registries file mapping registry names to directories and remote HTTP registries (SPEC.md §9.6.1); tokens are named as secrets and read from the environment. Replaces `--registry` and `--default-registry`. |
 | `--handlers <file>` | The runtime's `handlers/v1` catalogue. Without it, handler names are not checked, and the output says so. |
 | `--json` | Machine-readable output (`validate`). |
 | `--check` / `--update` | Check the lock is current, or re-resolve to the newest matching versions (`lock`). |
@@ -186,7 +187,7 @@ const result = await validateFile('examples/persona/config.yaml', { registry });
 if (!result.valid) console.error(result.diagnostics);
 ```
 
-Registry lookups go through the `RegistryResolver` interface (`resolve(ref) → { version, url, content, integrity }`). `DirectoryRegistry` and `MemoryRegistry` are stub implementations; implement the interface to plug in a real registry. `file:` references always resolve through `FileResolver`, which enforces containment.
+Registry lookups go through the `RegistryResolver` interface (`resolve(ref) → { version, url, content, integrity }`). `HttpRegistry` resolves from a remote registry over the HTTP profile in SPEC.md §9.6.1, verifying content hashes and caching versions locally; `RegistryChain` routes each registry name to its own resolver. `DirectoryRegistry` and `MemoryRegistry` are stub implementations; implement the interface to plug in any other registry. `file:` references always resolve through `FileResolver`, which enforces containment.
 
 ## Development
 

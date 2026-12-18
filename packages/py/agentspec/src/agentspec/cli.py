@@ -12,6 +12,7 @@ from typing import TextIO
 from .diagnostics import Diagnostic
 from .handlers import HandlerCatalog, parse_handler_catalog
 from .lock import Lock, create_lock, parse_lock, serialize_lock
+from .registry_chain import registry_chain_from
 from .resolver import DirectoryRegistry, RegistryResolver
 from .validate import ValidationResult, read_text, validate_document, validate_file
 from .yaml_load import parse_yaml
@@ -25,6 +26,8 @@ Usage:
 Options:
   --registry <dir>          stub registry directory (<kind>/<registry>/<name>/<version>/)
   --default-registry <name> registry for bare references such as persona@1 or committee@1
+  --registries <file>       registries file mapping registry names to directories and remote
+                            registries (tokens named as secrets, read from the environment)
   --handlers <file>         handlers/v1 catalogue of the runtime's hook/guard handlers
   --json                    print results as JSON (validate)
   --check                   fail if the lock file is missing or out of date (lock)
@@ -47,6 +50,7 @@ class _ArgumentError(Exception):
 class Options:
     registry: str | None = None
     default_registry: str | None = None
+    registries: str | None = None
     handlers: str | None = None
     json: bool = False
     check: bool = False
@@ -54,7 +58,12 @@ class Options:
     help: bool = False
 
 
-_STRING_OPTIONS = {"registry": "registry", "default-registry": "default_registry", "handlers": "handlers"}
+_STRING_OPTIONS = {
+    "registry": "registry",
+    "default-registry": "default_registry",
+    "registries": "registries",
+    "handlers": "handlers",
+}
 _BOOLEAN_OPTIONS = {"json": "json", "check": "check", "update": "update", "help": "help"}
 
 
@@ -109,6 +118,18 @@ def _parse_args(argv: Sequence[str]) -> tuple[Options, list[str]]:
 
 
 def _registry_from(options: Options) -> RegistryResolver | None:
+    if options.registries is not None:
+        if options.registry is not None or options.default_registry is not None:
+            raise UsageError(
+                "--registries replaces --registry and --default-registry (set `default:` in the registries file)"
+            )
+        parsed = parse_yaml(_read_text(options.registries))
+        if parsed.diagnostics:
+            raise UsageError(f"{options.registries}: {parsed.diagnostics[0].message}")
+        try:
+            return registry_chain_from(parsed.value, base_dir=os.path.dirname(os.path.abspath(options.registries)))
+        except (TypeError, ValueError) as error:
+            raise UsageError(f"{options.registries}: {error}") from None
     if options.registry is None:
         if options.default_registry is not None:
             raise UsageError("--default-registry needs --registry")
