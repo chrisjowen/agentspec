@@ -1,0 +1,37 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./agents/backend.yaml": {
+      "integrity": "sha256-170028449ca09030a1cd790cd3282415c4cfc0f01c769a66105ed9671b4b3ed0",
+      "kind": "file",
+      "url": "file:agents/backend.yaml"
+    },
+    "file:./agents/director.yaml": {
+      "integrity": "sha256-531250331c1c2e4f0c8d9a6d80d5d2aaee50f925bf0b0549bc8c77aa5c0a6853",
+      "kind": "file",
+      "url": "file:agents/director.yaml"
+    },
+    "file:./agents/eng-lead.yaml": {
+      "integrity": "sha256-a5fc75d7386d246aa3dba99be61e0283017e4b2d5cb9491c5181a3790b80a4e2",
+      "kind": "file",
+      "url": "file:agents/eng-lead.yaml"
+    },
+    "file:./agents/frontend.yaml": {
+      "integrity": "sha256-3c80b22c2dafe87572f2fb0087ddfa7e06170a3ee4b6046640510baafba5a233",
+      "kind": "file",
+      "url": "file:agents/frontend.yaml"
+    },
+    "file:./agents/marketing-lead.yaml": {
+      "integrity": "sha256-824bda55c4104b0818f78a8a6a5a23a8b60f9f0075068ec7697521db4181b986",
+      "kind": "file",
+      "url": "file:agents/marketing-lead.yaml"
+    },
+    "hierarchy@1": {
+      "integrity": "sha256-683617a4775c7dbf58101ae8c2787e78f9723620a66b0202a0479c908e1060ee",
+      "kind": "pattern",
+      "url": "pattern://agentspec/hierarchy@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "crew/v1"
+}

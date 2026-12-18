@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# Generate and review: the writer drafts, the editor passes or fails the draft against the
+# criteria. The answer is the draft; the decision is pass or fail, and the critique is kept
+# under the output key review. See refine-crew for the same pair in a loop.
+spec: crew/v1
+name: review-crew
+version: 1.0.0
+description: Drafts release notes and has an editor check them.
+
+pattern: review@1
+
+members:
+  writer: { agent: file:./agents/writer.yaml }
+  editor: { agent: file:./agents/editor.yaml }
+
+review:
+  generator: writer
+  critic: editor
+  criteria: Accurate, under 150 words, and every breaking change has a migration step.
+
+limits: { max_messages: 4, timeout: 5m }

@@ -185,7 +185,7 @@ describe('agent/v1 remote agent tools', () => {
 });
 
 describe('crew examples', () => {
-  for (const name of ['research-crew', 'design-review', 'mixed-crew']) {
+  for (const name of ['research-crew', 'design-review', 'mixed-crew', 'parallel-review', 'hierarchy-launch', 'review-crew', 'refine-crew', 'approval-crew']) {
     const exampleDir = join(ROOT, 'examples', name);
     const lockPath = join(exampleDir, 'crew.lock');
     it(`${name} is valid`, async () => {

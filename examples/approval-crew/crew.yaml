@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# Human in the loop: the planner proposes a migration, a person approves it, sends it back
+# with changes (fix), or denies it, and only an approved plan reaches the runner. The host
+# passes a human channel when it creates the crew.
+spec: crew/v1
+name: approval-crew
+version: 1.0.0
+description: Plans a database migration and runs it once a person approves the plan.
+
+pattern: human@1
+
+members:
+  planner: { agent: file:./agents/planner.yaml }
+  runner: { agent: file:./agents/executor.yaml }
+
+human:
+  body: planner
+  question: Run this migration plan?
+  max_fixes: 2
+  then: runner
+
+limits: { max_messages: 8 }
+
+hooks:
+  on_approval:
+    - handler: audit-log

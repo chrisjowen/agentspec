@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=../../../schema/agent.schema.json
+spec: agent/v1
+name: migration-runner
+description: Carries out approved migration plans.
+prompt: You carry out an approved migration plan exactly as approved, and report what you did.
+model: { prefer: [claude-sonnet, gpt-5] }

@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# Hierarchical task decomposition: the director delegates workstreams to two leads, and the
+# engineering lead delegates further to two engineers. Every delegation is a message through
+# the coordinator, so the crew's guards see each one.
+spec: crew/v1
+name: hierarchy-launch
+version: 1.0.0
+description: Plans a product launch by breaking it down across a small organisation.
+
+pattern: hierarchy@1
+
+members:
+  director: { agent: file:./agents/director.yaml }
+  engineering: { agent: file:./agents/eng-lead.yaml }
+  marketing: { agent: file:./agents/marketing-lead.yaml }
+  backend: { agent: file:./agents/backend.yaml }
+  frontend: { agent: file:./agents/frontend.yaml }
+
+hierarchy:
+  root: director
+  managers:
+    - { member: director, reports: [engineering, marketing] }
+    - { member: engineering, reports: [backend, frontend] }
+  max_depth: 2
+  max_delegations: 8
+
+outcome: { by: lead }
+limits: { max_messages: 20, timeout: 15m }
+
+hooks:
+  after_message:
+    - handler: audit-log

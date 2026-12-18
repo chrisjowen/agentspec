@@ -14,7 +14,8 @@
     "site"
   ],
   "scripts": {
-    "check": "moon run :check"
+    "check": "node scripts/check-file-length.mjs && moon run :check",
+    "check:lines": "node scripts/check-file-length.mjs"
   },
   "devDependencies": {
     "@moonrepo/cli": "2.6.10",

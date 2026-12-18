@@ -1,0 +1,22 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./agents/executor.yaml": {
+      "integrity": "sha256-32724c9c16c03aa51fa2e8ed5c385e2eb720c82c03d8b4354b4d2b1ac0a8ce46",
+      "kind": "file",
+      "url": "file:agents/executor.yaml"
+    },
+    "file:./agents/planner.yaml": {
+      "integrity": "sha256-f9d894ae0e4c94107bcf4af7965a70b527b258f3d50362e43b258f385f09902b",
+      "kind": "file",
+      "url": "file:agents/planner.yaml"
+    },
+    "human@1": {
+      "integrity": "sha256-987e83d4c6c1d17612bc3f7e0f307d8e806f61ddc352823bedfa96ba38ef7bb5",
+      "kind": "pattern",
+      "url": "pattern://agentspec/human@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "crew/v1"
+}

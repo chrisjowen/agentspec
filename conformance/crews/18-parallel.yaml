@@ -1,7 +1,7 @@
 description: >-
   parallel@1: two members work on the input at the same time, each with its own task; each
-  result is kept under its branch's key, and a third member gathers them. How the branches'
-  messages interleave is the harness's business, so only who was asked is checked.
+  result is kept under its branch's key, and a third member gathers them. The branches run at
+  once, so which of them gets which scripted reply is the harness's business: both get the same.
 files:
   agents/sec.yaml: |
     spec: agent/v1
@@ -32,13 +32,13 @@ crew:
     before_message: [{ handler: record }]
 input: Review the new login page.
 model:
-  - text: No security problems.
-  - text: The button is hard to find.
-  - text: Ship it after moving the button.
+  - text: Nothing to fix.
+  - text: Nothing to fix.
+  - text: Ship it.
 expect:
   status: ok
-  text: Ship it after moving the button.
-  outputs: { security: No security problems., usability: The button is hard to find. }
+  text: Ship it.
+  outputs: { security: Nothing to fix., usability: Nothing to fix. }
   records:
     - 'conformance-parallel: before_message:coordinator->sec=allow'
     - 'conformance-parallel: before_message:coordinator->ux=allow'

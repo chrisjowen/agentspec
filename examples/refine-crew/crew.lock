@@ -1,0 +1,28 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./agents/editor.yaml": {
+      "integrity": "sha256-66c2f03215ea9bb3c8ad16ef8379d61bafc663f9722869ca758446a40bb893e4",
+      "kind": "file",
+      "url": "file:agents/editor.yaml"
+    },
+    "file:./agents/writer.yaml": {
+      "integrity": "sha256-225f6747d8fa81459b9bf70e5622e01d47d7a7704d2cca3e3539506b95fcf87b",
+      "kind": "file",
+      "url": "file:agents/writer.yaml"
+    },
+    "loop@1": {
+      "integrity": "sha256-c73950ccd9029fbfa314289b3bdc75db4be534eac6219ab540358fbba0440438",
+      "kind": "pattern",
+      "url": "pattern://agentspec/loop@1.0.0",
+      "version": "1.0.0"
+    },
+    "review@1": {
+      "integrity": "sha256-2ce0f2ef2c22e0e1734dfd941c5bae146eb5edaa3e22028167f29ed5aa9b76e8",
+      "kind": "pattern",
+      "url": "pattern://agentspec/review@1.0.0",
+      "version": "1.0.0"
+    }
+  },
+  "spec": "crew/v1"
+}

@@ -1,6 +1,7 @@
 description: >-
   parallel@1 gathered by the json reducer: the crew's answer is an object of each branch's key
-  to its result, and no member is asked to gather.
+  to its result, and no member is asked to gather. (Both branches get the same scripted reply:
+  which runs first is the harness's business.)
 files:
   agents/a.yaml: |
     spec: agent/v1
@@ -25,8 +26,8 @@ crew:
 input: Name a colour.
 model:
   - text: red
-  - text: blue
+  - text: red
 expect:
   status: ok
-  text: "{\n  \"first\": \"red\",\n  \"second\": \"blue\"\n}"
-  outputs: { first: red, second: blue }
+  text: "{\n  \"first\": \"red\",\n  \"second\": \"red\"\n}"
+  outputs: { first: red, second: red }

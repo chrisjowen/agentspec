@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../../schema/crew.schema.json
+# Iterative refinement (ADK: LoopAgent): a review@1 nested in loop@1. Each iteration the
+# writer drafts (seeing the previous draft and the editor's critique), and the loop ends when
+# the editor passes the draft, or after three tries.
+spec: crew/v1
+name: refine-crew
+version: 1.0.0
+description: Drafts release notes and revises them until the editor passes them.
+
+pattern: loop@1
+
+members:
+  writer: { agent: file:./agents/writer.yaml }
+  editor: { agent: file:./agents/editor.yaml }
+
+loop:
+  max_iterations: 3
+  until: { decision: pass }
+  body:
+    pattern: review@1
+    review:
+      generator: writer
+      critic: editor
+      criteria: Accurate, under 150 words, and every breaking change has a migration step.
+
+limits: { max_rounds: 3, max_messages: 12, timeout: 10m }
+
+hooks:
+  on_iteration_end:
+    - handler: audit-log

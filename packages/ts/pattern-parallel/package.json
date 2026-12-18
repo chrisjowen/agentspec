@@ -35,5 +35,9 @@
     "@agentspec/adapter": "0.1.0",
     "agentspec": "0.1.0",
     "@agentspec/pattern-committee": "0.1.0"
+  },
+  "dependencies": {
+    "@agentspec/adapter": "file:../adapter",
+    "@agentspec/pattern-committee": "file:../pattern-committee"
   }
 }
