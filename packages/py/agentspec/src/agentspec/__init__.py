@@ -1,5 +1,6 @@
 """agent/v1 and crew/v1 reference validator and lock-file resolver (Python port of packages/ts/agentspec)."""
 
+from .agent_templates import AGENT_TEMPLATE_ROOTS, check_agent_templates, check_param_templates, has_param_template
 from .content import Content, FileContent, TreeContent, integrity_of
 from .crew import CREW_CAPABILITIES, CrewCapability, OutcomeKind, PatternInfo, validate_crew
 from .diagnostics import Diagnostic, DiagnosticCode
@@ -53,18 +54,33 @@ from .schemas import (
     pattern_schema,
 )
 from .secrets import SecretFinding, find_secrets
+from .template import (
+    Condition,
+    ConditionError,
+    TemplateError,
+    condition_paths,
+    holds,
+    normalise_condition,
+    parse_condition,
+    render,
+    render_string,
+    render_text,
+)
 from .validate import ExtensionInfo, ValidationResult, validate_agent, validate_document, validate_file
 from .yaml_load import ParsedYaml, parse_yaml
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "AGENT_TEMPLATE_ROOTS",
     "CORE_EVENTS",
     "CORE_KEYS",
     "CREW_CAPABILITIES",
     "CREW_EVENTS",
     "CREW_KEYS",
     "REGISTRY_KINDS",
+    "Condition",
+    "ConditionError",
     "Content",
     "CrewCapability",
     "Diagnostic",
@@ -104,11 +120,15 @@ __all__ = [
     "SchemaIssue",
     "SecretFinding",
     "SecretResolver",
+    "TemplateError",
     "TreeContent",
     "ValidationResult",
     "agent_schema",
     "canonical_reference",
+    "check_agent_templates",
+    "check_param_templates",
     "compare_versions",
+    "condition_paths",
     "create_lock",
     "crew_reference_sites",
     "crew_schema",
@@ -117,8 +137,12 @@ __all__ = [
     "extension_schema",
     "find_secrets",
     "handlers_schema",
+    "has_param_template",
+    "holds",
     "integrity_of",
     "is_exact_version",
+    "normalise_condition",
+    "parse_condition",
     "parse_handler_catalog",
     "parse_lock",
     "parse_reference",
@@ -126,6 +150,9 @@ __all__ = [
     "pattern_schema",
     "reference_sites",
     "registry_chain_from",
+    "render",
+    "render_string",
+    "render_text",
     "resolve_pinned",
     "resolve_reference",
     "satisfies",

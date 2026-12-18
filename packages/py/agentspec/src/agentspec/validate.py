@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from jsonschema.protocols import Validator
 
+from .agent_templates import check_agent_templates, has_param_template
 from .content import content_file
 from .diagnostics import Diagnostic, DiagnosticCode, sort_diagnostics
 from .handlers import HandlerCatalog, handler_with_validator
@@ -246,7 +247,8 @@ def validate_agent(
                     f'"{entry.handler}" is registered for {" and ".join(handler["kinds"])}s only, not {entry.section}',
                 )
             else:
-                validator = handler_with_validator(handler)
+                # A `with:` that holds {{params...}} is checked once a session renders it.
+                validator = None if has_param_template(entry.with_) else handler_with_validator(handler)
                 if validator is not None:
                     value = entry.with_ if entry.with_ is not None else {}
                     for issue in validate_issues(validator, value):
@@ -255,6 +257,9 @@ def validate_agent(
                             f"{entry.pointer}/with{issue.pointer}",
                             f'{issue.message} (schema from handler "{entry.handler}")',
                         )
+
+    # Templates and when: conditions.
+    check_agent_templates(doc, add)
 
     # Secrets.
     for finding in find_secrets(doc):

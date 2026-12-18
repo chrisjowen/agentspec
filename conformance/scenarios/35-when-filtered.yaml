@@ -1,0 +1,73 @@
+description: "when: leaves out the tools, sub-agents, MCP servers, skills and optional guards whose condition does not hold, once, when the session is set up."
+files:
+  skills/house-style/SKILL.md: |
+    ---
+    name: house-style
+    description: How we write prose in this team.
+    ---
+    Use short sentences.
+  skills/gold-desk/SKILL.md: |
+    ---
+    name: gold-desk
+    description: How we look after gold customers.
+    ---
+    Answer within the hour.
+  agents/helper.yaml: |
+    spec: agent/v1
+    name: helper
+    prompt: Help.
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: Use tools.
+  params:
+    tier: { type: string, default: free }
+  tools:
+    echo:
+      type: function
+      description: Echo text.
+      parameters: { type: object, properties: { text: { type: string } }, required: [text] }
+    add:
+      type: function
+      description: Add two numbers.
+      parameters: { type: object, properties: { a: { type: number }, b: { type: number } }, required: [a, b] }
+      when: "params.tier in ['gold', 'platinum']"
+    helper:
+      type: agent
+      description: A helper for gold customers.
+      ref: file:./agents/helper.yaml
+      when: { path: params.tier, equals: gold }
+  mcp:
+    fixture:
+      command: node
+      args: ["@@FIXTURES@@/mcp-server.mjs"]
+      tools: [whoami]
+      when: "params.tier == 'gold'"
+  skills:
+    - file:./skills/house-style
+    - { ref: file:./skills/gold-desk, when: "params.tier != 'free'" }
+  hooks:
+    before_tool_call: [{ handler: record }]
+  guards:
+    before_tool_call:
+      - handler: deny-on
+        with: { reason: echo is for gold customers only }
+        match: { tool: echo }
+        when: "params.tier != 'gold'"
+        optional: true
+session:
+  params: { tier: gold }
+turns:
+  - input: echo hi
+    model:
+      - tool_calls: [{ name: echo, args: { text: hi } }]
+      - text: Done.
+    expect: { status: ok, text: Done. }
+expect:
+  session:
+    tools: [echo, add, helper]
+    mcp: [fixture]
+    skills: [house-style, gold-desk]
+  tool_runs: [{ tool: echo, args: { text: hi } }]
+  records: [before_tool_call:echo=allow]
+  model_saw: ['echo: hi']

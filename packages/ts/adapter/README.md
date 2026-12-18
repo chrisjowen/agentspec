@@ -73,8 +73,11 @@ Each session then runs the agent/v1 events around the harness:
 
 Params are validated with JSON Schema when the session starts, and defaults are
 applied. A param without a `default` is required. Params reach tool
-implementations and handlers through their context. agent/v1 defines no template
-syntax, so the prompt is unchanged unless you pass `renderPrompt`.
+implementations and handlers through their context. When a session is set up,
+`agentForSession` fills the agent's `{{params...}}` templates (prompt, tool
+descriptions, MCP headers, handler `with:`) and drops the tools, sub-agents, MCP
+servers, skills and optional guards whose `when:` does not hold, so the harness
+only ever sees the session's view. `renderPrompt` still runs, after the templates.
 
 ## Crews
 

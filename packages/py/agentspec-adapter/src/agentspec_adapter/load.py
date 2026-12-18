@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,7 @@ from agentspec import (
     RegistryResolver,
     Resolved,
     ResolveError,
+    check_param_templates,
     parse_lock,
     parse_reference,
     parse_yaml,
@@ -28,16 +29,14 @@ from agentspec import (
 from agentspec.content import content_file
 
 from .errors import AgentLoadError
+from .specs import conditional, handler_entry, model_preferences, remote_spec, server_spec, skill_front_matter
 from .types import (
     AgentToolSpec,
     ExtensionSpec,
     FunctionToolSpec,
     HandlerEntry,
-    Match,
     McpServerSpec,
-    ModelPreferences,
     RemoteAgentToolSpec,
-    RemoteSpec,
     ResolvedAgent,
     SkillSpec,
     ToolSpec,
@@ -89,10 +88,18 @@ def load_agent_document(
     return _resolve_document(doc, registry, handlers, lock, None, str(base_dir) if base_dir is not None else None, [])
 
 
-def _load(path: Path, registry: RegistryResolver | None, handlers: HandlerCatalog | None, lock: Lock | bool | str, stack: list[str]) -> ResolvedAgent:
+def _load(
+    path: Path,
+    registry: RegistryResolver | None,
+    handlers: HandlerCatalog | None,
+    lock: Lock | bool | str,
+    stack: list[str],
+) -> ResolvedAgent:
     file = str(path)
     if file in stack:
-        raise AgentLoadError(file, [Diagnostic("invalid-reference", "", f"sub-agent cycle: {' → '.join([*stack, file])}")])
+        raise AgentLoadError(
+            file, [Diagnostic("invalid-reference", "", f"sub-agent cycle: {' → '.join([*stack, file])}")]
+        )
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as error:
@@ -148,7 +155,12 @@ def _resolve_document(
         raise AgentLoadError(file, validation.diagnostics)
     state = _State(registry, handlers, lock, base_dir, file, stack)
 
-    prompt = doc["prompt"] if isinstance(doc.get("prompt"), str) else _resolve_prompt(state, str(doc.get("prompt_ref")))
+    declared = list(doc["params"]) if isinstance(doc.get("params"), dict) else []
+    prompt = (
+        doc["prompt"]
+        if isinstance(doc.get("prompt"), str)
+        else _resolve_prompt(state, str(doc.get("prompt_ref")), declared)
+    )
     extensions = [
         ExtensionSpec(
             ref=info.ref,
@@ -182,28 +194,9 @@ def _resolve_document(
         path=file,
         version=doc.get("version") if isinstance(doc.get("version"), str) else None,
         description=doc.get("description") if isinstance(doc.get("description"), str) else None,
-        model=_model_preferences(model) if isinstance(model, dict) else None,
+        model=model_preferences(model) if isinstance(model, dict) else None,
         lock=lock,
     )
-
-
-def _model_preferences(model: dict[str, Any]) -> ModelPreferences:
-    return ModelPreferences(
-        prefer=[str(p) for p in model.get("prefer", [])],
-        reasoning=model.get("reasoning"),
-        min_context=parse_context(model["min_context"]) if "min_context" in model else None,
-    )
-
-
-def parse_context(value: int | str) -> int:
-    """`200k` → 200000, `1m` → 1000000; integers pass through."""
-    if isinstance(value, int):
-        return value
-    match = re.fullmatch(r"([1-9][0-9]*)([kKmM]?)", value)
-    if not match:
-        raise ValueError(f"invalid context size {value!r}")
-    unit = match.group(2).lower()
-    return int(match.group(1)) * (1_000 if unit == "k" else 1_000_000 if unit == "m" else 1)
 
 
 def _fetch(state: _State, raw: str, pointer: str, **kind: Any) -> tuple[Reference, Resolved] | None:
@@ -213,7 +206,9 @@ def _fetch(state: _State, raw: str, pointer: str, **kind: Any) -> tuple[Referenc
         state.diagnostics.append(Diagnostic(error.code, pointer, str(error)))
         return None
     try:
-        resolved = resolve_pinned(ref, base_dir=state.base_dir, registry=state.registry, lock=state.lock, pin_files=True)
+        resolved = resolve_pinned(
+            ref, base_dir=state.base_dir, registry=state.registry, lock=state.lock, pin_files=True
+        )
     except ResolveError as error:
         code = error.code if error.code in ("integrity-mismatch", "file-escape") else "reference-unresolved"
         state.diagnostics.append(Diagnostic(code, pointer, str(error)))
@@ -221,7 +216,9 @@ def _fetch(state: _State, raw: str, pointer: str, **kind: Any) -> tuple[Referenc
     return ref, resolved
 
 
-def _part_document(state: _State, content: Content, file_name: str, spec: str, raw: str, pointer: str) -> dict[str, Any] | None:
+def _part_document(
+    state: _State, content: Content, file_name: str, spec: str, raw: str, pointer: str
+) -> dict[str, Any] | None:
     data = content_file(content, file_name)
     if data is None:
         state.diagnostics.append(Diagnostic("reference-unresolved", pointer, f"{raw} has no {file_name}"))
@@ -245,7 +242,7 @@ def _check_fragment(state: _State, fragment: dict[str, Any], raw: str, pointer: 
     return result.valid
 
 
-def _resolve_prompt(state: _State, raw: str) -> str | None:
+def _resolve_prompt(state: _State, raw: str, params: list[str]) -> str | None:
     part = _fetch(state, raw, "/prompt_ref", kind="prompts")
     if part is None:
         return None
@@ -253,16 +250,25 @@ def _resolve_prompt(state: _State, raw: str) -> str | None:
     if data is None:
         state.diagnostics.append(Diagnostic("reference-unresolved", "/prompt_ref", f"{raw} has no prompt.md"))
         return None
-    return data.decode("utf-8")
+    text = data.decode("utf-8")
+    check_param_templates(
+        text,
+        params,
+        "/prompt_ref",
+        lambda code, ptr, message: state.diagnostics.append(Diagnostic(code, ptr, f"{raw}: {message}")),
+    )
+    return text
 
 
-def _function_tool(name: str, entry: dict[str, Any], source: str) -> FunctionToolSpec:
+def _function_tool(name: str, entry: dict[str, Any], source: str, declared: dict[str, Any]) -> FunctionToolSpec:
+    """A function tool; its `when:` comes from the entry that declared it (a tool set's `use` entry for its tools)."""
     parameters = entry.get("parameters")
     return FunctionToolSpec(
         name=name,
         description=str(entry.get("description")),
         parameters=parameters if isinstance(parameters, dict) else {"type": "object", "properties": {}},
         source=source,
+        when=conditional(declared).get("when"),
     )
 
 
@@ -274,7 +280,11 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
 
     def add(tool: ToolSpec, pointer: str) -> None:
         if tool.name in origin:
-            state.diagnostics.append(Diagnostic("schema", pointer, f'tool "{tool.name}" is defined twice ({origin[tool.name]} and {tool.source})'))
+            state.diagnostics.append(
+                Diagnostic(
+                    "schema", pointer, f'tool "{tool.name}" is defined twice ({origin[tool.name]} and {tool.source})'
+                )
+            )
             return
         origin[tool.name] = tool.source
         out.append(tool)
@@ -301,11 +311,20 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
                         )
                     )
                     continue
-                add(_function_tool(set_name, set_tool, raw), f"{pointer}/use")
+                add(_function_tool(set_name, set_tool, raw, entry), f"{pointer}/use")
         elif entry.get("type") == "function":
-            add(_function_tool(name, entry, pointer), pointer)
+            add(_function_tool(name, entry, pointer, entry), pointer)
         elif entry.get("type") == "agent" and isinstance(entry.get("remote"), dict):
-            add(RemoteAgentToolSpec(name=name, description=str(entry.get("description")), remote=remote_spec(entry["remote"]), source=pointer), pointer)
+            add(
+                RemoteAgentToolSpec(
+                    name=name,
+                    description=str(entry.get("description")),
+                    remote=remote_spec(entry["remote"]),
+                    source=pointer,
+                    when=conditional(entry).get("when"),
+                ),
+                pointer,
+            )
         elif entry.get("type") == "agent" and isinstance(entry.get("ref"), str):
             part = _fetch(state, entry["ref"], f"{pointer}/ref", file_only=True)
             if part is None or part[0].scheme != "file" or state.base_dir is None:
@@ -316,46 +335,17 @@ def _resolve_tools(state: _State, tools: Any) -> list[ToolSpec]:
             except AgentLoadError as error:
                 state.diagnostics.append(Diagnostic("reference-unresolved", f"{pointer}/ref", str(error)))
                 continue
-            add(AgentToolSpec(name=name, description=str(entry.get("description")), agent=agent, source=pointer), pointer)
+            add(
+                AgentToolSpec(
+                    name=name,
+                    description=str(entry.get("description")),
+                    agent=agent,
+                    source=pointer,
+                    when=conditional(entry).get("when"),
+                ),
+                pointer,
+            )
     return out
-
-
-def parse_duration(value: str) -> int:
-    """`30s` → 30000 (milliseconds); `500ms`, `15m` and `2h` likewise."""
-    match = re.fullmatch(r"([1-9][0-9]*)(ms|s|m|h)", value)
-    if not match:
-        raise ValueError(f"invalid duration {value!r}")
-    return int(match.group(1)) * {"ms": 1, "s": 1_000, "m": 60_000, "h": 3_600_000}[match.group(2)]
-
-
-def remote_spec(remote: dict[str, Any]) -> RemoteSpec:
-    """A validated `remote:` block as a RemoteSpec."""
-    auth = remote.get("auth")
-    return RemoteSpec(
-        protocol=remote.get("protocol"),  # type: ignore[arg-type]  # checked by the schema
-        headers=_string_map(remote.get("headers")),
-        card=remote["card"] if isinstance(remote.get("card"), str) else None,
-        url=remote["url"] if isinstance(remote.get("url"), str) else None,
-        tool=remote["tool"] if isinstance(remote.get("tool"), str) else None,
-        bearer=auth["bearer"] if isinstance(auth, dict) and isinstance(auth.get("bearer"), str) else None,
-        timeout_ms=parse_duration(remote["timeout"]) if isinstance(remote.get("timeout"), str) else None,
-    )
-
-
-def _string_map(value: Any) -> dict[str, str]:
-    return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
-
-
-def _server_spec(name: str, server: dict[str, Any]) -> McpServerSpec:
-    if isinstance(server.get("url"), str):
-        return McpServerSpec(name=name, transport="http", url=server["url"], headers=_string_map(server.get("headers")))
-    return McpServerSpec(
-        name=name,
-        transport="stdio",
-        command=str(server.get("command")),
-        args=[str(a) for a in server.get("args") or []],
-        env=_string_map(server.get("env")),
-    )
 
 
 def _resolve_mcp(state: _State, mcp: Any) -> list[McpServerSpec]:
@@ -376,46 +366,44 @@ def _resolve_mcp(state: _State, mcp: Any) -> list[McpServerSpec]:
                 continue
             server = doc.get("server")
             if not isinstance(server, dict) or "ref" in server or "tools" in server:
-                state.diagnostics.append(Diagnostic("schema", pointer, f"{raw}: server must be a remote or local server entry without ref or tools"))
+                state.diagnostics.append(
+                    Diagnostic(
+                        "schema", pointer, f"{raw}: server must be a remote or local server entry without ref or tools"
+                    )
+                )
                 continue
             if not _check_fragment(state, {"mcp": {name: server}}, raw, pointer):
                 continue
-            spec = _server_spec(name, server)
+            spec = server_spec(name, server)
             spec.ref = raw
         else:
-            spec = _server_spec(name, entry)
+            spec = server_spec(name, entry)
         if isinstance(entry.get("tools"), list):
             spec.tools = [str(t) for t in entry["tools"]]
+        spec.when = conditional(entry).get("when")
         out.append(spec)
     return out
-
-
-def skill_front_matter(text: str) -> dict[str, str]:
-    """Name and description from a SKILL.md front matter block, if it has one."""
-    match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)", text)
-    if not match:
-        return {}
-    parsed = parse_yaml(match.group(1))
-    if parsed.diagnostics or not isinstance(parsed.value, dict):
-        return {}
-    return {key: parsed.value[key] for key in ("name", "description") if isinstance(parsed.value.get(key), str)}
 
 
 def _resolve_skills(state: _State, skills: Any) -> list[SkillSpec]:
     if not isinstance(skills, list):
         return []
     out: list[SkillSpec] = []
-    for i, raw in enumerate(skills):
+    for i, item in enumerate(skills):
+        # A skill is a reference, or {ref, when}.
+        raw = item.get("ref") if isinstance(item, dict) else item
         if not isinstance(raw, str):
             continue
-        part = _fetch(state, raw, f"/skills/{i}", kind="skills")
+        part = _fetch(state, raw, f"/skills/{i}/ref" if isinstance(item, dict) else f"/skills/{i}", kind="skills")
         if part is None:
             continue
         ref, resolved = part
         content = resolved.content
         files = {"SKILL.md": content.data} if isinstance(content, FileContent) else dict(content.files)
         front = skill_front_matter(files["SKILL.md"].decode("utf-8")) if "SKILL.md" in files else {}
-        fallback = ref.name if ref.scheme == "registry" else re.sub(r"\.md$", "", Path(ref.path).name, flags=re.IGNORECASE)
+        fallback = (
+            ref.name if ref.scheme == "registry" else re.sub(r"\.md$", "", Path(ref.path).name, flags=re.IGNORECASE)
+        )
         out.append(
             SkillSpec(
                 name=front.get("name", fallback),
@@ -423,33 +411,10 @@ def _resolve_skills(state: _State, skills: Any) -> list[SkillSpec]:
                 integrity=resolved.integrity,
                 files=files,
                 description=front.get("description"),
+                when=conditional(item).get("when") if isinstance(item, dict) else None,
             )
         )
     return out
-
-
-def _normalise_match(match: Any) -> Match | None:
-    if not isinstance(match, dict):
-        return None
-    out = Match()
-    for key, attr in (("tool", "tool"), ("mcp", "mcp"), ("skill", "skill"), ("from", "from_"), ("to", "to")):
-        value = match.get(key)
-        if isinstance(value, str):
-            setattr(out, attr, [value])
-        elif isinstance(value, list):
-            setattr(out, attr, [str(v) for v in value])
-    return out
-
-
-def handler_entry(entry: dict[str, Any], source: str) -> HandlerEntry:
-    """A hook or guard entry as written (not a guard set reference)."""
-    config = entry.get("with")
-    return HandlerEntry(
-        handler=str(entry.get("handler")),
-        with_=config if isinstance(config, dict) else {},
-        source=source,
-        match=_normalise_match(entry.get("match")),
-    )
 
 
 def _resolve_handlers(state: _State, section: Any, kind: str) -> dict[str, list[HandlerEntry]]:
@@ -474,16 +439,21 @@ def _resolve_handlers(state: _State, section: Any, kind: str) -> dict[str, list[
             guard_set = _part_document(state, part[1].content, "guardset.yaml", "guardset/v1", raw, f"{pointer}/use")
             if guard_set is None:
                 continue
-            set_entries = (guard_set.get("guards") or {}).get(event) if isinstance(guard_set.get("guards"), dict) else None
+            set_entries = (
+                (guard_set.get("guards") or {}).get(event) if isinstance(guard_set.get("guards"), dict) else None
+            )
             if not isinstance(set_entries, list) or not set_entries:
                 state.diagnostics.append(Diagnostic("schema", f"{pointer}/use", f"{raw} has no guards for {event}"))
                 continue
             if any(isinstance(e, dict) and "use" in e for e in set_entries):
-                state.diagnostics.append(Diagnostic("schema", f"{pointer}/use", f"{raw}: guard sets cannot use other guard sets"))
+                state.diagnostics.append(
+                    Diagnostic("schema", f"{pointer}/use", f"{raw}: guard sets cannot use other guard sets")
+                )
                 continue
             # Checked under a core event so extension events validate too; only entry shape and handlers matter here.
             if not _check_fragment(state, {"guards": {"before_turn": set_entries}}, raw, f"{pointer}/use"):
                 continue
-            items.extend(handler_entry(e, raw) for e in set_entries)
+            # The use entry's when: and optional: apply to each guard the set adds.
+            items.extend(replace(handler_entry(e, raw), **conditional(entry)) for e in set_entries)
         out[event] = items
     return out

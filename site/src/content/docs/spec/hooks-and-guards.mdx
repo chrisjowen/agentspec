@@ -59,6 +59,21 @@ A handler entry has:
 - **`with`**: a mapping passed to the handler. When the handler publishes a JSON Schema for its configuration, `with` (or `{}` when absent) must validate against it.
 - **`match`**: narrows when the entry runs. See [Match](#match).
 
+### Optional guards
+
+A guard entry, or a guard set's `use` entry, can carry a [`when:` condition](/spec/params/#conditions) that decides once per session whether it applies. Because a guard constrains the agent, `when:` is only allowed on a guard marked `optional: true`; without it the file fails to load. Strings inside `with:` are [templates](/spec/params/#templates). Hooks take no `when:`.
+
+```yaml
+params:
+  tier: { type: string, default: free }
+guards:
+  before_tool_call:
+    - handler: deny-on
+      match: { tool: "shell.*" }
+      when: "params.tier == 'free'"
+      optional: true
+```
+
 ### Unknown handlers are errors
 
 A runtime must refuse to load an agent file that names a handler it has not registered, including handlers inside expanded guard sets. A handler may be registered for hooks only or for guards only; using it in the other section is a `handler-kind` error. A validator checks handler names against the runtime's [handler catalogue](/spec/validation/#handler-catalogues):

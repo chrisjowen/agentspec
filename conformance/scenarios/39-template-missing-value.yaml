@@ -1,0 +1,9 @@
+description: "A template whose path holds nothing for this session's params fails the session, unless it is marked optional with ?."
+agent:
+  spec: agent/v1
+  name: conformance
+  prompt: "Ship to {{params.address.city}}{{params.address.zip?}}."
+  params:
+    address: { type: object, default: {} }
+expect:
+  error: { at: session, type: ParamsError, message_contains: params.address.city }

@@ -9,12 +9,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..adapter import HarnessAdapter, ToolContext
+from ..adapter import HarnessAdapter, HarnessSession, SessionPlan, ToolContext
 from ..capabilities import unsupported_issues
 from ..handlers import GuardDecision, HandlerRegistry, PolicyEvent
 from ..load import load_agent
 from ..runtime import create_agent
 from .scripted import CONFORMANCE_DIR, AdapterFactory, ScriptedModel, _check, _parse, scenario_files, start_fake_remote
+
+
+class _RecordingAdapter:
+    """The adapter under test, keeping each session plan it is given (the first is the scenario's session)."""
+
+    def __init__(self, inner: HarnessAdapter) -> None:
+        self._inner = inner
+        self.plans: list[SessionPlan] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def create_session(self, plan: SessionPlan) -> HarnessSession:
+        self.plans.append(plan)
+        return await self._inner.create_session(plan)
 
 
 def _record_of(event: PolicyEvent) -> str:
@@ -93,7 +108,7 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         return bool(approve_answer)
 
     model = ScriptedModel()
-    adapter = factory(model)
+    adapter = _RecordingAdapter(factory(model))
     expected: dict[str, Any] = dict(scenario.get("expect") or {})
     want_error: dict[str, Any] | None = expected.get("error")
     # A part the adapter declares unsupported must be refused up front, never dropped.
@@ -101,7 +116,11 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         loaded = load_agent(config, handlers=handlers.catalog())
     except Exception:
         loaded = None
-    if loaded is not None and (want_error or {}).get("at") != "create" and unsupported_issues(loaded, adapter.capabilities):
+    if (
+        loaded is not None
+        and (want_error or {}).get("at") != "create"
+        and unsupported_issues(loaded, adapter.capabilities)
+    ):
         want_error = {"at": "create", "type": "UnsupportedFeatureError"}
 
     def check_error(at: str, error: BaseException | None) -> bool:
@@ -112,9 +131,15 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             return False
         _check(error is not None, f"expected {want_error['type']} at {at}, but it succeeded")
         assert error is not None
-        _check(type(error).__name__ == want_error["type"], f"expected {want_error['type']} at {at}, got {type(error).__name__}: {error}")
+        _check(
+            type(error).__name__ == want_error["type"],
+            f"expected {want_error['type']} at {at}, got {type(error).__name__}: {error}",
+        )
         if want_error.get("message_contains"):
-            _check(want_error["message_contains"] in str(error), f"error should mention {want_error['message_contains']!r}: {error}")
+            _check(
+                want_error["message_contains"] in str(error),
+                f"error should mention {want_error['message_contains']!r}: {error}",
+            )
         return True
 
     try:
@@ -152,25 +177,40 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
             if "dispatch" in turn:
                 decision = await session.dispatch(turn["dispatch"]["event"], turn["dispatch"].get("data") or {})
                 if "verdict" in want:
-                    _check(decision.verdict == want["verdict"], f"{where}: verdict {decision.verdict}, expected {want['verdict']}")
+                    _check(
+                        decision.verdict == want["verdict"],
+                        f"{where}: verdict {decision.verdict}, expected {want['verdict']}",
+                    )
                 continue
             try:
                 result = await session.turn(turn.get("input", ""))
             except Exception as error:
                 if not want.get("error"):
                     raise
-                _check(type(error).__name__ == want["error"], f"{where}: expected {want['error']}, got {type(error).__name__}: {error}")
+                _check(
+                    type(error).__name__ == want["error"],
+                    f"{where}: expected {want['error']}, got {type(error).__name__}: {error}",
+                )
                 continue
             _check(not want.get("error"), f"{where}: expected {want.get('error')}")
             if "status" in want:
-                _check(result.status == want["status"], f"{where}: status {result.status} ({result}), expected {want['status']}")
+                _check(
+                    result.status == want["status"],
+                    f"{where}: status {result.status} ({result}), expected {want['status']}",
+                )
             if "text" in want:
-                _check((result.text or "").strip() == want["text"], f"{where}: text {result.text!r}, expected {want['text']!r}")
+                _check(
+                    (result.text or "").strip() == want["text"],
+                    f"{where}: text {result.text!r}, expected {want['text']!r}",
+                )
             if "reason_contains" in want:
                 _check(want["reason_contains"] in (result.reason or ""), f"{where}: reason {result.reason!r}")
             if "ended" in want:
                 _check(result.ended == want["ended"], f"{where}: ended {result.ended}, expected {want['ended']}")
-            _check(model.pending == 0, f"{where}: the harness did not consume the whole script ({model.pending} steps left)")
+            _check(
+                model.pending == 0,
+                f"{where}: the harness did not consume the whole script ({model.pending} steps left)",
+            )
     finally:
         await session.close()
 
@@ -183,7 +223,23 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
     if "model_calls" in expected:
         _check(model.calls == expected["model_calls"], f"model calls {model.calls}, expected {expected['model_calls']}")
     if "hook_failures" in expected:
-        _check(hook_failures == expected["hook_failures"], f"hook failures {hook_failures}, expected {expected['hook_failures']}")
+        _check(
+            hook_failures == expected["hook_failures"],
+            f"hook failures {hook_failures}, expected {expected['hook_failures']}",
+        )
+    if "session" in expected:
+        _check(bool(adapter.plans), "the harness was never given a session")
+        plan, want = adapter.plans[0], expected["session"]
+        for key, names in (
+            ("tools", [t.name for t in plan.tools]),
+            ("mcp", [m.name for m in plan.mcp]),
+            ("skills", [k.name for k in plan.skills]),
+        ):
+            if key in want:
+                _check(names == want[key], f"session {key} {names}, expected {want[key]}")
+        for name, text in (want.get("tool_descriptions") or {}).items():
+            got = next((t.description for t in plan.tools if t.name == name), None)
+            _check(got == text, f'tool "{name}" description {got!r}, expected {text!r}')
     seen = "\n".join(model.seen)
     for text in expected.get("model_saw") or []:
         _check(text in seen, f"the model should have seen {text!r}; it saw:\n{seen}")
@@ -194,16 +250,23 @@ async def _run_agent_scenario(scenario: dict[str, Any], factory: AdapterFactory)
         _check(text in prompts, f"a system prompt should contain {text!r}; got:\n{prompts}")
     # A skill is visible when the harness reported it to the fake, or listed it in a system prompt.
     for name in expected.get("skills_visible") or []:
-        _check(name in model.skills or name in prompts, f"skill {name!r} should be visible; saw {sorted(model.skills)} and prompts:\n{prompts}")
+        _check(
+            name in model.skills or name in prompts,
+            f"skill {name!r} should be visible; saw {sorted(model.skills)} and prompts:\n{prompts}",
+        )
 
 
-def conformance_test(factory: AdapterFactory, *, skip: dict[str, str] | None = None, directory: Path | None = None) -> Callable[..., Any]:
+def conformance_test(
+    factory: AdapterFactory, *, skip: dict[str, str] | None = None, directory: Path | None = None
+) -> Callable[..., Any]:
     """A pytest test, parametrized over every scenario, for an adapter factory. Assign it to a `test_*` name."""
     import pytest
 
     files = scenario_files(directory)
     params = [
-        pytest.param(file, id=file.stem, marks=[pytest.mark.skip(reason=skip[file.stem])] if skip and file.stem in skip else [])
+        pytest.param(
+            file, id=file.stem, marks=[pytest.mark.skip(reason=skip[file.stem])] if skip and file.stem in skip else []
+        )
         for file in files
     ]
 
@@ -233,7 +296,13 @@ async def live_smoke(adapter: HarnessAdapter, prefer: list[str] | None = None) -
                 "name": "live-smoke",
                 "prompt": "You are a test agent. Always call the secret_word tool first, then reply with exactly the word it returned and nothing else.",
                 "model": {"prefer": prefer or ["claude-haiku"]},
-                "tools": {"secret_word": {"type": "function", "description": "Returns the secret word.", "parameters": {"type": "object", "properties": {}}}},
+                "tools": {
+                    "secret_word": {
+                        "type": "function",
+                        "description": "Returns the secret word.",
+                        "parameters": {"type": "object", "properties": {}},
+                    }
+                },
                 "hooks": {"before_tool_call": [{"handler": "record"}]},
             }
         ),
@@ -241,7 +310,9 @@ async def live_smoke(adapter: HarnessAdapter, prefer: list[str] | None = None) -
     )
     records: list[str] = []
     handlers = HandlerRegistry().hook("record", lambda event, _config: records.append(_record_of(event)))
-    agent = await create_agent(config, adapter, handlers=handlers, tools={"secret_word": lambda _args, _ctx: "pineapple"})
+    agent = await create_agent(
+        config, adapter, handlers=handlers, tools={"secret_word": lambda _args, _ctx: "pineapple"}
+    )
     result = await agent.run("What is the secret word?")
     if result.status != "ok":
         raise RuntimeError(f"live smoke turn was {result.status}: {result.reason}")

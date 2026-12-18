@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeAlias
 
-from agentspec import Lock
+from agentspec import Condition, Lock
 
 JsonSchema: TypeAlias = dict[str, Any]
 Reasoning: TypeAlias = Literal["low", "medium", "high", "xhigh"]
@@ -32,6 +32,8 @@ class FunctionToolSpec:
     #: JSON Pointer of the declaring entry, or the tool set reference that added it.
     source: str
     kind: Literal["function"] = "function"
+    #: Part of a session only when this holds over its params (see `agent_for_session`).
+    when: Condition | None = None
 
 
 @dataclass(slots=True)
@@ -43,6 +45,8 @@ class AgentToolSpec:
     agent: ResolvedAgent
     source: str
     kind: Literal["agent"] = "agent"
+    #: Part of a session only when this holds over its params (see `agent_for_session`).
+    when: Condition | None = None
 
 
 @dataclass(slots=True)
@@ -72,6 +76,8 @@ class RemoteAgentToolSpec:
     remote: RemoteSpec
     source: str
     kind: Literal["remote"] = "remote"
+    #: Part of a session only when this holds over its params (see `agent_for_session`).
+    when: Condition | None = None
 
 
 ToolSpec: TypeAlias = FunctionToolSpec | AgentToolSpec | RemoteAgentToolSpec
@@ -93,6 +99,8 @@ class McpServerSpec:
     tools: list[str] | None = None
     #: The `mcp://` reference it came from, for registered servers.
     ref: str | None = None
+    #: Part of a session only when this holds over its params (see `agent_for_session`).
+    when: Condition | None = None
 
 
 @dataclass(slots=True)
@@ -106,6 +114,8 @@ class SkillSpec:
     #: POSIX relative path → bytes. A single-file skill is stored as `SKILL.md`.
     files: dict[str, bytes]
     description: str | None = None
+    #: Part of a session only when this holds over its params (see `agent_for_session`).
+    when: Condition | None = None
 
 
 @dataclass(slots=True)
@@ -128,6 +138,10 @@ class HandlerEntry:
     #: JSON Pointer of the entry, or the guard set reference it came from.
     source: str
     match: Match | None = None
+    #: Part of a session only when this holds over its params (see `agent_for_session`).
+    when: Condition | None = None
+    #: Marks a guard that `when:` may remove.
+    optional: bool = False
 
 
 @dataclass(slots=True)
@@ -142,7 +156,11 @@ class ExtensionSpec:
 
 @dataclass(slots=True)
 class ResolvedAgent:
-    """An agent/v1 file after validation and resolution."""
+    """An agent/v1 file after validation and resolution.
+
+    It still holds `{{params...}}` templates and every `when:` entry; a session's view of it, with
+    templates filled and filtered entries gone, comes from `agent_for_session`.
+    """
 
     name: str
     prompt: str

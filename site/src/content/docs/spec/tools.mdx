@@ -97,6 +97,10 @@ tools:
 
 Tool sets do not nest: a set cannot contain `use` entries, or `agent` tools whose `ref` leaves the set.
 
+## Tools that depend on params
+
+A tool's `description` is a [template](/spec/params/#templates), and any tool entry, a sub-agent or a `use` entry included, can carry a [`when:` condition](/spec/params/#conditions). A tool whose condition does not hold for a session is not given to the harness at all, so the model never sees it; a `use` entry's condition applies to every tool of the set. The tool's implementation is still bound when the agent is created.
+
 ## Guards see every tool
 
 `before_tool_call` and `after_tool_call` [guards](/spec/hooks-and-guards/) fire for every kind of tool: function, agent, tool-set and MCP tools, and in the adapters also the harness's own built-in tools. `match: { tool: … }` matches the tool's name as the model sees it in the agent: the key under `tools`, the name a tool set gives it, or the name an MCP server publishes.

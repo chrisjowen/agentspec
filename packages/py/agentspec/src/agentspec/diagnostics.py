@@ -32,6 +32,10 @@ DiagnosticCode: TypeAlias = Literal[
     "pattern-block",
     "unknown-member",
     "member-override",
+    "interpolation",
+    "unknown-param",
+    "condition",
+    "required-guard",
 ]
 
 

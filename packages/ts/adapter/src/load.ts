@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import {
+  checkParamTemplates,
   contentFile,
+  normaliseCondition,
   parseLock,
   parseReference,
   parseYaml,
@@ -47,9 +49,15 @@ export interface LoadOptions {
 }
 
 type Json = Record<string, unknown>;
+type Conditional = Pick<HandlerEntry, 'when' | 'optional'>;
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
+/** An entry's `when:` (validated already) in structured form, and a guard's `optional:`. */
+const conditional = (entry: Json): Conditional => ({
+  ...(entry.when !== undefined ? { when: normaliseCondition(entry.when) } : {}),
+  ...(entry.optional === true ? { optional: true } : {}),
+});
 
 /** The lock file for an agent file: same directory and base name, extension `.lock`. */
 export function lockPathFor(agentPath: string): string {
@@ -140,7 +148,7 @@ async function resolveDocument(
     diagnostics: [],
   };
 
-  const prompt = typeof agent.prompt === 'string' ? agent.prompt : await resolvePrompt(state, String(agent.prompt_ref));
+  const prompt = typeof agent.prompt === 'string' ? agent.prompt : await resolvePrompt(state, String(agent.prompt_ref), Object.keys(isObject(agent.params) ? agent.params : {}));
   const extensions: ExtensionSpec[] = validation.extensions.map((info) => ({
     ref: info.ref,
     id: info.id,
@@ -247,7 +255,7 @@ async function checkFragment(state: ResolveState, fragment: Json, raw: string, p
   return result.valid;
 }
 
-async function resolvePrompt(state: ResolveState, raw: string): Promise<string | undefined> {
+async function resolvePrompt(state: ResolveState, raw: string, params: string[]): Promise<string | undefined> {
   const part = await fetchPart(state, raw, '/prompt_ref', { kind: 'prompts' });
   if (!part) return undefined;
   const data = contentFile(part.resolved.content, 'prompt.md');
@@ -255,7 +263,9 @@ async function resolvePrompt(state: ResolveState, raw: string): Promise<string |
     state.diagnostics.push({ code: 'reference-unresolved', pointer: '/prompt_ref', message: `${raw} has no prompt.md` });
     return undefined;
   }
-  return decode(data);
+  const text = decode(data);
+  checkParamTemplates(text, params, '/prompt_ref', (code, pointer, message) => state.diagnostics.push({ code, pointer, message: `${raw}: ${message}` }));
+  return text;
 }
 
 async function resolveTools(
@@ -294,19 +304,19 @@ async function resolveTools(
           });
           continue;
         }
-        add(functionTool(setName, setTool, entry.use), `${pointer}/use`);
+        add({ ...functionTool(setName, setTool, entry.use), ...conditional(entry) }, `${pointer}/use`);
       }
     } else if (entry.type === 'function') {
-      add(functionTool(name, entry, pointer), pointer);
+      add({ ...functionTool(name, entry, pointer), ...conditional(entry) }, pointer);
     } else if (entry.type === 'agent' && isObject(entry.remote)) {
-      add({ kind: 'remote', name, description: String(entry.description), remote: remoteSpec(entry.remote), source: pointer }, pointer);
+      add({ kind: 'remote', name, description: String(entry.description), remote: remoteSpec(entry.remote), source: pointer, ...conditional(entry) }, pointer);
     } else if (entry.type === 'agent' && typeof entry.ref === 'string') {
       const part = await fetchPart(state, entry.ref, `${pointer}/ref`, { fileOnly: true });
       if (!part || part.ref.scheme !== 'file' || state.baseDir === undefined) continue;
       const subPath = resolve(state.baseDir, part.ref.path);
       try {
         const agent = await load(subPath, { registry: options.registry, handlers: options.handlers }, stack);
-        add({ kind: 'agent', name, description: String(entry.description), agent, source: pointer }, pointer);
+        add({ kind: 'agent', name, description: String(entry.description), agent, source: pointer, ...conditional(entry) }, pointer);
       } catch (error) {
         if (!(error instanceof AgentLoadError)) throw error;
         state.diagnostics.push({ code: 'reference-unresolved', pointer: `${pointer}/ref`, message: error.message });
@@ -385,6 +395,7 @@ async function resolveMcp(state: ResolveState, mcp: unknown): Promise<McpServerS
       spec = serverSpec(name, entry);
     }
     if (Array.isArray(entry.tools)) spec.tools = entry.tools.map(String);
+    if (entry.when !== undefined) spec.when = normaliseCondition(entry.when);
     out.push(spec);
   }
   return out;
@@ -405,9 +416,11 @@ export function skillFrontMatter(text: string): { name?: string; description?: s
 async function resolveSkills(state: ResolveState, skills: unknown): Promise<SkillSpec[]> {
   if (!Array.isArray(skills)) return [];
   const out: SkillSpec[] = [];
-  for (const [i, raw] of skills.entries()) {
+  for (const [i, item] of skills.entries()) {
+    // A skill is a reference, or { ref, when }.
+    const raw = isObject(item) ? item.ref : item;
     if (typeof raw !== 'string') continue;
-    const part = await fetchPart(state, raw, `/skills/${i}`, { kind: 'skills' });
+    const part = await fetchPart(state, raw, isObject(item) ? `/skills/${i}/ref` : `/skills/${i}`, { kind: 'skills' });
     if (!part) continue;
     const { content } = part.resolved;
     const files: ReadonlyMap<string, Uint8Array> = content.type === 'tree' ? content.files : new Map([['SKILL.md', content.data]]);
@@ -416,6 +429,7 @@ async function resolveSkills(state: ResolveState, skills: unknown): Promise<Skil
     const fallback = part.ref.scheme === 'registry' ? part.ref.name : basename(part.ref.path).replace(/\.md$/i, '');
     const spec: SkillSpec = { name: front.name ?? fallback, ref: raw, integrity: part.resolved.integrity, files };
     if (front.description !== undefined) spec.description = front.description;
+    if (isObject(item)) Object.assign(spec, conditional(item));
     out.push(spec);
   }
   return out;
@@ -436,7 +450,7 @@ export function handlerEntry(entry: Json, source: string): HandlerEntry {
   const out: HandlerEntry = { handler: String(entry.handler), with: isObject(entry.with) ? entry.with : {}, source };
   const match = normaliseMatch(entry.match);
   if (match) out.match = match;
-  return out;
+  return Object.assign(out, conditional(entry));
 }
 
 async function resolveHandlers(state: ResolveState, section: unknown, kind: 'hooks' | 'guards'): Promise<Record<string, HandlerEntry[]>> {
@@ -467,7 +481,8 @@ async function resolveHandlers(state: ResolveState, section: unknown, kind: 'hoo
       }
       // Checked under a core event so extension events validate too; only entry shape and handlers matter here.
       if (!(await checkFragment(state, { guards: { before_turn: setEntries } }, entry.use, `${pointer}/use`))) continue;
-      for (const setEntry of setEntries) list.push(handlerEntry(setEntry as Json, entry.use));
+      // The use entry's when: and optional: apply to each guard the set adds.
+      for (const setEntry of setEntries) list.push({ ...handlerEntry(setEntry as Json, entry.use), ...conditional(entry) });
     }
     out[event] = list;
   }

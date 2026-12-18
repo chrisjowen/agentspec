@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { parse as parseYamlValue } from 'yaml';
 import type { ValidateFunction } from 'ajv/dist/2020.js';
+import { checkAgentTemplates, hasParamTemplate } from './agent-templates.ts';
 import { contentFile } from './content.ts';
 import { sortDiagnostics, type Diagnostic, type DiagnosticCode } from './diagnostics.ts';
 import { handlerWithValidator, type HandlerCatalog } from './handlers.ts';
@@ -204,7 +205,8 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
       } else if (info.kinds && !info.kinds.includes(kind)) {
         add('handler-kind', `${site.pointer}/handler`, `"${site.handler}" is registered for ${info.kinds.join(' and ')}s only, not ${site.section}`);
       } else {
-        const validate = handlerWithValidator(info);
+        // A `with:` that holds {{params...}} is checked once a session renders it.
+        const validate = hasParamTemplate(site.with) ? undefined : handlerWithValidator(info);
         if (validate && !validate(site.with ?? {})) {
           for (const issue of schemaIssues(validate.errors)) {
             add('handler-with', `${site.pointer}/with${issue.pointer}`, `${issue.message} (schema from handler "${site.handler}")`);
@@ -213,6 +215,9 @@ export async function validateAgent(doc: unknown, options: ValidateOptions = {})
       }
     }
   }
+
+  // Templates and when: conditions.
+  checkAgentTemplates(doc, add);
 
   // Secrets.
   for (const finding of findSecrets(doc)) add(finding.code, finding.pointer, finding.message);

@@ -93,16 +93,7 @@ from .handlers import (
     Verdict,
 )
 from .human import GateHandler, GateVerdict, HumanChannel, HumanDecision, HumanRequest, gate_decision
-from .load import (
-    handler_entry,
-    load_agent,
-    load_agent_document,
-    lock_path_for,
-    parse_context,
-    parse_duration,
-    remote_spec,
-    skill_front_matter,
-)
+from .load import load_agent, load_agent_document, lock_path_for
 from .models import ModelChoice, ModelOption, select_model
 from .policy import ApprovalRequest, Approver, Decision, HookFailure, Policy, PolicySource, glob_match, matches
 from .remote import (
@@ -130,7 +121,9 @@ from .runtime import (
     to_text,
     validate_params,
 )
+from .session_agent import agent_for_session
 from .skills import materialize_skills
+from .specs import handler_entry, parse_context, parse_duration, remote_spec, skill_front_matter
 from .types import (
     AgentToolSpec,
     ExtensionSpec,
@@ -252,6 +245,7 @@ __all__ = [
     "UnsupportedFeatureError",
     "UnsupportedIssue",
     "Verdict",
+    "agent_for_session",
     "assert_supported",
     "block_of",
     "capability_table",

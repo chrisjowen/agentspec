@@ -24,6 +24,10 @@ description: The team's code style rules the reviewer enforces.
 
 Skill references follow the usual [version rules](/spec/references/#versions) and are pinned in the [lock file](/spec/references/#the-lock-file) with a hash of the whole directory, so a skill that changes upstream is caught.
 
+## Skills that depend on params
+
+An item can be `{ ref, when }` instead of a bare reference: the skill is part of a session only when its [`when:` condition](/spec/params/#conditions) holds. It is resolved and locked either way.
+
 ## Matching skills in guards
 
 Events caused by a skill can be narrowed with `match: { skill: "code-review" }`. See [Match](/spec/hooks-and-guards/#match).

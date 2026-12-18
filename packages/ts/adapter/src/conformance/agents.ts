@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
 import { parse, stringify } from 'yaml';
-import type { HarnessAdapter } from '../adapter.ts';
+import type { HarnessAdapter, SessionPlan } from '../adapter.ts';
 import { unsupportedIssues } from '../capabilities.ts';
 import { HandlerRegistry, type PolicyEvent } from '../handlers.ts';
 import { loadAgent } from '../load.ts';
@@ -43,6 +43,8 @@ interface Scenario {
     system_prompt_contains?: string[];
     skills_visible?: string[];
     hook_failures?: string[];
+    /** What the harness was given for the session: tool, MCP server and skill names, and tool descriptions. */
+    session?: { tools?: string[]; mcp?: string[]; skills?: string[]; tool_descriptions?: Record<string, string> };
   };
 }
 
@@ -113,6 +115,13 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
 
   const model = new ScriptedModel();
   const adapter = target.adapter(model);
+  // The first plan is the scenario's session (sub-agents open theirs later, on the same adapter).
+  const plans: SessionPlan[] = [];
+  const createSession = adapter.createSession.bind(adapter);
+  adapter.createSession = (plan) => {
+    plans.push(plan);
+    return createSession(plan);
+  };
   const expected = { ...scenario.expect };
   // A part the adapter declares unsupported must be refused up front, never dropped.
   const loaded = await loadAgent(configPath, { handlers: handlers.catalog() }).catch(() => undefined);
@@ -209,6 +218,15 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
   if (expected.approvals !== undefined) assert.equal(approvals, expected.approvals, 'approvals');
   if (expected.model_calls !== undefined) assert.equal(model.calls, expected.model_calls, 'model calls');
   if (expected.hook_failures) assert.deepEqual(hookFailures, expected.hook_failures, 'hook failures');
+  if (expected.session) {
+    const plan = plans[0];
+    assert.ok(plan, 'the harness was never given a session');
+    const { tools, mcp, skills, tool_descriptions: descriptions } = expected.session;
+    if (tools) assert.deepEqual(plan.tools.map((t) => t.name), tools, 'session tools');
+    if (mcp) assert.deepEqual(plan.mcp.map((m) => m.name), mcp, 'session MCP servers');
+    if (skills) assert.deepEqual(plan.skills.map((k) => k.name), skills, 'session skills');
+    for (const [name, text] of Object.entries(descriptions ?? {})) assert.equal(plan.tools.find((t) => t.name === name)?.description, text, `tool "${name}" description`);
+  }
   const seen = model.seen.join('\n');
   for (const text of expected.model_saw ?? []) assert.ok(seen.includes(text), `the model should have seen "${text}"; it saw:\n${seen}`);
   for (const text of expected.model_did_not_see ?? []) assert.ok(!seen.includes(text), `the model should not have seen "${text}"; it saw:\n${seen}`);

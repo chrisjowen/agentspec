@@ -19,7 +19,7 @@ registry = DirectoryRegistry(ROOT / "registry", default_registry="agentspec")
 parsed_catalog = parse_handler_catalog(parse_yaml((ROOT / "examples/handlers.yaml").read_text("utf-8")).value)
 handlers = parsed_catalog.catalog
 
-EXAMPLES = ["minimal", "reviewer", "persona", "mcp-heavy", "support-desk", "remote-tool"]
+EXAMPLES = ["minimal", "reviewer", "persona", "mcp-heavy", "support-desk", "remote-tool", "tiered-support"]
 LOCKED = [name for name in EXAMPLES if (ROOT / "examples" / name / "config.lock").exists()]
 
 
@@ -39,8 +39,8 @@ def test_example_is_valid(name: str) -> None:
     assert result.handlers_checked is True
 
 
-def test_five_examples_have_locks() -> None:
-    assert sorted(LOCKED) == ["mcp-heavy", "persona", "remote-tool", "reviewer", "support-desk"]
+def test_six_examples_have_locks() -> None:
+    assert sorted(LOCKED) == ["mcp-heavy", "persona", "remote-tool", "reviewer", "support-desk", "tiered-support"]
 
 
 @pytest.mark.parametrize("name", LOCKED)
@@ -77,7 +77,16 @@ def test_the_persona_example_loads_both_sample_extensions() -> None:
     ]
 
 
-CREW_EXAMPLES = ["research-crew", "design-review", "mixed-crew", "parallel-review", "hierarchy-launch", "review-crew", "refine-crew", "approval-crew"]
+CREW_EXAMPLES = [
+    "research-crew",
+    "design-review",
+    "mixed-crew",
+    "parallel-review",
+    "hierarchy-launch",
+    "review-crew",
+    "refine-crew",
+    "approval-crew",
+]
 
 
 @pytest.mark.parametrize("name", CREW_EXAMPLES)

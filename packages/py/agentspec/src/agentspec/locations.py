@@ -114,7 +114,11 @@ def reference_sites(doc: Any) -> list[ReferenceSite]:
         add(["prompt_ref"], doc["prompt_ref"], ParseReferenceOptions(kind="prompts"))
     if isinstance(doc.get("skills"), list):
         for i, raw in enumerate(doc["skills"]):
-            add(["skills", i], raw, ParseReferenceOptions(kind="skills"))
+            # A skill is a reference, or {ref, when}.
+            if is_object(raw) and "ref" in raw:
+                add(["skills", i, "ref"], raw["ref"], ParseReferenceOptions(kind="skills"))
+            else:
+                add(["skills", i], raw, ParseReferenceOptions(kind="skills"))
     if is_object(doc.get("tools")):
         for name, tool in doc["tools"].items():
             if not is_object(tool):

@@ -1,4 +1,4 @@
-import type { Lock } from 'agentspec';
+import type { Condition, Lock } from 'agentspec';
 
 /** A JSON Schema object (draft 2020-12). */
 export type JsonSchema = Record<string, unknown>;
@@ -22,6 +22,8 @@ export interface FunctionToolSpec {
   parameters: JsonSchema;
   /** JSON Pointer of the declaring entry, or the tool set reference that added it. */
   source: string;
+  /** The tool is part of a session only when this holds over its params (a tool set's `when:` applies to each of its tools). */
+  when?: Condition;
 }
 
 /** A `type: agent` tool: a complete, independent sub-agent the model calls as a tool. */
@@ -31,6 +33,7 @@ export interface AgentToolSpec {
   description: string;
   agent: ResolvedAgent;
   source: string;
+  when?: Condition;
 }
 
 /** How to reach an agent someone else runs. Strings may still hold `${secret:NAME}` placeholders until a session fills them. */
@@ -56,6 +59,7 @@ export interface RemoteAgentToolSpec {
   description: string;
   remote: RemoteSpec;
   source: string;
+  when?: Condition;
 }
 
 export type ToolSpec = FunctionToolSpec | AgentToolSpec | RemoteAgentToolSpec;
@@ -67,6 +71,8 @@ interface McpServerBase {
   tools?: string[];
   /** The `mcp://` reference it came from, for registered servers. */
   ref?: string;
+  /** The server is part of a session only when this holds over its params. */
+  when?: Condition;
 }
 
 export interface RemoteMcpServer extends McpServerBase {
@@ -94,6 +100,8 @@ export interface SkillSpec {
   integrity: string;
   /** POSIX relative path → bytes. A single-file skill is stored as `SKILL.md`. */
   files: ReadonlyMap<string, Uint8Array>;
+  /** The skill is part of a session only when this holds over its params. */
+  when?: Condition;
 }
 
 /** `match:` with every value normalised to a list of globs. `from` and `to` are crew/v1's; `command`, `workflow`, `stage`, `gate` and `trigger` are crew/v2's. */
@@ -117,6 +125,10 @@ export interface HandlerEntry {
   match?: Match;
   /** JSON Pointer of the entry, or the guard set reference it came from. */
   source: string;
+  /** A guard is part of a session only when this holds over its params (a guard set's `when:` applies to each of its entries). */
+  when?: Condition;
+  /** Marks a guard that `when:` may remove. */
+  optional?: boolean;
 }
 
 export interface ExtensionSpec {
@@ -128,7 +140,11 @@ export interface ExtensionSpec {
   events: string[];
 }
 
-/** An agent/v1 file after validation and resolution: every reference has been read and held to the lock. */
+/**
+ * An agent/v1 file after validation and resolution: every reference has been read and held to
+ * the lock. It still holds `{{params...}}` templates and every `when:` entry; a session's view of
+ * it, with templates filled and filtered entries gone, comes from `agentForSession`.
+ */
 export interface ResolvedAgent {
   /** The agent file, when it came from disk. */
   path?: string;

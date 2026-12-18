@@ -84,7 +84,7 @@ An agent file MUST contain exactly one of:
 - `prompt`: the system prompt, inline.
 - `prompt_ref`: a reference (§9) of kind `prompts` or a `file:` reference to the prompt text.
 
-A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtime reads `prompt.md` inside it. `agent/v1` defines no template syntax; a runtime MAY substitute `params` into the prompt, and if it does, it documents how.
+A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtime reads `prompt.md` inside it. The prompt, inline or referenced, is a template: `{{params.<name>}}` in it is filled from the session's params (§5.2).
 
 ## 5. Model
 
@@ -108,7 +108,79 @@ params:
   strict: { type: boolean, default: false }
 ```
 
-The runtime validates supplied values against these schemas before the agent starts. How parameter values reach the prompt, tools or handlers is runtime-defined.
+The runtime validates supplied values against these schemas before the agent starts; a param that is not supplied takes its `default`, and one with no `default` is required. Params reach the agent file itself in two ways, both worked out once when a session is set up: templates (§5.2) fill text with them, and conditions (§5.3) decide which tools, sub-agents, MCP servers, skills and guards the session has. How they reach tool implementations and handlers otherwise is runtime-defined.
+
+### 5.2 Templates
+
+A template is a string with `{{params.<name>}}` holes, the template syntax of `crew/v2` ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §9.1) with `params` as its only root:
+
+```yaml
+params:
+  customer: { type: string }
+  tier: { type: string, enum: [free, gold, platinum], default: free }
+  budget: { type: number, default: 5 }
+prompt: You support {{params.customer}}, a {{params.tier}} customer.
+tools:
+  refund:
+    type: function
+    description: Refund up to {{params.budget}} USD.
+mcp:
+  crm:
+    url: https://crm.example.com/mcp
+    headers: { X-Tier: "{{params.tier}}", Authorization: "Bearer ${secret:CRM_TOKEN}" }
+guards:
+  before_tool_call:
+    - handler: cost-budget
+      with: { max_usd: "{{params.budget}}" }   # stays a number
+```
+
+Templates are filled in exactly these places: the prompt (`prompt`, or the text a `prompt_ref` resolves to), each tool's `description`, each remote MCP server's `headers` values, and the strings anywhere inside a hook's or guard's `with:`. Everywhere else, `{{` is plain text.
+
+- A hole is a dotted path that starts at `params`: `{{params.tier}}`, `{{params.address.city}}`, `{{params.tags.0}}`. It only reads a value; there are no expressions, filters or calls. A path ending in `?` (`{{params.address.zip?}}`) reads as empty when it holds nothing.
+- A `{{ }}` whose path does not start at `params` is not a hole and is kept as written, so prompts can show braces.
+- The second segment MUST name a declared param, or the file fails to load (`unknown-param`). Because every declared param has a value in a session (supplied, or its `default`), a hole that names one always fills; a deeper path that holds nothing, without `?`, fails the session with a params error.
+- A string that is exactly one hole keeps the value's own type, so `with: { max_usd: "{{params.budget}}" }` passes a number. In a longer string, text is as is, nothing is empty, and objects and lists are JSON.
+- A `with:` that holds a template is checked against its handler's schema (§7.2) after it is filled, when the session is set up.
+- A param value MUST NOT supply a `${secret:NAME}` placeholder to an MCP header: placeholders are filled after templates, and only the agent file may name a secret (§10). A runtime refuses the session instead.
+
+### 5.3 Conditions
+
+A `when:` condition makes an entry part of a session only when it holds over that session's params. It may be set on a tool (§6.1, including an agent tool and a `use` entry, whose condition applies to every tool of the set), an MCP server (§6.4), a skill (§6.5) and a guard entry marked `optional: true` (§7.2):
+
+```yaml
+params:
+  tier: { type: string, enum: [free, gold, platinum], default: free }
+  region: { type: string, default: eu }
+tools:
+  refund:
+    type: function
+    description: Refund an order.
+    when: "params.tier in ['gold', 'platinum']"
+skills:
+  - skills://acme/support-basics@1
+  - { ref: skills://acme/priority-desk@2, when: "params.tier != 'free'" }
+mcp:
+  eu_crm:
+    url: https://eu.crm.example.com/mcp
+    when: { all: ["params.region == 'eu'", { path: params.tier, not_in: [free] }] }
+guards:
+  before_tool_call:
+    - handler: ask-on
+      match: { tool: refund }
+      when: "params.tier == 'gold'"
+      optional: true
+```
+
+A condition is the `crew/v2` condition subset ([`WORKFLOW_SPEC.md`](WORKFLOW_SPEC.md) §9.2) over paths that start at `params`, written in one of two ways:
+
+- **A string**: one comparison, `<path> == <value>`, `<path> != <value>`, `<path> in [<values>]` or `<path> not in [<values>]`, where a value is a quoted string (`'gold'` or `"gold"`), a number, `true`, `false` or `null`. Nothing else is accepted: there are no `and`, `or`, parentheses or calls.
+- **A mapping**: `{ path, equals }`, `{ path, in: [...] }`, `{ path, not_in: [...] }`, `{ path, exists: true|false }`, `{ all: [...] }`, `{ any: [...] }` or `{ not: <condition> }`. The conditions inside `all`, `any` and `not` may themselves be strings.
+
+Values compare as JSON: objects and lists structurally, numbers by value, and `true` is not `1`. A path that holds nothing equals nothing and is in no list.
+
+Conditions are decided once, when a session is set up, after its params are validated and defaults applied. An entry whose condition does not hold is not part of that session at all: the harness is not given it, the model never sees it, and calling it is calling a tool that does not exist. Every entry, held or not, is still validated, resolved and recorded in the lock file (§12.3), and a runtime still binds every function tool's implementation when the agent is bound; `when:` changes what a session sees, not what the agent file is.
+
+A guard constrains the agent, so `when:` never removes one by accident: a guard entry with `when:` MUST also say `optional: true`, or the file fails to load (`required-guard`). A guard without `when:` is always part of the session. Hooks cannot block and take no `when:`.
 
 ## 6. Tools, MCP servers and skills
 
@@ -154,6 +226,8 @@ research:
     timeout: 5m
 ```
 
+Any tool entry, including a `use` entry, MAY have `when:` (§5.3); its `description` is a template (§5.2).
+
 An agent tool has exactly one of `ref` and `remote`. `remote` takes the forms `crew/v1` defines for remote agents ([`CREW_SPEC.md`](CREW_SPEC.md) §5): `a2a` with the agent card's `card` URL, `mcp` with a Streamable HTTP `url` and the `tool` that runs the agent, or `http` with a `url` that takes a JSON `input` and answers an `output`; each MAY have `auth.bearer`, `headers` and a `timeout` duration. Each call is a fresh conversation with the remote agent: the model's `prompt` argument is sent and the remote agent's answer is the result. The remote agent's prompt, tools and guards are its owner's; the agent's own `before_tool_call` and `after_tool_call` guards apply to the call as to any tool. A remote endpoint is not a part, so it is not locked.
 
 **Tool set**: pulls in a shared set of tools whole.
@@ -163,7 +237,7 @@ git:
   use: toolsets://acme/git-readonly@1
 ```
 
-A `use` entry MUST NOT have other keys. Its name (`git` above) only identifies the entry; the tools it adds keep the names the set gives them. A tool name that appears both in the agent and in a set, or in two sets, MUST be rejected by the runtime when it expands the sets.
+A `use` entry MUST NOT have other keys than `when:` (§5.3), which applies to every tool of the set. Its name (`git` above) only identifies the entry; the tools it adds keep the names the set gives them. A tool name that appears both in the agent and in a set, or in two sets, MUST be rejected by the runtime when it expands the sets.
 
 ### 6.2 Tool set parts
 
@@ -175,7 +249,7 @@ tools:            # same shape as an agent's `tools`
   git_log: { type: function, description: Show history. }
 ```
 
-A tool set MUST NOT contain `use` entries (sets do not nest) or `agent` tools whose `ref` leaves the set.
+A tool set MUST NOT contain `use` entries (sets do not nest) or `agent` tools whose `ref` leaves the set. A set declares no params, so its tools carry no templates or `when:`; put `when:` on the agent's `use` entry instead (§5.3).
 
 ### 6.3 Guard set parts
 
@@ -188,6 +262,8 @@ guards:           # same shape as an agent's `guards`, without `use` entries
     - handler: ask-on
       match: { tool: "shell.*" }
 ```
+
+A set declares no params, so its entries carry no `when:` or `optional:`; put them on the agent's `use` entry instead (§5.3).
 
 ### 6.4 MCP
 
@@ -214,7 +290,7 @@ mcp:
 | local | `command` (REQUIRED), `args` (string sequence), `env` (string map), `tools` |
 | registered | `ref` (REQUIRED, kind `mcp` or `file:`), `tools` |
 
-A server entry MUST match exactly one form; mixing keys of two forms is an error. `tools`, when present, is an allow-list: the runtime MUST expose only the listed tools of that server, and MUST fail to load the agent if a listed tool does not exist on the server.
+Every form MAY also have `when:` (§5.3), and a remote server's `headers` values are templates (§5.2). A server entry MUST match exactly one form; mixing keys of two forms is an error. `tools`, when present, is an allow-list: the runtime MUST expose only the listed tools of that server, and MUST fail to load the agent if a listed tool does not exist on the server.
 
 Credentials in `headers` and `env` MUST be written as secret placeholders (§10).
 
@@ -230,7 +306,7 @@ server:           # a remote or local server entry, without `ref` or `tools`
 
 ### 6.5 Skills
 
-`skills` is a sequence of references of kind `skills` or `file:` references, each naming one skill.
+`skills` is a sequence of references of kind `skills` or `file:` references, each naming one skill. An item MAY instead be `{ ref, when }`, a skill that is part of a session only when its condition holds (§5.3).
 
 ```yaml
 skills:
@@ -287,8 +363,12 @@ A handler entry has:
 - `handler` (REQUIRED): the name of a handler the runtime registers, `^[a-z0-9][a-z0-9._-]*$`. The name is opaque: it is not a code path, module or URL, and the spec defines no handlers.
 - `with`: a mapping passed to the handler. A handler MAY publish a JSON Schema for its `with:`; when it does, `with` (or `{}` when absent) MUST validate against it.
 - `match`: narrows when the entry runs (§7.3).
+- `when` (guards only): a condition (§5.3) that decides, once per session, whether the guard is part of it. Only allowed with `optional: true`.
+- `optional` (guards only): `true` marks a guard that `when:` may remove.
 
-A guard entry MAY instead be `use: <guard set reference>` with no other keys. It is replaced, in place, by the guard set's entries for the same event. A guard set that has no entries for that event MUST be rejected when the set is expanded. Hook entries cannot `use` a set in `agent/v1`.
+Strings inside `with:` are templates (§5.2).
+
+A guard entry MAY instead be `use: <guard set reference>` with no other keys than `when` and `optional`, which then apply to every guard the set adds. It is replaced, in place, by the guard set's entries for the same event. A guard set that has no entries for that event MUST be rejected when the set is expanded. Hook entries cannot `use` a set in `agent/v1`.
 
 **Unknown handlers are errors.** A runtime MUST refuse to load an agent file that names a handler it has not registered, including handlers inside expanded guard sets. A runtime MAY register a handler for hooks only or for guards only; naming it in the other section MUST be rejected. Validators check handler names against a handler catalogue supplied by the runtime (§12.2).
 
@@ -517,7 +597,7 @@ A runtime MUST NOT log placeholder values after substitution. An agent file name
 
 `spec: agent/v1` names the schema and its major version. Within `agent/v1`, changes are additive only (minor): new optional keys, new reference kinds, new events. A change that would make a valid `agent/v1` file invalid, or change its meaning, requires `agent/v2`.
 
-Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
+Minor additions so far: remote agent tools (`type: agent` with `remote:`, §6.1), added with `crew/v1`; and `{{params...}}` templates (§5.2) and `when:` conditions (§5.3). Templates replace the earlier "a runtime MAY substitute params into the prompt": only `{{params...}}` holes are filled, and any other `{{ }}` keeps its meaning as plain text. Extension manifests (`extension/v1`), tool sets (`toolset/v1`), guard sets (`guardset/v1`), MCP server parts (`mcp/v1`) and handler catalogues (`handlers/v1`) are versioned the same way.
 
 ## 12. Validation and locking
 
@@ -531,8 +611,9 @@ A conforming validator MUST check, for one agent file:
 4. Reference syntax, kind-per-field and `file:` containment and existence (§9).
 5. Every declared extension resolves to a valid manifest; ownership conflicts; each owned block against its schema; unknown top-level keys (§3, §8).
 6. Event names against the core events plus declared extensions' events (§7.1).
-7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2).
+7. When the runtime supplies a handler catalogue: handler names, hook/guard kind and `with:` schemas (§7.2). A `with:` that holds a template is checked when a session fills it instead (§5.2).
 8. Secrets (§10).
+9. Templates and conditions (§5.2, §5.3): each `{{params...}}` hole is a dotted path naming a declared param; each `when:` is a well-formed condition whose paths name declared params; and each guard with `when:` is marked `optional: true`. The text a `prompt_ref` resolves to is checked when it is resolved.
 
 Sub-agent files are agent files in their own right and are validated separately. Guard sets, tool sets and MCP server parts are validated by the runtime when it expands them.
 
@@ -560,6 +641,10 @@ The reference validator reports each problem with a stable code, a JSON Pointer 
 | `handler-with` | `with:` fails the handler's schema. |
 | `literal-secret` | A credential written literally. |
 | `invalid-secret-placeholder` | Malformed or non-secret placeholder. |
+| `interpolation` | A `{{params...}}` hole holds something other than a dotted path. |
+| `unknown-param` | A template or condition reads a param the agent does not declare, or a condition reads something other than `params`. |
+| `condition` | A `when:` string is not one comparison of the allowed forms. |
+| `required-guard` | A guard has `when:` but is not marked `optional: true`. |
 
 `crew/v1` adds codes of its own for crew files ([`CREW_SPEC.md`](CREW_SPEC.md) §15).
 
@@ -582,7 +667,7 @@ A validator run without a catalogue cannot check handler names and MUST say so i
 
 ### 12.3 Lock file
 
-Resolving an agent file's references writes a lock file next to it with the same base name and the extension `.lock` (`config.yaml` → `config.lock`). Same agent file plus same lock file ⇒ same parts.
+Resolving an agent file's references writes a lock file next to it with the same base name and the extension `.lock` (`config.yaml` → `config.lock`). Same agent file plus same lock file ⇒ same parts. The lock records every part the file references, whatever its `when:` (§5.3): params choose among locked parts, never add one.
 
 The lock file is JSON:
 
@@ -626,6 +711,7 @@ A sub-agent file is locked by its content hash in the parent's lock file; its ow
 - **Containment.** `file:` references cannot read outside the agent file's directory, including through symbolic links.
 - **Supply chain.** Registry parts are pinned by version and hash in the lock file and can be pinned inline with `#sha256-`.
 - **Secrets.** Agent files name secrets and never contain them; detection of literal credentials is a safety net, not a guarantee.
+- **Params are data, not code.** Templates and conditions only read and compare values; a param can never run code, name a secret, or remove a guard that is not marked `optional: true`.
 
 ## Appendix A. What we borrowed from Omnigent, and what we did not
 
