@@ -9,6 +9,7 @@ import os
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Literal
 
 from agentspec import Lock, RegistryResolver, serialize_lock
@@ -145,6 +146,8 @@ class AgentOptions:
     knowledge_indexer: KnowledgeIndexer | None = None
     #: Redacts a turn before it is stored, after filled secrets have been replaced by their placeholders.
     redact: Redactor | None = None
+    #: The clock memory retention is checked against. Default: the wall clock.
+    now: Callable[[], datetime] | None = None
 
 
 async def create_agent(
@@ -167,6 +170,7 @@ async def create_agent(
     sessions: SessionStore | None = None,
     knowledge_indexer: KnowledgeIndexer | None = None,
     redact: Redactor | None = None,
+    now: Callable[[], datetime] | None = None,
 ) -> Agent:
     """Load (if given a path), validate and bind an agent to a harness.
 
@@ -192,6 +196,7 @@ async def create_agent(
         sessions=sessions,
         knowledge_indexer=knowledge_indexer,
         redact=redact,
+        now=now,
     )
     definition = (
         source
@@ -457,7 +462,7 @@ class Agent:
             observe=compose_observers(self._observe, recorder.observe),
         )
         resolver, filled = track_secrets(self._options.secrets)
-        sources = SessionSources(definition, self._options.handlers, self._indexes, identity or {}, session_id, policy, resolver)
+        sources = SessionSources(definition, self._options.handlers, self._indexes, identity or {}, session_id, policy, resolver, self._options.now)
         prompt = self._prompt(definition, params)
         if prompt_append:
             prompt = f"{prompt}\n\n{prompt_append}"

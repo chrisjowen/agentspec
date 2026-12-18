@@ -7,8 +7,11 @@ import { HandlerRegistry } from '../src/handlers.ts';
 import { documentGlob } from '../src/load-sources.ts';
 import { lexicalIndexer, passages, rank, words } from '../src/memory/lexical.ts';
 import { FileMemoryProvider, InMemoryMemoryProvider } from '../src/memory/providers.ts';
+import { SessionSources } from '../src/memory/sources.ts';
 import type { MemoryRequest } from '../src/memory/types.ts';
+import { Policy } from '../src/policy.ts';
 import { createAgent } from '../src/runtime.ts';
+import type { MemorySpec, ResolvedAgent } from '../src/types.ts';
 import { tempDir } from './helpers.ts';
 
 const request = (id = 'u1'): MemoryRequest => ({ memory: 'customer', agent: 'desk', scope: { scope: 'user', id }, config: {} });
@@ -63,6 +66,36 @@ for (const [name, make] of [
     });
   });
 }
+
+describe('SessionSources retention', () => {
+  it("checks a memory's retention against the injected clock, not the wall clock", async () => {
+    const fakeNow = () => new Date('2020-06-01T00:00:00.000Z');
+    const dir = tempDir({
+      'config.yaml': ['spec: agent/v1', 'name: desk', 'prompt: Help.', 'memory:', '  customer: { provider: mem, scope: user, retention: 180d }'].join('\n'),
+    });
+    const memory = new InMemoryMemoryProvider({ now: fakeNow });
+    memory.seed('customer', { text: 'Prefers metric units.', scope: { scope: 'user', id: 'u1' } });
+    const model = new ScriptedModel();
+    model.push([{ tool_calls: [{ name: 'recall_customer', args: { query: 'units' } }] }, { text: 'done' }]);
+    const agent = await createAgent(join(dir, 'config.yaml'), { adapter: referenceAdapter(model), handlers: new HandlerRegistry().memory('mem', memory), now: fakeNow });
+    const session = await agent.startSession({ identity: { user: 'u1' } });
+    await session.turn('Which units?');
+    assert.ok(model.seen.some((s) => s.includes('Prefers metric units.')), `expected the recalled fact in what the model saw:\n${model.seen.join('\n---\n')}`);
+  });
+
+  it('clamps a negative limit to zero rather than slicing from the end', async () => {
+    const memory = new InMemoryMemoryProvider();
+    memory.seed('customer', { text: 'Prefers metric units.', scope: { scope: 'user', id: 'u1' } });
+    const handlers = new HandlerRegistry().memory('mem', memory);
+    const memorySpec: MemorySpec = { name: 'customer', provider: 'mem', scope: 'user', read: 'tool', write: 'none', topK: 5, with: {} };
+    const agentDef: ResolvedAgent = { name: 'desk', prompt: 'Help.', params: {}, tools: [], mcp: [], skills: [], hooks: {}, guards: {}, extensions: [], memory: [memorySpec], knowledge: [], events: [] };
+    const policy = new Policy({ hooks: {}, guards: {} }, { id: 's1', agent: 'desk', params: {} }, { handlers });
+    const sources = new SessionSources({ agent: agentDef, handlers, indexes: new Map(), identity: { user: 'u1' }, sessionId: 's1', policy, secrets: () => undefined });
+    const result = await sources.recall(memorySpec, 'units', -5);
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.value, []);
+  });
+});
 
 describe('memories and forget', () => {
   it('shows a user what the agent remembers about them, and forgets it on request', async () => {

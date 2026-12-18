@@ -59,6 +59,8 @@ export interface AgentOptions {
   knowledgeIndexer?: KnowledgeIndexer | undefined;
   /** Redacts a turn before it is stored, after filled secrets have been replaced by their placeholders. */
   redact?: ((turn: TurnRecord) => TurnRecord | Promise<TurnRecord>) | undefined;
+  /** The clock memory retention is checked against. Default: the wall clock. */
+  now?: () => Date;
 }
 
 export interface SessionOptions {
@@ -341,6 +343,7 @@ export class Agent {
       sessionId,
       policy,
       secrets: resolver,
+      ...(this.#options.now ? { now: this.#options.now } : {}),
     });
     let prompt = this.#prompt(definition, params);
     if (options.promptAppend) prompt = `${prompt}\n\n${options.promptAppend}`;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -43,9 +44,18 @@ class TurnRecorder:
                 call["reason"] = decision.reason
             self._calls.append(call)
         elif event.name == "after_tool_call" and event.tool is not None:
-            pending = [c for c in self._calls if c["tool"] == event.tool and c["verdict"] == "allow" and "result" not in c]
+            args = json.dumps(event.data.get("args") or {}, sort_keys=True, default=str)
+            pending = [
+                c
+                for c in self._calls
+                if c["tool"] == event.tool
+                and c.get("mcp") == event.mcp
+                and c["verdict"] == "allow"
+                and "result" not in c
+                and json.dumps(c["args"], sort_keys=True, default=str) == args
+            ]
             if pending:
-                call = pending[-1]
+                call = pending[0]
                 result = event.data.get("result")
                 call["result"] = str(result) if result is not None else ""
                 if event.data.get("is_error") is True:

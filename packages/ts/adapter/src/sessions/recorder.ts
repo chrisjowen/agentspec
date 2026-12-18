@@ -24,7 +24,8 @@ export class TurnRecorder {
       if (decision.reason !== undefined) call.reason = decision.reason;
       this.#calls.push(call);
     } else if (event.name === 'after_tool_call' && event.tool !== undefined) {
-      const call = this.#calls.findLast((c) => c.tool === event.tool && c.verdict === 'allow' && c.result === undefined);
+      const args = JSON.stringify((event.data.args as Record<string, unknown> | undefined) ?? {});
+      const call = this.#calls.find((c) => c.tool === event.tool && c.mcp === event.mcp && c.verdict === 'allow' && c.result === undefined && JSON.stringify(c.args) === args);
       if (call) {
         call.result = String(event.data.result ?? '');
         if (event.data.isError === true) call.isError = true;

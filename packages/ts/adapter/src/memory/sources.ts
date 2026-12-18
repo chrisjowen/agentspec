@@ -49,6 +49,8 @@ export interface SourcesContext {
   sessionId: string;
   policy: Policy;
   secrets: SecretResolver;
+  /** The clock retention is checked against. Default: the wall clock. */
+  now?: () => Date;
 }
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -61,11 +63,13 @@ type Outcome<T> = { ok: true; value: T } | { ok: false; reason: string };
 export class SessionSources {
   readonly #ctx: SourcesContext;
   readonly #scopes = new Map<string, ScopeKey>();
+  readonly #now: () => Date;
   /** Ids of memories written since the last {@link drainWrites}. */
   #written: string[] = [];
 
   constructor(ctx: SourcesContext) {
     this.#ctx = ctx;
+    this.#now = ctx.now ?? (() => new Date());
     for (const memory of ctx.agent.memory) this.#scopes.set(memory.name, scopeKey(memory, ctx.identity, ctx.agent.name, ctx.sessionId));
   }
 
@@ -158,8 +162,9 @@ export class SessionSources {
   /** Recall from one memory: its own scope only, within its retention, through `after_recall`. */
   async recall(memory: MemorySpec, query: string, limit: number): Promise<Outcome<MemoryItem[]>> {
     const request = this.#request(memory);
+    limit = Math.max(0, limit);
     const items = await this.#provider(memory).recall({ ...request, query, limit });
-    const now = Date.now();
+    const now = this.#now().getTime();
     for (const item of items) {
       if (item.scope?.scope !== request.scope.scope || item.scope.id !== request.scope.id) {
         throw new MemoryScopeError(memory.name, `provider "${memory.provider}" returned an item from outside the session's ${request.scope.scope} scope`);
@@ -182,6 +187,7 @@ export class SessionSources {
 
   /** Search one knowledge source through `after_recall`. */
   async search(source: KnowledgeSpec, query: string, limit: number): Promise<Outcome<KnowledgeHit[]>> {
+    limit = Math.max(0, limit);
     const hits =
       source.kind === 'part'
         ? await this.#ctx.indexes.get(source.name)!.search(query, limit)

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import inspect
-import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Generic, TypeVar
 
 from ..adapter import BoundTool
 from ..bindings import SecretResolver, fill_deep
-from ..clock import epoch_ms
+from ..clock import epoch_ms, utc_now
 from ..errors import BindingError, MemoryScopeError
 from ..handlers import HandlerRegistry
 from ..policy import Policy
@@ -119,12 +120,14 @@ class SessionSources:
         session_id: str,
         policy: Policy,
         secrets: SecretResolver,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self._agent = agent
         self._handlers = handlers
         self._indexes = indexes
         self._policy = policy
         self._secrets = secrets
+        self._now = now or utc_now
         self._scopes = {memory.name: scope_key(memory, identity, agent.name, session_id) for memory in agent.memory}
         #: Ids of memories written since the last drain_writes.
         self._written: list[str] = []
@@ -203,8 +206,9 @@ class SessionSources:
     async def recall(self, memory: MemorySpec, query: str, limit: int) -> Outcome[list[MemoryItem]]:
         """Recall from one memory: its own scope only, within its retention, through `after_recall`."""
         request = self._request(memory)
+        limit = max(0, limit)
         items = await self._provider(memory).recall(request, query, limit)
-        now = time.time() * 1000
+        now = self._now().timestamp() * 1000
         for item in items:
             if getattr(item, "scope", None) != request.scope:
                 raise MemoryScopeError(memory.name, f'provider "{memory.provider}" returned an item from outside the session\'s {request.scope.scope} scope')
@@ -226,6 +230,7 @@ class SessionSources:
 
     async def search(self, source: KnowledgeSpec, query: str, limit: int) -> Outcome[list[KnowledgeHit]]:
         """Search one knowledge source through `after_recall`."""
+        limit = max(0, limit)
         if source.kind == "part":
             found = self._indexes[source.name].search(query, limit)
             hits = await found if inspect.isawaitable(found) else found
