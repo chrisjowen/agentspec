@@ -10,7 +10,7 @@ An adapter is a small strategy object. The core has already validated the agent,
 ## The interface
 
 ```ts
-import { assertSupported, deniedMessage, type HarnessAdapter } from '@agentspec/adapter';
+import { assertSupported, deniedMessage, type HarnessAdapter } from '@crewcompose/adapter';
 
 export const myHarness: HarnessAdapter = {
   id: 'my-harness',
@@ -97,7 +97,7 @@ The shared scenarios in `conformance/scenarios` check what each part of the spec
   <TabItem label="TypeScript">
 
 ```ts
-import { runConformance, runCrewConformance } from '@agentspec/adapter/conformance';
+import { runConformance, runCrewConformance } from '@crewcompose/adapter/conformance';
 
 runConformance({ name: 'my-harness', adapter: (script) => myHarnessWithFakeModel(script) });
 runCrewConformance({ name: 'my-harness', adapter: (script) => myHarnessWithFakeModel(script) });
@@ -107,7 +107,7 @@ runCrewConformance({ name: 'my-harness', adapter: (script) => myHarnessWithFakeM
   <TabItem label="Python">
 
 ```python
-from agentspec_adapter.conformance import conformance_test, crew_conformance_test
+from crewcompose_adapter.conformance import conformance_test, crew_conformance_test
 
 test_conformance = conformance_test(lambda script: MyAdapter(model=FakeModel(script)))
 test_crew_conformance = crew_conformance_test(lambda script: MyAdapter(model=FakeModel(script)))

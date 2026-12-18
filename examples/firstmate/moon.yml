@@ -4,14 +4,14 @@
 language: typescript
 layer: application
 tags: [example]
-dependsOn: ['agentspec', 'adapter', 'adapter-claude-agent-sdk']
+dependsOn: ['crewcompose', 'adapter', 'adapter-claude-agent-sdk']
 
 tasks:
   typecheck:
     command: tsc --noEmit
     inputs: ['src/**/*', 'test/**/*', 'tsconfig.json', '/tsconfig.base.json']
   test:
-    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
+    script: node --conditions=crewcompose-source --test "test/**/*.test.ts"
     inputs: ['src/**/*', 'test/**/*', '*.yaml', '*.lock', 'agents/**/*', '/registry/**/*', '/examples/handlers.yaml', '/packages/ts/*/src/**/*', '/playground/src/**/*']
   check:
     command: noop

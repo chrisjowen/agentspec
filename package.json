@@ -1,5 +1,5 @@
 {
-  "name": "agentspec-monorepo",
+  "name": "crewcompose-monorepo",
   "private": true,
   "description": "agent/v1 spec, validator and harness adapters (TypeScript and Python), built with moon",
   "license": "UNLICENSED",

@@ -1,5 +1,5 @@
 {
-  "name": "@agentspec/pattern-committee",
+  "name": "@crewcompose/pattern-committee",
   "version": "0.1.0",
   "private": true,
   "description": "The committee@1 for crew/v1: voters discuss in rounds, then vote",
@@ -10,12 +10,12 @@
   },
   "exports": {
     ".": {
-      "agentspec-source": "./src/index.ts",
+      "crewcompose-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./register": {
-      "agentspec-source": "./src/register.ts",
+      "crewcompose-source": "./src/register.ts",
       "types": "./dist/register.d.ts",
       "default": "./dist/register.js"
     }
@@ -26,13 +26,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "peerDependencies": {
-    "@agentspec/adapter": "0.1.0"
+    "@crewcompose/adapter": "0.1.0"
   },
   "devDependencies": {
-    "@agentspec/adapter": "0.1.0",
-    "agentspec": "0.1.0"
+    "@crewcompose/adapter": "0.1.0",
+    "crewcompose": "0.1.0"
   }
 }

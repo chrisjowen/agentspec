@@ -2,17 +2,17 @@
  * Runs the repository's research crew (examples/research-crew/crew.yaml) on Deep Agents:
  * the lead delegates to the researcher and the writer, which run as deepagents sub-agents.
  *
- *   node --conditions=agentspec-source examples/research-crew.ts          # offline: a scripted fake model
- *   node --conditions=agentspec-source examples/research-crew.ts --live   # a real model through OpenRouter
+ *   node --conditions=crewcompose-source examples/research-crew.ts          # offline: a scripted fake model
+ *   node --conditions=crewcompose-source examples/research-crew.ts --live   # a real model through OpenRouter
  *
  * --live reads OPENROUTER_API_KEY, e.g. `wh-vault run --only OPENROUTER_API_KEY -- node ... --live`.
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createCrew, HandlerRegistry } from '@agentspec/adapter';
-import { ScriptedModel } from '@agentspec/adapter/conformance';
+import { createCrew, HandlerRegistry } from '@crewcompose/adapter';
+import { ScriptedModel } from '@crewcompose/adapter/conformance';
 import { ChatOpenAI } from '@langchain/openai';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { DeepAgentsAdapter } from '../src/index.ts';
 import { ScriptedChatModel } from '../src/testing.ts';
 
@@ -43,7 +43,7 @@ const handlers = new HandlerRegistry()
 const crew = await createCrew(join(ROOT, 'examples/research-crew/crew.yaml'), {
   adapter,
   handlers,
-  registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' }),
+  registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' }),
   memberTools: { researcher: { search_web: (args) => `1. Widget prices 2026 - https://example.com/widgets-2026 (query: ${String(args.q)})` } },
 });
 

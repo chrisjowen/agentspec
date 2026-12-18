@@ -1,12 +1,12 @@
-# @agentspec/adapter-pi
+# @crewcompose/adapter-pi
 
 Runs `agent/v1` agents on the [Pi coding agent](https://github.com/earendil-works/pi) SDK
-(`@earendil-works/pi-coding-agent`). See [`@agentspec/adapter`](../adapter) for how loading,
+(`@earendil-works/pi-coding-agent`). See [`@crewcompose/adapter`](../adapter) for how loading,
 binding, guards and sessions work; this package only maps a session onto `createAgentSession`.
 
 ```ts
-import { createAgent } from '@agentspec/adapter';
-import { PiAdapter } from '@agentspec/adapter-pi';
+import { createAgent } from '@crewcompose/adapter';
+import { PiAdapter } from '@crewcompose/adapter-pi';
 
 const agent = await createAgent('config.yaml', { adapter: new PiAdapter(), tools: { ... } });
 ```
@@ -109,7 +109,7 @@ Pi has no sub-agents, so in an `orchestrator@1` crew the coordinator gives the l
 ## Tests and example
 
 - `test/conformance.test.ts` runs the shared conformance suite through `scriptedPiAdapter`
-  (`@agentspec/adapter-pi/testing`). It uses Pi's own faux provider, answering from the
+  (`@crewcompose/adapter-pi/testing`). It uses Pi's own faux provider, answering from the
   scenario's script, so the whole Pi agent loop runs offline.
 - `test/live.test.ts` runs one tool call through Pi's OpenRouter provider, and is skipped
   unless `OPENROUTER_API_KEY` is set.

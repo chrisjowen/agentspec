@@ -1,4 +1,4 @@
-import type { Lock, PatternInfo } from 'agentspec';
+import type { Lock, PatternInfo } from 'crewcompose';
 import type { MemberSpec } from '../crew/types.ts';
 import type { GateDecision } from '../handlers.ts';
 import type { LimitCap } from '../limits.ts';

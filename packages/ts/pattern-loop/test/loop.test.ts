@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { referenceAdapter, runCrewConformance } from '@agentspec/adapter/conformance';
+import { referenceAdapter, runCrewConformance } from '@crewcompose/adapter/conformance';
 import { meets } from '../src/index.ts';
 
 runCrewConformance({ name: 'reference', adapter: referenceAdapter, patterns: ['loop@1'] });

@@ -17,8 +17,8 @@ describe('loadAgent', () => {
       [
         ['function', 'search_docs', '/tools/search_docs'],
         ['agent', 'run_tests', '/tools/run_tests'],
-        ['function', 'git_log', 'toolsets://agentspec/git-readonly@1'],
-        ['function', 'git_diff', 'toolsets://agentspec/git-readonly@1'],
+        ['function', 'git_log', 'toolsets://crewcompose/git-readonly@1'],
+        ['function', 'git_diff', 'toolsets://crewcompose/git-readonly@1'],
       ],
     );
     const sub = agent.tools.find((t) => t.kind === 'agent');
@@ -33,8 +33,8 @@ describe('loadAgent', () => {
       [
         ['cost-budget', '/guards/before_tool_call/0'],
         ['ask-on', '/guards/before_tool_call/1'],
-        ['ask-on', 'guardsets://agentspec/safe-shell@1'],
-        ['deny-on', 'guardsets://agentspec/safe-shell@1'],
+        ['ask-on', 'guardsets://crewcompose/safe-shell@1'],
+        ['deny-on', 'guardsets://crewcompose/safe-shell@1'],
       ],
     );
     assert.deepEqual(agent.guards.before_tool_call?.[2]?.match, { tool: ['shell.*', 'exec.*'] });
@@ -50,7 +50,7 @@ describe('loadAgent', () => {
       command: 'npx',
       args: ['-y', '@acme/postgres-mcp@3'],
       env: { DATABASE_URL: '${secret:DATABASE_URL}' },
-      ref: 'mcp://agentspec/postgres@3',
+      ref: 'mcp://crewcompose/postgres@3',
       tools: ['query'],
     });
     assert.equal(agent.model?.minContext, 1_000_000);
@@ -121,7 +121,7 @@ describe('helpers', () => {
 
 describe('agent hash', () => {
   it('is the hash of the bytes that were parsed, even when the file changes while references resolve', async () => {
-    const text = 'spec: agent/v1\nname: a\nprompt: Old.\ntools:\n  git:\n    use: toolsets://agentspec/git-readonly@1\n';
+    const text = 'spec: agent/v1\nname: a\nprompt: Old.\ntools:\n  git:\n    use: toolsets://crewcompose/git-readonly@1\n';
     const path = join(tempDir({ 'config.yaml': text }), 'config.yaml');
     let resolved = 0;
     const changing = {

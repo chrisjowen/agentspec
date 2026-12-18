@@ -1,4 +1,4 @@
-import { runConformance, runCrewConformance } from '@agentspec/adapter/conformance';
+import { runConformance, runCrewConformance } from '@crewcompose/adapter/conformance';
 import { scriptedPiAdapter } from '../src/testing.ts';
 
 const textOnly = 'Pi assistant messages carry text only, so a model cannot answer with a file';

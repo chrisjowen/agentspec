@@ -1,4 +1,4 @@
-import { blockOf, parseChoice, type CapabilityRequirement, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@agentspec/adapter';
+import { blockOf, parseChoice, type CapabilityRequirement, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@crewcompose/adapter';
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);

@@ -61,5 +61,5 @@ export function snippet(crew: boolean): string {
     deepagents: `new DeepAgentsAdapter({\n    model: new ChatOpenAI({ model: '${model}', apiKey: process.env.OPENROUTER_API_KEY,\n      configuration: { baseURL: 'https://openrouter.ai/api/v1' } }),\n  })`,
   }[S.harness];
   const fn = crew ? 'createCrew' : 'createAgent';
-  return `import { ${fn}, HandlerRegistry } from '@agentspec/adapter';\nimport { ${h.cls} } from '${h.pkg}';\n\n// on your server: the key never reaches a browser\nconst ${crew ? 'crew' : 'agent'} = await ${fn}('${P().main}', {\n  adapter: ${adapter},\n  handlers, registry,\n});`;
+  return `import { ${fn}, HandlerRegistry } from '@crewcompose/adapter';\nimport { ${h.cls} } from '${h.pkg}';\n\n// on your server: the key never reaches a browser\nconst ${crew ? 'crew' : 'agent'} = await ${fn}('${P().main}', {\n  adapter: ${adapter},\n  handlers, registry,\n});`;
 }

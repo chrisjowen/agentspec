@@ -34,7 +34,7 @@ tools:
     description: Runs the test suite and summarises failures.
     ref: file:./agents/test-runner.yaml
   git:
-    use: toolsets://agentspec/git-readonly@1
+    use: toolsets://crewcompose/git-readonly@1
 
 skills:
   - skills://skillhub/code-review@1.4
@@ -52,16 +52,16 @@ guards:
       with: { max_usd: 5 }
     - handler: ask-on
       match: { tool: "shell.*" }
-    - use: guardsets://agentspec/safe-shell@1
+    - use: guardsets://crewcompose/safe-shell@1
   before_response:
     - handler: redact-pii
 
 metadata:
   title: { en: Pull Request Reviewer, fr: Relecteur de pull requests }
-  owner: { name: agentspec examples, url: https://github.com/chrisjowen/agentspec }
+  owner: { name: Crew Compose examples, url: https://github.com/chrisjowen/crewcompose }
   license: Apache-2.0
   tags: [code-review, github]
-  links: { repository: https://github.com/chrisjowen/agentspec }
+  links: { repository: https://github.com/chrisjowen/crewcompose }
   maturity: stable
   starter_prompts:
     - label: { en: Review a pull request, fr: Relire une pull request }

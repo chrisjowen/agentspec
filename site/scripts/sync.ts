@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const SITE = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = join(SITE, '..');
-const REPO_URL = 'https://github.com/chrisjowen/agentspec/blob/main';
+const REPO_URL = 'https://github.com/chrisjowen/crewcompose/blob/main';
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -87,11 +87,11 @@ function tableUnderHeading(markdown: string, heading: string): string[][] {
 // ---------------------------------------------------------------- adapters
 
 const ADAPTERS = [
-  { id: 'deepagents-ts', harness: 'LangChain Deep Agents', language: 'TypeScript', package: '@agentspec/adapter-deepagents', dir: 'packages/ts/adapter-deepagents', className: 'DeepAgentsAdapter' },
-  { id: 'deepagents-py', harness: 'LangChain Deep Agents', language: 'Python', package: 'agentspec-deepagents', dir: 'packages/py/agentspec-deepagents', className: 'DeepAgentsAdapter' },
-  { id: 'claude-agent-sdk-ts', harness: 'Claude Agent SDK', language: 'TypeScript', package: '@agentspec/adapter-claude-agent-sdk', dir: 'packages/ts/adapter-claude-agent-sdk', className: 'ClaudeAgentSdkAdapter' },
-  { id: 'claude-agent-sdk-py', harness: 'Claude Agent SDK', language: 'Python', package: 'agentspec-claude-agent-sdk', dir: 'packages/py/agentspec-claude-agent-sdk', className: 'ClaudeAgentSdkAdapter' },
-  { id: 'pi-ts', harness: 'Pi coding agent', language: 'TypeScript', package: '@agentspec/adapter-pi', dir: 'packages/ts/adapter-pi', className: 'PiAdapter' },
+  { id: 'deepagents-ts', harness: 'LangChain Deep Agents', language: 'TypeScript', package: '@crewcompose/adapter-deepagents', dir: 'packages/ts/adapter-deepagents', className: 'DeepAgentsAdapter' },
+  { id: 'deepagents-py', harness: 'LangChain Deep Agents', language: 'Python', package: 'crewcompose-deepagents', dir: 'packages/py/crewcompose-deepagents', className: 'DeepAgentsAdapter' },
+  { id: 'claude-agent-sdk-ts', harness: 'Claude Agent SDK', language: 'TypeScript', package: '@crewcompose/adapter-claude-agent-sdk', dir: 'packages/ts/adapter-claude-agent-sdk', className: 'ClaudeAgentSdkAdapter' },
+  { id: 'claude-agent-sdk-py', harness: 'Claude Agent SDK', language: 'Python', package: 'crewcompose-claude-agent-sdk', dir: 'packages/py/crewcompose-claude-agent-sdk', className: 'ClaudeAgentSdkAdapter' },
+  { id: 'pi-ts', harness: 'Pi coding agent', language: 'TypeScript', package: '@crewcompose/adapter-pi', dir: 'packages/ts/adapter-pi', className: 'PiAdapter' },
 ] as const;
 
 const SUPPORT = new Set(['native', 'emulated', 'unsupported']);
@@ -408,7 +408,7 @@ ${schemaSection('handlers/v1', 'schema/handlers.schema.json', 'A runtime’s han
 ${schemaSection('crew/v1', 'schema/crew.schema.json', 'A crew file (`crew.yaml`). See [Crews](/crews/overview/).')}
 ${schemaSection('pattern/v1', 'schema/pattern.schema.json', 'An interaction pattern manifest (`pattern.yaml`). See [Patterns](/crews/patterns/).')}
 ${schemaSection('evals/v1', 'schema/evals.schema.json', 'An eval suite, named from an agent or crew file’s `evals`. See [Evals](/evals/overview/).')}
-${schemaSection('eval-report/v1', 'schema/eval-report.schema.json', 'The JSON report `agentspec eval --report` writes. See [Evals](/evals/overview/#the-report).')}
+${schemaSection('eval-report/v1', 'schema/eval-report.schema.json', 'The JSON report `crewcompose eval --report` writes. See [Evals](/evals/overview/#the-report).')}
 `;
 }
 

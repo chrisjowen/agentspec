@@ -3,14 +3,14 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { BindingError, createAgent, HandlerRegistry } from '@agentspec/adapter';
-import { CONFORMANCE_DIR, ScriptedModel } from '@agentspec/adapter/conformance';
+import { BindingError, createAgent, HandlerRegistry } from '@crewcompose/adapter';
+import { CONFORMANCE_DIR, ScriptedModel } from '@crewcompose/adapter/conformance';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { PiAdapter, thinkingLevel } from '../src/index.ts';
 import { scriptedPiAdapter } from '../src/testing.ts';
 
 function agentFile(yaml: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-pi-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-pi-'));
   writeFileSync(join(dir, 'config.yaml'), yaml);
   return join(dir, 'config.yaml');
 }

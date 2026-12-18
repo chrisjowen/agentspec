@@ -12,7 +12,7 @@ prompt: >-
 # The component library: its tree schema, how to walk a tree, and text fallbacks. Custom
 # components the library's schema accepts (acme.trip-carousel) pass through unchanged.
 ui:
-  library: ui-lib://agentspec/openui@1
+  library: ui-lib://crewcompose/openui@1
   components: [stack, card, text, list, form, button, "acme.*"]
   fallback: text
   max_bytes: 32768

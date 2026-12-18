@@ -1,4 +1,4 @@
-import { isNestedSpec, nestedSpecs } from 'agentspec';
+import { isNestedSpec, nestedSpecs } from 'crewcompose';
 import type { ResolvedCrew } from './types.ts';
 
 type Json = Record<string, unknown>;

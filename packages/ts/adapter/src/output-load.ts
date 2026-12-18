@@ -1,4 +1,4 @@
-import { readOutputSchema, readUiLibrary, type Diagnostic, type Reference, type Resolved } from 'agentspec';
+import { readOutputSchema, readUiLibrary, type Diagnostic, type Reference, type Resolved } from 'crewcompose';
 import type { ExtensionSpec, JsonSchema, OutputSpec } from './types.ts';
 
 type Json = Record<string, unknown>;

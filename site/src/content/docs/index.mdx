@@ -1,5 +1,5 @@
 ---
-title: agentspec
+title: Crew Compose
 description: One harness-neutral config.yaml for an AI agent. Validate it, lock it, and run it on LangChain Deep Agents, the Claude Agent SDK or Pi.
 template: splash
 pagefind: false
@@ -34,7 +34,7 @@ import hero from '../../examples/hero.yaml?raw';
 <section class="as-section">
   <h2>Why a neutral agent config</h2>
   <p class="as-lede">
-    Every harness has its own way to say what an agent is. agentspec gives the definition one home that no harness owns,
+    Every harness has its own way to say what an agent is. Crew Compose gives the definition one home that no harness owns,
     so you can review it, version it and move it.
   </p>
   <dl class="as-rules">
@@ -93,7 +93,7 @@ import hero from '../../examples/hero.yaml?raw';
       <p>The validator reports every problem with a stable code and the exact line and column.</p>
 
 ```sh
-npx agentspec validate config.yaml --handlers handlers.yaml
+npx crewcompose validate config.yaml --handlers handlers.yaml
 ```
 
     </li>
@@ -102,7 +102,7 @@ npx agentspec validate config.yaml --handlers handlers.yaml
       <p>Resolve every prompt, skill, tool set and extension to an exact version, and check the lock in CI.</p>
 
 ```sh
-npx agentspec lock config.yaml --registry registry --check
+npx crewcompose lock config.yaml --registry registry --check
 ```
 
     </li>

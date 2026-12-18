@@ -1,4 +1,4 @@
-import { blockOf, type CrewContext, type GateDecision, type GateVerdict, type HumanRequest, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@agentspec/adapter';
+import { blockOf, type CrewContext, type GateDecision, type GateVerdict, type HumanRequest, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@crewcompose/adapter';
 
 interface HumanBlock {
   body: unknown;

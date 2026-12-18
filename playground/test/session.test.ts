@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { ScriptedModel } from '@agentspec/adapter/conformance';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
-import { ScriptedChatModel } from '@agentspec/adapter-deepagents/testing';
-import { DirectoryRegistry } from 'agentspec';
+import { ScriptedModel } from '@crewcompose/adapter/conformance';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
+import { ScriptedChatModel } from '@crewcompose/adapter-deepagents/testing';
+import { DirectoryRegistry } from 'crewcompose';
 import { liveAdapter, type AdapterFactory } from '../src/harness.ts';
 import { Ledger } from '../src/ledger.ts';
 import { MeteringProxy } from '../src/proxy.ts';
@@ -38,7 +38,7 @@ function playground(options: { adapters?: AdapterFactory; ledger?: Ledger; askTi
   return new Playground({
     proxy,
     ledger: options.ledger ?? new Ledger({ capUsd: 10 }),
-    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' }),
+    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' }),
     handlersPath: join(ROOT, 'examples/handlers.yaml'),
     adapters: options.adapters ?? liveAdapter,
     workRoot: mkdtempSync(join(tmpdir(), 'playground-test-')),
@@ -185,13 +185,13 @@ describe('sessions', () => {
     ]);
     const pg = playground({ adapters: scripted });
     const files = {
-      'config.yaml': 'spec: agent/v1\nname: trip-planner\nprompt: Plan trips.\nextensions: [ui@1]\nui: { library: ui-lib://agentspec/openui@1 }\noutput: { kind: ui }\n',
+      'config.yaml': 'spec: agent/v1\nname: trip-planner\nprompt: Plan trips.\nextensions: [ui@1]\nui: { library: ui-lib://crewcompose/openui@1 }\noutput: { kind: ui }\n',
     };
     const { events } = await run(pg, files, 'config.yaml', 'trips under 500 euros');
     const ui = events.find((e) => e.type === 'ui');
     assert.ok(ui && ui.type === 'ui');
     assert.deepEqual(ui.payload, { component: 'card', props: { title: 'Lisbon: €420' } });
-    assert.equal(ui.library, 'ui-lib://agentspec/openui@1.0.0');
+    assert.equal(ui.library, 'ui-lib://crewcompose/openui@1.0.0');
     assert.equal(ui.fallback, 'Lisbon: €420');
     const reply = events.find((e) => e.type === 'reply');
     assert.deepEqual(reply && reply.type === 'reply' && [reply.status, reply.text], ['ok', 'Lisbon: €420']);

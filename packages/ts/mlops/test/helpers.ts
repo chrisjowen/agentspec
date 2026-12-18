@@ -2,16 +2,16 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HarnessAdapter, TokenUsage } from '@agentspec/adapter';
-import { referenceAdapter, ScriptedModel, type ScriptStep } from '@agentspec/adapter/conformance';
-import { DirectoryRegistry } from 'agentspec';
+import type { HarnessAdapter, TokenUsage } from '@crewcompose/adapter';
+import { referenceAdapter, ScriptedModel, type ScriptStep } from '@crewcompose/adapter/conformance';
+import { DirectoryRegistry } from 'crewcompose';
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../../..');
-export const registry = new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' });
+export const registry = new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' });
 
 /** A temporary directory populated with the given files (path → text). */
 export function tempDir(files: Record<string, string>): string {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-mlops-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-mlops-test-'));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);

@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createWorkflowCrew, FileStateStore, type AgentContext, type GateDecision, type HarnessAdapter, type HumanChannel, type HumanRequest } from '@agentspec/adapter';
-import { DirectoryRegistry } from 'agentspec';
+import { createWorkflowCrew, FileStateStore, type AgentContext, type GateDecision, type HarnessAdapter, type HumanChannel, type HumanRequest } from '@crewcompose/adapter';
+import { DirectoryRegistry } from 'crewcompose';
 import { firstmateHandlers } from '../src/handlers.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const root = resolve(here, '../../..');
 const FAKE_BIN = join(here, 'fake-bin');
-const registry = new DirectoryRegistry(join(root, 'registry'), { defaultRegistry: 'agentspec' });
+const registry = new DirectoryRegistry(join(root, 'registry'), { defaultRegistry: 'crewcompose' });
 
 /** A harness whose worker writes a file in its worktree, and whose mate writes a one-line brief. */
 function harness(seen: AgentContext[]) {

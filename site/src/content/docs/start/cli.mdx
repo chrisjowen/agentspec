@@ -1,11 +1,11 @@
 ---
 title: The validator and CLI
-description: Validate agent files, resolve their references into a lock file and run their evals with the agentspec CLI, in TypeScript or Python, from a terminal, CI or your own code.
+description: Validate agent files, resolve their references into a lock file and run their evals with the Crew Compose CLI, in TypeScript or Python, from a terminal, CI or your own code.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-The `agentspec` package is the reference validator and lock-file resolver. It ships as a TypeScript library with the `agentspec` CLI, and as a Python port (`agentspec-py`) with the same checks, diagnostics, flags, exit codes and byte-identical lock files.
+The `crewcompose` package is the reference validator and lock-file resolver. It ships as a TypeScript library with the `crewcompose` CLI, and as a Python port (`crewcompose-py`) with the same checks, diagnostics, flags, exit codes and byte-identical lock files.
 
 ## Install
 
@@ -16,8 +16,8 @@ The packages are not published yet. From a checkout of the repository:
 
 ```sh
 npm install                       # Node.js 22.18 or later
-npx moon run agentspec:build
-npx agentspec --help
+npx moon run crewcompose:build
+npx crewcompose --help
 ```
 
   </TabItem>
@@ -25,22 +25,24 @@ npx agentspec --help
 
 ```sh
 uv sync --all-packages            # Python 3.11 or later
-uv run agentspec-py --help
+uv run crewcompose-py --help
 ```
 
   </TabItem>
 </Tabs>
 
+Crew Compose was called agentspec until December 2026; for one release the CLI still answers to `agentspec` and `agentspec-py` as well.
+
 ## Commands
 
 ```text
-agentspec validate <config.yaml | crew.yaml | evals.yaml>... [options]
-agentspec lock <config.yaml | crew.yaml> [options] [--check | --update] [--evals]
-agentspec eval <config.yaml | crew.yaml> [eval options]
-agentspec secrets <config.yaml | crew.yaml> [options]
+crewcompose validate <config.yaml | crew.yaml | evals.yaml>... [options]
+crewcompose lock <config.yaml | crew.yaml> [options] [--check | --update] [--evals]
+crewcompose eval <config.yaml | crew.yaml> [eval options]
+crewcompose secrets <config.yaml | crew.yaml> [options]
 ```
 
-`validate` checks one or more agent, crew or [eval suite](/evals/overview/) files. `lock` resolves one file's references and writes its lock file next to it (`config.yaml` locks into `config.lock`, `crew.yaml` into `crew.lock`); with `--evals` it locks the file's eval suites into `config.evals.lock` instead. `eval` runs the eval suites a file names; it needs the adapter core, `@agentspec/adapter`, and has [options of its own](/evals/overview/#running-evals). `secrets` prints the secrets and environment values one agent or crew needs; see [below](#agentspec-secrets).
+`validate` checks one or more agent, crew or [eval suite](/evals/overview/) files. `lock` resolves one file's references and writes its lock file next to it (`config.yaml` locks into `config.lock`, `crew.yaml` into `crew.lock`); with `--evals` it locks the file's eval suites into `config.evals.lock` instead. `eval` runs the eval suites a file names; it needs the adapter core, `@crewcompose/adapter`, and has [options of its own](/evals/overview/#running-evals). `secrets` prints the secrets and environment values one agent or crew needs; see [below](#crewcompose-secrets).
 
 | Option | Meaning |
 | --- | --- |
@@ -73,13 +75,13 @@ note: handler names were not checked; pass --handlers to check them
 
 The codes are stable, so CI scripts and editors can match on them. [Validation](/spec/validation/#diagnostic-codes) lists every code.
 
-## `agentspec secrets`
+## `crewcompose secrets`
 
 `secrets` prints the *effective set* of one agent or crew file: every secret and environment value a host must provision to run it, whether each is required, optional or has a default, and the parts that use it. For a crew, the set includes every local member's agent file and their sub-agents, each user named through the member that brings it in.
 
 ```sh
-npx agentspec secrets examples/support-desk/config.yaml \
-  --registry registry --default-registry agentspec --handlers examples/handlers.yaml
+npx crewcompose secrets examples/support-desk/config.yaml \
+  --registry registry --default-registry crewcompose --handlers examples/handlers.yaml
 ```
 
 ```text
@@ -96,18 +98,18 @@ When a file has no [`secrets` block](/spec/secrets/#declaring-secrets), the set 
 Validate every agent, fail the build when a lock file is stale, and run each agent's evals:
 
 ```sh
-npx agentspec validate agents/*/config.yaml \
-  --registry registry --default-registry agentspec \
+npx crewcompose validate agents/*/config.yaml \
+  --registry registry --default-registry crewcompose \
   --handlers handlers.yaml
 for c in agents/*/config.yaml; do
-  npx agentspec lock "$c" --registry registry --default-registry agentspec --check || exit 1
-  npx agentspec eval "$c" --registry registry --default-registry agentspec --junit "$c.junit.xml" || exit 1
+  npx crewcompose lock "$c" --registry registry --default-registry crewcompose --check || exit 1
+  npx crewcompose eval "$c" --registry registry --default-registry crewcompose --junit "$c.junit.xml" || exit 1
 done
 ```
 
 [Evals in CI](/evals/overview/#in-ci) has more on running evals offline and against real models.
 
-This repository validates and lock-checks its own examples in the `agentspec:validate-examples` and `agentspec:lock-check` moon tasks.
+This repository validates and lock-checks its own examples in the `crewcompose:validate-examples` and `crewcompose:lock-check` moon tasks.
 
 ## In your editor
 
@@ -128,9 +130,9 @@ The schema checks shape only. Rules it cannot express, such as extension ownersh
   <TabItem label="TypeScript">
 
 ```ts
-import { DirectoryRegistry, createLock, serializeLock, validateFile } from 'agentspec';
+import { DirectoryRegistry, createLock, serializeLock, validateFile } from 'crewcompose';
 
-const registry = new DirectoryRegistry('registry', { defaultRegistry: 'agentspec' });
+const registry = new DirectoryRegistry('registry', { defaultRegistry: 'crewcompose' });
 const result = await validateFile('examples/persona/config.yaml', { registry });
 if (!result.valid) console.error(result.diagnostics);
 ```
@@ -139,9 +141,9 @@ if (!result.valid) console.error(result.diagnostics);
   <TabItem label="Python">
 
 ```python
-from agentspec import DirectoryRegistry, validate_file
+from crewcompose import DirectoryRegistry, validate_file
 
-registry = DirectoryRegistry("registry", default_registry="agentspec")
+registry = DirectoryRegistry("registry", default_registry="crewcompose")
 result = validate_file("examples/persona/config.yaml", registry=registry)
 if not result.valid:
     for d in result.diagnostics:

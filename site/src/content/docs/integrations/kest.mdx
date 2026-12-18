@@ -1,18 +1,18 @@
 ---
 title: Kest guards and lineage
-description: An optional kest guard, hook and gate decider that check agentspec events against Kest's Rego or Cedar policies and sign every action into a Kest lineage, an Ed25519-signed Merkle DAG passport a crew run's members share.
+description: An optional kest guard, hook and gate decider that check Crew Compose events against Kest's Rego or Cedar policies and sign every action into a Kest lineage, an Ed25519-signed Merkle DAG passport a crew run's members share.
 ---
 
-[Kest](https://github.com/eterna2/kest) is a Python library for zero-trust execution lineage: policy engines (Rego and Cedar, in process), trust scores that only go down, taint tracking, and an Ed25519-signed Merkle DAG "passport" of everything that ran, carried across services in OpenTelemetry baggage. agentspec can use it as an optional guard.
+[Kest](https://github.com/eterna2/kest) is a Python library for zero-trust execution lineage: policy engines (Rego and Cedar, in process), trust scores that only go down, taint tracking, and an Ed25519-signed Merkle DAG "passport" of everything that ran, carried across services in OpenTelemetry baggage. Crew Compose can use it as an optional guard.
 
 :::caution[Optional, and installed separately]
-Kest is licensed under the [PolyForm Shield License 1.0.0](https://polyformproject.org/licenses/shield/1.0.0/), not an open source licence, so agentspec does not bundle it or depend on it. Check its terms suit you, then install it yourself:
+Kest is licensed under the [PolyForm Shield License 1.0.0](https://polyformproject.org/licenses/shield/1.0.0/), not an open source licence, so Crew Compose does not bundle it or depend on it. Check its terms suit you, then install it yourself:
 
 ```sh
-pip install "agentspec-kest[kest]"     # the handlers and the sidecar, with kest[rego,cedar]
+pip install "crewcompose-kest[kest]"     # the handlers and the sidecar, with kest[rego,cedar]
 ```
 
-Without Kest the handlers refuse to start and say how to install it. Nothing else in agentspec changes.
+Without Kest the handlers refuse to start and say how to install it. Nothing else in Crew Compose changes.
 :::
 
 ## What you get
@@ -23,10 +23,10 @@ Without Kest the handlers refuse to start and say how to install it. Nothing els
 | `kest` hook | `after_tool_call`, `after_message`, `after_command`, any hook event | Signs the event into the run's lineage: a Kest audit entry chained to the previous one, carrying its taints and trust score and hashes of its input and output. |
 | `kest` gate decider | crew/v2 gates (`by: [handler:kest, ...]`) | Evaluates the gate's `with.policy`: a deny denies the gate; an allow passes it on to the next decider, or approves with `on_allow: approve`. |
 | `kest@1` extension | an agent file's `kest:` block | Who signs (identity), with which key (by secret name), the initial trust and the taint rules. |
-| `agentspec-kest` (Python) | `packages/py/agentspec-kest` | `Kest`, `register_kest(registry, kest)`, and the sidecar. |
-| `@agentspec/kest` (TypeScript) | `packages/ts/kest` | `registerKest(registry, { url })`: the same handlers, served by the sidecar. |
+| `crewcompose-kest` (Python) | `packages/py/crewcompose-kest` | `Kest`, `register_kest(registry, kest)`, and the sidecar. |
+| `@crewcompose/kest` (TypeScript) | `packages/ts/kest` | `registerKest(registry, { url })`: the same handlers, served by the sidecar. |
 
-A guard that cannot run (Kest missing, a policy that does not load, the sidecar down) throws, and agentspec treats that as `deny`: checks fail closed.
+A guard that cannot run (Kest missing, a policy that does not load, the sidecar down) throws, and Crew Compose treats that as `deny`: checks fail closed.
 
 ## The settings
 
@@ -76,7 +76,7 @@ The context is Kest's own shape, with the flat keys its engines read alongside:
 The object is the tool, the command line, the gate or the message's recipient. Rego policies are queried at `data.<package>.allow`; a policy may also define `reason` (a string) or `reasons` (a set of strings), which become the denial's reason. Cedar policies are asked whether `Workload::"<principal>"` may `Action::"execute"` on `Resource::"<object id>"`, with the context above.
 
 ```text
-package agentspec.commands
+package crewcompose.commands
 
 import rego.v1
 
@@ -98,7 +98,7 @@ Policy references are `file:` references and resolve against the file that names
 
 ## A guarded crew
 
-[`examples/kest-crew`](https://github.com/chrisjowen/agentspec/tree/main/examples/kest-crew) is an ops desk: the lead reads the web and hands work to an operator with a shell.
+[`examples/kest-crew`](https://github.com/chrisjowen/crewcompose/tree/main/examples/kest-crew) is an ops desk: the lead reads the web and hands work to an operator with a shell.
 
 ```yaml base=examples/kest-crew
 # yaml-language-server: $schema=../../schema/crew.schema.json
@@ -125,8 +125,8 @@ You can run this crew in the [playground](/playground/?example=kest): ask for a 
 ## In Python
 
 ```python
-from agentspec_adapter import HandlerRegistry, create_crew
-from agentspec_kest import Kest, kest_applier, load_settings, register_kest
+from crewcompose_adapter import HandlerRegistry, create_crew
+from crewcompose_kest import Kest, kest_applier, load_settings, register_kest
 
 kest = Kest(load_settings("examples/kest-crew/agents/lead.yaml")).bind("examples/kest-crew/crew.yaml")
 handlers = register_kest(HandlerRegistry(), kest)
@@ -143,13 +143,13 @@ kest.baggage_header(run_id)                # a W3C baggage header, for a remote 
 The TypeScript adapters reach Kest through a small local sidecar with the same handler names:
 
 ```sh
-KEST_SIGNING_KEY=... agentspec-kest serve --settings examples/kest-crew/agents/lead.yaml \
+KEST_SIGNING_KEY=... crewcompose-kest serve --settings examples/kest-crew/agents/lead.yaml \
   --bind examples/kest-crew/crew.yaml --port 8787        # listens on 127.0.0.1
 ```
 
 ```ts
-import { HandlerRegistry, createCrew } from '@agentspec/adapter';
-import { kestApplier, registerKest } from '@agentspec/kest';
+import { HandlerRegistry, createCrew } from '@crewcompose/adapter';
+import { kestApplier, registerKest } from '@crewcompose/kest';
 
 const handlers = new HandlerRegistry();
 const kest = registerKest(handlers, { url: 'http://127.0.0.1:8787' });

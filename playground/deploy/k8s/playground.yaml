@@ -1,4 +1,4 @@
-# The playground runner, beside the site in the agentspec-site namespace (site/deploy/k8s/site.yaml
+# The playground runner, beside the site in the crewcompose-site namespace (site/deploy/k8s/site.yaml
 # creates the namespace and routes /api/playground here). One pod: the API, the metering proxy
 # and the harness sessions. IMAGE is replaced with the imported image tag when deployed.
 # Needs the Secret playground-secrets (playground/deploy/scripts/secrets-from-vault.sh).
@@ -6,7 +6,7 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: playground-data
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   accessModes: [ReadWriteOnce]
   storageClassName: local-path
@@ -16,15 +16,15 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: playground
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   replicas: 1
   revisionHistoryLimit: 3
   # One pod owns the daily ledger's volume, so the old pod stops before the new one starts.
   strategy: { type: Recreate }
-  selector: { matchLabels: { app: agentspec-playground } }
+  selector: { matchLabels: { app: crewcompose-playground } }
   template:
-    metadata: { labels: { app: agentspec-playground } }
+    metadata: { labels: { app: crewcompose-playground } }
     spec:
       automountServiceAccountToken: false
       securityContext: { runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
@@ -56,18 +56,18 @@ apiVersion: v1
 kind: Service
 metadata:
   name: playground
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
-  selector: { app: agentspec-playground }
+  selector: { app: crewcompose-playground }
   ports: [{ name: http, port: 80, targetPort: http }]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: playground-from-traefik
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
-  podSelector: { matchLabels: { app: agentspec-playground } }
+  podSelector: { matchLabels: { app: crewcompose-playground } }
   policyTypes: [Ingress]
   ingress:
     - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
@@ -79,9 +79,9 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: playground-egress
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
-  podSelector: { matchLabels: { app: agentspec-playground } }
+  podSelector: { matchLabels: { app: crewcompose-playground } }
   policyTypes: [Egress]
   egress:
     - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { k8s-app: kube-dns } } }]

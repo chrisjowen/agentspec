@@ -1,0 +1,1005 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:crewcompose:schema:agent:v1",
+  "title": "crewcompose agent/v1",
+  "description": "A declarative, harness-neutral agent definition (config.yaml). See SPEC.md. Plain JSON Schema cannot express every rule (extension-owned keys, handler names, file containment, literal secrets); the reference validator enforces the rest.",
+  "type": "object",
+  "required": ["spec", "name"],
+  "properties": {
+    "spec": {
+      "description": "Schema id and major version of this document.",
+      "const": "agent/v1"
+    },
+    "name": {
+      "description": "Stable agent id.",
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+    },
+    "version": {
+      "description": "Semantic version of this agent definition.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
+    "description": {
+      "type": "string"
+    },
+    "extensions": {
+      "description": "Extensions this agent uses. Each declared extension may own extra top-level blocks and add hook/guard events.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/extRef" }
+    },
+    "prompt": {
+      "description": "Inline system prompt. Exactly one of prompt or prompt_ref.",
+      "type": "string",
+      "minLength": 1
+    },
+    "prompt_ref": {
+      "description": "Reference to the system prompt. Exactly one of prompt or prompt_ref.",
+      "$ref": "#/$defs/promptRef"
+    },
+    "model": { "$ref": "#/$defs/model" },
+    "io": { "$ref": "#/$defs/io" },
+    "params": {
+      "description": "Typed inputs supplied when the agent is instantiated. Each value is a JSON Schema.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/identifier" },
+      "additionalProperties": { "$ref": "https://json-schema.org/draft/2020-12/schema" }
+    },
+    "tools": { "$ref": "#/$defs/tools" },
+    "mcp": { "$ref": "#/$defs/mcp" },
+    "skills": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/skill" }
+    },
+    "hooks": { "$ref": "#/$defs/hooks" },
+    "guards": { "$ref": "#/$defs/guards" },
+    "memory": { "$ref": "#/$defs/memory" },
+    "knowledge": { "$ref": "#/$defs/knowledge" },
+    "session": { "$ref": "#/$defs/session" },
+    "metadata": { "$ref": "#/$defs/metadata" },
+    "evals": { "$ref": "#/$defs/evals" },
+    "limits": { "$ref": "#/$defs/limits" },
+    "output": { "$ref": "#/$defs/output" },
+    "workspace": { "$ref": "#/$defs/workspace" },
+    "secrets": { "$ref": "#/$defs/secrets" },
+    "environment": { "$ref": "#/$defs/environment" }
+  },
+  "patternProperties": {
+    "^[a-z][a-z0-9_]*$": {
+      "description": "Extension block. Allowed only when a declared extension owns this key; the reference validator enforces ownership and validates the block against the extension's schema."
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    { "not": { "required": ["prompt", "prompt_ref"] } },
+    { "anyOf": [{ "required": ["prompt"] }, { "required": ["prompt_ref"] }] }
+  ],
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+    },
+    "fileRef": {
+      "description": "file:<relative path>, resolved from the config's directory; must not escape it.",
+      "type": "string",
+      "pattern": "^file:(?![/\\\\~])(?![A-Za-z]:)[^\\s#?]+$"
+    },
+    "extRef": {
+      "description": "ext://<registry>/<name>[@<version>][#sha256-<hex>], a bare <name>[@<version>] resolved against the runtime's default registry, or file:<path>.",
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^ext://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "pattern": "^[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "promptRef": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^prompts://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "skillRef": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^skills://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "skill": {
+      "description": "A skill reference, or { ref, when } for a skill that is part of the session only when its condition holds.",
+      "anyOf": [
+        { "$ref": "#/$defs/skillRef" },
+        {
+          "type": "object",
+          "required": ["ref", "when"],
+          "properties": {
+            "ref": { "$ref": "#/$defs/skillRef" },
+            "when": { "$ref": "#/$defs/condition" }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "toolsetRef": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^toolsets://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "guardsetRef": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^guardsets://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "mcpRef": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^mcp://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "knowledgeRef": {
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^knowledge://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "schemaRef": {
+      "description": "schemas://<registry>/<name>[@<version>][#sha256-<hex>] or file:<path>: a JSON Schema document.",
+      "type": "string",
+      "anyOf": [
+        { "pattern": "^schemas://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" },
+        { "$ref": "#/$defs/fileRef" }
+      ]
+    },
+    "output": {
+      "description": "The shape of every answer: typed JSON matching a schema (kind json), or a component tree from the library the ui@1 block declares (kind ui). The runtime validates each answer, retries on a mismatch and fails the turn closed.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "description": "json (the default): a value matching schema or schema_ref. ui: a component tree from ui.library (requires the ui@1 extension).",
+          "enum": ["json", "ui"]
+        },
+        "schema": {
+          "description": "Inline JSON Schema (draft 2020-12) of the answer. kind json only; exactly one of schema and schema_ref.",
+          "$ref": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "schema_ref": {
+          "description": "The answer's JSON Schema by reference. kind json only; exactly one of schema and schema_ref.",
+          "$ref": "#/$defs/schemaRef"
+        },
+        "text": {
+          "description": "kind json only: a JSON Pointer to the string field used as the answer's text (transcript and fallback).",
+          "type": "string",
+          "pattern": "^(/([^~/]|~[01])*)*$"
+        },
+        "require": {
+          "description": "Whether every answer must carry the output. false lets the model answer in plain text instead. Default true.",
+          "type": "boolean"
+        },
+        "on_invalid": {
+          "description": "What the runtime does with an answer that does not validate.",
+          "type": "object",
+          "properties": {
+            "retries": {
+              "description": "How many times the model is asked again, with the validation errors, before the turn fails with output-invalid. Default 1.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "model": {
+      "description": "Model preferences only. Never a provider, endpoint or credential.",
+      "type": "object",
+      "properties": {
+        "prefer": {
+          "description": "Model families in order of preference. The runtime maps them to what it can serve.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "reasoning": {
+          "enum": ["low", "medium", "high", "xhigh"]
+        },
+        "min_context": {
+          "description": "Smallest acceptable context window in tokens, e.g. 200k, 1m or 128000.",
+          "$ref": "#/$defs/tokenCount"
+        },
+        "fallback": {
+          "description": "Runtime switching when the model fails during a session: the first rule whose on holds the error class applies.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/fallbackRule" }
+        },
+        "context": { "$ref": "#/$defs/contextPolicy" }
+      },
+      "additionalProperties": false
+    },
+    "tokenCount": {
+      "description": "A token count, e.g. 200k, 1m or 128000.",
+      "anyOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "^[1-9][0-9]*[kKmM]?$" }
+      ]
+    },
+    "family": { "type": "string", "minLength": 1 },
+    "errorClass": {
+      "description": "A model failure class adapters map provider errors onto.",
+      "enum": ["unavailable", "overloaded", "rate_limited", "context_exceeded", "refused", "timeout", "invalid_output"]
+    },
+    "fallbackRule": {
+      "type": "object",
+      "required": ["on", "to"],
+      "properties": {
+        "on": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/errorClass" } },
+        "to": {
+          "description": "Families to switch to, in order. Empty: fail the turn without switching.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/family" }
+        },
+        "after": { "description": "Retries of the current model before switching.", "type": "integer", "minimum": 0 },
+        "reasoning": { "enum": ["low", "medium", "high", "xhigh"] },
+        "min_context": { "$ref": "#/$defs/tokenCount" }
+      },
+      "additionalProperties": false
+    },
+    "contextPolicy": {
+      "description": "What happens when the conversation nears the active model's context window.",
+      "type": "object",
+      "required": ["strategy"],
+      "properties": {
+        "strategy": { "enum": ["compact", "truncate", "fail"] },
+        "at": {
+          "description": "Threshold: a share of the active model's window (80%) or a token count. Default 80%.",
+          "anyOf": [
+            { "type": "string", "pattern": "^(100|[1-9][0-9]?)%$" },
+            { "$ref": "#/$defs/tokenCount" }
+          ]
+        },
+        "keep": {
+          "type": "object",
+          "properties": {
+            "first_turns": { "type": "integer", "minimum": 0 },
+            "last_turns": { "type": "integer", "minimum": 0 },
+            "tools": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/identifier" } }
+          },
+          "additionalProperties": false
+        },
+        "summarizer": {
+          "description": "Who writes the summary: a model preference, or a summariser the runtime registers by name.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["prefer"],
+              "properties": { "prefer": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/family" } } },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": ["handler"],
+              "properties": {
+                "handler": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                "with": { "type": "object" }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "max_compactions": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false,
+      "if": { "properties": { "strategy": { "not": { "const": "compact" } } } },
+      "then": { "not": { "anyOf": [{ "required": ["summarizer"] }, { "required": ["max_compactions"] }] } }
+    },
+    "limits": {
+      "description": "Bounds on one session of the agent. Undeclared limits are unbounded.",
+      "type": "object",
+      "properties": {
+        "max_turns": { "description": "User turns per session.", "type": "integer", "minimum": 1 },
+        "max_steps": { "description": "Model calls within one turn, including retries and fallback calls.", "type": "integer", "minimum": 1 },
+        "max_tool_calls": { "description": "Tool calls per session, across all tools, counted when the model asks for them.", "type": "integer", "minimum": 1 },
+        "tokens": {
+          "description": "Provider-reported tokens per session.",
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "input": { "$ref": "#/$defs/tokenCount" },
+            "output": { "$ref": "#/$defs/tokenCount" },
+            "total": { "$ref": "#/$defs/tokenCount" }
+          },
+          "additionalProperties": false
+        },
+        "timeout": { "description": "Wall-clock time per session.", "$ref": "#/$defs/duration" },
+        "turn_timeout": { "description": "Wall-clock time per turn.", "$ref": "#/$defs/duration" },
+        "budget_usd": { "description": "Model spend per session, in USD. Needs the adapter's cost_reporting.", "type": "number", "exclusiveMinimum": 0 },
+        "on_exceeded": { "description": "What a tripped limit ends: the turn (default) or the session.", "enum": ["end_turn", "end_session"] }
+      },
+      "additionalProperties": false
+    },
+    "io": {
+      "description": "What a session accepts and produces: text, image, audio, video and other files. Absent means text in, text out.",
+      "type": "object",
+      "properties": {
+        "input": { "$ref": "#/$defs/ioDirection" },
+        "output": { "$ref": "#/$defs/ioDirection" }
+      },
+      "additionalProperties": false
+    },
+    "ioDirection": {
+      "description": "The modalities one direction carries. A modality that is absent or false is not carried; text defaults to true.",
+      "type": "object",
+      "properties": {
+        "text": { "type": "boolean" },
+        "image": { "$ref": "#/$defs/modality" },
+        "audio": { "$ref": "#/$defs/modality" },
+        "video": { "$ref": "#/$defs/modality" },
+        "file": { "$ref": "#/$defs/modality" }
+      },
+      "additionalProperties": false
+    },
+    "modality": {
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "properties": {
+            "types": {
+              "description": "Media type patterns this modality accepts, e.g. image/png or audio/*.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/mediaPattern" }
+            },
+            "max_bytes": {
+              "description": "Largest part, in bytes: an integer or 512kb, 10mb, 1gb (decimal units).",
+              "anyOf": [
+                { "type": "integer", "minimum": 1 },
+                { "type": "string", "pattern": "^[1-9][0-9]*([kKmMgG][bB]|[bB])$" }
+              ]
+            },
+            "max_parts": {
+              "description": "Most parts of this modality in one message.",
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "mediaPattern": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$"
+    },
+    "jsonSchema": {
+      "$ref": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "tools": {
+      "description": "Named tools. A function tool is implemented by the runtime or client, an agent tool is a sub-agent defined by reference (ref) or a remote agent reached over a protocol (remote), and a use entry pulls in a tool set whole.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/identifier" },
+      "additionalProperties": { "$ref": "#/$defs/tool" }
+    },
+    "tool": {
+      "type": "object",
+      "if": { "required": ["use"] },
+      "then": {
+        "properties": {
+          "use": { "$ref": "#/$defs/toolsetRef" },
+          "when": { "$ref": "#/$defs/condition" }
+        },
+        "additionalProperties": false
+      },
+      "else": {
+        "required": ["type"],
+        "properties": {
+          "type": { "enum": ["function", "agent"] }
+        },
+        "allOf": [
+          {
+            "if": { "required": ["type"], "properties": { "type": { "const": "function" } } },
+            "then": {
+              "required": ["description"],
+              "properties": {
+                "type": true,
+                "description": { "type": "string", "minLength": 1 },
+                "parameters": { "$ref": "#/$defs/jsonSchema" },
+                "when": { "$ref": "#/$defs/condition" }
+              },
+              "additionalProperties": false
+            }
+          },
+          {
+            "if": { "required": ["type"], "properties": { "type": { "const": "agent" } } },
+            "then": {
+              "properties": {
+                "type": true,
+                "description": { "type": "string" },
+                "ref": { "$ref": "#/$defs/fileRef" },
+                "remote": { "$ref": "#/$defs/remoteAgent" },
+                "when": { "$ref": "#/$defs/condition" }
+              },
+              "additionalProperties": false,
+              "if": { "required": ["remote"] },
+              "then": {
+                "required": ["description"],
+                "properties": { "description": { "minLength": 1 } }
+              },
+              "else": { "required": ["ref"] }
+            }
+          }
+        ]
+      }
+    },
+    "remoteAgent": {
+      "description": "An agent someone else runs, reached over a protocol: a2a (an agent card), mcp (one tool of an MCP server) or http (JSON request and response). Credentials appear only as ${secret:NAME} placeholders.",
+      "type": "object",
+      "required": ["protocol"],
+      "properties": {
+        "protocol": { "enum": ["a2a", "mcp", "http"] }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["protocol"], "properties": { "protocol": { "const": "a2a" } } },
+          "then": {
+            "required": ["card"],
+            "properties": {
+              "protocol": true,
+              "card": { "description": "URL of the agent card, e.g. https://agents.example.com/.well-known/agent-card.json.", "$ref": "#/$defs/httpUrl" },
+              "auth": { "$ref": "#/$defs/remoteAuth" },
+              "headers": { "$ref": "#/$defs/secretMap" },
+              "timeout": { "$ref": "#/$defs/duration" }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": { "required": ["protocol"], "properties": { "protocol": { "const": "mcp" } } },
+          "then": {
+            "required": ["url", "tool"],
+            "properties": {
+              "protocol": true,
+              "url": { "description": "Streamable HTTP endpoint of the MCP server.", "$ref": "#/$defs/httpUrl" },
+              "tool": { "description": "The server's tool that runs the agent.", "type": "string", "minLength": 1 },
+              "auth": { "$ref": "#/$defs/remoteAuth" },
+              "headers": { "$ref": "#/$defs/secretMap" },
+              "timeout": { "$ref": "#/$defs/duration" }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "if": { "required": ["protocol"], "properties": { "protocol": { "const": "http" } } },
+          "then": {
+            "required": ["url"],
+            "properties": {
+              "protocol": true,
+              "url": { "description": "Endpoint that takes a JSON POST of { input, context_id } and answers { output } or plain text.", "$ref": "#/$defs/httpUrl" },
+              "auth": { "$ref": "#/$defs/remoteAuth" },
+              "headers": { "$ref": "#/$defs/secretMap" },
+              "timeout": { "$ref": "#/$defs/duration" }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    },
+    "remoteAuth": {
+      "description": "How to authenticate to the remote agent. bearer is sent as Authorization: Bearer <value> and must be a ${secret:NAME} placeholder.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "bearer": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "httpUrl": {
+      "type": "string",
+      "pattern": "^https?://[^\\s]+$"
+    },
+    "duration": {
+      "description": "A duration such as 500ms, 30s, 15m or 2h.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+    },
+    "secretMap": {
+      "description": "String values. Secrets appear only as ${secret:NAME} placeholders.",
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "mcp": {
+      "description": "Named MCP servers: remote (url), local stdio (command) or a registered definition (ref).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/identifier" },
+      "additionalProperties": { "$ref": "#/$defs/mcpServer" }
+    },
+    "mcpToolAllowList": {
+      "description": "Optional allow-list of the server's tool names.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "mcpServer": {
+      "type": "object",
+      "if": { "required": ["ref"] },
+      "then": {
+        "properties": {
+          "ref": { "$ref": "#/$defs/mcpRef" },
+          "tools": { "$ref": "#/$defs/mcpToolAllowList" },
+          "when": { "$ref": "#/$defs/condition" }
+        },
+        "additionalProperties": false
+      },
+      "else": {
+        "if": { "required": ["url"] },
+        "then": {
+          "properties": {
+            "url": { "type": "string", "pattern": "^https?://[^\\s]+$" },
+            "headers": { "$ref": "#/$defs/secretMap" },
+            "tools": { "$ref": "#/$defs/mcpToolAllowList" },
+            "when": { "$ref": "#/$defs/condition" }
+          },
+          "additionalProperties": false
+        },
+        "else": {
+          "required": ["command"],
+          "properties": {
+            "command": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } },
+            "env": { "$ref": "#/$defs/secretMap" },
+            "tools": { "$ref": "#/$defs/mcpToolAllowList" },
+            "when": { "$ref": "#/$defs/condition" }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "eventName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "glob": {
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+      ]
+    },
+    "match": {
+      "description": "Narrows an entry to events whose tool, MCP server, skill, memory or knowledge source name (or, for ui@1 events, any component in the tree; for media, any file part's media type) matches a glob, or whose path or host arguments match. All given keys must match.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "tool": { "$ref": "#/$defs/glob" },
+        "mcp": { "$ref": "#/$defs/glob" },
+        "skill": { "$ref": "#/$defs/glob" },
+        "memory": { "$ref": "#/$defs/glob" },
+        "knowledge": { "$ref": "#/$defs/glob" },
+        "component": { "$ref": "#/$defs/glob" },
+        "media": {
+          "description": "Media types of the event's file parts (image/png, audio/*). Matches when any part's media type matches.",
+          "$ref": "#/$defs/glob"
+        },
+        "path": {
+          "description": "Path globs (workspace rules: * within a segment, ** across segments) matched against the call's path arguments, relative to the workspace root.",
+          "$ref": "#/$defs/glob"
+        },
+        "access": {
+          "description": "Narrows `path` to path arguments read or written.",
+          "enum": ["read", "write"]
+        },
+        "host": {
+          "description": "Globs (as for tool) matched against the hosts of the call's URL arguments, case-insensitively.",
+          "$ref": "#/$defs/glob"
+        }
+      },
+      "additionalProperties": false
+    },
+    "handlerEntry": {
+      "type": "object",
+      "required": ["handler"],
+      "properties": {
+        "handler": {
+          "description": "Name of a handler the runtime registers.",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]*$"
+        },
+        "with": {
+          "description": "Handler configuration, validated against the handler's published schema when one is supplied.",
+          "type": "object"
+        },
+        "match": { "$ref": "#/$defs/match" }
+      },
+      "additionalProperties": false
+    },
+    "guardEntry": {
+      "type": "object",
+      "if": { "required": ["use"] },
+      "then": {
+        "properties": {
+          "use": { "$ref": "#/$defs/guardsetRef" },
+          "when": { "$ref": "#/$defs/condition" },
+          "optional": { "$ref": "#/$defs/optionalGuard" }
+        },
+        "additionalProperties": false
+      },
+      "else": {
+        "required": ["handler"],
+        "properties": {
+          "handler": { "$ref": "#/$defs/handlerEntry/properties/handler" },
+          "with": { "$ref": "#/$defs/handlerEntry/properties/with" },
+          "match": { "$ref": "#/$defs/match" },
+          "when": { "$ref": "#/$defs/condition" },
+          "optional": { "$ref": "#/$defs/optionalGuard" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "optionalGuard": {
+      "description": "Marks a guard that when: may remove. A guard with when: MUST be optional: true; without when: it has no effect.",
+      "type": "boolean"
+    },
+    "condition": {
+      "description": "When the entry is part of the session, decided once from the session's params. A string is one comparison (path == value, path != value, path in [values], path not in [values]); a mapping is a comparison (path with equals, in, not_in or exists), all/any of conditions, or not a condition. Paths read params only (params.<name>...).",
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "path": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*$" },
+            "equals": {},
+            "in": { "type": "array", "minItems": 1 },
+            "not_in": { "type": "array", "minItems": 1 },
+            "exists": { "type": "boolean" },
+            "all": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+            "any": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+            "not": { "$ref": "#/$defs/condition" }
+          },
+          "additionalProperties": false,
+          "oneOf": [
+            {
+              "required": ["path"],
+              "maxProperties": 2,
+              "anyOf": [{ "required": ["equals"] }, { "required": ["in"] }, { "required": ["not_in"] }, { "required": ["exists"] }]
+            },
+            { "required": ["all"], "maxProperties": 1 },
+            { "required": ["any"], "maxProperties": 1 },
+            { "required": ["not"], "maxProperties": 1 }
+          ]
+        }
+      ]
+    },
+    "hooks": {
+      "description": "Handlers that observe or enrich an event. A hook cannot block.",
+      "type": "object",
+      "properties": {
+        "on_session_start": { "$ref": "#/$defs/hookList" },
+        "before_turn": { "$ref": "#/$defs/hookList" },
+        "after_turn": { "$ref": "#/$defs/hookList" },
+        "before_tool_call": { "$ref": "#/$defs/hookList" },
+        "after_tool_call": { "$ref": "#/$defs/hookList" },
+        "before_response": { "$ref": "#/$defs/hookList" },
+        "on_session_end": { "$ref": "#/$defs/hookList" },
+        "before_memory_write": { "$ref": "#/$defs/hookList" },
+        "after_recall": { "$ref": "#/$defs/hookList" },
+        "on_memory_forget": { "$ref": "#/$defs/hookList" },
+        "on_limit": { "$ref": "#/$defs/hookList" },
+        "on_model_switch": { "$ref": "#/$defs/hookList" },
+        "before_compaction": { "$ref": "#/$defs/hookList" },
+        "after_compaction": { "$ref": "#/$defs/hookList" }
+      },
+      "propertyNames": { "$ref": "#/$defs/eventName" },
+      "additionalProperties": { "$ref": "#/$defs/hookList" }
+    },
+    "hookList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/handlerEntry" }
+    },
+    "guards": {
+      "description": "Handlers that return a verdict (allow, deny or ask) for an event. They run in written order and the first deny stops the rest.",
+      "type": "object",
+      "properties": {
+        "on_session_start": { "$ref": "#/$defs/guardList" },
+        "before_turn": { "$ref": "#/$defs/guardList" },
+        "after_turn": { "$ref": "#/$defs/guardList" },
+        "before_tool_call": { "$ref": "#/$defs/guardList" },
+        "after_tool_call": { "$ref": "#/$defs/guardList" },
+        "before_response": { "$ref": "#/$defs/guardList" },
+        "on_session_end": { "$ref": "#/$defs/guardList" },
+        "before_memory_write": { "$ref": "#/$defs/guardList" },
+        "after_recall": { "$ref": "#/$defs/guardList" },
+        "on_limit": { "$ref": "#/$defs/guardList" },
+        "on_model_switch": { "$ref": "#/$defs/guardList" },
+        "before_compaction": { "$ref": "#/$defs/guardList" },
+        "after_compaction": { "$ref": "#/$defs/guardList" }
+      },
+      "propertyNames": { "$ref": "#/$defs/eventName" },
+      "additionalProperties": { "$ref": "#/$defs/guardList" }
+    },
+    "guardList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/guardEntry" }
+    },
+    "sourceName": {
+      "description": "A memory or knowledge source name. It names the generated tools (recall_<name>, remember_<name>, search_<name>).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,47}$"
+    },
+    "providerName": {
+      "description": "Name of a memory or knowledge provider the runtime registers, like a handler name. Never an endpoint.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "retention": {
+      "description": "How long a record is kept, e.g. 12h, 30d or 180d.",
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(h|d)$"
+    },
+    "topK": {
+      "description": "At most this many items are recalled or found per request.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    },
+    "memory": {
+      "description": "Long-term memories: facts the agent keeps across sessions, each bound by name to a memory provider the runtime registers.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/sourceName" },
+      "additionalProperties": { "$ref": "#/$defs/memoryEntry" }
+    },
+    "memoryEntry": {
+      "type": "object",
+      "required": ["provider", "scope"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/providerName" },
+        "description": { "description": "What this memory holds; shown to the model in the generated tools.", "type": "string", "minLength": 1 },
+        "scope": {
+          "description": "Whose memory it is: the runtime binds the scope to an identity (a user, the agent, a crew run, a tenant or one session) and never reads it outside that identity.",
+          "enum": ["user", "agent", "crew", "tenant", "session"]
+        },
+        "read": {
+          "description": "auto: relevant memories are recalled into the turn before the model runs; tool: the model calls recall_<name>. Default tool.",
+          "enum": ["auto", "tool"]
+        },
+        "write": {
+          "description": "tool: the model calls remember_<name>; auto: the runtime extracts facts after each turn; none: never written. Default none.",
+          "enum": ["tool", "auto", "none"]
+        },
+        "retention": { "$ref": "#/$defs/retention" },
+        "top_k": { "$ref": "#/$defs/topK" },
+        "with": { "description": "Provider settings, validated against the provider's published schema.", "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "knowledge": {
+      "description": "Knowledge sources the agent can search: document parts (locked) or live stores bound by name to a knowledge provider (not locked).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/sourceName" },
+      "additionalProperties": { "$ref": "#/$defs/knowledgeEntry" }
+    },
+    "knowledgeEntry": {
+      "type": "object",
+      "if": { "required": ["use"] },
+      "then": {
+        "properties": {
+          "use": { "$ref": "#/$defs/knowledgeRef" },
+          "description": { "type": "string", "minLength": 1 },
+          "search": { "$ref": "#/$defs/searchMode" },
+          "top_k": { "$ref": "#/$defs/topK" }
+        },
+        "additionalProperties": false
+      },
+      "else": {
+        "required": ["provider"],
+        "properties": {
+          "provider": { "$ref": "#/$defs/providerName" },
+          "description": { "type": "string", "minLength": 1 },
+          "search": { "$ref": "#/$defs/searchMode" },
+          "top_k": { "$ref": "#/$defs/topK" },
+          "with": { "description": "Provider settings, validated against the provider's published schema.", "type": "object" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "searchMode": {
+      "description": "tool: the model calls search_<name>; auto: the top results are recalled into the turn before the model runs. Default tool.",
+      "enum": ["tool", "auto"]
+    },
+    "session": {
+      "description": "What the agent asks of session persistence. The runtime picks the store; a file never names one.",
+      "type": "object",
+      "properties": {
+        "durable": { "description": "The runtime must keep sessions in a durable SessionStore, or refuse to load the agent.", "type": "boolean" },
+        "retention": { "$ref": "#/$defs/retention" }
+      },
+      "additionalProperties": false
+    },
+    "metadata": {
+      "description": "Catalogue metadata (SPEC.md §3.1): how registries, galleries and UIs present this file. Never changes behaviour.",
+      "type": "object",
+      "properties": {
+        "title": { "description": "Display name.", "$ref": "#/$defs/localizedTitle" },
+        "owner": {
+          "type": "object",
+          "required": ["name"],
+          "properties": {
+            "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "url": { "$ref": "#/$defs/httpUrl" },
+            "email": { "type": "string", "pattern": "^[^\\s@]+@[^\\s@]+$", "maxLength": 254 }
+          },
+          "additionalProperties": false
+        },
+        "license": { "description": "SPDX license expression.", "type": "string", "minLength": 1, "maxLength": 200 },
+        "tags": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" }
+        },
+        "icon": {
+          "description": "A file: reference to a PNG or SVG (contained, hashed, locked), or an https:// URL that is never fetched.",
+          "anyOf": [{ "$ref": "#/$defs/fileRef" }, { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 2048 }]
+        },
+        "links": {
+          "type": "object",
+          "properties": {
+            "homepage": { "$ref": "#/$defs/httpUrl" },
+            "repository": { "$ref": "#/$defs/httpUrl" },
+            "docs": { "$ref": "#/$defs/httpUrl" },
+            "support": { "anyOf": [{ "$ref": "#/$defs/httpUrl" }, { "type": "string", "pattern": "^mailto:[^\\s]+$", "maxLength": 2048 }] }
+          },
+          "additionalProperties": false
+        },
+        "maturity": { "enum": ["experimental", "beta", "stable", "deprecated"] },
+        "starter_prompts": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/starterPrompt" }
+        },
+        "default_locale": { "description": "BCP 47 tag of plain strings; every localised string must have it. Default en.", "$ref": "#/$defs/locale" }
+      },
+      "additionalProperties": false
+    },
+    "starterPrompt": {
+      "type": "object",
+      "required": ["label", "prompt"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
+        "label": { "$ref": "#/$defs/localizedLabel" },
+        "prompt": { "$ref": "#/$defs/localizedPrompt" },
+        "params": { "description": "Values for the file's params, validated against their schemas.", "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "locale": { "type": "string", "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$" },
+    "localizedTitle": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 80 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 80 } }
+      ]
+    },
+    "localizedLabel": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 60 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 60 } }
+      ]
+    },
+    "localizedPrompt": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 2000 },
+        { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/locale" }, "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 2000 } }
+      ]
+    },
+    "httpUrl": { "type": "string", "pattern": "^https?://[^\\s]+$", "maxLength": 2048 },
+    "evals": {
+      "description": "Eval suites (EVALS_SPEC.md): evals://<registry>/<name>[@<version>][#sha256-<hex>] or file:<path>. Runtimes ignore this field, and the lock file does not list it.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "anyOf": [
+          { "$ref": "#/$defs/fileRef" },
+          { "pattern": "^evals://[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*(?:@[0-9]+(?:\\.[0-9]+(?:\\.[0-9]+(?:-[0-9A-Za-z.-]+)?)?)?)?(?:#sha256-[0-9a-f]{64})?$" }
+        ]
+      }
+    },
+    "pathGlobs": {
+      "description": "Path globs relative to the workspace root: `/`-separated, `*` and `?` within one segment, `**` as a whole segment across segments. The reference validator rejects absolute paths, `~`, `\\` and `.` or `..` segments (workspace-glob).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "hostPattern": {
+      "description": "A network host: a DNS name, optionally prefixed by `*.` for any subdomain, an IPv4 address or a bracketed IPv6 address, with an optional `:port`.",
+      "type": "string",
+      "pattern": "^(?:(?:\\*\\.)?[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*|\\[[0-9a-fA-F:.]+\\])(?::[0-9]{1,5})?$"
+    },
+    "workspace": {
+      "description": "Where the agent works and what it may touch: a working directory under a root the host provides, read and write path globs, and the network hosts it may reach. The host and guards enforce it; an unenforceable boundary is refused (SPEC.md §6.6).",
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "description": "The working directory, relative to the host-provided root. Default ./. Must not escape the root (workspace-escape).",
+          "type": "string",
+          "minLength": 1
+        },
+        "read": { "description": "Paths the agent may read. Default [\"**\"].", "$ref": "#/$defs/pathGlobs" },
+        "write": { "description": "Paths the agent may write. Default []: read-only.", "$ref": "#/$defs/pathGlobs" },
+        "deny": { "description": "Paths the agent may neither read nor write; wins over read and write.", "$ref": "#/$defs/pathGlobs" },
+        "network": {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "description": "Hosts the agent may reach. Default []: no egress. The runtime's own model traffic is not governed here.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/hostPattern" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "enforce": {
+          "description": "required (default): refuse to load when the runtime cannot enforce the boundary. best_effort: run, and report what is not enforced.",
+          "enum": ["required", "best_effort"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "envName": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$"
+    },
+    "usedBy": {
+      "description": "The parts that use the value, as <section>.<name>: mcp.<server>, tools.<tool>, handlers.<handler> or extensions.<block>. Parts whose placeholders name it are found by the validator; list the parts that use it out of sight (function-tool bindings, handlers).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^(?:mcp|tools|handlers|extensions)\\.[A-Za-z0-9_][A-Za-z0-9._-]*$" }
+    },
+    "secrets": {
+      "description": "Every secret the agent needs, declared up front by name, never by value. When present it must be complete: every ${secret:NAME} is declared and every declared secret is used (SPEC.md §10.1).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/envName" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "description": { "type": "string", "minLength": 1 },
+          "optional": { "description": "When missing, the parts that use it are disabled instead of refusing the agent.", "type": "boolean" },
+          "used_by": { "$ref": "#/$defs/usedBy" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "environment": {
+      "description": "Non-secret host values the agent needs, by name, read as ${env:NAME} in MCP headers and env (SPEC.md §10.2).",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/envName" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["description"],
+        "properties": {
+          "description": { "type": "string", "minLength": 1 },
+          "default": { "type": "string" },
+          "used_by": { "$ref": "#/$defs/usedBy" }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

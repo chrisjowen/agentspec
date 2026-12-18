@@ -1,4 +1,4 @@
-import type { HandlerCatalog, HandlerInfo, HandlerKind } from 'agentspec';
+import type { HandlerCatalog, HandlerInfo, HandlerKind } from 'crewcompose';
 import type { KnowledgeProvider, MemoryProvider } from './memory/types.ts';
 
 export type Verdict = 'allow' | 'deny' | 'ask';

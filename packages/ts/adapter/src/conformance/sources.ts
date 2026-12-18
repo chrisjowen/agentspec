@@ -75,7 +75,7 @@ export function registerFakeSources(handlers: HandlerRegistry, scenario: SourceS
   const knowledge = new InMemoryKnowledgeProvider(scenario.knowledge_seed ?? {});
   handlers.memory('fake', memory).memory('leaky', leaky).knowledge('fake', knowledge);
 
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-sessions-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-sessions-'));
   const shared = new MemorySessionStore();
   return {
     memory,

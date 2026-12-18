@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { liveCrewSmoke, liveSmoke } from '@agentspec/adapter/conformance';
+import { liveCrewSmoke, liveSmoke } from '@crewcompose/adapter/conformance';
 import { ClaudeAgentSdkAdapter } from '../src/index.ts';
 
 // Optional: runs the real Claude Code CLI against OpenRouter's Anthropic-compatible API

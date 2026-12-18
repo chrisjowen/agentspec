@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
-import { evalsFieldDiagnostics, integrityOf, parseLock, parseYaml, validateDocument, type Diagnostic, type HandlerCatalog, type Lock, type RegistryResolver } from 'agentspec';
+import { evalsFieldDiagnostics, integrityOf, parseLock, parseYaml, validateDocument, type Diagnostic, type HandlerCatalog, type Lock, type RegistryResolver } from 'crewcompose';
 import { localize } from '../a2a-card.ts';
 import type { ScriptStep } from '../conformance/scripted.ts';
 import type { LocalizedString } from '../types.ts';
 import type { CaseLimits, EvalCase, EvalReport, Expectation, Fixtures } from './types.ts';
 
-/** The subject or an eval document is invalid, or nothing can run: `agentspec eval` exits 2. */
+/** The subject or an eval document is invalid, or nothing can run: `crewcompose eval` exits 2. */
 export class EvalInputError extends Error {
   readonly diagnostics: Diagnostic[];
   constructor(message: string, diagnostics: Diagnostic[] = []) {

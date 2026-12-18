@@ -12,7 +12,7 @@ import {
   type HandlerCatalog,
   type Lock,
   type RegistryResolver,
-} from 'agentspec';
+} from 'crewcompose';
 import { AgentLoadError } from './errors.ts';
 import { checkFragment, decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
 import { agentHash, resolveKnowledge, resolveMemory, sessionPolicy } from './load-sources.ts';

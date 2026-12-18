@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { relative, sep } from 'node:path';
-import type { Lock, RegistryResolver } from 'agentspec';
+import type { Lock, RegistryResolver } from 'crewcompose';
 import type { BoundTool, HarnessAdapter, SessionPlan, SubAgentPlan, ToolImplementation } from './adapter.ts';
 import type { AgentOptions, CrewSessionOptions, ResumeOptions, SessionOptions } from './agent-options.ts';
 import { trackSecrets } from './bindings.ts';

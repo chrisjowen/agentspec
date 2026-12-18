@@ -2,7 +2,7 @@
 title: Evals beside the agent
 sidebar:
   label: Overview
-description: evals/v1 puts example inputs, tool doubles and the behaviour expected of an agent or crew in files beside it. agentspec eval runs them on any harness adapter, offline in CI on the reference adapter, and writes a JSON report and JUnit XML.
+description: evals/v1 puts example inputs, tool doubles and the behaviour expected of an agent or crew in files beside it. crewcompose eval runs them on any harness adapter, offline in CI on the reference adapter, and writes a JSON report and JUnit XML.
 ---
 
 import { Code } from '@astrojs/starlight/components';
@@ -10,7 +10,7 @@ import SpecTable from '../../../components/SpecTable.astro';
 import refunds from '../../../../../examples/support-desk/evals/refunds.yaml?raw';
 import decisions from '../../../../../examples/design-review/evals/decisions.yaml?raw';
 
-An agent file says what an agent *is*. An **eval suite** says what it should *do*: example inputs, the doubles that stand in for its tools, and the behaviour expected of them. That means the tools it calls, the verdicts its guards give, the fields of its output, properties of its text, and qualities a judge assesses. Suites are `evals/v1` documents that sit beside the agent file. The agent file names them in `evals`, and `agentspec eval` runs them on any harness adapter and writes a machine-readable report. The normative text is the [evals specification](/reference/evals-specification/).
+An agent file says what an agent *is*. An **eval suite** says what it should *do*: example inputs, the doubles that stand in for its tools, and the behaviour expected of them. That means the tools it calls, the verdicts its guards give, the fields of its output, properties of its text, and qualities a judge assesses. Suites are `evals/v1` documents that sit beside the agent file. The agent file names them in `evals`, and `crewcompose eval` runs them on any harness adapter and writes a machine-readable report. The normative text is the [evals specification](/reference/evals-specification/).
 
 Evals test an **agent**, or a crew. The [conformance suite](/harnesses/write-an-adapter/) tests **runtimes**; evals do not replace it.
 
@@ -28,7 +28,7 @@ evals: [file:./evals/refunds.yaml]
 Run it from the repository root:
 
 ```sh
-npx agentspec eval examples/support-desk/config.yaml --registry registry --default-registry agentspec
+npx crewcompose eval examples/support-desk/config.yaml --registry registry --default-registry crewcompose
 ```
 
 ```text
@@ -39,7 +39,7 @@ ok starter-where-is-my-order (1/1 attempts passed)
 4/4 cases passed on reference (4 attempts)
 ```
 
-Nothing here talks to a model or a real tool. By default `agentspec eval` runs on the reference adapter, whose scripted model answers from each case's `script`, and every tool answers from its double. The guards are real: `ask-on` asks before `refund_order`, and the answer comes from the suite's `human` fixture. The same suite runs on a real harness with [`--adapter`](#real-harnesses), where the model answers and the scripts are ignored.
+Nothing here talks to a model or a real tool. By default `crewcompose eval` runs on the reference adapter, whose scripted model answers from each case's `script`, and every tool answers from its double. The guards are real: `ask-on` asks before `refund_order`, and the answer comes from the suite's `human` fixture. The same suite runs on a real harness with [`--adapter`](#real-harnesses), where the model answers and the scripts are ignored.
 
 ## The `evals` field
 
@@ -275,7 +275,7 @@ cases:
 Judge prompts and scoring models belong to the handler, never to the eval file. In the TypeScript adapter core, register one on the `HandlerRegistry`:
 
 ```ts
-import { HandlerRegistry } from '@agentspec/adapter';
+import { HandlerRegistry } from '@crewcompose/adapter';
 
 const handlers = new HandlerRegistry().judge(
   'llm-judge',
@@ -319,7 +319,7 @@ The report lists **every** attempt; a flaky case is never reported as one pass. 
 ## Running evals
 
 ```text
-agentspec eval <config.yaml | crew.yaml> [options]
+crewcompose eval <config.yaml | crew.yaml> [options]
 ```
 
 | Option | Meaning |
@@ -346,15 +346,15 @@ ok starter-where-is-my-order (3/3 attempts passed, 0.6 needed)
 3/4 cases passed on reference (6 attempts)
 ```
 
-Running agents needs the adapter core, `@agentspec/adapter` for the TypeScript CLI and `agentspec-adapter` for `agentspec-py`. The validator loads it only for `eval`, so `validate` and `lock` keep their light dependencies.
+Running agents needs the adapter core, `@crewcompose/adapter` for the TypeScript CLI and `crewcompose-adapter` for `crewcompose-py`. The validator loads it only for `eval`, so `validate` and `lock` keep their light dependencies.
 
 ### Real harnesses
 
 `--adapter <module>` runs the suites on a real harness. The module's default export is an **eval host**, or a function returning one: the harness adapter, the handlers, and the real tool implementations that `live: true` doubles may use.
 
 ```ts title="evals/host.ts"
-import { HandlerRegistry } from '@agentspec/adapter';
-import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
+import { HandlerRegistry } from '@crewcompose/adapter';
+import { ClaudeAgentSdkAdapter } from '@crewcompose/adapter-claude-agent-sdk';
 
 export default () => ({
   adapter: new ClaudeAgentSdkAdapter(),
@@ -367,16 +367,16 @@ export default () => ({
 ```
 
 ```sh
-npx agentspec eval examples/support-desk/config.yaml --adapter ./evals/host.ts \
-  --registry registry --default-registry agentspec --model claude-haiku --repeat 3
+npx crewcompose eval examples/support-desk/config.yaml --adapter ./evals/host.ts \
+  --registry registry --default-registry crewcompose --model claude-haiku --repeat 3
 ```
 
 On a real model, `script` is ignored and the model answers; tools are still doubled unless a case says `live: true`, and how a live tool is sandboxed is the host's concern. Eval runs emit the same policy traces as production runs; a runtime that exports traces should tag them as an eval run.
 
-From code, `runEvals` in `@agentspec/adapter/evals` does what the CLI does and returns the report:
+From code, `runEvals` in `@crewcompose/adapter/evals` does what the CLI does and returns the report:
 
 ```ts
-import { referenceHost, runEvals } from '@agentspec/adapter/evals';
+import { referenceHost, runEvals } from '@crewcompose/adapter/evals';
 
 const report = await runEvals('examples/support-desk/config.yaml', { host: { ...referenceHost(), registry }, cases: ['refund-declined'] });
 console.log(report.summary); // { cases: 1, passed: 1, failed: 0, attempts: 1, ... }
@@ -454,11 +454,11 @@ console.log(report.summary); // { cases: 1, passed: 1, failed: 0, attempts: 1, .
 Scripted cases on the reference adapter need no model and no network, so they run on every push; this repository runs the examples' suites in the `adapter:eval-examples` moon task. Validate first, then run every agent's suites and keep the JUnit reports:
 
 ```sh
-npx agentspec validate agents/*/config.yaml \
-  --registry registry --default-registry agentspec --handlers handlers.yaml
+npx crewcompose validate agents/*/config.yaml \
+  --registry registry --default-registry crewcompose --handlers handlers.yaml
 for c in agents/*/config.yaml; do
   name=$(basename "$(dirname "$c")")
-  npx agentspec eval "$c" --registry registry --default-registry agentspec \
+  npx crewcompose eval "$c" --registry registry --default-registry crewcompose \
     --report "reports/$name.json" --junit "reports/$name.xml" || exit 1
 done
 ```
@@ -470,8 +470,8 @@ Runs against a real model cost money and vary, so they suit a scheduled job: `--
 Eval suites are deliberately not in `config.lock`, so editing a case never changes the agent's lock. Registry suites are pinned in a lock of their own, next to the file: `config.yaml` locks its suites into `config.evals.lock`, in the same format as [`config.lock`](/spec/references/#the-lock-file) with `"spec": "evals/v1"`.
 
 ```sh
-npx agentspec lock examples/support-desk/config.yaml --registry registry --default-registry agentspec --evals
-npx agentspec lock examples/support-desk/config.yaml --registry registry --default-registry agentspec --evals --check
+npx crewcompose lock examples/support-desk/config.yaml --registry registry --default-registry crewcompose --evals
+npx crewcompose lock examples/support-desk/config.yaml --registry registry --default-registry crewcompose --evals --check
 ```
 
 ```json title="config.evals.lock"
@@ -488,7 +488,7 @@ npx agentspec lock examples/support-desk/config.yaml --registry registry --defau
 }
 ```
 
-When the eval lock exists, `agentspec eval` and `agentspec validate` hold registry suites to it. A `#sha256-` pin in an `evals://` reference is always checked.
+When the eval lock exists, `crewcompose eval` and `crewcompose validate` hold registry suites to it. A `#sha256-` pin in an `evals://` reference is always checked.
 
 ## Crews and workflows
 
@@ -523,7 +523,7 @@ cases:
 
 ## Validation
 
-`agentspec validate` checks an `evals/v1` document on its own, or every suite an agent or crew file names:
+`crewcompose validate` checks an `evals/v1` document on its own, or every suite an agent or crew file names:
 
 1. The JSON Schema.
 2. Case ids are unique.
@@ -550,7 +550,7 @@ cases:
     expect: [{ text: { contains: hi } }]
 ```
 
-The shared eval conformance scenarios in [`conformance/evals/`](https://github.com/chrisjowen/agentspec/tree/main/conformance/evals) cover tools and text, guards and people, MCP and sub-agents, crews, workflows, an invalid suite, and starters and repeats; each has the subject, the suite and the expected results.
+The shared eval conformance scenarios in [`conformance/evals/`](https://github.com/chrisjowen/crewcompose/tree/main/conformance/evals) cover tools and text, guards and people, MCP and sub-agents, crews, workflows, an invalid suite, and starters and repeats; each has the subject, the suite and the expected results.
 
 ## Security
 

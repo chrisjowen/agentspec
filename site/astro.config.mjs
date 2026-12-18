@@ -7,16 +7,16 @@ import { defineConfig } from 'astro/config';
 const playgroundApi = { '/api/playground': process.env.PLAYGROUND_API ?? 'http://127.0.0.1:8787' };
 
 export default defineConfig({
-  site: 'https://agentspec.chrisjowen.net',
+  site: 'https://crewcompose.chrisjowen.net',
   vite: { server: { proxy: playgroundApi }, preview: { proxy: playgroundApi } },
   integrations: [
     starlight({
-      title: 'agentspec',
+      title: 'Crew Compose',
       description: 'agent/v1: one harness-neutral config.yaml for an AI agent, crew/v1 for teams of agents, crew/v2 for long-running workflows, a validator and lock file, and adapters that run them on Deep Agents, the Claude Agent SDK and Pi.',
       logo: { src: './src/assets/mark.svg', alt: '', replacesTitle: false },
       favicon: '/favicon.svg',
-      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/chrisjowen/agentspec' }],
-      editLink: { baseUrl: 'https://github.com/chrisjowen/agentspec/edit/main/site/' },
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/chrisjowen/crewcompose' }],
+      editLink: { baseUrl: 'https://github.com/chrisjowen/crewcompose/edit/main/site/' },
       customCss: [
         '@fontsource-variable/bricolage-grotesque',
         '@fontsource-variable/public-sans',

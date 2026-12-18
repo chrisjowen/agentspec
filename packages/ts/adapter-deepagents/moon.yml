@@ -9,7 +9,7 @@ tasks:
     command: tsc --noEmit
     inputs: ['src/**/*', 'test/**/*', 'examples/**/*', 'tsconfig.json', '/tsconfig.base.json']
   test:
-    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
+    script: node --conditions=crewcompose-source --test "test/**/*.test.ts"
     # Crews find their pattern packages at run time, so the packages' sources are inputs too.
     inputs: ['src/**/*', 'test/**/*', 'README.md', '/conformance/**/*', '/registry/**/*', '/packages/ts/pattern-*/src/**/*']
   build:
@@ -18,7 +18,7 @@ tasks:
     inputs: ['src/**/*', 'tsconfig*.json', '/tsconfig.base.json']
     outputs: ['dist']
   example:
-    script: node --conditions=agentspec-source examples/support-desk.ts && node --conditions=agentspec-source examples/research-crew.ts
+    script: node --conditions=crewcompose-source examples/support-desk.ts && node --conditions=crewcompose-source examples/research-crew.ts
     inputs: ['src/**/*', 'examples/**/*', '/examples/support-desk/**/*', '/examples/research-crew/**/*', '/registry/**/*']
   check:
     command: noop

@@ -1,4 +1,4 @@
-# @agentspec/pattern-review
+# @crewcompose/pattern-review
 
 The `review@1` interaction pattern for [`crew/v1`](../../../CREW_SPEC.md) crews. ADK calls this pattern **Generate and Review**.
 
@@ -15,17 +15,17 @@ review:
 
 ## Install
 
-Installing the package adds the pattern: `createCrew` imports `@agentspec/pattern-review` when a crew uses `review@1`, and fails with the package name when it is not installed.
+Installing the package adds the pattern: `createCrew` imports `@crewcompose/pattern-review` when a crew uses `review@1`, and fails with the package name when it is not installed.
 
 ```sh
-npm install @agentspec/pattern-review
+npm install @crewcompose/pattern-review
 ```
 
 Where importing by name is not possible (a bundle), register it once instead:
 
 ```ts
-import '@agentspec/pattern-review/register';
+import '@crewcompose/pattern-review/register';
 // or: createCrew(path, { adapter, patterns: standardPatterns().register(pattern) })
 ```
 
-The pattern's manifest (the schema of its block) is [`registry/pattern/agentspec/review/1.0.0/pattern.yaml`](../../../registry/pattern/agentspec/review/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).
+The pattern's manifest (the schema of its block) is [`registry/pattern/crewcompose/review/1.0.0/pattern.yaml`](../../../registry/pattern/crewcompose/review/1.0.0/pattern.yaml). Its conformance scenarios are in [`conformance/crews`](../../../conformance/crews).

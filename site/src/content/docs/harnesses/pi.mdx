@@ -9,13 +9,13 @@ The Pi adapter runs an agent on the [Pi coding agent](https://github.com/earendi
 
 ## Install
 
-The package is not published yet. In a checkout of the repository, `npm install` installs `@agentspec/adapter-pi` with the Pi SDK, model runtime and MCP client (Node.js 22.19 or later, Pi's minimum). Once published: `npm install @agentspec/adapter @agentspec/adapter-pi`.
+The package is not published yet. In a checkout of the repository, `npm install` installs `@crewcompose/adapter-pi` with the Pi SDK, model runtime and MCP client (Node.js 22.19 or later, Pi's minimum). Once published: `npm install @crewcompose/adapter @crewcompose/adapter-pi`.
 
 ## Usage
 
 ```ts
-import { createAgent } from '@agentspec/adapter';
-import { PiAdapter } from '@agentspec/adapter-pi';
+import { createAgent } from '@crewcompose/adapter';
+import { PiAdapter } from '@crewcompose/adapter-pi';
 
 const agent = await createAgent('config.yaml', {
   adapter: new PiAdapter(),

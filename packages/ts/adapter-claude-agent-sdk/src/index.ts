@@ -24,7 +24,7 @@ import {
   type ToolArguments,
   type ToolCallGate,
   type ToolCallInfo,
-} from '@agentspec/adapter';
+} from '@crewcompose/adapter';
 import {
   query,
   type AgentDefinition,
@@ -349,9 +349,9 @@ export class ClaudeAgentSdkAdapter implements HarnessAdapter {
 
     let pluginDir: string | undefined;
     if (plan.skills.length > 0) {
-      pluginDir = await mkdtemp(join(tmpdir(), 'agentspec-claude-plugin-'));
+      pluginDir = await mkdtemp(join(tmpdir(), 'crewcompose-claude-plugin-'));
       await mkdir(join(pluginDir, '.claude-plugin'), { recursive: true });
-      await writeFile(join(pluginDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'agentspec-skills', version: '0.1.0', description: `Skills of agent ${plan.agent.name}` }));
+      await writeFile(join(pluginDir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'crewcompose-skills', version: '0.1.0', description: `Skills of agent ${plan.agent.name}` }));
       await materializeSkills(plan.skills, join(pluginDir, 'skills'));
     }
 

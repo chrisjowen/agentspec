@@ -18,7 +18,7 @@ mcp:
     args: [-y, "@acme/fs-mcp"]
     env: { LOG_LEVEL: warn }
   analytics:                                 # registered definition
-    ref: mcp://agentspec/postgres@3
+    ref: mcp://crewcompose/postgres@3
     tools: [query]
 ```
 
@@ -61,7 +61,7 @@ mcp:
 
 A `ref` entry points at an MCP server part, of kind `mcp` or a `file:` reference. The part is a YAML document, `server.yaml` in a directory part, holding a remote or local server entry without `ref` or `tools`:
 
-```yaml title="registry/mcp/agentspec/postgres/3.1.0/server.yaml"
+```yaml title="registry/mcp/crewcompose/postgres/3.1.0/server.yaml"
 spec: mcp/v1
 server:
   command: npx

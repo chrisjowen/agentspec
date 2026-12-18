@@ -16,10 +16,10 @@ The packages are not published yet. In a checkout of the repository they are wor
   <TabItem label="TypeScript">
 
 ```sh
-npm install        # installs @agentspec/adapter-deepagents and its deepagents, langchain and MCP dependencies
+npm install        # installs @crewcompose/adapter-deepagents and its deepagents, langchain and MCP dependencies
 ```
 
-Once published: `npm install @agentspec/adapter @agentspec/adapter-deepagents`, plus the LangChain provider package for your models.
+Once published: `npm install @crewcompose/adapter @crewcompose/adapter-deepagents`, plus the LangChain provider package for your models.
 
   </TabItem>
   <TabItem label="Python">
@@ -28,7 +28,7 @@ Once published: `npm install @agentspec/adapter @agentspec/adapter-deepagents`, 
 uv sync --all-packages
 ```
 
-Once published: `pip install "agentspec-deepagents[anthropic]"` or `"agentspec-deepagents[openai]"`, choosing the extra for the provider you use.
+Once published: `pip install "crewcompose-deepagents[anthropic]"` or `"crewcompose-deepagents[openai]"`, choosing the extra for the provider you use.
 
   </TabItem>
 </Tabs>
@@ -39,8 +39,8 @@ Once published: `pip install "agentspec-deepagents[anthropic]"` or `"agentspec-d
   <TabItem label="TypeScript">
 
 ```ts
-import { createAgent } from '@agentspec/adapter';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
+import { createAgent } from '@crewcompose/adapter';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
 
 const agent = await createAgent('config.yaml', {
   adapter: new DeepAgentsAdapter(),
@@ -53,8 +53,8 @@ const result = await agent.run('Where is order A-1001?');
   <TabItem label="Python">
 
 ```python
-from agentspec_adapter import create_agent
-from agentspec_deepagents import DeepAgentsAdapter
+from crewcompose_adapter import create_agent
+from crewcompose_deepagents import DeepAgentsAdapter
 
 agent = await create_agent("config.yaml", DeepAgentsAdapter(), tools={"lookup_order": lookup_order})
 result = await agent.run("Where is order A-1001?")

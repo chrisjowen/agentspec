@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:agentspec:schema:agent:v1",
-  "title": "agentspec agent/v1",
+  "$id": "urn:crewcompose:schema:agent:v1",
+  "title": "crewcompose agent/v1",
   "description": "A declarative, harness-neutral agent definition (config.yaml). See SPEC.md. Plain JSON Schema cannot express every rule (extension-owned keys, handler names, file containment, literal secrets); the reference validator enforces the rest.",
   "type": "object",
   "required": ["spec", "name"],

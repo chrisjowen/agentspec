@@ -1,4 +1,4 @@
-import { urlHost } from 'agentspec';
+import { urlHost } from 'crewcompose';
 import type { BoundTool, ToolCallGate, ToolCallInfo, ToolImplementation } from './adapter.ts';
 import { MediaError } from './errors.ts';
 import type { SessionMeter } from './limits.ts';

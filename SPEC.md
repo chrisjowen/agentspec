@@ -167,7 +167,7 @@ A runtime that publishes an agent over A2A maps `metadata` onto the A2A agent ca
 
 ### 3.2 Evals
 
-`evals` is a non-empty sequence of unique references, each `file:` or of kind `evals`, to eval suites: `evals/v1` documents of example inputs and expected behaviour that `agentspec eval` runs ([`EVALS_SPEC.md`](EVALS_SPEC.md)). **Runtimes MUST ignore `evals`.** Validators check each reference like any part and the documents it resolves (`evals-invalid`). Eval suites are not part of the agent's lock file (§12.3); they are locked separately in `<base>.evals.lock`.
+`evals` is a non-empty sequence of unique references, each `file:` or of kind `evals`, to eval suites: `evals/v1` documents of example inputs and expected behaviour that `crewcompose eval` runs ([`EVALS_SPEC.md`](EVALS_SPEC.md)). **Runtimes MUST ignore `evals`.** Validators check each reference like any part and the documents it resolves (`evals-invalid`). Eval suites are not part of the agent's lock file (§12.3); they are locked separately in `<base>.evals.lock`.
 
 ## 4. Prompt
 
@@ -921,26 +921,26 @@ blocks:
 
 A validator checks each such reference like a core one (§9: syntax, kind, `file:` containment and existence), and a lock file pins it (§12.3).
 
-This repository ships two sample extensions, [`persona@1`](registry/ext/agentspec/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/agentspec/emoji/1.0.0/extension.yaml), and the bundled extensions of §8.3.
+This repository ships two sample extensions, [`persona@1`](registry/ext/crewcompose/persona/1.0.0/extension.yaml) and [`emoji@1`](registry/ext/crewcompose/emoji/1.0.0/extension.yaml), and the bundled extensions of §8.3.
 
 ### 8.3 Bundled extensions (informative)
 
 Three extensions describe what most runtimes want to know about every agent, and this repository's runtimes act on them by default:
 
-- [`otel@1`](registry/ext/agentspec/otel/1.0.0/extension.yaml): OpenTelemetry traces, metrics and logs for every session, turn, model call, tool call, guard check and crew step, named and attributed by the OpenTelemetry semantic conventions for generative AI (`invoke_agent`, `chat`, `execute_tool`, `gen_ai.usage.input_tokens` and so on), so any collector or dashboard reads them. Telemetry is on whenever an OTLP endpoint is configured, by the OpenTelemetry environment variables or by the block's `endpoint`, and is a no-op otherwise; the `otel:` block only tunes it (service name, protocol, signals, sampling, resource attributes, and whether prompt and response content is recorded, off by default).
-- [`mlops@1`](registry/ext/agentspec/mlops/1.0.0/extension.yaml): each run (a session) is recorded as an experiment run, with its params, token use, cost and outcome, its evaluation scores, and which prompt and model version produced it: the prompt's content hash and its locked integrity (§12.3), the lock file's hash, the preferred models and the model the harness reported. The `mlops:` block names an exporter (`mlflow`, `langfuse`, `wandb` or one the runtime registers) and the evaluators to score each run with; it never carries a tracking server's address or credentials, which the runtime holds.
-- [`ui@1`](registry/ext/agentspec/ui/1.0.0/extension.yaml): generative UI — an agent answers with a tree of components from a declared component library, in place of (or next to) prose (§8.4).
+- [`otel@1`](registry/ext/crewcompose/otel/1.0.0/extension.yaml): OpenTelemetry traces, metrics and logs for every session, turn, model call, tool call, guard check and crew step, named and attributed by the OpenTelemetry semantic conventions for generative AI (`invoke_agent`, `chat`, `execute_tool`, `gen_ai.usage.input_tokens` and so on), so any collector or dashboard reads them. Telemetry is on whenever an OTLP endpoint is configured, by the OpenTelemetry environment variables or by the block's `endpoint`, and is a no-op otherwise; the `otel:` block only tunes it (service name, protocol, signals, sampling, resource attributes, and whether prompt and response content is recorded, off by default).
+- [`mlops@1`](registry/ext/crewcompose/mlops/1.0.0/extension.yaml): each run (a session) is recorded as an experiment run, with its params, token use, cost and outcome, its evaluation scores, and which prompt and model version produced it: the prompt's content hash and its locked integrity (§12.3), the lock file's hash, the preferred models and the model the harness reported. The `mlops:` block names an exporter (`mlflow`, `langfuse`, `wandb` or one the runtime registers) and the evaluators to score each run with; it never carries a tracking server's address or credentials, which the runtime holds.
+- [`ui@1`](registry/ext/crewcompose/ui/1.0.0/extension.yaml): generative UI — an agent answers with a tree of components from a declared component library, in place of (or next to) prose (§8.4).
 
 Endpoints and headers in an `otel:` block are `${secret:NAME}` placeholders only (§10). A runtime that cannot honour a declared `mlops:` block (no such exporter, an evaluator it does not have, a missing credential) refuses to bind the agent rather than run it untracked.
 
 ### 8.4 Generative UI: `ui@1`
 
-The `ui@1` extension lets an agent answer with UI: a tree of components from a declared component library, which the host renders, in place of (or next to) prose. agentspec stays out of UI frameworks: a library is data (a JSON Schema and walk rules), components are opaque, and every UI answer has a text fallback.
+The `ui@1` extension lets an agent answer with UI: a tree of components from a declared component library, which the host renders, in place of (or next to) prose. Crew Compose stays out of UI frameworks: a library is data (a JSON Schema and walk rules), components are opaque, and every UI answer has a text fallback.
 
 ```yaml
 extensions: [ui@1]
 ui:
-  library: ui-lib://agentspec/openui@1     # the component library; locked like any part
+  library: ui-lib://crewcompose/openui@1     # the component library; locked like any part
   components: [card, table, form, "acme.*"] # optional allow-list (globs) checked on every node
   fallback: text                            # text (default), markdown or omit
   max_bytes: 65536                          # the largest tree, as compact JSON
@@ -965,14 +965,14 @@ components:                       # optional catalogue: what each is for, and it
 schema: { $ref: "#/$defs/node", $defs: { node: { type: object, required: [component] } } }
 ```
 
-The library's `schema` is the JSON Schema of a whole tree. **Whatever it accepts is a valid tree**, including components the catalogue does not list (a host's own, such as `acme.trip-carousel`): a library that wants an open world accepts any component name, and one that wants a closed set enumerates them. No component needs registering beyond that. agentspec never interprets component names or props; it only walks a tree by the library's `tree` rules to list its components.
+The library's `schema` is the JSON Schema of a whole tree. **Whatever it accepts is a valid tree**, including components the catalogue does not list (a host's own, such as `acme.trip-carousel`): a library that wants an open world accepts any component name, and one that wants a closed set enumerates them. No component needs registering beyond that. Crew Compose never interprets component names or props; it only walks a tree by the library's `tree` rules to list its components.
 
 **Answers.** With `output: { kind: ui }` (§5.4) the model produces a tree, which the runtime validates against the library's schema, the `ui.components` allow-list (when given; checked on every node) and `max_bytes`, retrying and failing closed like any declared output. Runtimes and adapters MUST NOT rewrite, drop or re-encode a valid tree: the host receives the same JSON value that was validated. Declaring `ui@1` without `output: { kind: ui }` declares the library only. UI that the model may give or not is `output: { kind: ui, require: false }`.
 
 **The `ui` event.** A valid tree travels as a `ui` event next to the answer's text:
 
 ```json
-{ "type": "ui", "id": "s1:ui:1", "library": "ui-lib://agentspec/openui@1.0.0",
+{ "type": "ui", "id": "s1:ui:1", "library": "ui-lib://crewcompose/openui@1.0.0",
   "payload": { "component": "card", "props": { "title": "Lisbon: €420" } },
   "fallback": "Lisbon: €420", "fallbackType": "text/plain" }
 ```
@@ -1092,9 +1092,9 @@ When a registry needs authentication, the client sends `Authorization: Bearer <t
 A runtime that reaches several registries routes each reference by its registry name: a *resolver chain* maps registry names to resolvers (an HTTP registry, a directory, anything else) and sends bare references to its default registry; a reference to a registry with no resolver is an error. The reference CLI reads such a chain from a registries file:
 
 ```yaml
-default: agentspec
+default: crewcompose
 registries:
-  agentspec: { dir: ./registry }
+  crewcompose: { dir: ./registry }
   acme: { url: https://registry.acme.dev/, token: { secret: ACME_REGISTRY_TOKEN } }
 ```
 
@@ -1332,7 +1332,7 @@ When a lock file exists:
 
 - A registry reference with an entry MUST resolve at the locked `version`, and its content MUST hash to the locked `integrity`; otherwise it is an `integrity-mismatch`. Re-locking keeps locked versions unless the operator asks for an update.
 - `file:` references are held to their locked `integrity` as well when the agent is loaded or validated; a changed local file is an `integrity-mismatch` until the lock is regenerated. Re-locking re-hashes `file:` references.
-- A runtime MUST hold every reference to the lock. A validator given the lock MUST hold the references it resolves (extensions and `file:` references) to it; checking that a lock is current (`agentspec lock --check`) resolves the rest.
+- A runtime MUST hold every reference to the lock. A validator given the lock MUST hold the references it resolves (extensions and `file:` references) to it; checking that a lock is current (`crewcompose lock --check`) resolves the rest.
 - A reference with no entry (because it was added or edited) resolves normally; the lock file is then out of date and SHOULD be regenerated.
 
 A sub-agent file is locked by its content hash in the parent's lock file; its own references are locked by its own lock file.
@@ -1343,7 +1343,7 @@ Knowledge parts are locked like any part, so a changed document is an `integrity
 "live": { "handbook": { "kind": "knowledge", "provider": "docket" } }
 ```
 
-A `file:` icon (§3.1.1) is locked like any reference. Eval suites (§3.2) are not: `references` never lists `evals` entries, so cases can change without changing the agent's lock. `agentspec lock --evals` writes their lock, `<base>.evals.lock`, in the same format with `"spec": "evals/v1"`.
+A `file:` icon (§3.1.1) is locked like any reference. Eval suites (§3.2) are not: `references` never lists `evals` entries, so cases can change without changing the agent's lock. `crewcompose lock --evals` writes their lock, `<base>.evals.lock`, in the same format with `"spec": "evals/v1"`.
 
 ## 13. Security considerations
 

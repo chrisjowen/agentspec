@@ -10,10 +10,10 @@ Extensions let an agent file carry things the core does not define, such as a pe
 ```yaml
 spec: agent/v1
 name: concierge
-prompt_ref: prompts://agentspec/concierge@1
+prompt_ref: prompts://crewcompose/concierge@1
 extensions:
   - persona@1                     # bare: the runtime's default registry
-  - ext://agentspec/emoji@1
+  - ext://crewcompose/emoji@1
 persona:                          # owned by persona@1
   name: Aunty Chan
   tone: warm, cheeky
@@ -45,7 +45,7 @@ persona: { tone: warm }
 
 An extension part is a manifest: `extension.yaml`, `extension.yml` or `extension.json` in a directory part, or the file itself for a single-file part.
 
-```yaml title="registry/ext/agentspec/persona/1.0.0/extension.yaml"
+```yaml title="registry/ext/crewcompose/persona/1.0.0/extension.yaml"
 spec: extension/v1
 id: persona
 version: 1.0.0

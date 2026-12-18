@@ -1,4 +1,4 @@
-import { renderText, type UiLibraryManifest } from 'agentspec';
+import { renderText, type UiLibraryManifest } from 'crewcompose';
 import { globMatch } from './policy.ts';
 import type { UiOutputSpec } from './types.ts';
 
@@ -13,7 +13,7 @@ export interface UiEvent {
   type: 'ui';
   /** Unique within the session. */
   id: string;
-  /** The library at its exact resolved version, e.g. `ui-lib://agentspec/openui@1.0.0`. */
+  /** The library at its exact resolved version, e.g. `ui-lib://crewcompose/openui@1.0.0`. */
   library: string;
   /** The tree, exactly as the model produced it and the library's schema accepted it. */
   payload: unknown;

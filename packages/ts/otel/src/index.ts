@@ -1,5 +1,5 @@
 import { createNoopLogger, createNoopMeter, logs, metrics, ProxyTracerProvider, trace } from '@opentelemetry/api';
-import type { Instrumentation, InstrumentedTarget, PolicyObserver } from '@agentspec/adapter';
+import type { Instrumentation, InstrumentedTarget, PolicyObserver } from '@crewcompose/adapter';
 import { instruments } from './instruments.ts';
 import { otlpPipeline, type Pipeline, type Providers } from './pipeline.ts';
 import { recorder, SpanBook } from './recorder.ts';
@@ -10,7 +10,7 @@ export { recorder, SpanBook, type RecorderOptions } from './recorder.ts';
 export { instruments, type Instruments } from './instruments.ts';
 export { otelSettings, type OtelSettings, type OtlpProtocol } from './settings.ts';
 
-const SCOPE = '@agentspec/otel';
+const SCOPE = '@crewcompose/otel';
 const VERSION = '0.1.0';
 
 /** Environment variables that configure an OTLP endpoint (the OpenTelemetry SDK's own). */

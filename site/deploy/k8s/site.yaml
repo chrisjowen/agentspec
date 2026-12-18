@@ -1,10 +1,11 @@
-# The agentspec site on the Hostinger k3s node: https://agentspec.chrisjowen.net
+# The Crew Compose site on the Hostinger k3s node: https://crewcompose.chrisjowen.net, and the
+# pre-rename host agentspec.chrisjowen.net redirecting to it (at the end).
 # One static nginx pod in its own namespace, behind Traefik with a Let's Encrypt certificate.
 # IMAGE is replaced with the imported image tag when deployed (site/deploy/scripts/deploy.sh; no registry).
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: agentspec-site
+  name: crewcompose-site
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
@@ -14,7 +15,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-ingress
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   podSelector: {}
   policyTypes: [Ingress]
@@ -23,9 +24,9 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: web-from-traefik
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
-  podSelector: { matchLabels: { app: agentspec-site } }
+  podSelector: { matchLabels: { app: crewcompose-site } }
   policyTypes: [Ingress]
   ingress:
     - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
@@ -36,7 +37,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: acme-solver-from-traefik
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   podSelector: { matchLabels: { acme.cert-manager.io/http01-solver: "true" } }
   policyTypes: [Ingress]
@@ -48,13 +49,13 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: web
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   replicas: 1
   revisionHistoryLimit: 3
-  selector: { matchLabels: { app: agentspec-site } }
+  selector: { matchLabels: { app: crewcompose-site } }
   template:
-    metadata: { labels: { app: agentspec-site } }
+    metadata: { labels: { app: crewcompose-site } }
     spec:
       automountServiceAccountToken: false
       securityContext: { runAsUser: 101, runAsGroup: 101, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
@@ -74,16 +75,16 @@ apiVersion: v1
 kind: Service
 metadata:
   name: web
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
-  selector: { app: agentspec-site }
+  selector: { app: crewcompose-site }
   ports: [{ name: http, port: 80, targetPort: http }]
 ---
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
   name: https-redirect
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   redirectScheme: { scheme: https, permanent: true }
 ---
@@ -92,7 +93,7 @@ apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
   name: headers
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   headers:
     contentTypeNosniff: true
@@ -103,8 +104,51 @@ spec:
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
+  name: crewcompose-chrisjowen-net-tls
+  namespace: crewcompose-site
+spec:
+  secretName: crewcompose-chrisjowen-net-tls
+  dnsNames: [crewcompose.chrisjowen.net]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: letsencrypt }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: crewcompose-site
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: crewcompose-site-https-redirect@kubernetescrd,crewcompose-site-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: crewcompose.chrisjowen.net
+      http:
+        paths:
+          # The playground's API goes to its runner (playground/deploy/k8s/playground.yaml).
+          - { path: /api/playground, pathType: Prefix, backend: { service: { name: playground, port: { name: http } } } }
+          - { path: /, pathType: Prefix, backend: { service: { name: web, port: { name: http } } } }
+  tls:
+    - hosts: [crewcompose.chrisjowen.net]
+      secretName: crewcompose-chrisjowen-net-tls
+---
+# The pre-rename host, agentspec.chrisjowen.net: every request, HTTP or HTTPS, is a permanent
+# redirect to the same path on crewcompose.chrisjowen.net. The backend is never reached.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: legacy-host-redirect
+  namespace: crewcompose-site
+spec:
+  redirectRegex:
+    regex: ^https?://agentspec\.chrisjowen\.net/(.*)
+    replacement: https://crewcompose.chrisjowen.net/${1}
+    permanent: true
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
   name: agentspec-chrisjowen-net-tls
-  namespace: agentspec-site
+  namespace: crewcompose-site
 spec:
   secretName: agentspec-chrisjowen-net-tls
   dnsNames: [agentspec.chrisjowen.net]
@@ -113,18 +157,16 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: web
-  namespace: agentspec-site
+  name: legacy-host
+  namespace: crewcompose-site
   annotations:
-    traefik.ingress.kubernetes.io/router.middlewares: agentspec-site-https-redirect@kubernetescrd,agentspec-site-headers@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: crewcompose-site-legacy-host-redirect@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:
     - host: agentspec.chrisjowen.net
       http:
         paths:
-          # The playground's API goes to its runner (playground/deploy/k8s/playground.yaml).
-          - { path: /api/playground, pathType: Prefix, backend: { service: { name: playground, port: { name: http } } } }
           - { path: /, pathType: Prefix, backend: { service: { name: web, port: { name: http } } } }
   tls:
     - hosts: [agentspec.chrisjowen.net]

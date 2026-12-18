@@ -1,4 +1,4 @@
-import { pathGlobMatch } from 'agentspec';
+import { pathGlobMatch } from 'crewcompose';
 import type { GuardResult, HandlerRegistry, PolicyEvent, SessionInfo, Verdict } from './handlers.ts';
 import type { HandlerEntry, Match } from './types.ts';
 

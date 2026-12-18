@@ -1,10 +1,10 @@
 # crew/v2: Workflows Specification
 
-Status: draft · internal · the subset of [issue #4](https://github.com/chrisjowen/agentspec/issues/4) a Firstmate-like supervisor needs
+Status: draft · internal · the subset of [issue #4](https://github.com/chrisjowen/crewcompose/issues/4) a Firstmate-like supervisor needs
 
 This document defines `crew/v2`, the layer that turns a crew into a long-running system: **triggers** that wake it (a schedule, a message), **templates** (dynamic members, one instance per key), **commands** (real CLI processes with declared arguments and output parsing, never shell strings), **workflows** (stage graphs with polling, retries, routes, gates and `finally` steps), **gates** decided by handlers, agents, commands or a person, a crew **pattern** that decides what the crew does when it wakes (`supervisor@1`), and **durable state**. Everything bespoke, such as an escalation rule, lives in a named handler the runtime registers; the file only names it.
 
-`crew/v2` builds on [`agent/v1`](SPEC.md) and [`crew/v1`](CREW_SPEC.md): members, remote agents, references, the lock file, named handlers, guards and hooks, and secrets all work as they do there. The JSON Schema [`schema/crew-v2.schema.json`](schema/crew-v2.schema.json) is the source of truth for the document's shape; this document adds the rules JSON Schema cannot express. The TypeScript validator (`packages/ts/agentspec`) implements both, and the TypeScript adapter core (`packages/ts/adapter`) runs crew/v2 crews. [`examples/firstmate`](examples/firstmate) is the reference example: an always-on supervisor driving `tasks-axi`, `treehouse`, `no-mistakes` and `gh`.
+`crew/v2` builds on [`agent/v1`](SPEC.md) and [`crew/v1`](CREW_SPEC.md): members, remote agents, references, the lock file, named handlers, guards and hooks, and secrets all work as they do there. The JSON Schema [`schema/crew-v2.schema.json`](schema/crew-v2.schema.json) is the source of truth for the document's shape; this document adds the rules JSON Schema cannot express. The TypeScript validator (`packages/ts/crewcompose`) implements both, and the TypeScript adapter core (`packages/ts/adapter`) runs crew/v2 crews. [`examples/firstmate`](examples/firstmate) is the reference example: an always-on supervisor driving `tasks-axi`, `treehouse`, `no-mistakes` and `gh`.
 
 ## 1. Conventions
 
@@ -250,13 +250,13 @@ A condition compares values; it is not a language. Exactly one form:
 
 ## 10. Crew patterns
 
-`pattern` names a `pattern/v1` manifest (`crew/v1` §6.2), resolved and locked the same way. For crew/v2 the manifest MAY list `step_fields`: JSON Pointers into its block whose values are step targets the crew must declare. A runtime registers a runner for the pattern's id and major version; loading a crew whose pattern has no runner MUST fail. As for `crew/v1` (`crew/v1` §6.3), each crew pattern is a pattern package of its own, so installing the package adds the pattern; the reference runtime imports `@agentspec/pattern-<id>` (its `workflowPattern` export) when no runner is registered, and the error names the package when it is not installed.
+`pattern` names a `pattern/v1` manifest (`crew/v1` §6.2), resolved and locked the same way. For crew/v2 the manifest MAY list `step_fields`: JSON Pointers into its block whose values are step targets the crew must declare. A runtime registers a runner for the pattern's id and major version; loading a crew whose pattern has no runner MUST fail. As for `crew/v1` (`crew/v1` §6.3), each crew pattern is a pattern package of its own, so installing the package adds the pattern; the reference runtime imports `@crewcompose/pattern-<id>` (its `workflowPattern` export) when no runner is registered, and the error names the package when it is not installed.
 
 A trigger without `start` **wakes** the crew: the runtime runs the pattern's runner once. Wakes that arrive while a wake runs fold into one more run.
 
 ### 10.1 `supervisor@1`
 
-An always-on supervisor ([`registry/pattern/agentspec/supervisor/1.0.0`](registry/pattern/agentspec/supervisor/1.0.0/pattern.yaml)), in the package [`@agentspec/pattern-supervisor`](packages/ts/pattern-supervisor):
+An always-on supervisor ([`registry/pattern/crewcompose/supervisor/1.0.0`](registry/pattern/crewcompose/supervisor/1.0.0/pattern.yaml)), in the package [`@crewcompose/pattern-supervisor`](packages/ts/pattern-supervisor):
 
 ```yaml
 supervisor:
@@ -368,7 +368,7 @@ A runtime additionally refuses, when it loads a crew: a pattern with no register
 
 ## Appendix A. The reference runtime
 
-`createWorkflowCrew(path, options)` in `@agentspec/adapter` loads, validates and binds a crew/v2 crew. The host supplies:
+`createWorkflowCrew(path, options)` in `@crewcompose/adapter` loads, validates and binds a crew/v2 crew. The host supplies:
 
 | Option | What it is |
 | --- | --- |

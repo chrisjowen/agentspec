@@ -1,4 +1,4 @@
-import { blockOf, messageRefused, type BoundTool, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@agentspec/adapter';
+import { blockOf, messageRefused, type BoundTool, type PatternStrategy, type ResolvedCrew, type UnsupportedIssue } from '@crewcompose/adapter';
 
 interface HierarchyBlock {
   root: string;

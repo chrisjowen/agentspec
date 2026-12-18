@@ -179,7 +179,7 @@ export class MeteringProxy {
     body.model = model.id;
     if (route.metered) this.#clamp(body, route.api);
 
-    const headers: Record<string, string> = { authorization: `Bearer ${this.#options.apiKey}`, 'accept-encoding': 'identity', 'http-referer': 'https://agentspec.chrisjowen.net/playground', 'x-title': 'agentspec playground' };
+    const headers: Record<string, string> = { authorization: `Bearer ${this.#options.apiKey}`, 'accept-encoding': 'identity', 'http-referer': 'https://crewcompose.chrisjowen.net/playground', 'x-title': 'crewcompose playground' };
     for (const name of FORWARDED_HEADERS) {
       const value = req.headers[name];
       if (typeof value === 'string') headers[name] = value;

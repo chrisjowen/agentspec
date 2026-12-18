@@ -190,7 +190,7 @@ A runtime that publishes an agent over [A2A](https://a2a-protocol.org) maps its 
 The TypeScript adapter core builds the card with `agentCard`:
 
 ```ts
-import { agentCard, loadAgent } from '@agentspec/adapter';
+import { agentCard, loadAgent } from '@crewcompose/adapter';
 
 const agent = await loadAgent('examples/support-desk/config.yaml', { registry });
 const card = agentCard(agent, {
@@ -203,7 +203,7 @@ const card = agentCard(agent, {
 The Python adapter core builds the same card with `agent_card`:
 
 ```python
-from agentspec_adapter import agent_card, load_agent
+from crewcompose_adapter import agent_card, load_agent
 
 agent = load_agent("examples/support-desk/config.yaml", registry=registry)
 card = agent_card(
@@ -223,7 +223,7 @@ For [`examples/support-desk`](/reference/examples/#support-desk) that gives:
   "description": "Answers order questions for an online shop; refunds need a human's approval.",
   "url": "https://agents.example.com/support-desk",
   "version": "1.0.0",
-  "provider": { "organization": "agentspec examples", "url": "https://github.com/chrisjowen/agentspec" },
+  "provider": { "organization": "Crew Compose examples", "url": "https://github.com/chrisjowen/crewcompose" },
   "iconUrl": "https://agents.example.com/support-desk/icon.svg",
   "capabilities": { "streaming": false },
   "defaultInputModes": ["text/plain"],

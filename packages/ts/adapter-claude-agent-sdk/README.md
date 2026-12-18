@@ -1,14 +1,14 @@
-# @agentspec/adapter-claude-agent-sdk
+# @crewcompose/adapter-claude-agent-sdk
 
 Runs `agent/v1` agents on the [Claude Agent SDK](https://docs.claude.com/en/api/agent-sdk/overview)
 for TypeScript (`@anthropic-ai/claude-agent-sdk`, which drives the Claude Code CLI). See
-[`@agentspec/adapter`](../adapter) for how loading, binding, guards and sessions work; this
+[`@crewcompose/adapter`](../adapter) for how loading, binding, guards and sessions work; this
 package only maps a session onto `query()` in streaming-input mode, so one CLI process serves
 the whole session.
 
 ```ts
-import { createAgent } from '@agentspec/adapter';
-import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
+import { createAgent } from '@crewcompose/adapter';
+import { ClaudeAgentSdkAdapter } from '@crewcompose/adapter-claude-agent-sdk';
 
 const agent = await createAgent('config.yaml', { adapter: new ClaudeAgentSdkAdapter(), tools: { ... } });
 ```
@@ -109,7 +109,7 @@ In an `orchestrator@1` crew, the lead's local delegates on the same adapter run 
 ## Tests and example
 
 - `test/conformance.test.ts` runs the shared conformance suite against the real SDK, with
-  `spawnClaudeCodeProcess` returning a fake Claude Code CLI (`@agentspec/adapter-claude-agent-sdk/testing`).
+  `spawnClaudeCodeProcess` returning a fake Claude Code CLI (`@crewcompose/adapter-claude-agent-sdk/testing`).
   The fake speaks the SDK's stream-json control protocol: initialize, `mcp_status`,
   hook callbacks and `mcp_message` tool calls. It plays the scenario's script as the model.
 - `test/live.test.ts` runs the real CLI against OpenRouter's Anthropic-compatible API, and is

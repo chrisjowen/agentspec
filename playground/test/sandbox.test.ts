@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import type { ResolvedCrew, SessionPlan } from '@agentspec/adapter';
+import type { ResolvedCrew, SessionPlan } from '@crewcompose/adapter';
 import { checkFiles, clampCrew, LIMITS, RequestError, sandboxRefusal, SKILLS_PREFIX } from '../src/sandbox.ts';
 
 const rejects = (files: unknown, entry: unknown, pattern: RegExp) => assert.throws(() => checkFiles(files, entry), (e: unknown) => e instanceof RequestError && pattern.test(e.message));

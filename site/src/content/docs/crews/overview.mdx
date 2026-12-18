@@ -22,7 +22,7 @@ description: Reviews a design proposal and decides whether it ships.
 pattern: committee@1                 # the interaction, by reference
 
 members:
-  security: { agent: agent://agentspec/security-reviewer@1 }   # from a registry
+  security: { agent: agent://crewcompose/security-reviewer@1 }   # from a registry
   ux:
     agent: file:./agents/ux.yaml                               # a local agent file
     overrides: { prompt_append: Focus on onboarding. }
@@ -68,9 +68,9 @@ Putting interaction fields into `agent/v1` would tie each agent to the crews it 
 The same CLI checks crew files, and locks their pattern and member references into `crew.lock`:
 
 ```sh
-npx agentspec validate examples/design-review/crew.yaml \
-  --registry registry --default-registry agentspec --handlers examples/handlers.yaml
-npx agentspec lock examples/design-review/crew.yaml --registry registry --default-registry agentspec
+npx crewcompose validate examples/design-review/crew.yaml \
+  --registry registry --default-registry crewcompose --handlers examples/handlers.yaml
+npx crewcompose lock examples/design-review/crew.yaml --registry registry --default-registry crewcompose
 ```
 
 <CardGrid>

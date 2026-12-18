@@ -78,12 +78,12 @@ persona:
 
 metadata:
   title: Support Desk
-  owner: { name: agentspec examples, url: https://github.com/chrisjowen/agentspec }
+  owner: { name: Crew Compose examples, url: https://github.com/chrisjowen/crewcompose }
   license: Apache-2.0
   tags: [support, e-commerce, refunds]
   icon: file:./icon.svg
   links:
-    repository: https://github.com/chrisjowen/agentspec
+    repository: https://github.com/chrisjowen/crewcompose
   maturity: beta
   starter_prompts:
     - id: where-is-my-order
@@ -94,5 +94,5 @@ metadata:
       prompt: My order 123 arrived damaged. What can you do?
       params: { store: Acme Outfitters }
 
-# Example inputs and the behaviour expected of them; runtimes ignore this. Run: agentspec eval
+# Example inputs and the behaviour expected of them; runtimes ignore this. Run: crewcompose eval
 evals: [file:./evals/refunds.yaml]

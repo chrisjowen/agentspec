@@ -1,17 +1,17 @@
 /**
  * Runs the repository's support-desk agent (examples/support-desk/config.yaml) on Deep Agents.
  *
- *   node --conditions=agentspec-source examples/support-desk.ts          # offline: a scripted fake model
- *   node --conditions=agentspec-source examples/support-desk.ts --live   # a real model through OpenRouter
+ *   node --conditions=crewcompose-source examples/support-desk.ts          # offline: a scripted fake model
+ *   node --conditions=crewcompose-source examples/support-desk.ts --live   # a real model through OpenRouter
  *
  * --live reads OPENROUTER_API_KEY, e.g. `wh-vault run --only OPENROUTER_API_KEY -- node ... --live`.
  */
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAgent, HandlerRegistry } from '@agentspec/adapter';
-import { ScriptedModel } from '@agentspec/adapter/conformance';
+import { createAgent, HandlerRegistry } from '@crewcompose/adapter';
+import { ScriptedModel } from '@crewcompose/adapter/conformance';
 import { ChatOpenAI } from '@langchain/openai';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { DeepAgentsAdapter } from '../src/index.ts';
 import { ScriptedChatModel } from '../src/testing.ts';
 
@@ -47,7 +47,7 @@ const handlers = new HandlerRegistry()
 const agent = await createAgent(join(ROOT, 'examples/support-desk/config.yaml'), {
   adapter,
   handlers,
-  registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' }),
+  registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' }),
   tools: {
     lookup_order: (args) => ({ order_id: args.order_id, status: 'shipped', shipped_on: '2026-12-02', arrives: 'tomorrow' }),
     refund_order: (args, context) => `refunded ${String(args.order_id)} at ${String(context.params.store)}`,

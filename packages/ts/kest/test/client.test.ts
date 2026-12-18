@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { HandlerRegistry, Policy, type HandlerEntry } from '@agentspec/adapter';
-import { parseHandlerCatalog, parseYaml } from 'agentspec';
+import { HandlerRegistry, Policy, type HandlerEntry } from '@crewcompose/adapter';
+import { parseHandlerCatalog, parseYaml } from 'crewcompose';
 import { KEST_WITH_SCHEMA, KestClient, KestSidecarError, registerKest } from '../src/index.ts';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '../../../..');
@@ -103,7 +103,7 @@ describe('the kest handlers', () => {
     assert.equal(decision.verdict, 'deny');
     assert.match(decision.reason!, /guard "kest" failed/);
     assert.match(decision.reason!, /Kest sidecar at http:\/\/127\.0\.0\.1:9 is not reachable/);
-    assert.match(decision.reason!, /agentspec-kest serve/);
+    assert.match(decision.reason!, /crewcompose-kest serve/);
     assert.match(decision.reason!, /PolyForm Shield 1\.0\.0/);
   });
 

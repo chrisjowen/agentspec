@@ -26,7 +26,7 @@ import {
   type SubAgentPlan,
   type ToolCallGate,
   type ToolCallInfo,
-} from '@agentspec/adapter';
+} from '@crewcompose/adapter';
 import type { BaseLanguageModel } from '@langchain/core/language_models/base';
 import { AIMessage, ToolMessage, type BaseMessage } from '@langchain/core/messages';
 import { tool, type StructuredToolInterface } from '@langchain/core/tools';
@@ -183,7 +183,7 @@ function blocksOf(message: ToolMessage | BaseMessage): Block[] {
  */
 function guardMiddleware(gate: ToolCallGate, names: Map<string, ToolCallInfo>, io: IoSpec, subagents: readonly SubAgentPlan[] = []) {
   return createMiddleware({
-    name: 'AgentspecGuards',
+    name: 'CrewComposeGuards',
     wrapToolCall: async (request, handler) => {
       const call = request.toolCall;
       const args = call.args as Record<string, unknown>;
@@ -316,7 +316,7 @@ export class DeepAgentsAdapter implements HarnessAdapter {
 
       let backend: CompositeBackend | undefined;
       if (plan.skills.length > 0) {
-        skillsDir = await mkdtemp(join(tmpdir(), 'agentspec-skills-'));
+        skillsDir = await mkdtemp(join(tmpdir(), 'crewcompose-skills-'));
         await materializeSkills(plan.skills, skillsDir);
         backend = new CompositeBackend(new StateBackend(), { '/skills/': new FilesystemBackend({ rootDir: skillsDir, virtualMode: true }) });
       }

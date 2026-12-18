@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { serializeLock, type Lock } from 'agentspec';
+import { serializeLock, type Lock } from 'crewcompose';
 import { SessionResumeError } from './errors.ts';
 import type { Identity } from './memory/types.ts';
 import type { NewSession, SessionRecord } from './sessions/types.ts';

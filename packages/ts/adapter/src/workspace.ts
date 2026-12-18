@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
-import { normalizePath, pathAllowed, urlAllowed, urlHost, type Access } from 'agentspec';
+import { normalizePath, pathAllowed, urlAllowed, urlHost, type Access } from 'crewcompose';
 import type { Decision } from './policy.ts';
 import type { JsonSchema, WorkspaceSpec } from './types.ts';
 

@@ -1,7 +1,7 @@
-import { limitCaps, type LimitCap } from 'agentspec';
+import { limitCaps, type LimitCap } from 'crewcompose';
 import type { Policy } from './policy.ts';
 
-export type { LimitCap } from 'agentspec';
+export type { LimitCap } from 'crewcompose';
 
 /** An agent's `limits` (agent/v1 §7.5), parsed: each declared cap as a number (durations in ms). */
 export interface AgentLimits {

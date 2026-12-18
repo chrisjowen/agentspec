@@ -11,7 +11,7 @@ pattern: pattern://acme/blackboard@2   # from a registry
 pattern: file:./patterns/round-robin   # a local pattern
 ```
 
-The reference resolves, is pinned in `crew.lock`, and must have a strategy (a runner) in the runtime. Each pattern's strategy is a package of its own, `@agentspec/pattern-<id>` for TypeScript and `agentspec-pattern-<id>` for Python: installing the package adds the pattern, and a crew whose pattern is not installed fails to load with the package to install in the error. Seven ship in the sample registry:
+The reference resolves, is pinned in `crew.lock`, and must have a strategy (a runner) in the runtime. Each pattern's strategy is a package of its own, `@crewcompose/pattern-<id>` for TypeScript and `crewcompose-pattern-<id>` for Python: installing the package adds the pattern, and a crew whose pattern is not installed fails to load with the package to install in the error. Seven ship in the sample registry:
 
 | Pattern | What it does | Agent Development Kit name |
 | --- | --- | --- |
@@ -26,8 +26,8 @@ The reference resolves, is pinned in `crew.lock`, and must have a strategy (a ru
 The ADK's Sequential Pipeline is `pipeline@1`, the [workflow](/workflows/overview/) pattern of `crew/v2`. `parallel@1`, `review@1`, `loop@1` and `human@1` [compose](#composition): wherever they take a member, they also take any other pattern.
 
 ```sh
-npm install @agentspec/pattern-loop @agentspec/pattern-review   # TypeScript
-pip install agentspec-pattern-loop agentspec-pattern-review     # Python
+npm install @crewcompose/pattern-loop @crewcompose/pattern-review   # TypeScript
+pip install crewcompose-pattern-loop crewcompose-pattern-review     # Python
 ```
 
 ## orchestrator@1
@@ -65,7 +65,7 @@ spec: crew/v1
 name: design-review
 pattern: committee@1
 members:
-  security: { agent: agent://agentspec/security-reviewer@1 }
+  security: { agent: agent://crewcompose/security-reviewer@1 }
   ux: { agent: file:./agents/ux.yaml }
   product: { agent: file:./agents/product.yaml }
   chair: { agent: file:./agents/chair.yaml, role: chair }
@@ -245,7 +245,7 @@ events:
 The strategy (the runner) is code the host registers for the pattern's id and major version. It works only through the coordinator, sending messages, starting sessions and firing events, so it runs the same on every harness and needs no change to any adapter:
 
 ```ts
-import { createCrew, standardPatterns, type PatternStrategy } from '@agentspec/adapter';
+import { createCrew, standardPatterns, type PatternStrategy } from '@crewcompose/adapter';
 
 const roundRobin: PatternStrategy = {
   id: 'round-robin',
@@ -269,4 +269,4 @@ const crew = await createCrew('crew.yaml', { adapter, patterns: standardPatterns
 
 A strategy can also check a crew when it is loaded (`check`), returning capability requirements and problems, so a crew that cannot run fails before any member starts. A composite strategy runs what it was given with `crew.runUnit(value, input)`: a member is sent the input, a nested pattern runs in its own scope. A crew whose pattern has no strategy fails to load.
 
-To ship a pattern for others, publish its strategy as a package: `@agentspec/pattern-<id>` exporting `pattern` (and a `register` entry that calls `registerPattern(pattern)` for bundles), or for Python `agentspec-pattern-<id>` with an `agentspec.patterns` entry point named `<id>`. `createCrew` and `create_crew` then find it without the host registering anything.
+To ship a pattern for others, publish its strategy as a package: `@crewcompose/pattern-<id>` exporting `pattern` (and a `register` entry that calls `registerPattern(pattern)` for bundles), or for Python `crewcompose-pattern-<id>` with an `crewcompose.patterns` entry point named `<id>`. `createCrew` and `create_crew` then find it without the host registering anything.

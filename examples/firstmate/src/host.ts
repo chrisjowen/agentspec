@@ -9,12 +9,12 @@ import {
   type HarnessSession,
   type HumanChannel,
   type WorkflowCrew,
-} from '@agentspec/adapter';
-import { ClaudeAgentSdkAdapter } from '@agentspec/adapter-claude-agent-sdk';
-import { Ledger } from '@agentspec/playground/ledger';
-import { findModel } from '@agentspec/playground/models';
-import { MeteringProxy } from '@agentspec/playground/proxy';
-import type { RegistryResolver } from 'agentspec';
+} from '@crewcompose/adapter';
+import { ClaudeAgentSdkAdapter } from '@crewcompose/adapter-claude-agent-sdk';
+import { Ledger } from '@crewcompose/playground/ledger';
+import { findModel } from '@crewcompose/playground/models';
+import { MeteringProxy } from '@crewcompose/playground/proxy';
+import type { RegistryResolver } from 'crewcompose';
 import { firstmateHandlers } from './handlers.ts';
 
 export interface FirstmateOptions {

@@ -1,10 +1,10 @@
 {
   "lockVersion": 1,
   "references": {
-    "mcp://agentspec/postgres@3": {
+    "mcp://crewcompose/postgres@3": {
       "integrity": "sha256-835943b93345dc6fad336fe886b6233c7fea5ff01740327ac19f0dad3e221871",
       "kind": "mcp",
-      "url": "mcp://agentspec/postgres@3.1.0",
+      "url": "mcp://crewcompose/postgres@3.1.0",
       "version": "3.1.0"
     }
   },

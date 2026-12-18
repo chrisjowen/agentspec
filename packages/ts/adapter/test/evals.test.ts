@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { validateEvalReportSchema } from 'agentspec';
+import { validateEvalReportSchema } from 'crewcompose';
 import { agentCard, localize } from '../src/a2a-card.ts';
 import { ScriptedModel } from '../src/conformance/scripted.ts';
 import { HumanScript, toolDouble } from '../src/evals/doubles.ts';
@@ -19,7 +19,7 @@ const ROOT = join(import.meta.dirname, '../../../..');
 const SUPPORT_DESK = join(ROOT, 'examples/support-desk/config.yaml');
 
 function cli(...args: string[]) {
-  const result = spawnSync(process.execPath, ['--conditions=agentspec-source', join(ROOT, 'packages/ts/agentspec/src/cli.ts'), 'eval', ...args], { cwd: ROOT, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['--conditions=crewcompose-source', join(ROOT, 'packages/ts/crewcompose/src/cli.ts'), 'eval', ...args], { cwd: ROOT, encoding: 'utf8' });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -30,7 +30,7 @@ describe('A2A agent card', () => {
     assert.equal(card.name, 'Support Desk');
     assert.equal(card.description, agent.description);
     assert.equal(card.version, '1.0.0');
-    assert.deepEqual(card.provider, { organization: 'agentspec examples', url: 'https://github.com/chrisjowen/agentspec' });
+    assert.deepEqual(card.provider, { organization: 'Crew Compose examples', url: 'https://github.com/chrisjowen/crewcompose' });
     assert.equal(card.iconUrl, 'https://agents.example/support-desk/icon.svg');
     assert.deepEqual(card.skills[0]?.tags, ['support', 'e-commerce', 'refunds']);
     assert.deepEqual(card.skills[0]?.examples, ['Where is order 123?', 'My order 123 arrived damaged. What can you do?']);
@@ -85,7 +85,7 @@ describe('eval building blocks', () => {
   });
 });
 
-describe('agentspec eval', () => {
+describe('crewcompose eval', () => {
   it("runs the support desk's suite on the reference adapter and reports it", async () => {
     const report = await runEvals(SUPPORT_DESK, { host: { ...referenceHost(), registry }, repeat: 2 });
     assert.ok(validateEvalReportSchema(report), JSON.stringify(validateEvalReportSchema.errors));
@@ -100,7 +100,7 @@ describe('agentspec eval', () => {
 
   it('exits 0 when every case passes and writes the reports', () => {
     const dir = tempDir({});
-    const { status, stdout } = cli('examples/support-desk/config.yaml', '--registry', 'registry', '--default-registry', 'agentspec', '--case', 'refund-declined', '--report', join(dir, 'r.json'), '--junit', join(dir, 'r.xml'));
+    const { status, stdout } = cli('examples/support-desk/config.yaml', '--registry', 'registry', '--default-registry', 'crewcompose', '--case', 'refund-declined', '--report', join(dir, 'r.json'), '--junit', join(dir, 'r.xml'));
     assert.equal(status, 0, stdout);
     assert.match(stdout, /^ok refund-declined \(1\/1 attempts passed\)$/m);
     assert.equal((JSON.parse(readFileSync(join(dir, 'r.json'), 'utf8')) as { summary: { cases: number } }).summary.cases, 1);
@@ -209,7 +209,7 @@ describe('agentspec eval', () => {
     const noEvals = cli('examples/minimal/config.yaml');
     assert.equal(noEvals.status, 2);
     assert.match(noEvals.stderr, /names no eval suites/);
-    const unknown = cli('examples/support-desk/config.yaml', '--registry', 'registry', '--default-registry', 'agentspec', '--case', 'nope');
+    const unknown = cli('examples/support-desk/config.yaml', '--registry', 'registry', '--default-registry', 'crewcompose', '--case', 'nope');
     assert.equal(unknown.status, 2);
     assert.match(unknown.stderr, /no case "nope"/);
   });

@@ -1,7 +1,7 @@
 /**
  * The Firstmate crew's host: runs examples/firstmate/crew.yaml for real.
  *
- *   node --conditions=agentspec-source src/main.ts run --home <dir> --repo <checkout> [options]
+ *   node --conditions=crewcompose-source src/main.ts run --home <dir> --repo <checkout> [options]
  *       Start the always-on crew. Needs OPENROUTER_API_KEY (read once, then removed from the
  *       environment: only the metering proxy holds it), e.g. through `wh-vault run --only
  *       OPENROUTER_API_KEY -- ...`. Options: --repo-name <name> (default: the checkout's
@@ -18,7 +18,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { serveDashboard } from './dashboard.ts';
 import { startFirstmate } from './host.ts';
 import { FileHumanChannel, type Answer } from './human.ts';
@@ -97,7 +97,7 @@ if (command === 'send') {
   });
   const firstmate = await startFirstmate({
     crewPath: join(root, 'examples/firstmate/crew.yaml'),
-    registry: new DirectoryRegistry(join(root, 'registry'), { defaultRegistry: 'agentspec' }),
+    registry: new DirectoryRegistry(join(root, 'registry'), { defaultRegistry: 'crewcompose' }),
     home,
     repo,
     repoName: values['repo-name'] ?? basename(repo),

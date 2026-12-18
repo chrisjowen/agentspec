@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import type { GateRequest, PolicyEvent } from '@agentspec/adapter';
+import type { GateRequest, PolicyEvent } from '@crewcompose/adapter';
 import { allowCommands, nmFindings, requireGate, stayInWorktree } from '../src/handlers.ts';
 import { askId, FileHumanChannel } from '../src/human.ts';
 

@@ -1,4 +1,4 @@
-import { runConformance, runCrewConformance } from '@agentspec/adapter/conformance';
+import { runConformance, runCrewConformance } from '@crewcompose/adapter/conformance';
 import { scriptedClaudeAdapter } from '../src/testing.ts';
 
 const adapter = (script: Parameters<typeof scriptedClaudeAdapter>[0]) => scriptedClaudeAdapter(script, { onNotice: () => {} });

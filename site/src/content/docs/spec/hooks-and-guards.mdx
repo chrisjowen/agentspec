@@ -50,7 +50,7 @@ guards:
       with: { max_usd: 5 }
     - handler: ask-on
       match: { tool: "shell.*" }
-    - use: guardsets://agentspec/safe-shell@1
+    - use: guardsets://crewcompose/safe-shell@1
 ```
 
 A handler entry has:
@@ -161,7 +161,7 @@ A guard entry may instead be `use: <guard set reference>`, with no other keys. I
 
 A guard set part is a YAML document, `guardset.yaml` in a directory part:
 
-```yaml title="registry/guardsets/agentspec/safe-shell/1.0.0/guardset.yaml"
+```yaml title="registry/guardsets/crewcompose/safe-shell/1.0.0/guardset.yaml"
 spec: guardset/v1
 guards:
   before_tool_call:

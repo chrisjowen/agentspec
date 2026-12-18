@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { parse, stringify } from 'yaml';
 import type { HarnessAdapter } from '../adapter.ts';
 import { unsupportedIssues } from '../capabilities.ts';
@@ -125,7 +125,7 @@ function scriptedHuman(decisions: GateDecision[], asked: string[]): HumanChannel
 }
 
 async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote: FakeRemote | undefined): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-crew-conformance-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-crew-conformance-'));
   for (const [path, content] of Object.entries(scenario.files ?? {})) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), content);
@@ -146,7 +146,7 @@ async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote
     .gate('pass-on', () => 'ask')
     .gate('approve-gate', () => 'approve')
     .memory('fake', new InMemoryMemoryProvider());
-  const registry = new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'agentspec' });
+  const registry = new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'crewcompose' });
   const model = new ScriptedModel();
   model.push(scenario.model ?? []);
   const adapter = target.adapter(model);
@@ -254,7 +254,7 @@ export interface LiveCrewSmokeResult {
  * `secret_word` tool, and the lead must answer with the word.
  */
 export async function liveCrewSmoke(adapter: HarnessAdapter, pattern: 'committee' | 'orchestrator', prefer: string[] = ['claude-haiku']): Promise<LiveCrewSmokeResult> {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-live-crew-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-live-crew-'));
   const agent = (name: string, prompt: string, extra: Record<string, unknown> = {}) =>
     writeFileSync(join(dir, `${name}.yaml`), stringify({ spec: 'agent/v1', name, description: `The ${name}.`, prompt, model: { prefer }, ...extra }));
   if (pattern === 'committee') {
@@ -293,7 +293,7 @@ export async function liveCrewSmoke(adapter: HarnessAdapter, pattern: 'committee
   const records: string[] = [];
   const crew = await createCrew(join(dir, 'crew.yaml'), {
     adapter,
-    registry: new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'agentspec' }),
+    registry: new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'crewcompose' }),
     handlers: new HandlerRegistry().hook('record', (event) => {
       records.push(crewRecordOf(event));
     }),

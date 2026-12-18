@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { join, relative } from 'node:path';
-import type { InstanceRecord, ResolvedCrewV2, StateStore } from '@agentspec/adapter';
+import type { InstanceRecord, ResolvedCrewV2, StateStore } from '@crewcompose/adapter';
 import type { Answer } from './human.ts';
 
 /** What the dashboard reads: the crew, its store and home, the spend, and the spec files it runs. */

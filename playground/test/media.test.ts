@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { referenceAdapter, ScriptedModel } from '@agentspec/adapter/conformance';
-import { DirectoryRegistry } from 'agentspec';
+import { referenceAdapter, ScriptedModel } from '@crewcompose/adapter/conformance';
+import { DirectoryRegistry } from 'crewcompose';
 import { HARNESSES, liveAdapter, type AdapterFactory } from '../src/harness.ts';
 import { DEFAULT_MODEL } from '../src/models.ts';
 import { Ledger } from '../src/ledger.ts';
@@ -34,7 +34,7 @@ function playground(adapters: AdapterFactory = () => referenceAdapter(script)): 
   return new Playground({
     proxy,
     ledger: new Ledger({ capUsd: 10 }),
-    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' }),
+    registry: new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' }),
     handlersPath: join(ROOT, 'examples/handlers.yaml'),
     // By default the reference harness, which carries every modality, so the core's io rules decide.
     adapters,

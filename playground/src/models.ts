@@ -1,4 +1,4 @@
-import type { ModelPreferences } from '@agentspec/adapter';
+import type { ModelPreferences } from '@crewcompose/adapter';
 
 /** One OpenRouter model the playground serves, with its price in USD per million tokens. */
 export interface PlaygroundModel {

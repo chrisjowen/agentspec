@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import { schemaIssues, validateKnowledgeSchema } from 'agentspec';
+import { schemaIssues, validateKnowledgeSchema } from 'crewcompose';
 import { decode, fetchPart, isObject, partDocument, type ResolveState } from './load-parts.ts';
 import type { KnowledgeDocument, KnowledgeSpec, MemoryScope, MemorySpec, SessionPolicy } from './types.ts';
 

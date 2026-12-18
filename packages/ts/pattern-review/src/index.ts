@@ -1,4 +1,4 @@
-import { blockOf, parseChoice, typedChoice, unitOf, type PatternOutcome, type PatternStrategy, type ResolvedCrew } from '@agentspec/adapter';
+import { blockOf, parseChoice, typedChoice, unitOf, type PatternOutcome, type PatternStrategy, type ResolvedCrew } from '@crewcompose/adapter';
 
 interface ReviewBlock {
   generator: unknown;

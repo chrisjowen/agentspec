@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Create or update the Secret playground-secrets (agentspec-site namespace) from the Wheelhouse
+# Create or update the Secret playground-secrets (crewcompose-site namespace) from the Wheelhouse
 # vault. The key goes from the vault to kubectl's stdin as a generated manifest: never into
 # argv, a file or the terminal. Rerun it after rotating OPENROUTER_API_KEY, then restart the
-# runner: kubectl -n agentspec-site rollout restart deploy/playground
+# runner: kubectl -n crewcompose-site rollout restart deploy/playground
 #   KUBECONFIG   default ~/.kube/hostinger-k3s.yaml
 set -euo pipefail
 : "${KUBECONFIG:=$HOME/.kube/hostinger-k3s.yaml}"
@@ -15,7 +15,7 @@ if (!key) { console.error("secrets-from-vault: OPENROUTER_API_KEY is empty"); pr
 process.stdout.write(JSON.stringify({
   apiVersion: "v1",
   kind: "Secret",
-  metadata: { name: "playground-secrets", namespace: "agentspec-site" },
+  metadata: { name: "playground-secrets", namespace: "crewcompose-site" },
   type: "Opaque",
   data: { OPENROUTER_API_KEY: Buffer.from(key).toString("base64") },
 }));

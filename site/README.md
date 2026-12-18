@@ -1,4 +1,4 @@
-# agentspec site
+# Crew Compose site
 
 The docs and marketing site, built with [Astro Starlight](https://starlight.astro.build).
 
@@ -25,7 +25,7 @@ Edit the source, not the output. The sync fails if an adapter README loses its `
 
 ## Checked examples
 
-`moon run site:check-examples` runs every ```` ```yaml ```` block in `src/content/docs`, and every file in `src/examples`, through the reference validator, with `registry/` as the registry (default `agentspec`) and `examples/handlers.yaml` as the handler catalogue. Fragments made only of core keys are checked inside a minimal agent, and `spec: evals/v1` suites are checked on their own, without a subject. Code-fence meta controls a block:
+`moon run site:check-examples` runs every ```` ```yaml ```` block in `src/content/docs`, and every file in `src/examples`, through the reference validator, with `registry/` as the registry (default `crewcompose`) and `examples/handlers.yaml` as the handler catalogue. Fragments made only of core keys are checked inside a minimal agent, and `spec: evals/v1` suites are checked on their own, without a subject. Code-fence meta controls a block:
 
 | Meta | Effect |
 | --- | --- |
@@ -35,16 +35,16 @@ Edit the source, not the output. The sync fails if an adapter README loses its `
 
 ## Hosting
 
-Live at <https://agentspec.chrisjowen.net>, in the `agentspec-site` namespace on the Hostinger k3s node, behind Traefik with a Let's Encrypt certificate: an nginx pod serving `dist/` (the image holds only `dist/` and [`deploy/nginx.conf`](deploy/nginx.conf)), and the playground runner ([`playground/`](../playground)), which the ingress sends `/api/playground` to.
+Live at <https://crewcompose.chrisjowen.net>, in the `crewcompose-site` namespace on the Hostinger k3s node, behind Traefik with a Let's Encrypt certificate: an nginx pod serving `dist/` (the image holds only `dist/` and [`deploy/nginx.conf`](deploy/nginx.conf)), and the playground runner ([`playground/`](../playground)), which the ingress sends `/api/playground` to. The pre-rename host, agentspec.chrisjowen.net, is a permanent redirect to the same path here.
 
 The Deploy workflow (`.github/workflows/deploy.yml`) deploys both on every push to main while the repository variable `DEPLOY_ENABLED` is `true`. It and a laptop run the same script:
 
 ```sh
 site/deploy/scripts/deploy.sh [all|site|playground]   # build, import the images over SSH, apply the manifests
-site/deploy/scripts/dns.sh                             # once: the Route 53 A record for agentspec.chrisjowen.net
+site/deploy/scripts/dns.sh                             # once: the Route 53 A records for both hosts
 ```
 
-The script reaches the node only through its deploy gate, [`deploy/node/agentspec-deploy`](deploy/node/agentspec-deploy) (`/usr/local/bin/agentspec-deploy` on the node), which imports an image and applies a manifest in this namespace, nothing else. The workflow's key, `NODE_SSH_KEY` in the `production` environment, is pinned to the gate in root's `authorized_keys`; its public half is [`deploy/node/deploy-key.pub`](deploy/node/deploy-key.pub), and the repository variable `DEPLOY_HOST_KNOWN_HOSTS` pins the node's host key. After changing the gate or the key, from a machine with root SSH to the node:
+The script reaches the node only through its deploy gate, [`deploy/node/crewcompose-deploy`](deploy/node/crewcompose-deploy) (`/usr/local/bin/crewcompose-deploy` on the node), which imports an image and applies a manifest in this namespace, nothing else. The workflow's key, `NODE_SSH_KEY` in the `production` environment, is pinned to the gate in root's `authorized_keys`; its public half is [`deploy/node/deploy-key.pub`](deploy/node/deploy-key.pub), and the repository variable `DEPLOY_HOST_KNOWN_HOSTS` pins the node's host key. After changing the gate or the key, from a machine with root SSH to the node:
 
 ```sh
 site/deploy/scripts/install-deploy-gate.sh

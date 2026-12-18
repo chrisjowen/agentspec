@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../../../schema/evals.schema.json
 # The committee's decisions, with every member doubled, so these run the crew's real pattern,
-# guards and hooks offline: agentspec eval examples/design-review/crew.yaml
+# guards and hooks offline: crewcompose eval examples/design-review/crew.yaml
 spec: evals/v1
 description: The committee rejects an unsafe design and approves a sound one.
 cases:

@@ -29,7 +29,7 @@
     "hierarchy@1": {
       "integrity": "sha256-683617a4775c7dbf58101ae8c2787e78f9723620a66b0202a0479c908e1060ee",
       "kind": "pattern",
-      "url": "pattern://agentspec/hierarchy@1.0.0",
+      "url": "pattern://crewcompose/hierarchy@1.0.0",
       "version": "1.0.0"
     }
   },

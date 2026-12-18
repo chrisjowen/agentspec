@@ -1,4 +1,4 @@
-import type { Diagnostic } from 'agentspec';
+import type { Diagnostic } from 'crewcompose';
 
 /** The agent file is invalid, or a reference could not be resolved: nothing is loaded. */
 export class AgentLoadError extends Error {

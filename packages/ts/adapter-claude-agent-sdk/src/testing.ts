@@ -14,7 +14,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
-import type { ScriptedModel } from '@agentspec/adapter/conformance';
+import type { ScriptedModel } from '@crewcompose/adapter/conformance';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeAgentSdkAdapter, type ClaudeAgentSdkAdapterOptions } from './index.ts';
 import { contentText, responseFiles } from './media.ts';

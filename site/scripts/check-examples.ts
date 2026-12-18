@@ -1,6 +1,6 @@
 /**
  * Validates every YAML example on the site with the reference validator, so the docs
- * cannot show a config.yaml that agentspec would reject.
+ * cannot show a config.yaml that crewcompose would reject.
  *
  * Each ```yaml block in src/content/docs (the generated pages excepted), and each YAML
  * file in src/examples, is checked:
@@ -25,7 +25,7 @@
  * `expect=<code>[,<code>]` requires exactly those diagnostic codes, and
  * `base=<repo-relative dir>` sets the directory `file:` references resolve from.
  * Handler names are checked against examples/handlers.yaml and registry references
- * against the sample registry/ (default registry `agentspec`).
+ * against the sample registry/ (default registry `crewcompose`).
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,7 +42,7 @@ import {
   validateKnowledgeSchema,
   type HandlerCatalog,
   type RegistryResolver,
-} from 'agentspec';
+} from 'crewcompose';
 
 const SITE = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT = join(SITE, '..');
@@ -91,7 +91,7 @@ function blocks(path: string): Block[] {
 /** Serves manifests declared on the page as ext://docs/<id>, and everything else from registry/. */
 class DocsRegistry implements RegistryResolver {
   readonly memory = new MemoryRegistry({});
-  readonly directory = new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'agentspec' });
+  readonly directory = new DirectoryRegistry(join(ROOT, 'registry'), { defaultRegistry: 'crewcompose' });
   resolve(ref: Parameters<RegistryResolver['resolve']>[0]) {
     return ref.registry === 'docs' ? this.memory.resolve(ref) : this.directory.resolve(ref);
   }
@@ -107,7 +107,7 @@ const handlers = (() => {
 const failures: string[] = [];
 let checked = 0;
 let skipped = 0;
-const empty = mkdtempSync(join(tmpdir(), 'agentspec-site-'));
+const empty = mkdtempSync(join(tmpdir(), 'crewcompose-site-'));
 
 /** YAML files the site imports directly (the landing page's config.yaml). */
 function* yamlFiles(dir: string): Generator<Block> {

@@ -1,5 +1,5 @@
-import type { PolicyTrace, WirePart } from '@agentspec/adapter';
-import type { RegistryResolver } from 'agentspec';
+import type { PolicyTrace, WirePart } from '@crewcompose/adapter';
+import type { RegistryResolver } from 'crewcompose';
 import type { Catalogue } from './catalogue.ts';
 import type { AdapterFactory, HarnessId } from './harness.ts';
 import type { KestEntryView } from './kest.ts';
@@ -76,7 +76,7 @@ export interface ServiceOptions {
   idleMs?: number;
   /** How long an `ask` waits for the visitor before it declines. */
   askTimeoutMs?: number;
-  /** The `agentspec-kest` command. Without it, files that use Kest are refused. */
+  /** The `crewcompose-kest` command. Without it, files that use Kest are refused. */
   kestCommand?: string | undefined;
   /** Sessions with a Kest sidecar running at once (default 4). */
   maxKestSessions?: number;

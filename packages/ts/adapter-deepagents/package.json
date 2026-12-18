@@ -1,5 +1,5 @@
 {
-  "name": "@agentspec/adapter-deepagents",
+  "name": "@crewcompose/adapter-deepagents",
   "version": "0.1.0",
   "private": true,
   "description": "agent/v1 harness adapter for LangChain Deep Agents (TypeScript)",
@@ -10,12 +10,12 @@
   },
   "exports": {
     ".": {
-      "agentspec-source": "./src/index.ts",
+      "crewcompose-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
     "./testing": {
-      "agentspec-source": "./src/testing.ts",
+      "crewcompose-source": "./src/testing.ts",
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     }
@@ -26,10 +26,10 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@agentspec/adapter": "0.1.0",
+    "@crewcompose/adapter": "0.1.0",
     "@langchain/core": "^1.5.5",
     "@langchain/langgraph": "^1.8.1",
     "@langchain/mcp-adapters": "^2.0.3",
@@ -37,13 +37,13 @@
     "langchain": "^1.6.12"
   },
   "devDependencies": {
-    "@agentspec/pattern-committee": "0.1.0",
-    "@agentspec/pattern-hierarchy": "0.1.0",
-    "@agentspec/pattern-human": "0.1.0",
-    "@agentspec/pattern-loop": "0.1.0",
-    "@agentspec/pattern-orchestrator": "0.1.0",
-    "@agentspec/pattern-parallel": "0.1.0",
-    "@agentspec/pattern-review": "0.1.0",
+    "@crewcompose/pattern-committee": "0.1.0",
+    "@crewcompose/pattern-hierarchy": "0.1.0",
+    "@crewcompose/pattern-human": "0.1.0",
+    "@crewcompose/pattern-loop": "0.1.0",
+    "@crewcompose/pattern-orchestrator": "0.1.0",
+    "@crewcompose/pattern-parallel": "0.1.0",
+    "@crewcompose/pattern-review": "0.1.0",
     "@langchain/openai": "^1.8.8"
   }
 }

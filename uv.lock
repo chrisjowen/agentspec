@@ -22,27 +22,27 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "agentspec",
-    "agentspec-adapter",
-    "agentspec-claude-agent-sdk",
-    "agentspec-deepagents",
-    "agentspec-kest",
-    "agentspec-mlops",
-    "agentspec-otel",
-    "agentspec-pattern-committee",
-    "agentspec-pattern-hierarchy",
-    "agentspec-pattern-human",
-    "agentspec-pattern-loop",
-    "agentspec-pattern-orchestrator",
-    "agentspec-pattern-parallel",
-    "agentspec-pattern-review",
-    "agentspec-workspace",
+    "crewcompose",
+    "crewcompose-adapter",
+    "crewcompose-claude-agent-sdk",
+    "crewcompose-deepagents",
+    "crewcompose-kest",
+    "crewcompose-mlops",
+    "crewcompose-otel",
+    "crewcompose-pattern-committee",
+    "crewcompose-pattern-hierarchy",
+    "crewcompose-pattern-human",
+    "crewcompose-pattern-loop",
+    "crewcompose-pattern-orchestrator",
+    "crewcompose-pattern-parallel",
+    "crewcompose-pattern-review",
+    "crewcompose-workspace",
 ]
 
 [[package]]
-name = "agentspec"
+name = "crewcompose"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec" }
+source = { editable = "packages/py/crewcompose" }
 dependencies = [
     { name = "jsonschema" },
     { name = "ruamel-yaml" },
@@ -63,11 +63,11 @@ requires-dist = [
 dev = [{ name = "pytest", specifier = ">=8" }]
 
 [[package]]
-name = "agentspec-adapter"
+name = "crewcompose-adapter"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-adapter" }
+source = { editable = "packages/py/crewcompose-adapter" }
 dependencies = [
-    { name = "agentspec" },
+    { name = "crewcompose" },
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "mcp" },
@@ -75,20 +75,20 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "agentspec", editable = "packages/py/agentspec" },
+    { name = "crewcompose", editable = "packages/py/crewcompose" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "mcp", specifier = ">=1.20" },
@@ -96,64 +96,64 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee", editable = "packages/py/crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy", editable = "packages/py/crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human", editable = "packages/py/crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop", editable = "packages/py/crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator", editable = "packages/py/crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel", editable = "packages/py/crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review", editable = "packages/py/crewcompose-pattern-review" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
 
 [[package]]
-name = "agentspec-claude-agent-sdk"
+name = "crewcompose-claude-agent-sdk"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-claude-agent-sdk" }
+source = { editable = "packages/py/crewcompose-claude-agent-sdk" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
     { name = "claude-agent-sdk" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" },
+    { name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" },
     { name = "claude-agent-sdk", specifier = ">=0.2.190" },
 ]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee", editable = "packages/py/crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy", editable = "packages/py/crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human", editable = "packages/py/crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop", editable = "packages/py/crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator", editable = "packages/py/crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel", editable = "packages/py/crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review", editable = "packages/py/crewcompose-pattern-review" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
 
 [[package]]
-name = "agentspec-deepagents"
+name = "crewcompose-deepagents"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-deepagents" }
+source = { editable = "packages/py/crewcompose-deepagents" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
     { name = "deepagents" },
     { name = "langchain" },
     { name = "langchain-core" },
@@ -171,13 +171,13 @@ openai = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review" },
     { name = "langchain-openai" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -185,7 +185,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" },
+    { name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" },
     { name = "deepagents", specifier = ">=0.7.50" },
     { name = "langchain", specifier = ">=1.6" },
     { name = "langchain-anthropic", marker = "extra == 'anthropic'", specifier = ">=1.9" },
@@ -198,24 +198,24 @@ provides-extras = ["anthropic", "openai"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee", editable = "packages/py/crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy", editable = "packages/py/crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human", editable = "packages/py/crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop", editable = "packages/py/crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator", editable = "packages/py/crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel", editable = "packages/py/crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review", editable = "packages/py/crewcompose-pattern-review" },
     { name = "langchain-openai", specifier = ">=1.8.10" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
 
 [[package]]
-name = "agentspec-kest"
+name = "crewcompose-kest"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-kest" }
+source = { editable = "packages/py/crewcompose-kest" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
     { name = "jsonschema" },
     { name = "ruamel-yaml" },
 ]
@@ -227,13 +227,13 @@ kest = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review" },
     { name = "kest", extra = ["cedar", "rego"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -241,7 +241,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" },
+    { name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" },
     { name = "jsonschema", specifier = ">=4.23" },
     { name = "kest", extras = ["rego", "cedar"], marker = "extra == 'kest'", specifier = ">=0.3.0,<0.4" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
@@ -250,24 +250,24 @@ provides-extras = ["kest"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agentspec-pattern-committee", editable = "packages/py/agentspec-pattern-committee" },
-    { name = "agentspec-pattern-hierarchy", editable = "packages/py/agentspec-pattern-hierarchy" },
-    { name = "agentspec-pattern-human", editable = "packages/py/agentspec-pattern-human" },
-    { name = "agentspec-pattern-loop", editable = "packages/py/agentspec-pattern-loop" },
-    { name = "agentspec-pattern-orchestrator", editable = "packages/py/agentspec-pattern-orchestrator" },
-    { name = "agentspec-pattern-parallel", editable = "packages/py/agentspec-pattern-parallel" },
-    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
+    { name = "crewcompose-pattern-committee", editable = "packages/py/crewcompose-pattern-committee" },
+    { name = "crewcompose-pattern-hierarchy", editable = "packages/py/crewcompose-pattern-hierarchy" },
+    { name = "crewcompose-pattern-human", editable = "packages/py/crewcompose-pattern-human" },
+    { name = "crewcompose-pattern-loop", editable = "packages/py/crewcompose-pattern-loop" },
+    { name = "crewcompose-pattern-orchestrator", editable = "packages/py/crewcompose-pattern-orchestrator" },
+    { name = "crewcompose-pattern-parallel", editable = "packages/py/crewcompose-pattern-parallel" },
+    { name = "crewcompose-pattern-review", editable = "packages/py/crewcompose-pattern-review" },
     { name = "kest", extras = ["rego", "cedar"], specifier = ">=0.3.0,<0.4" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
 
 [[package]]
-name = "agentspec-mlops"
+name = "crewcompose-mlops"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-mlops" }
+source = { editable = "packages/py/crewcompose-mlops" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
     { name = "httpx" },
 ]
 
@@ -279,7 +279,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" },
+    { name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" },
     { name = "httpx", specifier = ">=0.28" },
 ]
 
@@ -290,11 +290,11 @@ dev = [
 ]
 
 [[package]]
-name = "agentspec-otel"
+name = "crewcompose-otel"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-otel" }
+source = { editable = "packages/py/crewcompose-otel" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
@@ -313,7 +313,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" },
+    { name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" },
     { name = "opentelemetry-api", specifier = ">=1.46" },
     { name = "opentelemetry-exporter-otlp-proto-grpc", marker = "extra == 'grpc'", specifier = ">=1.46" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.46" },
@@ -328,11 +328,11 @@ dev = [
 ]
 
 [[package]]
-name = "agentspec-pattern-committee"
+name = "crewcompose-pattern-committee"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-pattern-committee" }
+source = { editable = "packages/py/crewcompose-pattern-committee" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
 ]
 
 [package.dev-dependencies]
@@ -342,7 +342,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" }]
+requires-dist = [{ name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -351,11 +351,11 @@ dev = [
 ]
 
 [[package]]
-name = "agentspec-pattern-hierarchy"
+name = "crewcompose-pattern-hierarchy"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-pattern-hierarchy" }
+source = { editable = "packages/py/crewcompose-pattern-hierarchy" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
 ]
 
 [package.dev-dependencies]
@@ -365,7 +365,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" }]
+requires-dist = [{ name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -374,11 +374,11 @@ dev = [
 ]
 
 [[package]]
-name = "agentspec-pattern-human"
+name = "crewcompose-pattern-human"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-pattern-human" }
+source = { editable = "packages/py/crewcompose-pattern-human" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
 ]
 
 [package.dev-dependencies]
@@ -388,7 +388,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" }]
+requires-dist = [{ name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -397,59 +397,36 @@ dev = [
 ]
 
 [[package]]
-name = "agentspec-pattern-loop"
+name = "crewcompose-pattern-loop"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-pattern-loop" }
+source = { editable = "packages/py/crewcompose-pattern-loop" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
 ]
 
 [package.dev-dependencies]
 dev = [
-    { name = "agentspec-pattern-review" },
+    { name = "crewcompose-pattern-review" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" }]
+requires-dist = [{ name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" }]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agentspec-pattern-review", editable = "packages/py/agentspec-pattern-review" },
+    { name = "crewcompose-pattern-review", editable = "packages/py/crewcompose-pattern-review" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
 ]
 
 [[package]]
-name = "agentspec-pattern-orchestrator"
+name = "crewcompose-pattern-orchestrator"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-pattern-orchestrator" }
+source = { editable = "packages/py/crewcompose-pattern-orchestrator" }
 dependencies = [
-    { name = "agentspec-adapter" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" }]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8" },
-    { name = "pytest-asyncio", specifier = ">=0.24" },
-]
-
-[[package]]
-name = "agentspec-pattern-parallel"
-version = "0.1.0"
-source = { editable = "packages/py/agentspec-pattern-parallel" }
-dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
 ]
 
 [package.dev-dependencies]
@@ -459,7 +436,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" }]
+requires-dist = [{ name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -468,11 +445,11 @@ dev = [
 ]
 
 [[package]]
-name = "agentspec-pattern-review"
+name = "crewcompose-pattern-parallel"
 version = "0.1.0"
-source = { editable = "packages/py/agentspec-pattern-review" }
+source = { editable = "packages/py/crewcompose-pattern-parallel" }
 dependencies = [
-    { name = "agentspec-adapter" },
+    { name = "crewcompose-adapter" },
 ]
 
 [package.dev-dependencies]
@@ -482,7 +459,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "agentspec-adapter", editable = "packages/py/agentspec-adapter" }]
+requires-dist = [{ name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" }]
 
 [package.metadata.requires-dev]
 dev = [
@@ -491,7 +468,30 @@ dev = [
 ]
 
 [[package]]
-name = "agentspec-workspace"
+name = "crewcompose-pattern-review"
+version = "0.1.0"
+source = { editable = "packages/py/crewcompose-pattern-review" }
+dependencies = [
+    { name = "crewcompose-adapter" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "crewcompose-adapter", editable = "packages/py/crewcompose-adapter" }]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.24" },
+]
+
+[[package]]
+name = "crewcompose-workspace"
 version = "0.0.0"
 source = { virtual = "." }
 

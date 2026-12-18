@@ -7,15 +7,15 @@
       "url": "file:prompts/triage.md"
     },
     "mlops@1": {
-      "integrity": "sha256-ce4a03a6d43214873c020a4323c6da93b9bc4913a901bef5b513af8764b3d1d3",
+      "integrity": "sha256-0c7cc869c1a3f09815f9b20439cb4eae63bef8bcbb284c8200f3c008f3603f13",
       "kind": "ext",
-      "url": "ext://agentspec/mlops@1.0.0",
+      "url": "ext://crewcompose/mlops@1.0.0",
       "version": "1.0.0"
     },
     "otel@1": {
-      "integrity": "sha256-c590ec75756df9f59905a44c20bcc30cd506d135b3df36f0de0275c2e9917f48",
+      "integrity": "sha256-f49e7dcc2055e6ee2a38a4099d02dd248cd15a216c4fafe7215d843ec3ddfc22",
       "kind": "ext",
-      "url": "ext://agentspec/otel@1.0.0",
+      "url": "ext://crewcompose/otel@1.0.0",
       "version": "1.0.0"
     }
   },

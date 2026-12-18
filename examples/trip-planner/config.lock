@@ -1,16 +1,16 @@
 {
   "lockVersion": 1,
   "references": {
-    "ui-lib://agentspec/openui@1": {
+    "ui-lib://crewcompose/openui@1": {
       "integrity": "sha256-a46bbf6848aed2a21582a1ed688d350fbda59fddff34f157f305b359c970aa6c",
       "kind": "ui-lib",
-      "url": "ui-lib://agentspec/openui@1.0.0",
+      "url": "ui-lib://crewcompose/openui@1.0.0",
       "version": "1.0.0"
     },
     "ui@1": {
-      "integrity": "sha256-7f0393b91accee9bf3687d806d36b511547740112c8fb620688b5bc62c0d7b6f",
+      "integrity": "sha256-4e7d6dd0e58b4056379135f4baea603a5b39fb97dfc3da6748cc006bdedbf5d6",
       "kind": "ext",
-      "url": "ext://agentspec/ui@1.0.0",
+      "url": "ext://crewcompose/ui@1.0.0",
       "version": "1.0.0"
     }
   },

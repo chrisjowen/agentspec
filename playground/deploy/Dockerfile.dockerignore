@@ -6,7 +6,7 @@
 !package-lock.json
 !packages/ts/*/package.json
 !packages/ts/*/src
-!packages/ts/agentspec/schema
+!packages/ts/crewcompose/schema
 !playground/package.json
 !playground/src
 !registry

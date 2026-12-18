@@ -34,7 +34,7 @@ A registry reference of the wrong kind for its field is a `reference-kind` error
 
 ```yaml expect=reference-kind
 skills:
-  - prompts://agentspec/concierge@1
+  - prompts://crewcompose/concierge@1
 ```
 
 ## Versions
@@ -76,9 +76,9 @@ The repository's `DirectoryRegistry` lays parts out on disk as `<kind>/<registry
 `RegistryChain` sends each reference to the resolver for its registry name, so one agent can mix registries. The reference CLI reads the chain from a registries file (`--registries`; it is not an agent file, so the validator does not check it here). A registry's token is only ever named as a secret:
 
 ```yaml title="registries.yaml" check=skip
-default: agentspec
+default: crewcompose
 registries:
-  agentspec: { dir: ./registry }
+  crewcompose: { dir: ./registry }
   acme: { url: https://registry.acme.dev/, token: { secret: ACME_REGISTRY_TOKEN } }
 ```
 
@@ -114,16 +114,16 @@ When a lock file exists:
 
 - A registry reference with an entry must resolve at the locked `version` and hash to the locked `integrity`; otherwise it is an `integrity-mismatch`. Re-locking keeps locked versions unless you pass `--update`.
 - `file:` references are held to their locked hash too. A changed local file is an `integrity-mismatch` until the lock is regenerated, and re-locking re-hashes them.
-- A runtime holds every reference to the lock. The validator, given the lock, holds the references it resolves (extensions and `file:` references); `agentspec lock --check` resolves the rest.
+- A runtime holds every reference to the lock. The validator, given the lock, holds the references it resolves (extensions and `file:` references); `crewcompose lock --check` resolves the rest.
 - A reference with no entry, because it was just added or edited, resolves normally, and the lock is then out of date.
 
 A sub-agent file is locked by its content hash in the parent's lock; its own references are locked by its own lock file.
 
-A `file:` [icon](/spec/metadata/#icons) is locked like any reference, so changing the icon changes the lock. [Eval suites](/evals/overview/) are not: `config.lock` never lists `evals` entries, so cases can change without changing the agent's lock. `agentspec lock --evals` writes their own lock, `config.evals.lock`, in the same format with `"spec": "evals/v1"`.
+A `file:` [icon](/spec/metadata/#icons) is locked like any reference, so changing the icon changes the lock. [Eval suites](/evals/overview/) are not: `config.lock` never lists `evals` entries, so cases can change without changing the agent's lock. `crewcompose lock --evals` writes their own lock, `config.evals.lock`, in the same format with `"spec": "evals/v1"`.
 
 ```sh
-npx agentspec lock config.yaml --registry registry            # write or refresh config.lock
-npx agentspec lock config.yaml --registry registry --check    # fail if missing or stale
-npx agentspec lock config.yaml --registry registry --update   # move to the newest matching versions
-npx agentspec lock config.yaml --registry registry --evals    # write config.evals.lock for the eval suites
+npx crewcompose lock config.yaml --registry registry            # write or refresh config.lock
+npx crewcompose lock config.yaml --registry registry --check    # fail if missing or stale
+npx crewcompose lock config.yaml --registry registry --update   # move to the newest matching versions
+npx crewcompose lock config.yaml --registry registry --evals    # write config.evals.lock for the eval suites
 ```

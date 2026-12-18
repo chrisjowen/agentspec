@@ -1,4 +1,4 @@
-# @agentspec/adapter
+# @crewcompose/adapter
 
 Runs an `agent/v1` agent on any harness. This package is the harness-neutral core;
 each harness gets a small adapter package that implements one interface,
@@ -6,14 +6,14 @@ each harness gets a small adapter package that implements one interface,
 
 | Adapter | Package |
 | --- | --- |
-| LangChain Deep Agents (TypeScript) | [`@agentspec/adapter-deepagents`](../adapter-deepagents) |
-| Claude Agent SDK (TypeScript) | [`@agentspec/adapter-claude-agent-sdk`](../adapter-claude-agent-sdk) |
-| Pi coding agent | [`@agentspec/adapter-pi`](../adapter-pi) |
-| Deep Agents and Claude Agent SDK (Python) | [`packages/py`](../../py/agentspec-adapter) |
+| LangChain Deep Agents (TypeScript) | [`@crewcompose/adapter-deepagents`](../adapter-deepagents) |
+| Claude Agent SDK (TypeScript) | [`@crewcompose/adapter-claude-agent-sdk`](../adapter-claude-agent-sdk) |
+| Pi coding agent | [`@crewcompose/adapter-pi`](../adapter-pi) |
+| Deep Agents and Claude Agent SDK (Python) | [`packages/py`](../../py/crewcompose-adapter) |
 
 ```ts
-import { createAgent, HandlerRegistry } from '@agentspec/adapter';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
+import { createAgent, HandlerRegistry } from '@crewcompose/adapter';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
 
 const handlers = new HandlerRegistry()
   .hook('audit-log', (event) => console.log(event.name, event.tool, event.verdict))
@@ -88,8 +88,8 @@ Each session then runs the agent/v1 events around the harness:
   host can trace a whole session (or crew run) without adding handlers to the file.
 - `instrumentation` attaches telemetry and run tracking to every agent, sub-agent,
   crew member and crew bound. By default the core loads
-  [`@agentspec/otel`](../otel) whenever an OTLP endpoint is configured and
-  [`@agentspec/mlops`](../mlops) whenever a file has an `mlops` block (the bundled
+  [`@crewcompose/otel`](../otel) whenever an OTLP endpoint is configured and
+  [`@crewcompose/mlops`](../mlops) whenever a file has an `mlops` block (the bundled
   `otel@1` and `mlops@1` extensions); `instrumentation: false` turns both off. A
   harness that knows the model and tokens of a turn returns them as `usage` with its
   text, and they reach `after_turn` (and the telemetry) with `costUsd`.
@@ -165,7 +165,7 @@ used on the wire.
 `createCrew` loads a `crew/v1` file ([`CREW_SPEC.md`](../../../CREW_SPEC.md)) and runs it on the same adapters:
 
 ```ts
-import { createCrew } from '@agentspec/adapter';
+import { createCrew } from '@crewcompose/adapter';
 
 const crew = await createCrew('examples/research-crew/crew.yaml', {
   adapter: new DeepAgentsAdapter(),
@@ -182,7 +182,7 @@ What the core adds for crews:
 - **Loading and binding.** `loadCrew` validates the crew, resolves its pattern manifest and loads each local member's agent file (`file:` or `agent://`), all held to `crew.lock`. `createCrew` binds every local member like `createAgent` does, connects to every remote member (`connectRemote`: A2A, MCP or HTTP), finds the pattern's runner, and checks capabilities, throwing `UnsupportedFeatureError` before anything runs. Each member's own `best_effort` workspace gaps and its `overrides.workspace`'s land in `crew.notices`.
 - **The session handle.** A `MemberSession` (`send`, `stream`, `stop`) wraps a local agent session or a remote connection, so patterns treat both alike. Messages are `Envelope`s.
 - **The coordinator.** `CrewContext.send` runs `before_message`, records the transcript, starts sessions on first use, enforces `max_messages`, `budget_usd` and the timeout, and runs `after_message`.
-- **Pattern strategies.** A `PatternStrategy` (`id`, `major`, optional `check`, `run`) uses only the context. The core holds only the interface and the registry: every pattern is a package of its own (`@agentspec/pattern-<id>`, exporting `pattern`), which `createCrew` imports when a crew uses it, so installing the package adds the pattern; a missing one fails the load and names the package. `standardPatterns()` is that discovering registry; register your own on it, or `registerPattern` for the whole process. Composite patterns run a member or a nested pattern (`{ pattern, <block> }`) with `CrewContext.runUnit`, in a scope of its own.
+- **Pattern strategies.** A `PatternStrategy` (`id`, `major`, optional `check`, `run`) uses only the context. The core holds only the interface and the registry: every pattern is a package of its own (`@crewcompose/pattern-<id>`, exporting `pattern`), which `createCrew` imports when a crew uses it, so installing the package adds the pattern; a missing one fails the load and names the package. `standardPatterns()` is that discovering registry; register your own on it, or `registerPattern` for the whole process. Composite patterns run a member or a nested pattern (`{ pattern, <block> }`) with `CrewContext.runUnit`, in a scope of its own.
 - **Native sub-agents.** For an orchestrator, `CrewContext.nativeSubagent` turns a local delegate into a `SubAgentPlan` on the lead's `SessionPlan.subagents`: the delegate's own plan plus a `DelegationGate` the adapter calls around the harness's sub-agent, so the crew's guards and the delegate's turn events still run. Adapters that declare `crew.native_subagents` map these onto their harness; everything else gets a delegate tool (`CrewContext.delegateTool`).
 
 An adapter declares `crew: CrewCapabilities` (`native_subagents`, `parallel_sessions`, `structured_output`, `streaming`, `cost_reporting`, and the optional `delegate_usage_reporting`: whether it can attribute a native sub-agent's own usage separately from the lead's total turn, CREW_SPEC.md §12), and `crewCapabilityTable(crew)` renders it for its README. A `type: agent` tool with `remote:` is bound by the core to a fresh remote connection per call.
@@ -192,7 +192,7 @@ An adapter declares `crew: CrewCapabilities` (`native_subagents`, `parallel_sess
 `createWorkflowCrew` loads a `crew/v2` file ([`WORKFLOW_SPEC.md`](../../../WORKFLOW_SPEC.md)) and runs it: triggers, templates (one agent instance per key), declared commands run as real processes, `pipeline@1` workflows with gates, and the `supervisor@1` crew pattern, over a durable state store.
 
 ```ts
-import { createWorkflowCrew, FileStateStore } from '@agentspec/adapter';
+import { createWorkflowCrew, FileStateStore } from '@crewcompose/adapter';
 
 const crew = await createWorkflowCrew('examples/firstmate/crew.yaml', {
   // One harness for all, or one per agent context ({ kind, name, key, workflow, cwd }),
@@ -216,15 +216,15 @@ What the core does for workflows:
 - **Commands.** `runCommand` starts the program with its rendered argv (no shell), in its `cwd`, with `env` secrets filled; runs `before_command` and `after_command`; applies `ok_exit`, `timeout` and `retry`; and parses stdout as `text`, `lines`, `json`, `toon` or `exit`. Members and templates that list `commands` get them as tools, through the same guards.
 - **The pipeline.** `runPipeline` drives one instance from its checkpoint: `when`, `until` polling, `retry`, `timeout`, `on` routes with `max`, gates and their deciders (handler, agent, command, human), `finally` steps and `output`. It checkpoints after every stage and decision and appends every step to the instance's event log.
 - **Templates.** A `template:` step gets the session for its key, started with the step's `cwd` and released when the workflow instance ends; `max` is a semaphore.
-- **Patterns.** A `CrewPatternRunner` runs when a trigger without `start` wakes the crew. `supervisor@1` (the `@agentspec/pattern-supervisor` package, found when installed) dispatches the intake's new items, up to `limits.max_in_flight`.
+- **Patterns.** A `CrewPatternRunner` runs when a trigger without `start` wakes the crew. `supervisor@1` (the `@crewcompose/pattern-supervisor` package, found when installed) dispatches the intake's new items, up to `limits.max_in_flight`.
 - **State.** `StateStore` is the seam for durability; `FileStateStore` (JSON checkpoints and JSON Lines event logs) and `MemoryStateStore` ship here.
 
 The Python adapter does not run crew/v2 yet.
 
 ## Evals and catalogue metadata
 
-`@agentspec/adapter/evals` runs the eval suites an agent or crew file names in `evals`
-([`EVALS_SPEC.md`](../../../EVALS_SPEC.md)); `agentspec eval` is its command line. Each case
+`@crewcompose/adapter/evals` runs the eval suites an agent or crew file names in `evals`
+([`EVALS_SPEC.md`](../../../EVALS_SPEC.md)); `crewcompose eval` is its command line. Each case
 runs in a fresh session (or crew run, or workflow instance) on the host's harness, with every
 tool, MCP tool, crew member and crew/v2 command answered by its double unless the case opts in
 with `live: true`. Guards and hooks run for real with the host's handlers, a guard's `ask` is
@@ -232,13 +232,13 @@ answered from the case's `human` script, and each expectation is checked against
 result and transcript (built from the policy traces). Judges are handlers of kind `judge`:
 
 ```ts
-import { referenceHost, runEvals } from '@agentspec/adapter/evals';
+import { referenceHost, runEvals } from '@crewcompose/adapter/evals';
 const host = referenceHost();               // the reference adapter on a scripted model
 host.handlers!.judge('llm-judge', async (request, config) => ({ pass: true, score: 0.9 }));
 const report = await runEvals('config.yaml', { host, repeat: 3 });   // eval-report/v1
 ```
 
-A host for another harness is `{ adapter, handlers, tools }`; `agentspec eval --adapter
+A host for another harness is `{ adapter, handlers, tools }`; `crewcompose eval --adapter
 ./host.mjs` loads one from a module's default export. The core helps in two small ways:
 `AgentOptions.doubles` replaces tools by name (a doubled sub-agent is never bound), and a
 harness that knows the model that answered and the tokens it used reports them on its
@@ -251,7 +251,7 @@ agent card for a runtime that publishes the agent over A2A.
 ## Writing an adapter
 
 ```ts
-import { assertSupported, deniedMessage, type HarnessAdapter } from '@agentspec/adapter';
+import { assertSupported, deniedMessage, type HarnessAdapter } from '@crewcompose/adapter';
 
 export const myHarness: HarnessAdapter = {
   id: 'my-harness',
@@ -281,7 +281,7 @@ in this repository has a test that keeps its README in step with that table.
 
 ## Conformance
 
-`@agentspec/adapter/conformance` runs the shared scenarios in
+`@crewcompose/adapter/conformance` runs the shared scenarios in
 [`conformance/scenarios`](../../../conformance/scenarios) against an adapter. The
 Python runner reads the same files. Each scenario is an agent file, a script for a
 fake model, and the expected results: which tools ran, what hooks recorded, what
@@ -289,7 +289,7 @@ the model was shown, the verdicts, and the errors. An adapter's test builds the
 adapter around a `ScriptedModel` (a fake model backend), so the suite runs offline:
 
 ```ts
-import { runConformance } from '@agentspec/adapter/conformance';
+import { runConformance } from '@crewcompose/adapter/conformance';
 runConformance({ name: 'my-harness', adapter: (script) => myHarnessWithFakeModel(script) });
 ```
 

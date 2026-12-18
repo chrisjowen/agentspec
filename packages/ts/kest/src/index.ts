@@ -1,13 +1,13 @@
-import type { ExtensionApplier, GateDecision, GateRequest, GuardResult, HandlerRegistry, PolicyEvent, Verdict } from '@agentspec/adapter';
+import type { ExtensionApplier, GateDecision, GateRequest, GuardResult, HandlerRegistry, PolicyEvent, Verdict } from '@crewcompose/adapter';
 
 /** The handler name agent and crew files use. */
 export const KEST_HANDLER = 'kest';
 
-/** Where `agentspec-kest serve` listens unless told otherwise. */
+/** Where `crewcompose-kest serve` listens unless told otherwise. */
 export const DEFAULT_KEST_URL = 'http://127.0.0.1:8787';
 
 /** How to get the sidecar and Kest, for error messages. Kest is PolyForm Shield 1.0.0 and never bundled. */
-export const KEST_INSTALL = 'pip install "agentspec-kest[kest]" (Kest itself is licensed under PolyForm Shield 1.0.0 and is installed separately), then run: agentspec-kest serve --bind <your crew or agent file>';
+export const KEST_INSTALL = 'pip install "crewcompose-kest[kest]" (Kest itself is licensed under PolyForm Shield 1.0.0 and is installed separately), then run: crewcompose-kest serve --bind <your crew or agent file>';
 
 export const KEST_DESCRIPTION =
   'Kest (optional; Kest itself is installed separately). As a guard, checks the event against a Rego or Cedar policy; as a hook, signs the event into the session\'s Kest lineage; as a crew/v2 gate decider, checks the gate.';
@@ -74,7 +74,7 @@ function serialise(body: unknown): string {
   });
 }
 
-/** Talks to `agentspec-kest serve`, the Python sidecar that runs Kest. */
+/** Talks to `crewcompose-kest serve`, the Python sidecar that runs Kest. */
 export class KestClient {
   readonly url: string;
   readonly #timeoutMs: number;

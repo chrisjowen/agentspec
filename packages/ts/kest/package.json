@@ -1,8 +1,8 @@
 {
-  "name": "@agentspec/kest",
+  "name": "@crewcompose/kest",
   "version": "0.1.0",
   "private": true,
-  "description": "Optional Kest integration for the TypeScript adapters: the kest guard, hook and gate decider, served by the agentspec-kest sidecar",
+  "description": "Optional Kest integration for the TypeScript adapters: the kest guard, hook and gate decider, served by the crewcompose-kest sidecar",
   "license": "UNLICENSED",
   "type": "module",
   "engines": {
@@ -10,7 +10,7 @@
   },
   "exports": {
     ".": {
-      "agentspec-source": "./src/index.ts",
+      "crewcompose-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
@@ -21,20 +21,20 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --conditions=agentspec-source --test \"test/**/*.test.ts\""
+    "test": "node --conditions=crewcompose-source --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@agentspec/adapter": "0.1.0"
+    "@crewcompose/adapter": "0.1.0"
   },
   "devDependencies": {
-    "@agentspec/pattern-committee": "0.1.0",
-    "@agentspec/pattern-hierarchy": "0.1.0",
-    "@agentspec/pattern-human": "0.1.0",
-    "@agentspec/pattern-loop": "0.1.0",
-    "@agentspec/pattern-orchestrator": "0.1.0",
-    "@agentspec/pattern-parallel": "0.1.0",
-    "@agentspec/pattern-review": "0.1.0",
-    "@agentspec/pattern-supervisor": "0.1.0",
-    "agentspec": "0.1.0"
+    "@crewcompose/pattern-committee": "0.1.0",
+    "@crewcompose/pattern-hierarchy": "0.1.0",
+    "@crewcompose/pattern-human": "0.1.0",
+    "@crewcompose/pattern-loop": "0.1.0",
+    "@crewcompose/pattern-orchestrator": "0.1.0",
+    "@crewcompose/pattern-parallel": "0.1.0",
+    "@crewcompose/pattern-review": "0.1.0",
+    "@crewcompose/pattern-supervisor": "0.1.0",
+    "crewcompose": "0.1.0"
   }
 }

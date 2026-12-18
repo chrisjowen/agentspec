@@ -2,7 +2,7 @@
 language: typescript
 layer: application
 tags: [site]
-dependsOn: ['agentspec']
+dependsOn: ['crewcompose']
 
 tasks:
   # Generates the field reference, the specification pages and the capability data from
@@ -25,8 +25,8 @@ tasks:
     outputs: ['dist']
   # Every YAML example on the site must pass the reference validator.
   check-examples:
-    script: node --conditions=agentspec-source scripts/check-examples.ts
-    inputs: ['scripts/check-examples.ts', 'src/content/**/*', 'src/examples/**/*', '/examples/**/*', '/registry/**/*', '/packages/ts/agentspec/src/**/*', '/schema/*']
+    script: node --conditions=crewcompose-source scripts/check-examples.ts
+    inputs: ['scripts/check-examples.ts', 'src/content/**/*', 'src/examples/**/*', '/examples/**/*', '/registry/**/*', '/packages/ts/crewcompose/src/**/*', '/schema/*']
   dev:
     command: astro dev --host 127.0.0.1
     deps: ['~:sync']

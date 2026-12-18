@@ -5,7 +5,7 @@ agent:
   name: conformance
   prompt: Plan trips.
   extensions: [ui@1]
-  ui: { library: ui-lib://agentspec/openui@1 }
+  ui: { library: ui-lib://crewcompose/openui@1 }
   output: { kind: ui }
 turns:
   - input: trips under 500 euros
@@ -35,7 +35,7 @@ turns:
             slots:
               footer: { component: text, props: { text: Prices include flights. } }
       ui:
-        library: ui-lib://agentspec/openui@1.0.0
+        library: ui-lib://crewcompose/openui@1.0.0
         fallback: "Lisbon: €420\nPrices include flights."
         payload:
           component: stack

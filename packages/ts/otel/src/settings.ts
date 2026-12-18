@@ -1,4 +1,4 @@
-import { BindingError, type InstrumentedTarget } from '@agentspec/adapter';
+import { BindingError, type InstrumentedTarget } from '@crewcompose/adapter';
 
 export type OtlpProtocol = 'http/protobuf' | 'http/json' | 'grpc';
 

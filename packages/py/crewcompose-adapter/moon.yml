@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../../../node_modules/@moonrepo/cli/schemas/project.json
+language: python
+layer: library
+tags: [adapter-core]
+dependsOn: ['py-crewcompose']
+
+tasks:
+  test:
+    command: uv run --frozen --all-packages pytest
+    inputs: ['src/**/*', 'tests/**/*', 'pyproject.toml', 'README.md', '/uv.lock', '/conformance/**/*', '/schema/*', '/examples/**/*', '/registry/**/*', '/packages/py/crewcompose-pattern-*/src/**/*']
+  lint:
+    command: uv run --frozen --all-packages ruff check .
+    inputs: ['src/**/*', 'tests/**/*', 'examples/**/*', '/pyproject.toml']
+  eval-examples:
+    # The examples' eval suites (EVALS_SPEC.md), run with `crewcompose-py eval` on the reference adapter.
+    script: for c in support-desk/config design-review/crew; do uv run --frozen --all-packages crewcompose-py eval ../../../examples/$c.yaml --registry ../../../registry --default-registry crewcompose || exit 1; done
+    inputs: ['src/**/*', '/examples/**/*', '/registry/**/*', '/packages/py/crewcompose/src/**/*', '/packages/py/crewcompose-pattern-*/src/**/*']
+  check:
+    command: noop
+    deps: ['~:lint', '~:test', '~:eval-examples']

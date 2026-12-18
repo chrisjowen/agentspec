@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=../../../schema/evals.schema.json
-# Refund behaviour of the support desk. `agentspec eval examples/support-desk/config.yaml` runs these
+# Refund behaviour of the support desk. `crewcompose eval examples/support-desk/config.yaml` runs these
 # on the reference adapter, whose scripted model answers from each case's `script`; on a real
 # harness (--adapter <module>) the model answers and the scripts are ignored.
 spec: evals/v1

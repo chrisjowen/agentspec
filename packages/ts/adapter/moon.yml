@@ -2,14 +2,14 @@
 language: typescript
 layer: library
 tags: [adapter-core]
-dependsOn: ['agentspec']
+dependsOn: ['crewcompose']
 
 tasks:
   typecheck:
     command: tsc --noEmit
     inputs: ['src/**/*', 'test/**/*', 'tsconfig.json', '/tsconfig.base.json']
   test:
-    script: node --conditions=agentspec-source --test "test/**/*.test.ts"
+    script: node --conditions=crewcompose-source --test "test/**/*.test.ts"
     # Crews find their pattern packages at run time, so the packages' sources are inputs too.
     inputs: ['src/**/*', 'test/**/*', 'README.md', '/conformance/**/*', '/registry/**/*', '/packages/ts/pattern-*/src/**/*']
   build:
@@ -18,9 +18,9 @@ tasks:
     inputs: ['src/**/*', 'tsconfig*.json', '/tsconfig.base.json']
     outputs: ['dist']
   eval-examples:
-    # The examples' eval suites (EVALS_SPEC.md), run with `agentspec eval` on the reference adapter.
-    script: for c in support-desk/config design-review/crew; do node --conditions=agentspec-source ../agentspec/src/cli.ts eval ../../../examples/$c.yaml --registry ../../../registry --default-registry agentspec || exit 1; done
-    inputs: ['src/**/*', '/examples/**/*', '/registry/**/*', '/packages/ts/agentspec/src/**/*', '/packages/ts/pattern-*/src/**/*']
+    # The examples' eval suites (EVALS_SPEC.md), run with `crewcompose eval` on the reference adapter.
+    script: for c in support-desk/config design-review/crew; do node --conditions=crewcompose-source ../crewcompose/src/cli.ts eval ../../../examples/$c.yaml --registry ../../../registry --default-registry crewcompose || exit 1; done
+    inputs: ['src/**/*', '/examples/**/*', '/registry/**/*', '/packages/ts/crewcompose/src/**/*', '/packages/ts/pattern-*/src/**/*']
   check:
     command: noop
     deps: ['~:typecheck', '~:test', '~:build', '~:eval-examples']

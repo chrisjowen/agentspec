@@ -1,4 +1,4 @@
-import type { RegistryResolver } from 'agentspec';
+import type { RegistryResolver } from 'crewcompose';
 import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
 import type { ScriptedModel, ScriptStep } from '../conformance/scripted.ts';
 import type { PatternRegistry } from '../crew/registry.ts';

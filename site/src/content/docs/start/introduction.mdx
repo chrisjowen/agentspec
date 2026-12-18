@@ -1,5 +1,5 @@
 ---
-title: What is agentspec?
+title: What is Crew Compose?
 description: agent/v1 is a declarative, harness-neutral YAML format for an AI agent. This page explains what it covers, what it leaves to the runtime, and what ships in the repository.
 ---
 
@@ -33,7 +33,7 @@ One agent file describes one agent. A team of agents is a [crew](/crews/overview
 | --- | --- |
 | Agent file | A YAML document that conforms to `agent/v1`. |
 | Runtime | Software that loads agent files and runs agents. A [harness adapter](/harnesses/overview/) turns an existing agent harness into one. |
-| Validator | Software that checks agent files without running them. The [`agentspec` CLI](/start/cli/) is the reference validator. |
+| Validator | Software that checks agent files without running them. The [`crewcompose` CLI](/start/cli/) is the reference validator. |
 | Part | Anything an agent file pulls in by reference: a prompt, skill, extension, tool set, guard set, MCP server definition or sub-agent file. |
 | Registry | A service that serves parts by name and version. The spec defines how parts are named, not how a registry works. |
 | Handler | A named piece of runtime code that a hook or guard invokes. |
@@ -42,15 +42,15 @@ A conforming runtime must reject any file a conforming validator rejects. `agent
 
 ## What's in the repository
 
-agentspec is a [moon](https://moonrepo.dev) monorepo with TypeScript (npm workspaces) and Python (uv workspace) packages.
+Crew Compose is a [moon](https://moonrepo.dev) monorepo with TypeScript (npm workspaces) and Python (uv workspace) packages.
 
 | Path | What it is |
 | --- | --- |
 | `SPEC.md` | The normative specification. This site's [Specification](/reference/specification/) page is a copy of it. |
 | `EVALS_SPEC.md` | The `evals/v1` specification for [eval suites](/evals/overview/) beside an agent or crew. Copied to the [Evals specification](/reference/evals-specification/) page. |
 | `schema/` | JSON Schemas for `agent/v1`, extension manifests, handler catalogues, eval suites and eval reports. The [field reference](/reference/fields/) is generated from them. |
-| `packages/ts/agentspec`, `packages/py/agentspec` | The reference validator and lock-file resolver, as a library and the `agentspec` CLI, in TypeScript and Python. |
-| `packages/ts/adapter`, `packages/py/agentspec-adapter` | The harness adapter core. |
+| `packages/ts/crewcompose`, `packages/py/crewcompose` | The reference validator and lock-file resolver, as a library and the `crewcompose` CLI, in TypeScript and Python. |
+| `packages/ts/adapter`, `packages/py/crewcompose-adapter` | The harness adapter core. |
 | `packages/*/…deepagents`, `…claude-agent-sdk`, `packages/ts/adapter-pi` | Adapters for LangChain Deep Agents, the Claude Agent SDK and the Pi coding agent. |
 | `conformance/` | Scenarios every adapter runs against a fake model, and the eval runner's own scenarios. |
 | `registry/` | A sample registry with the `persona@1` and `emoji@1` extensions and the parts the examples use. |

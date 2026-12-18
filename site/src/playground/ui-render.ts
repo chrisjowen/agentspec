@@ -5,7 +5,7 @@ import { scrollLog, thinking } from './chat.ts';
 import { badge } from './trace.ts';
 
 /*
- * Renders ui@1 trees from the openui library (registry/ui-lib/agentspec/openui) as DOM. The
+ * Renders ui@1 trees from the openui library (registry/ui-lib/crewcompose/openui) as DOM. The
  * payload is data: text goes in through textContent, images only from https URLs, and nothing
  * from it is ever parsed as HTML. A component the playground has no renderer for (a host's own,
  * such as acme.trip-carousel) is shown as itself, its name and props as they arrived.

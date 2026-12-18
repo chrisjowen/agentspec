@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, it } from 'node:test';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { parse, stringify } from 'yaml';
 import type { HarnessAdapter, SessionPlan } from '../adapter.ts';
 import type { ResolvedAgent } from '../types.ts';
@@ -47,7 +47,7 @@ interface Scenario extends SourceScenario {
   description: string;
   /** Start the fake remote agent (fixtures/a2a-server.mjs); `@@A2A@@` becomes its base URL. */
   remote?: boolean;
-  /** Resolve registry references against the repository's registry/ (default registry `agentspec`), for ui@1 and its libraries. */
+  /** Resolve registry references against the repository's registry/ (default registry `crewcompose`), for ui@1 and its libraries. */
   registry?: boolean;
   /** Capability parts to mark unsupported on the adapter under test, so the core's refusal runs everywhere. */
   harness_lacks?: string[];
@@ -136,7 +136,7 @@ export async function runScenario(file: string, target: ConformanceTarget): Prom
 }
 
 async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-conformance-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-conformance-'));
   for (const [path, text] of Object.entries(scenario.files ?? {})) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
@@ -175,7 +175,7 @@ async function runAgentScenario(scenario: Scenario, target: ConformanceTarget): 
   const adapter = watchHarness(harness, sources);
   const expected = { ...scenario.expect };
   // A part the adapter declares unsupported must be refused up front, never dropped.
-  const registry = scenario.registry ? new DirectoryRegistry(join(CONFORMANCE_DIR, '..', 'registry'), { defaultRegistry: 'agentspec' }) : undefined;
+  const registry = scenario.registry ? new DirectoryRegistry(join(CONFORMANCE_DIR, '..', 'registry'), { defaultRegistry: 'crewcompose' }) : undefined;
   const loaded = await loadAgent(configPath, { handlers: handlers.catalog(), registry }).catch(() => undefined);
   const refused = loaded ? unsupportedAnywhere(loaded, adapter) || budgetIssues(loaded.limits, adapter.crew).length > 0 : false;
   const required = (scenario.requires ?? []).some((part) => adapter.capabilities[part as CapabilityPart]?.support === 'unsupported');
@@ -393,7 +393,7 @@ export interface LiveSmokeResult {
  * optional live tests, which skip when no API key is available.
  */
 export async function liveSmoke(adapter: HarnessAdapter, prefer: string[] = ['claude-haiku']): Promise<LiveSmokeResult> {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-live-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-live-'));
   const configPath = join(dir, 'config.yaml');
   writeFileSync(
     configPath,

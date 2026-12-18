@@ -1,4 +1,4 @@
-import { lookup, render, renderText, summarise, type CrewPatternRunner, type Scope, type WorkflowPatternStrategy } from '@agentspec/adapter';
+import { lookup, render, renderText, summarise, type CrewPatternRunner, type Scope, type WorkflowPatternStrategy } from '@crewcompose/adapter';
 
 /** supervisor@1: run the intake, start the dispatch workflow for each new item, up to `limits.max_in_flight`. */
 export const supervisor: CrewPatternRunner = async (context) => {

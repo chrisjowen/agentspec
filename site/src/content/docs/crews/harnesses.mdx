@@ -38,9 +38,9 @@ A remote member's capabilities come from the remote side: an A2A agent's card sa
   <TabItem label="TypeScript">
 
 ```ts
-import { createCrew, HandlerRegistry } from '@agentspec/adapter';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
-import { PiAdapter } from '@agentspec/adapter-pi';
+import { createCrew, HandlerRegistry } from '@crewcompose/adapter';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
+import { PiAdapter } from '@crewcompose/adapter-pi';
 
 const crew = await createCrew('examples/research-crew/crew.yaml', {
   adapter: new DeepAgentsAdapter(),            // or ClaudeAgentSdkAdapter, PiAdapter
@@ -62,8 +62,8 @@ await crew.close();
   <TabItem label="Python">
 
 ```python
-from agentspec_adapter import HandlerRegistry, create_crew
-from agentspec_deepagents import DeepAgentsAdapter
+from crewcompose_adapter import HandlerRegistry, create_crew
+from crewcompose_deepagents import DeepAgentsAdapter
 
 crew = await create_crew(
     "examples/research-crew/crew.yaml",
@@ -85,4 +85,4 @@ await crew.close()
 
 ## Testing crews offline
 
-`runCrewConformance` (TypeScript, `@agentspec/adapter/conformance`) and `crew_conformance_test` (Python, `agentspec_adapter.conformance`) run the shared scenarios in [`conformance/crews`](https://github.com/chrisjowen/agentspec/tree/main/conformance/crews) against an adapter built around a scripted fake model, with a fake A2A agent for the mixed local and remote crews. Live smoke tests run a small crew through a real model on OpenRouter, and skip without `OPENROUTER_API_KEY`.
+`runCrewConformance` (TypeScript, `@crewcompose/adapter/conformance`) and `crew_conformance_test` (Python, `crewcompose_adapter.conformance`) run the shared scenarios in [`conformance/crews`](https://github.com/chrisjowen/crewcompose/tree/main/conformance/crews) against an adapter built around a scripted fake model, with a fake A2A agent for the mixed local and remote crews. Live smoke tests run a small crew through a real model on OpenRouter, and skip without `OPENROUTER_API_KEY`.

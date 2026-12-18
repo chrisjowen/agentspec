@@ -1,12 +1,12 @@
-# @agentspec/adapter-deepagents
+# @crewcompose/adapter-deepagents
 
 Runs `agent/v1` agents on [LangChain Deep Agents](https://github.com/langchain-ai/deepagentsjs)
-(`deepagents` for TypeScript). See [`@agentspec/adapter`](../adapter) for how loading,
+(`deepagents` for TypeScript). See [`@crewcompose/adapter`](../adapter) for how loading,
 binding, guards and sessions work; this package only maps a session onto `createDeepAgent`.
 
 ```ts
-import { createAgent } from '@agentspec/adapter';
-import { DeepAgentsAdapter } from '@agentspec/adapter-deepagents';
+import { createAgent } from '@crewcompose/adapter';
+import { DeepAgentsAdapter } from '@crewcompose/adapter-deepagents';
 
 const agent = await createAgent('config.yaml', {
   adapter: new DeepAgentsAdapter(),
@@ -105,7 +105,7 @@ In an `orchestrator@1` crew, the lead's local delegates on the same adapter run 
 ## Tests and example
 
 - `test/conformance.test.ts` runs the shared conformance suite with `ScriptedChatModel`
-  (`@agentspec/adapter-deepagents/testing`), a LangChain chat model that answers from the
+  (`@crewcompose/adapter-deepagents/testing`), a LangChain chat model that answers from the
   scenario's script. The MCP scenarios connect to a real stdio server.
 - `test/live.test.ts` runs one tool call through a real model on OpenRouter, and is skipped
   unless `OPENROUTER_API_KEY` is set:

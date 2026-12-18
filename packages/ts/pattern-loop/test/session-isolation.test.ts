@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
-import { createCrew, type HarnessAdapter } from '@agentspec/adapter';
-import { referenceCapabilities, referenceCrew } from '@agentspec/adapter/conformance';
-import { DirectoryRegistry } from 'agentspec';
+import { createCrew, type HarnessAdapter } from '@crewcompose/adapter';
+import { referenceCapabilities, referenceCrew } from '@crewcompose/adapter/conformance';
+import { DirectoryRegistry } from 'crewcompose';
 
-const registry = new DirectoryRegistry(fileURLToPath(new URL('../../../../registry', import.meta.url)), { defaultRegistry: 'agentspec' });
+const registry = new DirectoryRegistry(fileURLToPath(new URL('../../../../registry', import.meta.url)), { defaultRegistry: 'crewcompose' });
 
 /**
  * A harness that counts, per member, how many sessions it opens and, within each session, how
@@ -48,7 +48,7 @@ function crewFile(dir: string, crew: Record<string, unknown>): string {
 
 describe('loop@1 iteration isolation', () => {
   it('gives a plain-member body a fresh session each iteration', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentspec-loop-isolation-'));
+    const dir = mkdtempSync(join(tmpdir(), 'crewcompose-loop-isolation-'));
     writeFileSync(join(dir, 'worker.yaml'), 'spec: agent/v1\nname: worker\nprompt: You refine the answer.\n');
     const crewPath = crewFile(dir, {
       spec: 'crew/v1',
@@ -67,7 +67,7 @@ describe('loop@1 iteration isolation', () => {
   });
 
   it('gives a nested-pattern body a fresh session each iteration too', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'agentspec-loop-isolation-'));
+    const dir = mkdtempSync(join(tmpdir(), 'crewcompose-loop-isolation-'));
     writeFileSync(join(dir, 'writer.yaml'), 'spec: agent/v1\nname: writer\nprompt: You write release notes.\n');
     writeFileSync(join(dir, 'editor.yaml'), 'spec: agent/v1\nname: editor\nprompt: You edit release notes.\n');
     const crewPath = crewFile(dir, {

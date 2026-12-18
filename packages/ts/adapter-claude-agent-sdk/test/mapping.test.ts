@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
-import { BindingError, createAgent, createCrew, HandlerRegistry, MediaError } from '@agentspec/adapter';
-import { CONFORMANCE_DIR, ScriptedModel } from '@agentspec/adapter/conformance';
+import { BindingError, createAgent, createCrew, HandlerRegistry, MediaError } from '@crewcompose/adapter';
+import { CONFORMANCE_DIR, ScriptedModel } from '@crewcompose/adapter/conformance';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { DirectoryRegistry } from 'agentspec';
+import { DirectoryRegistry } from 'crewcompose';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { ClaudeAgentSdkAdapter } from '../src/index.ts';
@@ -13,7 +13,7 @@ import { CRASH_TOOL, fakeClaudeCode, scriptedClaudeAdapter } from '../src/testin
 const REGISTRY_DIR = resolve(CONFORMANCE_DIR, '../registry');
 
 function agentFile(yaml: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'agentspec-claude-'));
+  const dir = mkdtempSync(join(tmpdir(), 'crewcompose-claude-'));
   mkdirSync(join(dir, 'skills/house-style'), { recursive: true });
   writeFileSync(join(dir, 'skills/house-style/SKILL.md'), '---\nname: house-style\ndescription: Style.\n---\nShort sentences.\n');
   writeFileSync(join(dir, 'config.yaml'), yaml);
@@ -129,7 +129,7 @@ describe('Claude Agent SDK options', () => {
       { text: 'here is the photo' },
       { text: 'final answer' },
     ]);
-    const dir = mkdtempSync(join(tmpdir(), 'agentspec-claude-crew-'));
+    const dir = mkdtempSync(join(tmpdir(), 'crewcompose-claude-crew-'));
     mkdirSync(join(dir, 'agents'));
     writeFileSync(join(dir, 'agents/lead.yaml'), 'spec: agent/v1\nname: lead\ndescription: Leads.\nprompt: You are the lead.\n');
     writeFileSync(
@@ -147,7 +147,7 @@ describe('Claude Agent SDK options', () => {
     const crew = await createCrew(join(dir, 'crew.yaml'), {
       adapter: scriptedClaudeAdapter(script),
       tools,
-      registry: new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'agentspec' }),
+      registry: new DirectoryRegistry(REGISTRY_DIR, { defaultRegistry: 'crewcompose' }),
     });
     try {
       const result = await crew.run('take a photo of the office');

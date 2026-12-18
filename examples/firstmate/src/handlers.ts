@@ -1,6 +1,6 @@
 import { appendFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { HandlerRegistry, type GateDecision, type GateRequest, type GuardResult, type PolicyEvent } from '@agentspec/adapter';
+import { HandlerRegistry, type GateDecision, type GateRequest, type GuardResult, type PolicyEvent } from '@crewcompose/adapter';
 
 /** A finding row of a no-mistakes gate, as `no-mistakes axi` prints it. */
 export interface Finding {

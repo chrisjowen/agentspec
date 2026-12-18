@@ -25,7 +25,7 @@ prompt_ref: file:./prompts/reviewer.md
 ```
 
 ```yaml
-prompt_ref: prompts://agentspec/concierge@1
+prompt_ref: prompts://crewcompose/concierge@1
 ```
 
 A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtime reads `prompt.md` inside it. Like every reference, a prompt is pinned by version and hash in the [lock file](/spec/references/#the-lock-file), so a shared prompt cannot change under an agent unnoticed.
@@ -34,7 +34,7 @@ A prompt part is UTF-8 text. When a `prompts://` part is a directory, the runtim
 spec: agent/v1
 name: helper
 prompt: You are a helpful assistant.
-prompt_ref: prompts://agentspec/concierge@1
+prompt_ref: prompts://crewcompose/concierge@1
 ```
 
 ## Templates
