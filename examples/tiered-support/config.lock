@@ -1,0 +1,16 @@
+{
+  "lockVersion": 1,
+  "references": {
+    "file:./skills/order-basics": {
+      "integrity": "sha256-f7a3a3fd447a6dfde12c12dd361132953d5e210af60ddf078552209d3e6c21c8",
+      "kind": "file",
+      "url": "file:skills/order-basics"
+    },
+    "file:./skills/priority-desk": {
+      "integrity": "sha256-9803d546fcc588e96eed17a8d8cf8f801010b96e4a2494d1cc2303625fdfb9cc",
+      "kind": "file",
+      "url": "file:skills/priority-desk"
+    }
+  },
+  "spec": "agent/v1"
+}

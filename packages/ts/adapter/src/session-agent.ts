@@ -5,7 +5,7 @@ import type { HandlerEntry, McpServerSpec, ResolvedAgent } from './types.ts';
 const holds = (scope: Record<string, unknown>, item: { when?: Condition | undefined }) => item.when === undefined || test(item.when, scope);
 
 /**
- * The agent as one session sees it (SPEC.md §5.2 and §6.6): every `{{params...}}` template in
+ * The agent as one session sees it (SPEC.md §5.2 and §5.3): every `{{params...}}` template in
  * its prompt, tool descriptions, MCP headers and handler `with:` values filled from the
  * session's params, and every tool, sub-agent, MCP server, skill and optional guard whose
  * `when:` does not hold left out. It is worked out once, when the session is set up, so the

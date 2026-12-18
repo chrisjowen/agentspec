@@ -1,4 +1,4 @@
-"""The agent/v1 templating rules (SPEC.md §5.2, §6.6): `{{params...}}` templates and `when:` conditions."""
+"""The agent/v1 templating rules (SPEC.md §5.2, §5.3): `{{params...}}` templates and `when:` conditions."""
 
 from __future__ import annotations
 

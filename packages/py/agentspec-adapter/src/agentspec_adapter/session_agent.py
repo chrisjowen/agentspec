@@ -1,4 +1,4 @@
-"""The agent as one session sees it: `{{params...}}` templates filled and `when:` applied (SPEC.md §5.2, §6.6)."""
+"""The agent as one session sees it: `{{params...}}` templates filled and `when:` applied (SPEC.md §5.2, §5.3)."""
 
 from __future__ import annotations
 

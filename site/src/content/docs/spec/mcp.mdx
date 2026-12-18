@@ -41,6 +41,10 @@ mcp:
 
 All three adapters honour the allow-list. Deep Agents and Pi give the agent only the listed tools. The Claude Agent SDK has no per-server tool filter, so its adapter denies unlisted tools in its PreToolUse hook and checks that the listed ones exist when the session starts. See the [capability matrices](/harnesses/overview/).
 
+## Servers that depend on params
+
+Any server can carry a [`when:` condition](/spec/params/#conditions): a server whose condition does not hold for a session is not connected. A remote server's `headers` values are [templates](/spec/params/#templates), filled before secret placeholders, and a param value may never supply a `${secret:...}` placeholder.
+
 ## Credentials
 
 Credentials in `headers` and `env` must be [secret placeholders](/spec/secrets/). A value whose key names a credential (`Authorization`, `*_TOKEN`, `*_KEY`, `*PASSWORD*`, `Cookie` and similar) may contain only placeholders, optionally after a scheme word such as `Bearer`:

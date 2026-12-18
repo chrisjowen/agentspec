@@ -39,6 +39,6 @@ prompt_ref: prompts://agentspec/concierge@1
 
 ## Templates
 
-`agent/v1` defines no template syntax. A runtime may substitute [params](/spec/params/) into the prompt, and if it does, it documents how. The adapter core leaves the prompt unchanged unless the host passes a `renderPrompt` function.
+The prompt, inline or from `prompt_ref`, is a template: `{{params.<name>}}` is filled from the session's [params](/spec/params/#templates) when the session is set up, and must name a declared param. Any other `{{ }}` is left as written. A host can still pass a `renderPrompt` function to the adapter core, which runs after the templates are filled.
 
 Extensions can add to the prompt too: the adapter core's appliers for the sample `persona@1` and `emoji@1` extensions append a description of the persona and the emoji preferences to the system prompt. See [Extensions](/spec/extensions/#what-a-runtime-does-with-a-block).

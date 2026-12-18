@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=../../schema/agent.schema.json
+# One agent file for every plan: params fill the prompt and tool text ({{params.name}}),
+# and when: decides, once per session, which tools, skills, MCP servers and guards it has.
+spec: agent/v1
+name: tiered-support
+version: 1.0.0
+description: Answers order questions; what it may do depends on the customer's plan.
+
+prompt: |
+  You help {{params.customer}}, a customer on the {{params.tier}} plan, with their orders.
+  Always look an order up before you answer a question about it.
+
+params:
+  customer: { type: string }
+  tier: { type: string, enum: [free, gold, platinum], default: free }
+  refund_limit: { type: number, default: 50 }
+
+tools:
+  lookup_order:
+    type: function
+    description: Look up an order by its id.
+    parameters:
+      type: object
+      properties: { order_id: { type: string } }
+      required: [order_id]
+  refund_order:
+    type: function
+    description: Refund an order, up to {{params.refund_limit}} USD.
+    parameters:
+      type: object
+      properties: { order_id: { type: string }, amount_usd: { type: number } }
+      required: [order_id, amount_usd]
+    when: "params.tier in ['gold', 'platinum']"
+
+mcp:
+  crm:
+    url: https://crm.example.com/mcp
+    headers:
+      Authorization: "Bearer ${secret:CRM_TOKEN}"
+      X-Customer-Tier: "{{params.tier}}"
+    tools: [customer_history]
+    when: "params.tier == 'platinum'"
+
+skills:
+  - file:./skills/order-basics
+  - { ref: file:./skills/priority-desk, when: "params.tier != 'free'" }
+
+guards:
+  before_tool_call:
+    - handler: cost-budget
+      with: { max_usd: "{{params.refund_limit}}" }
+    - handler: ask-on
+      match: { tool: refund_order }
+      when: "params.tier == 'gold'"   # platinum refunds need no approval
+      optional: true

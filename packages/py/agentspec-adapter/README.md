@@ -41,6 +41,11 @@ await session.close()
    part the harness cannot carry, rather than dropping any of them, or `BindingError`
    when no preferred model can be served.
 
+When a session starts, its params are validated (defaults applied), then
+`agent_for_session` fills the agent's `{{params...}}` templates (prompt, tool descriptions,
+MCP headers, handler `with:`) and drops the tools, sub-agents, MCP servers, skills and
+optional guards whose `when:` does not hold. The harness only ever sees that view.
+
 Sessions then run the agent/v1 events. The core runs the session, turn and response
 events around the harness. Adapters report tool calls through `plan.gate` from the
 harness's own interception point. Guards follow §7.4:

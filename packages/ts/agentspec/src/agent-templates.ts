@@ -70,7 +70,7 @@ function checkCondition(value: unknown, path: Path, declared: readonly string[],
 }
 
 /**
- * The agent/v1 templating rules (SPEC.md §5.2, §6.6): `{{params...}}` in the prompt, tool
+ * The agent/v1 templating rules (SPEC.md §5.2, §5.3): `{{params...}}` in the prompt, tool
  * descriptions, MCP headers and handler `with:` values names declared params; every `when:`
  * is a well-formed condition over declared params; and a guard with `when:` is marked
  * `optional: true`, so a guard is never dropped by accident.
