@@ -35,6 +35,26 @@ describe('cli', () => {
     assert.equal(result?.valid, true);
   });
 
+  it('secrets prints the effective set for a valid file', () => {
+    const { status, stdout } = cli('secrets', 'examples/support-desk/config.yaml', ...REGISTRY, '--handlers', 'examples/handlers.yaml');
+    assert.equal(status, 0, stdout);
+    assert.match(stdout, /secrets:\n {2}SENTRY_DSN {2}optional {2}used by handlers\.audit-log/);
+    assert.match(stdout, /environment:\n {2}ORDERS_API_URL {2}default "https:\/\/orders\.example\.com" {2}used by tools\.lookup_order, tools\.refund_order/);
+
+    const json = cli('secrets', 'examples/support-desk/config.yaml', ...REGISTRY, '--handlers', 'examples/handlers.yaml', '--json');
+    assert.equal(json.status, 0);
+    const set = JSON.parse(json.stdout) as {
+      declared: boolean;
+      secrets: Record<string, { optional: boolean; users: string[] }>;
+      environment: Record<string, { optional: boolean; users: string[]; default?: string }>;
+      diagnostics: unknown[];
+    };
+    assert.equal(set.declared, true);
+    assert.deepEqual(set.secrets.SENTRY_DSN, { optional: true, users: ['handlers.audit-log'] });
+    assert.deepEqual(set.environment.ORDERS_API_URL, { optional: true, users: ['tools.lookup_order', 'tools.refund_order'], default: 'https://orders.example.com' });
+    assert.deepEqual(set.diagnostics, []);
+  });
+
   it('secrets fails the same way validate does, on the same file', () => {
     const dir = tempDir({
       'config.yaml': [
