@@ -20,7 +20,6 @@ from .adapter import (
     HarnessSession,
     SessionPlan,
     SubAgentPlan,
-    TokenUsage,
     ToolCallInfo,
     ToolContext,
     ToolImplementation,
@@ -56,7 +55,7 @@ from .memory.types import (
     MemoryRequest,
     ScopeKey,
 )
-from .policy import Approver, Decision, HookFailure, Policy, PolicyObserver
+from .policy import Approver, HookFailure, Policy, PolicyObserver
 from .remote import RemoteOptions, connect_remote
 from .session import AgentSession, Redactor, SessionRuntime, TurnResult
 from .session_agent import agent_for_session
@@ -302,7 +301,7 @@ class Agent:
         `identity` is who the session is for: the ids `user`, `tenant` and `crew` memories are
         bound to. The other keyword arguments are what a crew adds to a member's session (see `plan`).
         """
-        prepared = self._prepare(params, session_id, identity, prompt_append, tools, subagents, [])
+        prepared = self._prepare(params, session_id, identity, prompt_append, tools, subagents, [], parent)
         plan = prepared.plan
         start = await plan.policy.evaluate("on_session_start", {"params": plan.params, "resumed": False})
         if start.verdict == "deny":
@@ -431,7 +430,7 @@ class Agent:
         harness to run as native sub-agents; `parent` is the session or crew run this one is
         started from, for telemetry.
         """
-        return self._prepare(params, session_id, identity, prompt_append, tools, subagents, []).plan
+        return self._prepare(params, session_id, identity, prompt_append, tools, subagents, [], parent).plan
 
     def _prepare(
         self,
@@ -442,6 +441,7 @@ class Agent:
         tools: list[BoundTool] | None,
         subagents: list[SubAgentPlan] | None,
         history: list[HistoryTurn],
+        parent: SessionParent | None = None,
     ) -> _Prepared:
         params = validate_params(self.definition, params or {})
         # Templates filled and when: applied once, here: the harness only ever sees this view.
