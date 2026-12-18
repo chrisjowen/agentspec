@@ -33,6 +33,18 @@ describe('crew/v2 supervisor@1 and triggers', () => {
     );
   });
 
+  it("binds (never refuses) and reports a notice for a member override's best_effort workspace a harness only emulates, over a local MCP server", async () => {
+    const crew = await crewOf(
+      `${SUPERVISOR}members: { helper: { agent: file:./worker.yaml, overrides: { workspace: { write: ["out/**"], enforce: best_effort } } } }\ncommands:\n${ITEMS}workflows:\n  work: { stages: [{ id: noop, do: command:items }] }\n`,
+      {},
+      { 'worker.yaml': 'spec: agent/v1\nname: worker\nprompt: You do the work.\nmcp: { fixture: { command: node, args: ["tool.mjs"] } }\n' },
+    );
+    assert.deepEqual(
+      crew.notices.map((n) => `${n.part} ${n.pointer}: ${n.message}`),
+      ["workspace.fs /members/helper/overrides/workspace: not enforced: a local MCP server's own file and network access is outside the emulated workspace guard"],
+    );
+  });
+
 
   it('dispatches each new item once, up to max_in_flight', async () => {
     const people = humans();

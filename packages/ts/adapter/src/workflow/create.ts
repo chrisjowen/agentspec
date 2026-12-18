@@ -1,4 +1,4 @@
-import { overrideWorkspaceIssues } from '../capabilities.ts';
+import { overrideWorkspaceIssues, overrideWorkspaceNotices } from '../capabilities.ts';
 import { BindingError, UnsupportedFeatureError, type UnsupportedIssue } from '../errors.ts';
 import { HandlerRegistry } from '../handlers.ts';
 import { agentBlocks, bindInstrumentation, composeObservers, resolveInstrumentation } from '../instrumentation.ts';
@@ -60,10 +60,13 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
   const adapterFor = (context: AgentContext) => (typeof bound.adapter === 'function' ? bound.adapter(context) : bound.adapter);
   // A member's own workspace is checked by Agent.bind; a crew/v2 override's cannot be, since Agent.bind never sees it.
   const issues: UnsupportedIssue[] = [];
+  const notices: UnsupportedIssue[] = [];
   for (const member of crew.members) {
     if (member.kind !== 'local') continue;
     const context: AgentContext = { kind: 'member', name: member.name, key: '', workflow: '', agent: member.agent };
-    agents.set(`agent:${member.name}`, await bindAgent(member.agent, context, bound));
+    const agent = await bindAgent(member.agent, context, bound);
+    agents.set(`agent:${member.name}`, agent);
+    notices.push(...agent.notices.map((notice) => ({ ...notice, pointer: `/members/${member.name}${notice.pointer}` })));
     if (member.overrides.workspace) {
       issues.push(
         ...overrideWorkspaceIssues(member.agent.mcp, member.overrides.workspace, adapterFor(context).capabilities).map((issue) => ({
@@ -71,15 +74,29 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
           pointer: `/members/${member.name}/overrides/workspace`,
         })),
       );
+      notices.push(
+        ...overrideWorkspaceNotices(member.agent.mcp, member.overrides.workspace, adapterFor(context).capabilities).map((notice) => ({
+          ...notice,
+          pointer: `/members/${member.name}/overrides/workspace`,
+        })),
+      );
     }
   }
   for (const template of crew.templates) {
     const context: AgentContext = { kind: 'template', name: template.name, key: '', workflow: '', agent: template.agent };
-    agents.set(`template:${template.name}`, await bindAgent(template.agent, context, bound));
+    const agent = await bindAgent(template.agent, context, bound);
+    agents.set(`template:${template.name}`, agent);
+    notices.push(...agent.notices.map((notice) => ({ ...notice, pointer: `/templates/${template.name}${notice.pointer}` })));
     if (template.workspace) {
       issues.push(
         ...overrideWorkspaceIssues(template.agent.mcp, template.workspace, adapterFor(context).capabilities).map((issue) => ({
           ...issue,
+          pointer: `/templates/${template.name}/workspace`,
+        })),
+      );
+      notices.push(
+        ...overrideWorkspaceNotices(template.agent.mcp, template.workspace, adapterFor(context).capabilities).map((notice) => ({
+          ...notice,
           pointer: `/templates/${template.name}/workspace`,
         })),
       );
@@ -88,5 +105,5 @@ export async function createWorkflowCrew(source: string | ResolvedCrewV2, option
   if (issues.length > 0) throw new UnsupportedFeatureError(`crew "${crew.name}"`, issues);
   // Agents get the instrumentation itself; the crew's own events go to its crew observer.
   const crewObserve = composeObservers(options.observe, bindInstrumentation(instrumentation, crewTarget));
-  return new WorkflowCrew(crew, bound, store, runner, agents, crewObserve);
+  return new WorkflowCrew(crew, bound, store, runner, agents, crewObserve, notices);
 }

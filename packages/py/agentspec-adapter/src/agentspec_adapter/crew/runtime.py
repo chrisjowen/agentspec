@@ -13,7 +13,7 @@ from typing import Any, Literal
 from agentspec import Lock, RegistryResolver
 
 from ..adapter import HarnessAdapter, ToolImplementation
-from ..capabilities import override_workspace_issues
+from ..capabilities import override_workspace_issues, override_workspace_notices
 from ..errors import BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, UnsupportedIssue
 from ..extensions import ExtensionApplier
 from ..handlers import HandlerRegistry, SessionInfo
@@ -123,11 +123,12 @@ async def create_crew(
     # Capabilities: a member's own workspace (checked by Agent.bind), its crew override's (checked here, since
     # Agent.bind does not see it), the pattern's, the budget's, then whatever the runner asks for given the block.
     issues: list[UnsupportedIssue] = []
+    notices: list[UnsupportedIssue] = []
     try:
         for spec in crew.members:
             if spec.kind == "local":
                 member_adapter = (adapters or {}).get(spec.name, adapter)
-                agents[spec.name] = Agent.bind(
+                member_agent = Agent.bind(
                     spec.agent,
                     AgentOptions(
                         adapter=member_adapter,
@@ -145,10 +146,16 @@ async def create_crew(
                         instrumentation=instruments,
                     ),
                 )
+                agents[spec.name] = member_agent
+                notices.extend(UnsupportedIssue(n.part, f"/members/{spec.name}{n.pointer}", n.message) for n in member_agent.notices)
                 if spec.overrides.workspace is not None:
                     issues.extend(
                         UnsupportedIssue(i.part, f"/members/{spec.name}/overrides/workspace", i.message)
                         for i in override_workspace_issues(spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities)
+                    )
+                    notices.extend(
+                        UnsupportedIssue(n.part, f"/members/{spec.name}/overrides/workspace", n.message)
+                        for n in override_workspace_notices(spec.agent.mcp, spec.overrides.workspace, member_adapter.capabilities)
                     )
                 bound_adapters[spec.name] = member_adapter
                 members.append(
@@ -221,7 +228,7 @@ async def create_crew(
         ),
     )
     options = _CrewOptions(handlers, approve, on_hook_error, human, crew_observe)
-    return Crew(crew, strategies, members, agents, bound_adapters, connections, options)
+    return Crew(crew, strategies, members, agents, bound_adapters, connections, options, notices)
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,9 +252,12 @@ class Crew:
         adapters: dict[str, HarnessAdapter],
         connections: dict[str, RemoteConnection],
         options: _CrewOptions,
+        notices: list[UnsupportedIssue] | None = None,
     ) -> None:
         self.definition = definition
         self.members = members
+        #: What the operator should know: every local member's own `best_effort` workspace gaps, and its crew override's (agent/v1 §6.6).
+        self.notices = notices or []
         self._strategies = strategies
         self._agents = agents
         self._adapters = adapters

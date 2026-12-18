@@ -45,6 +45,8 @@ interface CrewScenario {
     remote_received?: string[];
     remote_auth?: string;
     model_calls?: number;
+    /** `<part> <pointer>` of each notice the crew reports, in order. */
+    notices?: string[];
   };
 }
 
@@ -193,6 +195,7 @@ async function runCrew(scenario: CrewScenario, target: ConformanceTarget, remote
     }),
   );
   if (!crew) return;
+  if (expected.notices) assert.deepEqual(crew.notices.map((n) => `${n.part} ${n.pointer}`), expected.notices, 'notices');
   let result: CrewResult | undefined;
   try {
     result = await expectError('run', () => crew.run(scenario.input));

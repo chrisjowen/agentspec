@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { BoundTool } from '../adapter.ts';
-import { BindingError, SessionDeniedError } from '../errors.ts';
+import { BindingError, SessionDeniedError, type UnsupportedIssue } from '../errors.ts';
 import type { HandlerRegistry } from '../handlers.ts';
 import { globMatch, Policy, type PolicyObserver, type Subject } from '../policy.ts';
 import { envSecrets, type Agent } from '../runtime.ts';
@@ -28,6 +28,8 @@ const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 export class WorkflowCrew {
   readonly definition: ResolvedCrewV2;
   readonly store: StateStore;
+  /** What the operator should know: every local member's and template's own `best_effort` workspace gaps, and its override's (agent/v1 §6.6). */
+  readonly notices: readonly UnsupportedIssue[];
   readonly #options: WorkflowCrewOptions & { handlers: HandlerRegistry };
   readonly #runner: CrewPatternRunner;
   /** Agents bound at creation, by `agent:<member>` and `template:<name>`. */
@@ -51,8 +53,10 @@ export class WorkflowCrew {
     runner: CrewPatternRunner,
     agents: Map<string, Agent>,
     crewObserve: PolicyObserver | undefined = options.observe,
+    notices: readonly UnsupportedIssue[] = [],
   ) {
     this.definition = definition;
+    this.notices = notices;
     this.#options = options;
     this.store = store;
     this.#runner = runner;

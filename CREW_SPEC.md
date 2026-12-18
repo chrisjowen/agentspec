@@ -91,7 +91,7 @@ Setting both, or neither, is an error. A member MAY also have:
 
 **A remote agent is never changed.** Its prompt, tools, model and guards belong to its owner. A remote member MUST NOT have `params`, `overrides.prompt_append` or `overrides.workspace`; only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
 
-The host provides each local member's workspace root, as it does for a single agent.
+The host provides each local member's workspace root, as it does for a single agent. A crew that binds exposes one `notices` list to the host, carrying every local member's own `best_effort` workspace gaps (`agent/v1` §6.6) and its `overrides.workspace`'s, each pointer naming the member it came from, so a `best_effort` boundary is never advisory without saying so.
 
 A local member's agent file is a complete, independent agent. Its own hooks and guards (`agent/v1` §7) run as they would anywhere: its session events when its session starts and ends, its turn events around every message it answers, and its tool events inside the harness.
 

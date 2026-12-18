@@ -181,6 +181,11 @@ export function overrideWorkspaceIssues(mcp: readonly McpServerSpec[], override:
   return override.enforce === 'required' ? workspaceGaps(mcp, matrix) : [];
 }
 
+/** What a crew or parent's `overrides.workspace` with `enforce: best_effort` leaves unenforced on a member's harness, for the operator (agent/v1 §6.6). */
+export function overrideWorkspaceNotices(mcp: readonly McpServerSpec[], override: WorkspaceSpec, matrix: CapabilityMatrix): UnsupportedIssue[] {
+  return override.enforce === 'best_effort' ? workspaceGaps(mcp, matrix).map((gap) => ({ ...gap, message: `not enforced: ${gap.message}` })) : [];
+}
+
 /** Throw {@link UnsupportedFeatureError} if the agent uses anything the harness cannot carry. */
 export function assertSupported(harness: string, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: UnsupportedIssue[] = []): void {
   const issues = [...unsupportedIssues(agent, matrix), ...extra];

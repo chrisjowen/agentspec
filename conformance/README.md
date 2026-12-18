@@ -104,6 +104,7 @@ expect:
   system_prompt_contains: [...]
   remote_received: [Find what changed.]                  # what the fake A2A agent was sent
   remote_auth: Bearer conformance-secret
+  notices: [workspace.fs /members/writer/overrides/workspace]  # what the crew reports: <part> <pointer>
 ```
 
 The host is the agent scenarios' (`record`, `allow`, `ask-on`, `deny-on`; `TEST_TOKEN`),

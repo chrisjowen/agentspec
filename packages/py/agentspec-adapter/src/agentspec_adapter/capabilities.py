@@ -206,6 +206,13 @@ def override_workspace_issues(mcp: tuple[McpServerSpec, ...] | list[McpServerSpe
     return _workspace_gaps(mcp, matrix) if override.enforce == "required" else []
 
 
+def override_workspace_notices(mcp: tuple[McpServerSpec, ...] | list[McpServerSpec], override: WorkspaceSpec, matrix: CapabilityMatrix) -> list[UnsupportedIssue]:
+    """What a crew or parent's `overrides.workspace` with `enforce: best_effort` leaves unenforced on a member's harness, for the operator (agent/v1 §6.6)."""
+    if override.enforce != "best_effort":
+        return []
+    return [UnsupportedIssue(g.part, g.pointer, f"not enforced: {g.message}") for g in _workspace_gaps(mcp, matrix)]
+
+
 def assert_supported(harness: str, agent: ResolvedAgent, matrix: CapabilityMatrix, extra: list[UnsupportedIssue] | None = None) -> None:
     """Raise UnsupportedFeatureError if the agent uses anything the harness cannot carry."""
     issues = [*unsupported_issues(agent, matrix), *(extra or [])]

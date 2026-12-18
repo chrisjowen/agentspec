@@ -192,6 +192,10 @@ async def _run_crew(scenario: dict[str, Any], factory: AdapterFactory, remote: F
         return
     assert crew is not None
 
+    if "notices" in expected:
+        notices = [f"{n.part} {n.pointer}" for n in crew.notices]
+        _check(notices == expected["notices"], f"notices {notices}, expected {expected['notices']}")
+
     result: CrewResult | None = None
     try:
         try:

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { CrewCapability, Lock, RegistryResolver } from 'agentspec';
 import type { HarnessAdapter, ToolImplementation } from '../adapter.ts';
-import { overrideWorkspaceIssues } from '../capabilities.ts';
+import { overrideWorkspaceIssues, overrideWorkspaceNotices } from '../capabilities.ts';
 import { BindingError, CrewLimitError, SessionDeniedError, UnsupportedFeatureError, type UnsupportedIssue } from '../errors.ts';
 import type { ExtensionApplier } from '../extensions.ts';
 import { HandlerRegistry } from '../handlers.ts';
@@ -120,6 +120,7 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
   assertCrewPreflight(crew, local, { secrets: options.secrets ?? envSecrets, environment: options.environment ?? ((name) => process.env[name]) });
   // Capabilities: a member's own workspace (checked by Agent.bind), its crew override's (checked here, since Agent.bind does not see it), the pattern's, the budget's, then whatever the runner asks for given the block.
   const issues: UnsupportedIssue[] = [];
+  const notices: UnsupportedIssue[] = [];
   try {
     for (const spec of crew.members) {
       if (spec.kind === 'local') {
@@ -139,10 +140,17 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
           instrumentation,
           remote: options.remote,
         });
+        notices.push(...agent.notices.map((notice) => ({ ...notice, pointer: `/members/${spec.name}${notice.pointer}` })));
         if (spec.overrides.workspace) {
           issues.push(
             ...overrideWorkspaceIssues(spec.agent.mcp, spec.overrides.workspace, adapter.capabilities).map((issue) => ({
               ...issue,
+              pointer: `/members/${spec.name}/overrides/workspace`,
+            })),
+          );
+          notices.push(
+            ...overrideWorkspaceNotices(spec.agent.mcp, spec.overrides.workspace, adapter.capabilities).map((notice) => ({
+              ...notice,
               pointer: `/members/${spec.name}/overrides/workspace`,
             })),
           );
@@ -184,13 +192,15 @@ export async function createCrew(source: string | ResolvedCrew, options: CrewOpt
     options.observe,
     bindInstrumentation(instrumentation, { kind: 'crew', name: crew.name, blocks: Object.assign({}, ...memberBlocks), ...(crew.lock ? { lock: crew.lock } : {}), secrets: options.secrets ?? envSecrets }),
   );
-  return new Crew(crew, strategies, members, agents, adapters, connections, handlers, { ...options, observe });
+  return new Crew(crew, strategies, members, agents, adapters, connections, handlers, { ...options, observe }, notices);
 }
 
 /** A crew bound to its members' harnesses and remote agents. Run it with `run`. */
 export class Crew {
   readonly definition: ResolvedCrew;
   readonly members: readonly CrewMember[];
+  /** What the operator should know: every local member's own `best_effort` workspace gaps, and its crew override's (agent/v1 §6.6). */
+  readonly notices: readonly UnsupportedIssue[];
   readonly #strategies: ReadonlyMap<string, PatternStrategy>;
   readonly #agents: Map<string, Agent>;
   readonly #adapters: Map<string, HarnessAdapter>;
@@ -207,10 +217,12 @@ export class Crew {
     connections: Map<string, RemoteConnection>,
     handlers: HandlerRegistry,
     options: CrewOptions,
+    notices: readonly UnsupportedIssue[] = [],
   ) {
     this.definition = definition;
     this.#strategies = strategies;
     this.members = members;
+    this.notices = notices;
     this.#agents = agents;
     this.#adapters = adapters;
     this.#connections = connections;
