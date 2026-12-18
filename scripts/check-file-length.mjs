@@ -4,10 +4,15 @@
 // new ones not ignored), so generated and installed files are left alone.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** The repository root, wherever the script is run from. */
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const LIMIT = 500;
 const patterns = ['*.ts', '*.tsx', '*.mts', '*.cts', '*.py'];
-const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', ...patterns], { encoding: 'utf8' })
+const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', ...patterns], { cwd: ROOT, encoding: 'utf8' })
   .split('\n')
   .filter(Boolean);
 
@@ -15,7 +20,7 @@ const over = [];
 for (const file of files) {
   let text;
   try {
-    text = readFileSync(file, 'utf8');
+    text = readFileSync(join(ROOT, file), 'utf8');
   } catch {
     continue; // deleted in the working tree
   }
