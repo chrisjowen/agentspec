@@ -28,7 +28,8 @@ from ..instrumentation import (
 from ..load import AUTO
 from ..policy import Approver, HookFailure, Policy, PolicyObserver
 from ..remote import RemoteConnection, RemoteOptions, connect_remote
-from ..runtime import Agent, AgentOptions, SecretResolver, fill_remote_secrets
+from ..runtime import Agent, AgentOptions, SecretResolver
+from ..tool_binding import fill_remote_secrets
 from .compose import crew_views
 from .context import CrewContext, CrewRun
 from .load import load_crew

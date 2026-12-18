@@ -11,7 +11,7 @@ from ..conditions import holds
 from ..crew.types import CrewCapabilities
 from ..human import HumanDecision, HumanRequest
 from ..policy import ApprovalRequest
-from ..runtime import to_text
+from ..tool_binding import to_text
 from ..types import ResolvedAgent
 from .types import Double, HumanAnswer
 

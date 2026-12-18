@@ -155,13 +155,12 @@ from .runtime import (
     TurnResult,
     create_agent,
     denied_message,
-    fill_remote_secrets,
-    to_text,
     validate_params,
 )
 from .session_agent import agent_for_session
 from .skills import materialize_skills
 from .specs import handler_entry, parse_context, parse_duration, remote_spec, skill_front_matter
+from .tool_binding import fill_remote_secrets, to_text
 from .types import (
     AgentToolSpec,
     ExtensionSpec,
