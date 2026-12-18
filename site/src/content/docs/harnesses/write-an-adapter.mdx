@@ -57,7 +57,7 @@ An adapter that declares `crew.native_subagents` receives an orchestrator's loca
 3. run the sub-agent, then call `delegation.after(task, answer)` and give the lead its `text`;
 4. report the result to the lead's `plan.gate.after`.
 
-The core runs the crew's message guards and the delegate's own turn events inside those calls, so the transcript and records match the coordinated path. A turn's cost goes in `send`'s `costUsd` when the adapter declares `cost_reporting`.
+The core runs the crew's message guards and the delegate's own turn events inside those calls, so the transcript and records match the coordinated path. A turn's cost goes in `send`'s `costUsd` when the adapter declares `cost_reporting`. `delegation.after` only carries the delegate's `text`, so a delegate with a declared output always produces it through the emulated `respond` tool, whatever `output.json`/`output.ui` the adapter declares (see [crew capabilities](/crews/harnesses/#crew-capabilities)).
 
 ## Document the matrix
 
