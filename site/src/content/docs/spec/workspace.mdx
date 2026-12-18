@@ -169,6 +169,8 @@ A boundary only ever narrows as it is handed down.
 
 In an intersection a path or host is allowed only if both boundaries allow it, and `required` in either wins.
 
+`cwd` is not part of that intersection: it is the working directory, picked by who grants it, not a permission boundary. A crew or parent override's `cwd` wins over the member's own declared `cwd` only when the override writes one; otherwise a sub-agent keeps its own declared `cwd`, or, if it declares none, its parent's effective `cwd`.
+
 ## In the adapters
 
 The TypeScript adapter core enforces the boundary as an emulated guard where the harness has no sandbox. Pass the root when you create the agent; it defaults to the process's working directory:

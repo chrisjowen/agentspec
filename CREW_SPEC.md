@@ -87,7 +87,7 @@ Setting both, or neither, is an error. A member MAY also have:
 | `params` | Values for the local member agent's `params` (`agent/v1` §5.1). |
 | `overrides.prompt_append` | Text added, after a blank line, to the local member's prompt for this crew. |
 | `overrides.visibility` | How much of the crew transcript the member is shown: `transcript` (default: every message it may see), `own` (only messages to or from it) or `none` (only the message it is answering). |
-| `overrides.workspace` | Narrows the local member's workspace (`agent/v1` §6.6) for this crew: a `workspace` block whose boundary is intersected with the agent's own. It can only narrow: a path or host is allowed only if both allow it, and `required` in either wins. |
+| `overrides.workspace` | Narrows the local member's workspace (`agent/v1` §6.6) for this crew: a `workspace` block whose boundary is intersected with the agent's own. It can only narrow: a path or host is allowed only if both allow it, and `required` in either wins. Its `cwd`, when given, is not part of that intersection: it wins outright over the member's own declared `cwd` (`agent/v1` §6.6). |
 
 **A remote agent is never changed.** Its prompt, tools, model and guards belong to its owner. A remote member MUST NOT have `params`, `overrides.prompt_append` or `overrides.workspace`; only `overrides.visibility`, which the coordinator applies on its own side, is allowed.
 

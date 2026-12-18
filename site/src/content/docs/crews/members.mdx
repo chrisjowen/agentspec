@@ -42,7 +42,7 @@ The agent file runs exactly as it would on its own. Its hooks and guards still f
 
 ### Narrowing a member's workspace
 
-`overrides.workspace` is a [`workspace` block](/spec/workspace/) whose boundary is intersected with the member's own. It can only narrow: a path or host is allowed only if both the agent's workspace and the override allow it, and `enforce: required` in either wins. The host provides each local member's workspace root, as it does for a single agent.
+`overrides.workspace` is a [`workspace` block](/spec/workspace/) whose boundary is intersected with the member's own. It can only narrow: a path or host is allowed only if both the agent's workspace and the override allow it, and `enforce: required` in either wins. The host provides each local member's workspace root, as it does for a single agent. Its `cwd`, when given, [wins outright](/spec/workspace/#sub-agents-and-crews) over the member's own, rather than being intersected.
 
 ```yaml base=examples/research-crew
 spec: crew/v1
